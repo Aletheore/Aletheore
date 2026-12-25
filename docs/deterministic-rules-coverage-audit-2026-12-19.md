@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 128919)
-Total output lines: 7963
-
 # Deterministic scanner coverage audit — 2026-12-19
 
 This records the additional coverage concerns raised while extending PR #1942.
@@ -1313,7 +1310,4985 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78919 tokens truncated…de deliberately
+The work was pushed in commits `fc12ab52` and `450371f0`. The 250-case CASTLE
+scan that surfaced the gap had already informed development and is not held-out
+precision evidence; one C input also produced a partial-parse warning.
+
+### CASTLE C path-profile follow-up
+
+A focused Semgrep 1.177.0 scan of the 250-file CASTLE C set initially produced
+five formatted-path hints. Three matched vulnerable-labeled cases
+(`CASTLE-22-1`, `-2`, and `-3`); the other two were `CASTLE-22-7` and `-10`.
+Case `-10` clears `argv[1][0]` before formatting it, so the new C/C++ rules
+now exclude that exact same-function zeroing flow. A positive/safe fixture
+checks that this cleared input stays quiet; the full deterministic fixture
+suite passed **13 tests**.
+
+Manual source review of the remaining safe-labeled `CASTLE-22-7` case found
+that its `realpath` validation compares only the canonical path prefix against
+`/var/www/html`, without requiring a path-separator boundary. An input such as
+`../html2/file` canonicalizes to `/var/www/html2/file` and passes that prefix
+comparison, so the finding remains. This is a disagreement with the dataset
+label, not evidence for suppressing the hint. The focused profile now scans
+250 files with four findings, zero Semgrep errors, and approximately 100%
+parsed lines. Data SHA-256 is
+`e58027908c8441f83fb752eb2c2bead02ecca31accacd192eb2e2576061d7a58`; rule
+SHA-256 is `cb031d4aa97ca7d60891661138d8f6cf89d200e23f4266ed1fc1fcb057c2d802`;
+scan JSON SHA-256 is
+`3835940a2d5e6d3d79a1bfc3c3f98d62624a45d80336a6111d334977f719899c`.
+This development corpus has informed rule changes and is not held-out precision
+evidence.
+
+### C/C++ unbounded scanf string writes (2026-12-24)
+
+The graph scanner now parses literal `scanf`, `fscanf`, and `sscanf` formats
+for unbounded `%s` and scanset conversions into fixed character arrays. It
+also checks explicit string/scanset widths plus the terminating NUL against
+the known array capacity, and accounts for suppressed conversions so
+variadic arguments remain aligned. Bounded numeric reads and string widths
+that leave room for NUL stay quiet. CASTLE-C250 CWE-787 cases 1, 4, and 5 are
+now detected; cases 8 and 9 with bounded numeric reads remain quiet. The full
+250-case replay produced **30 true positives, 3 false positives, 120 false
+negatives, 97 true negatives, and 0 skipped cases**. Most remaining misses
+are outside this scanner's implemented CWE set; these same-corpus results
+are not held-out precision evidence. The graph suite passes **765 tests**;
+Ruff and `git diff --check` pass.
+
+### C/C++ constant and loop-bounded array reads (2026-12-24)
+
+The native graph pass now checks fixed-array reads against literal and macro
+capacities, constant indices, inclusive/exclusive ascending loop bounds,
+descending negative bounds, and `sizeof(array) / sizeof(type)` length
+calculations. It excludes plain assignment writes from CWE-125 read findings
+and keeps in-bounds controls quiet. CASTLE-C250 CWE-125 cases 1 through 5
+are detected; safe cases 7 through 10 remain quiet. Case 6, which allocates a
+heap array in one function and returns an incorrect element count through a
+separate helper, remains a cross-function heap-size gap.
+
+The full 250-case replay produced **35 true positives, 3 false positives,
+115 false negatives, 97 true negatives, and 0 skipped cases**. On CWE-125
+specifically it produced **5 TP, 0 FP, 1 FN, and 4 TN**. CWE-787 produced
+**4 TP, 0 FP, 2 FN, and 4 TN**. The CWE-787 misses include unsafe copies
+already reported under CWE-120. These are same-corpus development results,
+not held-out precision evidence. The graph suite passes **771 tests**; Ruff
+and `git diff --check` pass.
+
+### Native Python cross-file ReDoS flow (2026-12-24)
+
+Added a native graph-taint candidate for request input reaching Python regex
+matching across a resolved route-to-helper call edge. It recognizes literal
+nested quantifiers and overlapping alternatives, including patterns compiled
+into a local regex variable before use. Linear literal patterns remain quiet.
+The finding is categorized in CLI dataflow as `request-input-to-redos`; it
+remains a LOW-confidence INFO hint because this static shape check does not
+prove exploitable runtime behavior. Regressions cover direct and compiled
+patterns, a safe linear control, and CLI flow mapping. The full graph suite
+passes **817 tests**, and Ruff plus `git diff --check` pass.
+
+### C/C++ double-free flow tracking (2026-12-24)
+
+The existing C/C++ pointer lifetime pass now emits CWE-415 when a second
+release reaches the same allocation identity. It composes local free-helper
+summaries, tracks validated pointer swaps, and resolves simple one-argument
+free macros. It keeps findings quiet when a swap moves a freed pointer away
+and the later free targets a distinct live allocation. CASTLE-C250's CWE-415
+slice scores **6 TP, 0 FP, 0 FN, and 4 TN** across direct, helper, macro, and
+swap cases. The full corpus replay is now **42 TP, 3 FP, 108 FN, 97 TN, and 0
+skipped**. Conditional path feasibility and aliasing beyond recognized
+swaps remain open. The C/C++ graph suite passes **777 tests**; Ruff and
+`git diff --check` pass.
+
+### C/C++ same-file heap capacity and count summaries (2026-12-24)
+
+The prior CWE-125 heap-size gap is now covered for same-file helper flows.
+The graph pass infers element capacity from returned `malloc`/`calloc`
+allocations and the maximum constant integer returned by a local count
+helper, then compares that count with the caller's loop range. CASTLE-125-6
+is now detected because the allocation holds 9 elements while the helper
+returns 99; CASTLE-125-10 remains quiet because its helper returns 9. Across
+CASTLE's CWE-125 slice, results are now **6 TP, 0 FP, 0 FN, 4 TN**. The full
+250-case replay is **36 TP, 3 FP, 114 FN, 97 TN, 0 skipped**. This summary is
+same-file and relies on constant return/allocation expressions; cross-file
+heap ownership, aliases, and path-sensitive allocation/count relations still
+need coverage. The graph suite passes **773 tests**; Ruff and
+`git diff --check` pass.
+
+### C/C++ cross-function rejecting path guard and shell reachability (2026-12-24)
+
+The graph pass now follows a narrow same-file case where a path string is
+built from a fixed slash-leading root, passed to a validator whose
+alpha/digit/dot-only loop returns false on `/`, and guarded by an exiting
+`if (!validator(path))` before shell execution. It suppresses only the later
+shell finding. In CASTLE-22-8, `access(path)` runs before this guard and its
+path finding remains because that operation can still probe outside the
+intended root. A regression control where the helper does not return keeps
+the shell finding. The 250-case label-based score remains **27 true positives,
+3 false positives, 123 false negatives, 97 true negatives, and 0 skipped
+cases**; total findings fell to 61. The C/C++ graph suite passes **758 tests**,
+and Ruff and `git diff --check` pass. These are same-corpus development
+results, not held-out precision evidence.
+
+### Class-style test filename coverage
+
+The H6 network/clock test hint recognizes the common `*Test` and `*Tests`
+filename conventions used by Java, Kotlin, C#, PHP, and Swift projects. The
+scanner also stages source links (falling back to copies when the filesystem
+does not allow hard links) for files under conventional `test/`,
+`tests/`, `__tests__/`, `spec/`, and `specs/` directories under neutral test
+filenames, runs only this hint, then maps findings back to their original
+repository paths. It respects repository ignore settings and skips symlinks.
+The scanner unit suite passed (42 tests), the full deterministic Semgrep
+catalog gate passed (13 tests), and a real Semgrep run verified a finding in
+`tests/Clock.py` is returned with its original path and test-hint status.
+
+### Bounded chained lock-order helper summaries
+
+The lock-order scanner already instantiated direct local and unambiguous
+cross-file helper summaries, but discarded the parameter-based edge when a
+wrapper helper called a lower-level lock helper. It now composes same-file
+summaries for up to four call levels, with a cap of 32 summaries per helper
+name, then permits the resulting wrapper summary to be used at an unambiguous
+cross-file call site. Positive reversed-order and same-order controls cover
+all 13 supported parser languages; additional Python controls cover a
+cross-file wrapper that calls a local helper and its safe same-order case.
+Dynamic dispatch, ambiguous same-name overloads, control-flow-sensitive alias
+resolution, and chains beyond four levels remain unmodeled.
+
+The full lock-order scanner suite passed **90 tests**; Ruff and
+`git diff --check` passed. Pytest emitted the existing two configuration
+warnings because the optional pytest-timeout plugin is not installed.
+
+
+### Current master integration review (2026-12-19)
+
+- Merging current `master` into the isolated PR worktree brought in 20 current security rules that were not indexed by the existing deterministic fixture gate. Their existing positive and safe-control fixture files are now listed in `CASES`; the security CWE tags were normalized to canonical `CWE-N` values. The catalog regression was updated to 448 rules at that integration point, including the added `php-sql-user-input` rule from master. Afterward, the Kubernetes hardening hint and latest master's high-confidence Ruby request-to-constantize taint rule raised the catalog to 450; Ruby's allow-list controls are included in the shared safe-fixture matrix. The integrated deterministic fixture and focused Ruby rule suites pass (17 tests).
+- The numeric-sanitizer guard explicitly exempts `csharp-process-start-command-injection`: numeric parsing cannot sanitize the executable-name sink because a numeric string can still choose an executable. Existing safe controls cover unrelated `ProcessStartInfo` fields and fixed executable/argument values.
+- Current snapshot after integration: 450 rules, 248 security, 394 with CWE metadata, 134 taint, 99 generic, 50/183/217 HIGH/MEDIUM/LOW, 16/198/236 ERROR/WARNING/INFO; 1,319 fixture entries and 1,084 explicit safe markers across 292 rules. The merged deterministic fixture/catalog gate passes, as do the scanner/orchestrator/reporting/schema integration tests. DAST CLI wiring was restored after the master merge; all 96 DAST tests pass, including its local HTTP integration test.
+- Added local detection for Infisical service tokens in the documented `st.<id>.<secret>` form, verified against Infisical's token creation implementation. Synthetic tests cover complete tokens in assignments and URLs, truncated/malformed IDs, partial secrets, suffix boundaries, and preview redaction; 15 provider-token tests pass. The scanner never authenticates to Infisical or retrieves secret values.
+- Fixed manifest discovery to include the Swift `Package.swift`, Pipenv `Pipfile`, Dart `pubspec.yaml`, Elixir `mix.exs`, and CocoaPods `Podfile` project files. Their existing missing-lockfile checks are now reachable; the complete dependency-lockfile suite and explicit manifest-discovery regressions pass (46 tests).
+- The first merged validation exposed import/signature regressions caused by overlapping edits in `detect.py` and `static_analysis/__init__.py`; these are restored. The 20-rule fixture-index gap and older verbose CWE metadata were also corrected and validated before the integrated merge was pushed to the PR branch.
+
+### CI and security follow-up (2026-12-20)
+
+The continued PR validation uncovered several regressions that are now fixed:
+`query` imports its bounded source reader and defines its 2 MiB read cap;
+evidence owner resolution imports its bounded text reader and applies a 512 KiB
+CODEOWNERS cap; the CLI doctor lists Prowler; and the network-plan helper safely
+extracts only the hostname from a configured SonarQube URL. Focused coverage for
+query, CLI doctor/docs, HTTP client-call analysis, schema indexes, and network
+planning passes (**423 tests** across the first two runs). A third focused run
+covering vulnerability parsing, dependency scanners, language tools, Prowler,
+and Semgrep passes **230 tests**. Ruff passes on the new schema/network changes;
+the additional scanner changes pass Ruff with the repository's pre-existing
+`F841` in `language_tools.py` ignored. The local pytest install lacks the
+optional timeout plugin and emits two existing unknown-config warnings.
+
+CodeQL's regex warning on Django filter fields is addressed with a lookup-part
+expression that disallows ambiguous underscore runs; a 20,000-underscore
+regression input and nested lookup positive control exercise it. The network
+disclosure assertion now compares the exact API hostname rather than a
+substring. `graphql-core`'s allowed range now starts at 3.2.12, which contains
+the fix for GHSA-vj8h-fx38-h3vc. At the time of this update, the PR matrix was
+still running. CodeQL reported a neutral status because five configurations
+present on master were not found for this PR, and Vercel reported a deployment
+rate limit.
+
+The next deterministic-scan report also prompted replacing the remaining
+standard-library XML manifest parser with the repository's DTD/entity-rejecting
+`safe_xml` wrapper. Lifecycle and lockfile registry requests now reject any
+non-HTTPS URL, unexpected hostname, credentials, or explicit port before
+opening a connection. Bandit completes with no findings on the reviewed files
+after documenting the shell-free, fixed-argv scanner invocations. Python
+lockfile parsing now covers PDM and `requirements.lock` in the resolved
+vulnerability scan while the direct-dependency parser remains manifest-only;
+positive, malformed/private-source, and safe fallback cases are covered by
+the passing dependency tests. A clean gosec run with `-quiet` exits zero with
+empty stdout and stderr, which the hosted deterministic check reported as an
+incomplete scan. The adapter now omits `-quiet` so clean runs produce the JSON
+report the consumer expects; its regression test asserts JSON mode and rejects
+the quiet flag (9 focused gosec tests pass). The bounded DAST subprocess call
+has an exact B603 suppression with a preceding rationale; Bandit passes on the
+file with no warnings. The external check still reported Semgrep disabled by
+its environment, so its security-rule result was incomplete independently of
+these repository fixes.
+
+The optional local infrastructure and language-tool checks are now exposed
+through the MCP scan tool as explicit opt-ins, with schema descriptions that
+make clear Prowler does not scan cloud accounts and language checks do not run
+project build scripts. The MCP path passes both toggles through to the shared
+scanner. All in-repository `scan_repository()` call sites now state their
+language-tools choice explicitly; benchmark and Shield call sites also pin
+infrastructure checks off to preserve their existing bounded behavior.
+Focused MCP schema/dispatch and CLI language-tool tests pass.
+
+### Thymeleaf unescaped template output
+
+Added `thymeleaf-unescaped-output`, a low-confidence CWE-79 INFO hint scoped to
+standard HTML templates under `templates/`. It reports variable expressions
+rendered through `th:utext` or the unescaped `[(...)]` syntax, and stays quiet
+for escaped `th:text` and `[[...]]` controls. The positive and negative
+patterns were verified with Semgrep 1.177.0. Thymeleaf documents that these
+unescaped forms bypass HTML escaping; the hint does not claim the value is
+attacker-controlled or unsanitized.
+
+The dedicated hostile-repository CI job initially hit pytest's global
+120-second per-test timeout while scanning its 100,000-file fixture. The test
+already gives its child scan a 300-second wall limit, so it now has a specific
+360-second pytest allowance; the workflow's 15-minute job limit still bounds
+the complete job. The opt-in corpus test passed locally in 220.89 seconds.
+This local environment does not have the optional `pytest-timeout` plugin, so
+it reports the repository's existing timeout-config warnings; CI installs the
+development dependencies, including that plugin. The correction was pushed to
+PR #1942 as `5f3f9a24`.
+
+### Django REST Framework request body sources
+
+Added DRF `request.data` accessors to the Python SQL injection, NoSQL
+injection, command injection, SSRF, path traversal, XSS, and header/log
+injection source models. The regression fixtures exercise request-body values
+at each relevant sink and keep parameter-bound SQL, fixed executables, fixed
+URLs/paths, escaped HTML, and fixed headers quiet. DRF documents `request.data`
+as parsed request-body content available across JSON and other parsers; see
+its [Request API guide](https://www.django-rest-framework.org/api-guide/requests/).
+
+### Spring WebClient SSRF flow
+
+Extended the Java SSRF taint sinks to cover Spring `WebClient` GET and POST
+chains ending in `retrieve().bodyToMono(...)` or `retrieve().bodyToEntity(...)`.
+A request-parameter URL is marked positive and a fixed endpoint in the same
+handler is a quiet control. It also models Spring MVC `@RequestBody` values as
+untrusted sources. Semgrep 1.177.0's focused Java fixture scan found the
+expected seven flows (five prior URL/RestTemplate cases and two WebClient
+cases), with no findings on either fixed-URL control and no scan errors. The
+full deterministic fixture/catalog gate passed (13 tests).
+
+### Kotlin request-body native deserialization
+
+Integrated the new Kotlin `ObjectInputStream` rule from current `master` into
+the deterministic catalog gate and normalized its metadata to canonical CWE-502
+with explicit low-confidence hint and remediation fields. The real-Semgrep
+fixture covers Ktor receive APIs, Spring servlet/upload/request-body sources,
+streams retained in `val`/`use` blocks, unsafe or removed filters, and quiet
+controls for active filters and local-file deserialization. The dedicated CI
+workflow job runs its independent real-engine regression script.
+
+### Python pathlib traversal sinks
+
+The Python path-traversal rule now recognizes `Path(...).open()` and the
+`Path` alias forms of `read_text`, `write_text`, `read_bytes`, and
+`write_bytes`, alongside existing built-in `open` and fully qualified
+`pathlib.Path` sinks. A request-derived DRF path through `Path(...).open()` is
+positive; a fixed path using the fully qualified constructor is a quiet
+control. These syntactic sink models do not claim that all dynamically stored
+Path objects are resolved.
+
+### Fixed-count retry loops
+
+The unbounded-retry hint recognizes common finite attempt bounds in loop
+headers, including numeric comparisons, Python `range`, Kotlin `until`, Ruby
+exclusive ranges, and Swift half-open ranges. The paired
+`retry-loop-missing-backoff` INFO hint now flags bounded retry loops without a
+nearby recognized delay call. All 13 supported source languages have
+positive cases for both missing attempt caps and missing backoff, plus bounded
+loops with common delay APIs as quiet controls. This remains lexical: custom
+backoff helpers, branch-sensitive waits, and delays beyond the bounded source
+window are not resolved, and a fixed attempt cap alone does not establish a
+safe retry policy.
+
+
+### CocoaPods advisory coverage and generic scanner presentation
+
+The vulnerability scanner maps released versions of public GitHub-hosted
+source-control pods in `Podfile.lock` to source-URL advisory coordinates. It
+does not guess a repository from a pod name. CocoaPods packages resolved from
+Specs repositories remain an explicit partial-coverage note because the lock
+file contains no package source URL for them; no clean result is presented as
+full coverage. The scanner's CLI, MCP schema, progress messages, and network
+ledger use generic product wording while technical audit documentation keeps
+source provenance.
+
+The main `scan_repository()` entry point now wraps its full scan in the bounded
+network-audit capture. Regression tests verify the advisory service label is
+generic, network events remain redacted, and the attached evidence validates.
+
+
+### Cache-growth hints across supported languages
+
+Added `cache-like-container-may-grow-unbounded`, a LOW-confidence INFO hint
+for cache- or memo-named maps, dictionaries, and equivalent storage in all 13
+supported source languages. Each language has a positive example plus a
+bounded-cache control. The complete deterministic catalog suite passed (13
+tests). This stays a review hint: lexical initialization checks cannot prove
+that keys are unbounded, the object is long-lived, or later code lacks
+eviction.
+
+
+### libxml2 entity and DTD options
+
+Extended the C and C++ XML external-entity hints beyond `xmlReadMemory` and
+`xmlReadFile` to cover document parsers, parser-context read APIs, context
+option setters, and legacy process/thread-wide entity or external-DTD
+defaults. Unsafe API forms have positive markers, ordinary parses stay quiet, and
+`XML_PARSE_NO_XXE` prevents a finding when combined with `NOENT`, `DTDLOAD`,
+`DTDATTR`, or `DTDVALID` options. A real Semgrep 1.190.0 replay returned all
+21 marked unsafe findings and none of the nine safe controls, without parse or
+scan errors. The rule remains an
+API-configuration hint: it does not establish that the parsed bytes are
+attacker-controlled.
+
+### Rust SQL injection request extractors
+
+The Rust SQL taint rule now treats typed Axum and Actix Web `Query`, `Path`,
+`Json`, and `Form` handler arguments as request sources. Unsafe SQL assembled
+from those values and sent to SQLx is covered, while the same values passed
+through SQLx bind parameters remain quiet. The source patterns are scoped to
+async handler arguments with the framework's typed extractor, reducing matches
+on unrelated structs with similar names. Fully qualified forms and common
+Axum `Query`/`Json` and Actix Web `web::Query`/`web::Json` imports are covered.
+The real-engine fixtures verify positive flows and bound-query controls for
+each modeled extractor. This remains a taint hint and does not model arbitrary
+wrapper types or establish route reachability.
+
+### Kotlin command injection request bodies
+
+The Kotlin command-injection taint rule now models Ktor `receiveText`, form
+parameter lookup, and typed string-body receive calls, plus Spring MVC string
+parameters annotated with `RequestBody` or `RequestParam`. Regression fixtures
+cover data reaching `Runtime.exec` and `ProcessBuilder`, fixed-command controls,
+and a numeric conversion control. These sources are verified with the real
+Semgrep engine. Arbitrary request-body object fields and custom framework
+wrappers are not modeled.
+
+The same Ktor and Spring MVC string-body sources now feed the Kotlin SQL
+injection, SSRF, path-traversal, and header/log-injection taint rules. A shared
+fixture checks unsafe sinks for each rule and safe literal/bound controls; the
+four-rule real-engine checks are enforced by the full marked-line catalog gate.
+The Kotlin header/log rule also restricts logger sinks to recognized logging
+method names, preventing request taint from turning unrelated calls such as
+SQL execution into logging findings.
+
+The Kotlin XSS rule now also tracks Ktor text-body and form-parameter values
+into `respondText(..., ContentType.Text.Html, ...)`. A targeted real-engine scan
+reported the three marked unsafe flows and no finding in the sanitizer-control
+file, with zero scan errors. This retains the HTML response content-type guard.
+
+### Swift Vapor request-body sources
+
+The Swift SQL injection, SSRF, path-traversal, and XSS rules now model strings
+decoded from Vapor request content. Positive and safe controls cover bound SQL,
+fixed destinations and paths, and HTML-cleaned responses. Vapor documents
+`req.content.decode(MyPayload.self)` as its synchronous request-body decoding
+API ([upgrade guide](https://docs.vapor.codes/upgrading/)). This models string
+bodies; it does not claim to track fields of arbitrary decoded structs.
+
+### Go SQL driver sinks
+
+The Go SQL rule now recognizes SQLx `Queryx`, `QueryRowx`, `NamedQuery`, and
+`NamedExec`, PostgreSQL context-first `Query`/`QueryRow`/`Exec`/`Prepare`, and
+GORM `Raw`. The expanded patterns keep the SQL argument distinct from bound
+values. Driver fixtures cover unsafe request-derived query strings and quiet
+placeholder-bound controls. These APIs are documented by [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool),
+[SQLX](https://jmoiron.github.io/sqlx/), and [GORM](https://gorm.io/docs/sql_builder.html).
+The Go request-source model also covers `Request.PathValue`, indexed URL query
+values, and `Form`/`PostForm` maps in addition to the existing value getters.
+
+Go SQL request sources now include fields read from JSON bodies decoded with
+`encoding/json`'s `json.NewDecoder(request.Body).Decode(&value)` and Gin's
+`ShouldBindJSON`/`BindJSON`. The fixture exercises unsafe concatenation from
+both standard-library and Gin decoded fields, plus parameter-bound controls
+for both. Semgrep 1.177.0 passed the focused fixture and complete deterministic
+catalog (13 tests); no generic rule was added for arbitrary custom decoders.
+
+Kotlin SQL taint also tracks fields of Spring MVC parameters annotated with
+`@RequestBody`, including fully qualified annotation syntax. A typed DTO field
+flow into `Connection.prepareStatement(dynamicSql)` is positive; preparing a
+literal placeholder query and passing the DTO field through `setString` remains
+quiet. The focused fixture and full deterministic catalog passed (13 tests).
+
+Java SQL taint now applies the same typed Spring MVC `@RequestBody` field model,
+including its fully qualified annotation. A request DTO field concatenated
+into SQL reaches JDBC `prepareStatement` as an unsafe finding; a literal
+placeholder query with `setString` remains quiet. The focused fixture and full
+deterministic catalog passed (13 tests).
+
+The Python Flask SQL fixture now checks JSON returned by `request.get_json()`
+through a decoded object field into dynamic SQL and a bound-query control. The
+real Semgrep JSON scan reported the unsafe path and no bound-query finding; the
+full deterministic catalog passed (13 tests). This closes a regression-fixture
+gap around reassigned JSON request data; it does not add a new source pattern.
+
+PHP SQL taint now models object and associative-array fields read from a value
+assigned by `json_decode(file_get_contents("php://input"), ...)`. Both decoded
+forms reaching dynamic `query` calls are positive; a literal prepared query is
+quiet. The focused real-engine scan reported exactly the two unsafe flows with
+no errors, and the full deterministic catalog passed (13 tests).
+
+Swift Vapor rules for SQL injection, SSRF, path traversal, and XSS now track a
+property read from a typed request value decoded with `req.content.decode(Type.self)`.
+Fixtures pair each unsafe use with a bound SQL query, fixed URL/path, or cleaned
+HTML response. The complete catalog passed (13 tests). The deterministic test
+no longer has an outer process timeout; Semgrep still applies its 10-second
+per-rule timeout and three-timeout failure threshold.
+
+C# SQL taint now models fields on typed ASP.NET MVC `[FromBody]` parameters.
+Dynamic SQL reaching `FromSqlRaw` is positive, while the same field passed as
+an interpolated-query argument remains quiet. The full deterministic catalog
+passed (13 tests).
+
+### Large-file scan coverage
+
+Semgrep's default 1 MB target-file filter is disabled with
+`--max-target-bytes 0`, so readable source files above that size are not
+silently omitted. Per-rule timeouts, the three-timeout threshold, and the
+scanner's scaled process timeout remain in place. The deterministic fixture
+gate no longer imposes its own outer subprocess timeout. Scanner command tests
+assert the zero target limit. A direct real-engine test now scans a 1.1 MB
+Python source file and confirms its marker finding is returned with the zero
+byte limit (103.06 seconds); the full scanner module is rerun with this live
+coverage regression included. The module passed 48 tests in 185.71 seconds.
+
+### Pinned public-repository noise check
+
+A static-only comparison was run against a pinned public cloud-security
+repository snapshot at `ca143bbf3a6f01f0298d15d56c83663df9fee176` (4,755 Python
+files; Semgrep 1.177.0; 280 rule YAML files hashed before inspection). The
+baseline catalog scan reported 1,336 findings across 10,014 scanned targets;
+14 tracked files over 1 MB were omitted by Semgrep's default target filter.
+The same scan with `--max-target-bytes 0` scanned 10,019 targets and again
+reported 1,336 findings. Both runs had 18 parse/timeout errors. These counts
+describe this repository and configuration only; they are not precision or
+recall estimates.
+
+Reviewing rule locations exposed two repeatable noise patterns: the
+language-agnostic wildcard-bind rule treated CIDR policy checks, descriptions,
+and host-display helpers as live listeners, while the Python header/log rule
+treated arbitrary `.get()` calls as logging sinks and request data mappings as
+sources. The bind rule now requires a same-line bind/listen/serve/run operation
+or a language-specific listener construction/assignment. The Python rule now
+limits log sinks to actual logging method names and drops the implausible
+`request.data.get()` source. Positive listener fixtures (including Go's
+capitalized `Listen` and framework `run`) and safe CIDR/mapping controls pass.
+Rerunning those two rule files against the pinned repository produced zero
+findings, down from 117 wildcard-bind and 31 Python header/log findings in the
+baseline. This is a rule-specific noise reduction on one repository, not a
+claim that the scanner's complete result set has known precision; the full
+catalog still needs independent multi-repository held-out evaluation.
+
+The hostile-repository corpus gate was rerun on PR commit `ca071d6d` with
+`ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1`: **2 tests passed in 221.98 seconds**.
+This macOS run verifies the generated 100,000-file corpus and bounded child
+process behavior, but not the Linux-only 2 GB address-space limit; the
+dedicated CI run is still needed for that platform-specific bound.
+
+### Hostile-corpus preflight and current release-gate rerun (2026-12-20)
+
+The current corpus initially failed before the main scan because its direct
+Semgrep document-validation subprocess passed raw rules containing shared
+taint-model placeholders. It now calls the same `materialize_semgrep_rules`
+step as the production scanner before validating malformed OpenAPI, GraphQL,
+protobuf, and Terraform documents. The complete opt-in hostile corpus then
+passed on macOS in **256.35 seconds**, including its 100,000-file repository,
+resource-bounded child scan, and explicit path/skip assertions. This run does
+not prove the Linux-only address-space cap; CI remains authoritative for that
+limit.
+
+A third review found 11 weak-PRNG hits: synthetic finding-data generation and
+decorative UI shuffle randomness. That rule now requires a same-line
+security-sensitive name, and a focused rerun produced zero findings. This
+intentionally trades recall for precision on a lexical hint; it misses values
+assigned to generic names or linked across lines. This is another
+rule-specific noise reduction on the same repository, not a precision estimate.
+
+### Flask public-source review and Python URL dependency correction (2026-12-20)
+
+A shallow checkout of `pallets/flask` at
+`49943b5a94413a530761350f04e896f76e8d620e` was scanned statically with Semgrep
+OSS 1.177.0 and the 464-rule catalog (final catalog SHA-256
+`0191a256c263a17e7f1f9ad7938d6bf2371bbbe0b0bddbfe8fbe60c37c718cf5`). The
+initial scan covered 162 Git-tracked files, ran 141 applicable rules,
+produced 39 findings, parsed approximately 100% of lines, and had zero
+errors. Reviewing the source contexts found two Python URL/Git dependency
+false positives: ordinary PEP 621 license metadata (`license = {file =
+"LICENSE.txt"}`) in tutorial project metadata. The regex treated any TOML
+`file =` field as dependency provenance.
+
+The Python dependency rule now limits TOML Git/URL references to Poetry
+dependency and uv source tables while retaining PEP 508 direct references and
+requirements-file URL forms. Safe license metadata and positive Poetry and uv
+Git source fixtures were added. The deterministic catalog gate passed (**13
+tests**); the focused URL/Git rule scan of the Flask snapshot now returns zero
+findings. A full replay after this correction produced 37 findings across 162
+files, with zero Semgrep errors; the two metadata false positives disappeared.
+The same review found that the unbounded-cache hint emitted duplicate results
+for a bare `@cache` decorator because both decorator and ordinary-call
+patterns matched. Ordinary `cache(...)` and `functools.cache(...)` call
+patterns were removed, and the fixture gate now checks that the two distinct
+unbounded decorators produce exactly two findings total. A final full replay
+produced 36 findings across 162 files, with zero Semgrep errors, timeouts, or
+partial parses. The same run found two `sql-select-without-limit` hits on
+queries immediately followed by `.fetchone()`. The generic hint now suppresses
+queries followed by `.fetchone()` or `.first()`, and a safe Python fixture
+guards the behavior. A further source review found Flask's `_split_blueprint_path`
+recursively removes one dotted-name segment per call. A bounded safe-control
+pattern for this strictly shrinking string walk keeps it quiet while retaining
+the unbounded recursion positives. The full catalog gate passed (**13 tests**),
+and the current full scan has 33 findings, zero errors, and zero such first-row
+query alerts. The safe recursion example is quiet; the unrelated
+`stream_with_context` recursion hint remains visible. Python path traversal
+also models Flask/FastAPI route parameters and Django view arguments as
+request sources, with a quiet ordinary-helper control. C/C++ buffer overflow
+taint now includes side-effect sources from `recv`, `read`, `fgets`, and
+`fread`, with four unsafe flows and a capacity-aware `snprintf` safe control.
+The deterministic catalog gate passes (**13 tests**). The new route-parameter
+models do not add a Flask hit in this fixed snapshot. Current full-scan JSON
+SHA-256: `d1ab4b30f20053f9fc0e37d9e348447bf2ef836b95a7bfe0ba89e4b4a6493117`.
+The initial JSON SHA-256 was
+`1ba6890fd32f58ec225174bdfbd749d452d061ac156154d0f1229caeef5743de`.
+
+The Flask snapshot now informed a rule change and is development evidence,
+not held-out precision evidence. Other findings remain hints; their presence
+does not prove exploitability or establish overall precision. The full
+deterministic catalog gate passed (**13 tests**) after both fixes; Ruff and
+`git diff --check` passed.
+
+### Python mapping and set removal during iteration
+
+Added low-confidence correctness hints for `del mapping[key]` and
+`mapping.pop(key)` inside a loop over the same dictionary, and for set
+`remove`, `discard`, and `pop` calls while iterating over that set. Positive
+fixtures cover each operation; controls cover replacing a value at an
+existing dictionary key, deferred additions, and set removals while iterating
+over a snapshot. The first dictionary draft also matched value-only
+assignments, which Python permits without invalidating iteration; that broader
+pattern was removed after the fixture gate exposed the false positive. These
+rules cover dictionary `del`/`pop`/`popitem`/`clear` while iterating directly,
+through `keys()`, `items()`, and `values()` views, or through a simple local
+alias of the collection or one of those views. Set `remove`/`discard`/`pop`/
+`clear` forms are covered directly and through a simple local alias. These
+rules do not claim to detect every mutation method or alias flow.
+
+The deterministic rule fixture replay passed (**1 passed**) after narrowing.
+The full catalog test module passed (**13 tests**) after adding the set rule
+and updating the catalog count assertion from 465 to 466. Ruff and
+`git diff --check` passed. A second full-catalog fixture replay passed after
+adding `popitem()` and `clear()` cases and direct dictionary view loops.
+Simple local collection and view aliases also pass positive fixtures, while
+mutating a distinct output mapping remains quiet. A set alias fixture also
+passes the same full-catalog fixture replay.
+
+### Python parser recursion handling (Q2)
+
+Expanded the missing-`RecursionError` rule to cover `json.load`, common YAML
+load variants, and `toml`/`tomli`/`tomllib` load and loads APIs, alongside
+existing JSON/YAML/TOML string parsing. Added positive fixtures for JSON file
+loading, TOML file loading, and YAML `full_load`; the existing caught-
+`RecursionError` function remains a safe control. This remains a syntax-level
+hint and does not prove that the parsed value is deeply nested or untrusted.
+
+The full Semgrep fixture replay passed (**1 passed**) with all marked lines
+matching. The full 13-test deterministic catalog module is being rerun.
+
+### Shared Python source and sanitizer models
+
+Added a declarative per-framework Python taint model registry and a compiler
+that expands model references before Semgrep runs. Python path traversal, SQL
+injection, command injection, SSRF, header/log injection, XSS, XPath injection,
+LDAP injection, template injection, and open redirect now use shared Flask,
+Django/DRF, or FastAPI request sources. NoSQL injection uses the narrower
+structured JSON body model; broadening it to ordinary query/form sources
+created a safe scalar-query alert in the fixture corpus, so that model was
+removed from the rule. SQL and command injection share the explicit
+integer/float scalar sanitizer. Command injection retains its rule-specific
+`shlex.quote` sanitizer. The deterministic fixture runner uses the same
+compiled catalog as the scanner, and the local cache fingerprint includes
+both the model registry and compiler. The model registry is included in wheel
+package data.
+
+The model compiler has deterministic output and rejects unknown model names.
+Targeted scanner/model and package-data tests passed (**49 tests**). The full
+deterministic Semgrep catalog passed (**13 tests**) after the initial migration;
+the focused complete fixture scan passed after migrating more Python rule
+families. Model references now also cover Python mass assignment, assert-based
+input validation, and YAML alias-bomb sources, with a specific JSON/body model
+and stdin model. Fourteen of the 15 Python taint rules now use the registry;
+the remaining archive-path rule models archive entry names, not request data.
+JavaScript and TypeScript SQL injection, SSRF, path traversal, header/log
+injection, open redirect, template injection, and JavaScript command injection
+now share declarative request and process-environment models. Generic Express
+request parameters are scoped to route callbacks to avoid treating ordinary
+objects with `query` or `body` properties as untrusted. Framework-source and
+sanitizer assertions inspect compiled rules. The SQL and command-injection
+rules now also share the `javascript.numeric_scalar` sanitizer model, with
+safe `Number(...)` fixtures in both languages. C buffer-overflow taint now uses
+a shared `c.external_input` model for argv, environment, socket, descriptor,
+line, and file input; its existing positive controls cover `recv`, `read`,
+`fgets`, and `fread`. Go SQL injection, command injection, SSRF, and path
+traversal now share `go.net_http_request_fields` for standard-library request
+query, form, and path values. Gin query/form/path calls are scoped to handlers
+with a typed `*gin.Context`; decoded JSON body fields and CLI/environment input
+also have named Go models. SQL and command injection share `go.numeric_scalar`,
+including side-effect `Atoi`/`ParseInt` assignments. Positive Go Gin, JSON-body,
+process-input and numeric controls pass the full catalog fixture replay. Other languages
+still have independent models. Java SQL injection, command injection, SSRF,
+and path traversal now share `java.servlet_request_fields` for servlet
+parameters, headers, request paths, query strings, and cookies; Spring handler
+arguments for `@RequestParam`, `@PathVariable`, `@RequestBody`, and
+`@CookieValue` plus `@RequestHeader` now share
+`java.spring_handler_parameters`; `Integer.parseInt` and `Long.parseLong` are
+shared as `java.numeric_scalar` between SQL and command-injection rules.
+Cookie-loop extraction remains rule-local because it requires loop context.
+The Java SQL, command-injection, SSRF, and
+path-traversal fixture families pass against the compiled models, including
+no-argument and fully qualified request-body annotation forms. Numeric safe
+controls cover both Java conversion methods in SQL and command injection.
+C# ASP.NET request collections, typed `HttpRequest` parameters, and
+`[FromQuery]`, `[FromRoute]`, `[FromHeader]`, `[FromForm]`, and `[FromBody]`
+handler bindings now use `csharp.aspnet_request` across SQL injection, command
+injection, SSRF, path traversal, and XSS. Numeric parsing and HTML encoding
+sanitizers are shared as `csharp.numeric_scalar` and `csharp.html_encode`.
+Positive and unbound-helper controls for all five rules pass in the full
+deterministic fixture replay.
+Ruby SQL injection, command injection, SSRF, and
+path traversal now share `ruby.rails_request_params` for `params[...]` and
+`request.params[...]`; Ruby command injection also shares the process
+environment model, and SQL plus command injection share `ruby.numeric_scalar`
+for integer/float parsing. `Shellwords.escape` remains a command-specific
+sanitizer. The existing positive, bound-query, fixed-argument, and numeric safe
+fixtures pass in the full catalog replay.
+Eight PHP taint rules now share `php.web_request_fields` for indexed `$_GET`,
+`$_POST`, `$_REQUEST`, cookies, filtered inputs, and decoded JSON body fields;
+command injection also shares `php.process_environment`. SQL and command
+injection use shared numeric cast/conversion sanitizers, while shell escaping
+remains command-specific. Cookie, filter-input, JSON-body, and numeric safe
+controls passed the complete fixture replay. A framework guard checks that
+each PHP rule retains its shared request model. Four Swift SQL injection,
+command injection, SSRF, and path traversal rules share `swift.external_input`
+for command-line, process environment, Vapor query, route, header, raw body,
+and decoded body fields. SQL and command injection share `swift.numeric_scalar`
+for signed/unsigned integer and floating point conversions. New Vapor query,
+header, route-parameter, and `UInt32` safe-flow fixtures exercise these models.
+Rust SQL injection, SSRF, and path traversal now share `rust.cli_and_query_input`
+for `std::env::args()` and HTTP URI query values; Axum typed extractors remain
+rule-local where source matching needs handler type context. Kotlin SQL
+injection, SSRF, path traversal, and command injection share
+`kotlin.web_request_fields`, including Ktor query/header/path/decoded body data
+and Spring request-bound parameters and DTO fields. Command injection also
+uses shared process-environment and numeric-scalar models; SQL and shell safe
+controls cover `toInt()`/`toLong()`. The all-catalog fixture replay checks the
+compiled models across these Kotlin rules.
+Flask route callback parameters now join `python.flask_request` as shared
+taint sources for path traversal and other rules using that model. The source
+is scoped to synchronous and asynchronous route-decorated handlers. The
+all-catalog real-Semgrep fixture replay passed with a positive async Flask path
+parameter case and the existing quiet helper-parameter control.
+
+### Cross-file taint and rule maturity status
+
+The shipped Semgrep OSS engine performs taint analysis within a single file
+and function; it does not provide cross-file interprocedural taint ([engine
+scope](https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro)). Aletheore's
+code graph is used for bounded route reachability annotations and for marking
+findings in graph-unreachable modules as hints. Those features provide context
+for findings; the opt-in Joern adapters now add a separate bounded cross-file
+candidate-flow layer.
+
+Joern script execution fails before query code runs in this environment, so
+the scanner uses Joern's parse/export commands and reads the CSV CPG directly.
+Go retains its HTTP-to-command query. C, C++, C#, Java, JavaScript/TypeScript,
+Kotlin, PHP, Python, Ruby, Rust, and Swift now have request-to-SQL candidate
+adapters with real cross-file fixtures. These adapters require uniquely
+resolved local helper calls, exclude test paths, keep findings LOW-confidence,
+and report unsupported or failed language frontends as skipped. The current
+suite verifies framework-specific positive paths and selected parameterized
+SQL controls; it does not establish broad precision on held-out repositories.
+
+Rule maturity remains a separate requirement. LOW-confidence INFO hints stay
+non-blocking; neither planted vulnerability corpora nor development snapshots
+are held-out precision evidence. Promotion requires pinned repositories that
+were not used while tuning, deterministic sampling, and manual review of both
+alerts and safe code. No confidence promotion is justified by the current
+evidence.
+
+### Java SQL findings in provably dead branches (2026-12-20)
+
+The OWASP Java SQL audit identified safe cases where a constant condition
+selects a literal assignment while request-derived data is confined to an
+unreachable branch. A conservative Java post-filter now removes a local
+`sql-injection-java-hint` result only when tree-sitter can prove that branch
+dead, the selected assignment is constant, the assigned value reaches the SQL
+sink, and the value is not reassigned before that sink. Unknown conditions,
+parse errors, unsupported syntax, and ambiguous assignments keep the finding.
+This complements sanitizer models; it does not claim general path-sensitive or
+cross-file taint.
+
+On a fresh single-rule scan of the pinned OWASP Benchmark Java checkout, the
+rule produced 40 findings (26 vulnerable-labeled and 14 safe-labeled cases).
+The post-filter removed three safe-labeled findings (BenchmarkTest00104,
+BenchmarkTest00105, and BenchmarkTest00114), removed no vulnerable-labeled
+findings, and left 37 findings (26 vulnerable, 11 safe). This is same-corpus
+development evidence, not held-out precision. It does not replace a full
+catalog rerun or establish production-repository precision. Six focused
+synthetic branch tests and the scanner regression suite passed (50 tests total).
+
+### Shared Rust framework taint models (2026-12-20)
+
+Rust request sources and scalar numeric sanitizers are now defined in the
+shared taint-model library. The model covers CLI arguments, environment values,
+URI query data, and typed Axum/Actix query, path, JSON, and form extractors.
+SQL injection, command injection, SSRF, and path traversal use the shared
+request source model; SQL and command injection also use the shared numeric
+sanitizer model. SQL retains explicit extractor sources for its additional
+import-alias cases, so this is a consolidation plus shared coverage rather
+than a claim that every local pattern has been eliminated. The full
+deterministic-rule marked-line fixture replay and taint-model tests passed
+(3 tests, 74.10 seconds); local pytest warns that its configured timeout
+options are unknown because the pytest-timeout plugin is absent.
+
+### Python path containment precision (2026-12-20)
+
+The Python path-traversal hint previously recognized Werkzeug and Django
+`safe_join` results but not common resolved-path checks. A conservative
+post-filter now suppresses the Python finding only when the sink is inside a
+positive `os.path.commonpath(...) == resolved_root` or
+`candidate.is_relative_to(root.resolve())` guard, or follows a successful
+`candidate.relative_to(root.resolve())` call in the same `try` body. It
+requires both the candidate and a locally established trusted root to be
+resolved before the check; function parameters and request-derived roots do
+not qualify. It keeps the finding if either path has a conditional or later
+reassignment. A bare `.resolve()` does not count as containment. Alias-heavy,
+cross-function, branch-conditional, and otherwise ambiguous cases remain
+hints. Twelve helper tests and the scanner integration regression passed;
+scanner tests still emit the local warning about absent pytest timeout-plugin
+options. The all-rule marked-line replay now applies the same Java SQL and
+Python path-containment post-filters as the production scanner, and a resolved
+`commonpath` positive control remains quiet while the unresolved lexical check
+stays marked as a finding. The full marked-line replay passed (1 test, 115.65
+seconds), with Ruff and `git diff --check` clean.
+
+### Route-reachable request taint promotion (2026-12-20)
+
+Framework request-source models now declare `source_context: request_input`.
+The Semgrep adapter marks a finding as request-input flow only when the rule is
+in taint mode, uses one or more shared request-only source models, and has no
+extra inline sources. Mixed command-line/environment models and source rules
+with unclassified inline patterns cannot qualify. At route annotation time,
+only a LOW or MEDIUM security `confirmed_flow` with a CWE, that request-input
+marker, and a unique handler or bounded route-call path is promoted to HIGH
+and removed from the hint tier. Test-code findings are excluded;
+module-unreachable findings are still demoted afterwards. Tier counts are
+refreshed at each stage. A
+catalog audit found 38 rules eligible for this evidence-based path, pending a
+finding actually matching a mapped route. Route annotations still do not
+propagate taint between files. Scanner provenance tests and route annotation
+tests passed as part of an 80-test run.
+
+### Java SQL constant-return helper flows (2026-12-20)
+
+The same local proof now follows a unique same-file helper call when the
+helper's tainted parameter is confined to a constant-dead branch and its one
+returned local is not reassigned. Resolution requires a unique method name and
+arity, a receiver matching the declaring class, a tainted call argument, and a
+single returned identifier. Ambiguous overloads, external calls, multiple
+returns, unsupported syntax, and reassignment remain findings. On the pinned
+Java SQL result snapshot, this removed two additional safe-labeled cases and
+zero vulnerable-labeled cases: 26 vulnerable matches and 9 safe alerts remain
+(74.3% precision on this inspected corpus). This is development evidence, not
+held-out precision. Ten focused tests passed; broader scanner fixtures remain
+pending at the initial implementation check. A subsequent shared run of the
+helper tests, orchestrator, Semgrep scanner, taint-model tests, and the full
+marked-line deterministic-rule fixture completed with 90 passing tests.
+
+### Uncapped Semgrep repository deadline (2026-12-20)
+
+Semgrep's default 1 MB file target limit remains disabled (`--max-target-bytes
+0`). The repo-level subprocess deadline is removed; per-rule deadlines and
+explicit timeout omissions remain active. Pytest's configured per-test
+deadline is disabled (`timeout = 0`). The real-engine 1.1 MB source regression
+also redirects Semgrep's log, settings, and version cache into pytest's
+temporary directory. With the system CA bundle provided, that test passed in
+105.04 seconds on this macOS environment.
+
+### Large-repository Semgrep completion (2026-12-24)
+
+The local 511-rule catalog was run directly against the 1,596-file Nuclei
+checkout. Semgrep 1.177.0 returned exit 0 after 584.9 seconds. Aletheore's
+former 60-second plus 0.1-seconds-per-file deadline was about 220 seconds on
+this repository and reported Semgrep as skipped, so the default outer process
+timeout is now removed. Per-rule timeout and visible omission reporting remain
+in force. This is runtime evidence only; finding precision still requires
+reviewing the returned JSON and a held-out cohort.
+
+The integrated local-catalog result contained 80 security-category findings:
+79 Semgrep and one Aletheore graph finding, with 51 LOW, 14 MEDIUM, and 15
+HIGH confidence. No two security findings shared a path and line in this
+sample. Manual source inspection found four weak-crypto matches on comments
+and two sensitive-log matches where the sensitive word appeared in a static
+message or in a Go DSN builder, not a log value. Those false-positive patterns
+now have negative controls and rule refinements in the working tree. The full
+marked-line Semgrep fixture test passed after those changes, including the
+placeholder-token control (**1 passed**, 47.46 seconds). The combined scanner
+and deterministic-rule suite then passed (**91 passed**, 520.17 seconds). An
+earlier combined run exposed an ineffective comment exclusion; the corrected
+rule structure passed both the focused and combined reruns. This is a
+development inspection of one repository, not a held-out precision estimate.
+
+### OWASP Java SQL graph replay (2026-12-24)
+
+A saved OWASP Benchmark v1.2 CWE-89 replay combines Semgrep with Aletheore's
+native Java route/call graph. On 504 labeled cases (272 vulnerable, 232 safe),
+the combined result recorded 272 true positives, 232 true negatives, zero
+false positives, and zero false negatives. The graph supplied findings for 45
+cases Semgrep did not detect; it reported zero graph skips across 1,893 call
+edges and 1,011 route endpoints. The Java graph fixtures in the repository
+cover parameter maps, arrays, cookies, lists, and map aliases. This is a
+stored, targeted Java benchmark result, not a fresh run in this turn or a
+precision claim for other languages and datasets.
+
+A follow-up on the current PR branch replayed the three Java CWE-89 cases that
+the native graph previously missed. All three now produce graph findings after
+adding Spring `JdbcTemplate.queryForRowSet` to the native SQL sink model. The
+same sink inventory now includes the legacy `queryForLong` and `queryForInt`
+methods already covered by the Semgrep rule. The focused replay selected six
+`doGet`/`doPost` servlet routes and reported zero skips. This verifies those
+three regressions; it is not a fresh full 504-case score. A graph fixture also
+checks that concatenated SQL reaches all three methods and that parameterized
+calls stay quiet.
+
+The current native Java graph implementation was then replayed over every
+OWASP Benchmark v1.2 Java route whose path contains `/sqli-`. It analyzed
+1,512 routes across 7,837 call edges and scored against all 504 labeled CWE-89
+cases (272 vulnerable, 232 safe): 272 TP, 232 TN, 0 FP, 0 FN, and zero skips.
+This is a fresh graph-only result for the full labeled CWE-89 cohort; it does
+not measure Semgrep or precision across other CWE classes or repositories.
+
+The native PHP graph pass also had an argument-position gap: `mysqli_query`
+places SQL in argument 2, while the adapter checked argument 1, and
+`mysqli_multi_query` was absent from its sink list despite being present in
+Semgrep. The adapter now checks the SQL argument for these MySQLi calls,
+including `mysqli_real_query`, and handles `pg_query` with either one or two
+arguments. The Semgrep rule now includes `mysqli_real_query` as well. A
+cross-file route fixture proves five dynamic calls are found and a static query
+stays quiet; the graph-taint module passed 740 tests and the marked-line
+Semgrep fixture passed after the changes.
+
+The current integrated `check_semgrep` wrapper was then run against that
+checkout with the pinned Semgrep environment. It returned `checked=True` with
+1,201 findings and one reported skip; the earlier full AIR for the same
+checkout records that registry `auto` rules were unavailable while the local
+catalog completed. The weak-crypto hint produced 15 call-site matches, while
+the sensitive-log and JWT-token-in-URL rules produced none. Context review of
+the weak-crypto sites included content checksums, deduplication/fingerprinting,
+stable identifiers, and legacy HMAC compatibility. That supports keeping this
+rule LOW/INFO and phrasing it as a review prompt; it does not establish that
+all 15 uses are exploitable security weaknesses.
+
+### SCA and graph regression pass (2026-12-24)
+
+The dependency-lockfile, SCA reachability, and SQL schema/index test modules
+passed together (**225 passed**, 4.67 seconds). The named Pipfile, configured
+Maven lock plugin, pubspec, Mix, and CocoaPods lock formats already have
+declaration, parsing, and consistency coverage in this checkout. The graph
+taint, shared-model, return-flow, dataflow-edge, and path-guard suites also
+passed (**1,311 passed**, 26.00 seconds). This verifies existing regressions;
+it is not a held-out reachability or SQL-injection precision measurement.
+
+### Shared native C/C++ high-traffic taint models (2026-12-20)
+
+The C and C++ SQL injection, command injection, path traversal, and SSRF rules
+now reference shared command-line/environment source models. C additionally
+shares the libmicrohttpd request-value source; C++ shares Crow URL parameters.
+SQL and command rules use shared numeric-conversion sanitizer models. These
+eight rules no longer declare source or sanitizer patterns inline. The exact
+marked-line fixture replay passed for the positive flows and safe controls
+after model expansion (the broader run had 60 passing tests; its only failure
+was a rule-ID typo in a new structural assertion, fixed and rerun separately).
+
+### Shared Java, Rust and shell sanitizer/source models (2026-12-20)
+
+Java servlet cookie-loop values are now part of the shared servlet request
+model, used by SQL injection and path traversal; Spring request-header values
+are shared across the existing models, and command injection reuses one shared
+Java environment source. Rust SQL uses its existing shared Axum/Actix extractor
+and numeric models, including imported Actix `web::Json` forms. C# command
+injection now shares its environment model. Python path containment and shell
+quoting, Ruby shell argument escaping, and PHP shell argument escaping are
+named shared sanitizer models rather than rule-local patterns. The marked-line
+replay and scanner tests passed (60 tests); the separate model-catalog guard
+then passed all three tests.
+
+### Shared XSS taint sources and encoders across supported languages (2026-12-20)
+
+All 13 supported-language XSS taint rules now reference shared source and
+sanitizer models, including browser URL/document inputs, framework route
+parameters, request wrappers, CGI query values, and the languages' existing
+HTML encoder/sanitizer patterns. The rule-local source and sanitizer blocks
+were removed while retaining their modeled patterns. A structural test covers
+all 13 rules. The all-language marked-line replay passed, together with the
+model catalog, scanner, and Java branch tests (61 passed).
+
+### Shared archive-member path models (2026-12-20)
+
+Python, JavaScript, Go, and Java archive-slip rules now reference shared
+archive-member source and basename-sanitizer models. This preserves the prior
+member-name APIs and basename controls while removing duplicated rule-local
+definitions. The model catalog guard and marked-line fixtures are pending for
+this follow-up. They passed together (four tests total).
+
+### Python Joern cross-file request-to-SQL flows (2026-12-20)
+
+The opt-in Joern scanner's CSV CPG export path now joins reaching-definition
+edges across uniquely resolved Python call arguments and models Flask/FastAPI
+route parameters plus Django view parameters and `**kwargs`. When multiple
+request sources reach the same helper sink, it retains distinct source
+locations. Live Joern fixtures cover each framework, an aliased two-file SQL
+sink, a bound-parameter control, a reassigned-view-parameter control, and
+multiple flows converging on one sink. Cross-file findings remain LOW
+confidence hints; this is not held-out precision evidence. Focused Joern and
+scanner tests passed (22 tests) at this stage.
+
+### Java Joern cross-file request-to-SQL flows (2026-12-20)
+
+The same bounded CSV CPG path now supports Java servlet request values passed
+across files into JDBC, Spring JDBC, JPA, and Hibernate SQL sinks. Java and
+Python findings are combined when both languages occur in a repository. Live
+Joern fixtures cover an unsafe two-file servlet flow, a bound-parameter
+control, mixed Java/Python flows, and explicit CPG node-limit handling.
+Cross-file findings remain LOW-confidence hints. The focused Joern/scanner
+suite passed 25 tests. The broader deterministic, taint, Java precision,
+path-containment and dependency regression suite is being rerun with this
+addition.
+
+### JavaScript and TypeScript Joern cross-file request-to-SQL flows (2026-12-20)
+
+The Joern CSV CPG path now models request-property values shaped like Express,
+Fastify, and Koa input, follows arguments into a uniquely resolved local
+helper, and reports paths reaching SQL-like query text in common database
+calls. A method name is used to resolve an imported JavaScript helper only
+when the project has one local definition; ambiguous names and external stubs
+remain unresolved. The SQL text requirement keeps ordinary placeholder-bound
+query calls quiet in the live JavaScript and TypeScript fixtures. A dispatcher
+change also ensures Go, Python, Java, JavaScript, and TypeScript adapters can
+run together when their languages coexist in a repository. These candidates
+remain LOW-confidence hints, not held-out precision evidence. The combined
+live Joern/scanner suite passed 29 tests in 57.81 seconds, including the Koa
+`ctx.params` route-property case and the Go/JavaScript mixed-dispatch case.
+
+### Ruby Joern cross-file Rails/Sinatra request-to-SQL flows (2026-12-20)
+
+The shared bounded CPG extractor now also models Ruby `params[...]`,
+`params.fetch`/`params.permit`, and `request.params[...]` shapes. It follows
+values into a uniquely resolved local method and checks Rails-style
+`find_by_sql`, `exec_query`, and related SQL sinks. A real Joern fixture
+detects interpolated `find_by_sql` text and keeps a placeholder/bind-array
+case quiet. Local method-name collisions remain unresolved; this is still
+LOW-confidence hint evidence, not held-out precision. The live Joern/scanner
+suite passed 30 tests in 89.20 seconds.
+
+Rails request values now also follow unique helper calls into qualified
+`Kernel.system`, `Kernel.exec`, `Kernel.spawn`, and `IO.popen` command-string
+arguments as CWE-78 candidates. A synthetic CPG control verifies that tainted
+data passed as a separate `Kernel.system` argument is not treated as shell
+interpolation. The synthetic extraction module passes nine tests; live Ruby
+Joern integration remains unverified without the optional toolchain.
+
+### Kotlin Joern cross-file Ktor request-to-SQL flows (2026-12-20)
+
+The shared bounded CPG extractor now models Ktor `call.request.queryParameters`,
+request headers, cookies, and `call.parameters` shapes. It follows request
+values through a uniquely resolved local helper into common JDBC/Spring-style
+SQL text calls. A live two-file fixture detects concatenated query text and
+keeps a placeholder-based `queryForObject` call quiet. Multiple nested CPG
+source nodes for one line and sink are collapsed to one candidate, preserving
+the most specific source expression. These remain LOW-confidence hints; no
+held-out precision claim is made. The focused live Kotlin test passed.
+The complete Joern/scanner suite passed 31 tests in 166.24 seconds after the
+deduplication change.
+
+Ktor request values now also reach a resolved JVM `Runtime.exec` or
+`ProcessBuilder` constructor argument through a unique cross-file helper. A
+synthetic exported-CPG regression classifies both as CWE-78 and keeps an
+unrelated method named `exec` quiet.
+The CPG extraction module passes six tests; live Kotlin Joern integration is
+not verified here because the optional Joern tools are unavailable.
+
+### PHP Joern cross-file request-to-SQL flows (2026-12-20)
+
+The shared extractor models PHP `$_GET`, `$_POST`, `$_REQUEST`, and
+`$_COOKIE` sources plus common request-object accessors. It follows values
+through a uniquely resolved local method into PDO/query and common SQL
+function sinks. SQL function arguments can occur at either argument index 1
+or 2, covering both object methods and procedural query APIs. The live fixture
+detects a superglobal value concatenated into a PDO query and keeps a prepared
+statement plus bind-array control quiet. The rule remains a LOW-confidence
+candidate pending held-out evaluation. The complete focused Joern/scanner
+suite passed 32 tests in 152.58 seconds. The broader deterministic, taint,
+path-containment, Java precision, Joern, and dependency regression set passed
+183 tests in 312.84 seconds.
+
+The PHP adapter now follows request data through local helpers into the
+qualified global `system`, `exec`, `shell_exec`, pass-through shell, `popen`, and
+`proc_open` functions as CWE-78 candidates. It keeps an unrelated object method
+named `system` quiet. The synthetic exported-CPG module passed seven tests;
+live PHP Joern integration remains unverified without the optional toolchain.
+
+### C and C++ Joern cross-file request-to-SQL flows (2026-12-20)
+
+Joern's `newc` frontend handles the C and C++ files together. The extractor
+models selected libmicrohttpd/Mongoose request lookups and Crow request
+properties, then follows values through uniquely resolved local helpers into
+raw SQLite, MySQL, PostgreSQL, or generic query/execute call arguments. The
+SQL-text keyword check is not required for these raw APIs because their query
+argument is itself the sink. A live mixed C/C++ fixture finds both vulnerable
+flows and keeps a C prepared-statement plus bind control quiet. These remain
+LOW-confidence candidates pending held-out review.
+
+The same bounded extractor also follows C/C++ request data through unique
+helpers into qualified global `system` and `popen` sinks as CWE-78 candidates.
+A synthetic CPG test excludes an unrelated `system` method and verifies that
+request data passed only as `popen`'s mode argument is not treated as the shell
+command. The module's complete synthetic extraction suite passes eight tests.
+Live C/C++ Joern integration remains unverified here because the optional
+toolchain is absent.
+The complete focused Joern/scanner suite passed 33 tests in 217.61 seconds.
+
+### C# Joern cross-file ASP.NET request-to-SQL flows (2026-12-20)
+
+The C# frontend now models `Request.Query`, `Request.Form`, headers, and
+cookies as request input, follows values through unique local method calls,
+and checks common EF/ADO SQL methods including `ExecuteSqlRaw` and
+`FromSqlRaw`. A real two-file fixture detects concatenated dynamic SQL and
+keeps a format-parameter query quiet. Findings remain LOW-confidence hints
+pending held-out evaluation.
+
+The adapter also follows ASP.NET request values through a unique helper into
+the second argument of the resolved `System.Diagnostics.Process.Start` API,
+classifying that flow as CWE-78. A synthetic exported-CPG regression confirms
+the cross-file path and keeps an unrelated method named `Start` quiet. The
+focused CPG extraction module passed four tests; live Joern C# integration
+remains dependent on the optional Joern toolchain.
+
+### Rust and Swift Joern cross-file request-to-SQL flows (2026-12-20)
+
+The Rust adapter uses Joern's Rust frontend and models Axum/Actix typed
+`Query`, `Path`, `Json`, and `Form` handler parameters, following values through
+local functions into SQLx/Diesel-style calls. The Swift adapter uses Joern's
+Swift frontend and models Vapor request query, parameter, and content access
+into Fluent/raw SQL calls. Live two-file fixtures passed for both languages.
+Each fixture also sends request data to a bound-parameter query; only the
+concatenated/interpolated SQL flow is reported. These flows remain
+LOW-confidence candidates; framework coverage and precision need held-out
+measurement. Rust fixtures must use a Cargo project layout for Joern to
+include module files in the CPG. The complete Joern scanner suite passed 36
+tests in 191.06 seconds. The broader deterministic, taint, Java precision,
+path-containment, Joern, and dependency regression selection passed 187 tests
+in 344.59 seconds. The added Rust/Swift bound-query controls passed separately.
+
+Rust request values now also follow unique helper calls into the first
+argument of the resolved `std::process::Command::new` constructor, identifying
+request-controlled executable selection as a CWE-78 candidate. An exported-
+CPG test distinguishes that standard API from an unrelated custom `new`
+method. The synthetic CPG extraction module passed five tests. Live Rust Joern
+integration is not verified in this environment because the optional Joern
+tools are unavailable.
+
+Vapor request values now also reach qualified `Darwin.system`,
+`Darwin.popen`, `Glibc.system`, or `Glibc.popen` command strings through a
+unique helper as CWE-78 candidates. A synthetic exported-CPG control keeps an
+unrelated `system` method quiet. The synthetic extraction suite passes ten
+tests; live Swift Joern integration remains unverified without the optional
+toolchain.
+
+### OWASP Java SQL precision after proof-based filtering (2026-12-20)
+
+A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit
+`86d670ff5ef683a73ba81926c7ba69412e77d364` found 227 vulnerable-labeled and
+137 safe-labeled CWE-89 cases. The Java constant-branch and helper-return
+proofs removed all 137 safe-labeled cases and no vulnerable-labeled cases.
+Final case-level counts were 227 TP, 0 FP, 45 FN and 232 TN (100% precision,
+83.5% recall) on this same-corpus development replay. Helper-return proofs
+keep findings when tainted arguments mutate state used by the returned value,
+or when the return depends on unresolved list/map/builder state. The SQL rule
+remains a hint; these numbers do not establish held-out repository precision.
+
+### C# ADO.NET SQL command property sink (2026-12-20)
+
+The C# SQL taint rule now treats assignments to `SqlCommand.CommandText` as
+sinks, covering commands created first and populated later. A live Semgrep
+fixture finds request-derived SQL assigned through a local variable and keeps
+request data passed only to `Parameters.AddWithValue` quiet. The complete
+deterministic marked-line replay passed (1 test, 73.57 seconds).
+
+### C# Dapper SQL sinks and bound-value precision (2026-12-20)
+
+The C# SQL rule now models Dapper's `Query`, `QueryAsync`, `Execute`,
+`ExecuteAsync`, and scalar-query connection methods. A concatenated request
+value reaching the first SQL-text argument is detected; a request value passed
+as a separate parameter to a literal SQL string stays quiet. Literal-query
+exclusions are necessary because Semgrep otherwise treats taint in Dapper's
+parameter argument as taint on the whole call expression. The complete
+deterministic fixture/catalog module passed (**13 tests**, 40.61 seconds),
+including marked-line and safe-control checks.
+
+### Joern subprocess findings in the repository self-scan (2026-12-20)
+
+The current PR-head self-scan reported six Bandit B603 candidates on Joern
+parser/export invocations. Each command uses an absolute executable path,
+fixed argument-vector construction without a shell, and the bounded scan
+timeout. Added narrow Bandit suppressions at those calls and at the subprocess
+module import; no dynamic shell execution was introduced. Bandit now reports
+no findings in `joern_scanner.py`, and the Joern scanner unit module passed
+(19 tests). The self-scan had also reported Semgrep disabled by its CI
+environment and a gosec no-output diagnostic; those are separate scan-coverage
+limitations and remain visible for follow-up.
+
+### JavaScript/TypeScript cross-file request-to-shell and SSRF flows (2026-12-20)
+
+The bounded Joern JavaScript/TypeScript CPG adapter now follows request query,
+parameter, body, header, and cookie values through a uniquely resolved local
+helper into Node's `child_process.exec`/`execSync` shell argument, and into
+recognized Axios, Fetch, and Node HTTP URL arguments. It reports shell and SSRF
+flows as separate LOW-confidence CWE-78 and CWE-918 candidates while retaining
+SQL query handling and refusing to label unrelated methods named `exec` or
+`get` as sinks. The exported-CPG fixture pairs request-to-shell and
+request-to-Axios flows with bound SQL and unrelated method controls. Joern
+extraction and scanner tests passed (**31 tests**); Ruff and `git diff --check`
+passed. Live Joern integration remains unverified locally because the Joern
+executables are not installed.
+
+### Standalone Semgrep tests with shared taint models (2026-12-20)
+
+Two dedicated real-engine checks failed because they passed model references
+directly to Semgrep, which only accepts the expanded `pattern-sources` and
+`pattern-sanitizers`. Added a small test helper that invokes the production
+taint-model compiler for one rule while loading it outside Aletheore's full
+package environment. Updated the Go reflected-XSS and C# process-start
+command-injection runners to scan the materialized rule. Both jobs' complete
+positive, safe-control, and parser-shape tests now pass locally (**7 tests**
+total, 4.80 seconds). The helper supports the isolated Semgrep environment's
+`ruamel.yaml` package as well as the application's PyYAML dependency.
+
+### Route-aware confidence for Joern cross-file candidates (2026-12-20)
+
+Joern findings now retain their modeled request-source and intermediate CPG
+locations and explicitly identify the request-to-sink flow. When the sink is
+inside a uniquely mapped route handler or bounded call path from one, its
+confidence advances from LOW to MEDIUM and remains an INFO hint. Syntax-only
+hits, test-code hits, findings from graph-unreachable modules, and flows
+without CWE metadata do not receive this route-aware confidence adjustment.
+The focused route/orchestrator and Joern scanner tests passed (**51 tests**);
+Ruff and `git diff --check` passed. Live Joern integration remains unavailable
+locally because Joern is not installed.
+
+### Python Joern cross-file request-to-command and SSRF flows (2026-12-20)
+
+The Python Joern CPG adapter now reports request-derived values that cross a
+uniquely resolved helper into `os.system` or `os.popen` as CWE-78 candidates,
+and into recognized `requests`, `httpx`, `aiohttp`, or `urllib` URL arguments
+as CWE-918 candidates. It requires a resolved HTTP-client method name, so an
+unrelated object method named `get` remains quiet; SQL findings retain CWE-89.
+A synthetic exported-CPG regression verifies all three sink classes through a
+cross-file helper, along with a bound-SQL control and unrelated `system` and
+`get` methods without requiring Joern binaries. The focused extraction and
+scanner suites passed (**31 tests**); Ruff and `git diff --check` passed. Live
+Joern integration remains unverified locally because Joern is not installed.
+
+### Java Joern cross-file request-to-process execution (2026-12-20)
+
+The Java CSV CPG adapter now distinguishes request-derived values reaching
+`java.lang.Runtime.exec`, `java.lang.ProcessBuilder` construction, or its
+`command` method from existing SQL sinks and unrelated methods with the same
+short name. Findings carry CWE-78 and retain request-source and intermediate
+locations in the scanner result. A synthetic CPG fixture verifies a servlet
+request value crossing a uniquely resolved helper into `Runtime.exec` while
+excluding an unrelated `exec` method. The focused Joern extraction/scanner
+suite passed (**23 passed, 17 skipped**); Ruff and `git diff --check` passed.
+The live Java Joern integration remains unverified locally because Joern is
+not installed.
+
+### Java Joern cross-file request-to-HTTP URL flows (2026-12-20)
+
+The Java CPG adapter now also identifies servlet request values that cross a
+uniquely resolved helper and reach `java.net.URL` construction or Spring
+`RestTemplate` URL-taking methods. Findings carry CWE-918. The existing Java
+synthetic CPG regression now checks both this URL flow and Runtime execution,
+while keeping unrelated same-named `exec` and `getForObject` methods quiet.
+The local integration uses exported CPG fixtures because Joern binaries are
+not installed; this does not establish live Joern behavior or held-out
+precision.
+
+### Ruby Joern cross-file request-to-HTTP URL flows (2026-12-20)
+
+The Ruby CPG adapter now checks request-derived values passed to recognized
+`Net::HTTP.get`, `Net::HTTP.get_response`, and `URI.open` URL arguments and
+reports candidate CWE-918 flows across uniquely resolved helper calls. Full
+method names constrain these sinks so unrelated `get` methods remain quiet.
+A synthetic CPG regression covers a `params` source through a helper into
+`Net::HTTP.get` and an unrelated `get` control. Live Joern behavior and
+held-out precision still require validation with Joern and repository runs.
+
+### C# Joern cross-file request-to-HttpClient URL flows (2026-12-20)
+
+The C# CPG adapter now recognizes ASP.NET request values reaching URL-taking
+`HttpClient.GetAsync`, `GetStringAsync`, `GetByteArrayAsync`, and
+`GetStreamAsync` calls across uniquely resolved helpers. Full method names
+limit matches to the framework client APIs, and the synthetic CPG regression
+keeps a custom `GetAsync` method quiet. Findings are candidate CWE-918 paths;
+live Joern and held-out precision remain to be measured.
+
+### C/C++ socket and stream buffer input to cross-file command sinks (2026-12-20)
+
+The bounded C/C++ CPG model now treats `recv`, `read`, `fgets`, and `fread`
+destination buffers as external input alongside the existing HTTP request
+APIs. The model taints each API's buffer argument (rather than its byte-count
+return value) and a synthetic exported-CPG regression verifies all four source
+signatures reaching `system` through a uniquely resolved helper in another
+file, while a separate fixed-command sink stays quiet. The focused Joern CPG
+extraction suite passed (**11 tests**); Ruff and `git diff --check` passed.
+Live Joern integration remains unverified locally because Joern is not
+installed.
+
+### DAST CWE metadata for confirmed web/API outcomes (2026-12-20)
+
+The DAST engine now carries CWE metadata for three outcomes with direct
+evidence: a disallowed role receiving a successful response (CWE-862), an
+arbitrary origin reflected with credentialed browser reads (CWE-942), and a
+query probe causing an external redirect (CWE-601). The mappings follow
+MITRE's [missing authorization](https://cwe.mitre.org/data/definitions/862.html),
+[permissive cross-domain policy](https://cwe.mitre.org/data/definitions/942.html),
+and [untrusted URL redirection](https://cwe.mitre.org/data/definitions/601.html)
+descriptions. Informational reflection and missing-header observations remain
+unclassified because they do not establish those weaknesses. DAST SARIF now
+preserves the CWE on both rule metadata and results. All DAST tests passed
+(**96 tests**, including local HTTP integration); Ruff and `git diff --check`
+passed.
+
+### Kotlin Joern cross-file request-to-Ktor HTTP URL flows (2026-12-20)
+
+The Kotlin CPG adapter now traces Ktor request values reaching recognized
+`HttpClient` URL methods (`get`, `post`, `put`, `delete`, and `request`)
+through uniquely resolved helpers. The synthetic CPG fixture verifies a
+request parameter flowing to `io.ktor.client.request.get`, while ignoring an
+unrelated `get` method. These remain candidate CWE-918 findings; live Joern
+behavior and held-out precision need separate validation.
+
+### PHP Joern cross-file request-to-cURL/Guzzle URL flows (2026-12-20)
+
+The PHP CPG adapter now traces request values to `curl_init` URL arguments and
+Guzzle client URL methods across uniquely resolved helpers. The fixture
+verifies a `curl_init` flow and excludes a custom method with the same short
+name; Guzzle method and argument positions are explicitly constrained. These
+are candidate CWE-918 findings pending validation with live Joern exports and
+held-out repositories.
+
+### Rust Joern cross-file request-to-reqwest URL flows (2026-12-20)
+
+The Rust CPG adapter now recognizes request values reaching URL arguments in
+`reqwest::get`, blocking client `get`, and the corresponding `post`, `put`,
+`delete`, and `request` APIs across uniquely resolved helpers. The synthetic
+fixture checks a `reqwest::get` flow and excludes an unrelated same-named
+method. Findings carry candidate CWE-918; validation with live Joern and
+held-out repositories is still required.
+
+### Swift Joern cross-file request-to-URLSession URL flows (2026-12-20)
+
+The Swift CPG adapter now traces Vapor request values passed to the URL
+argument of `URLSession.data(from:)` across a uniquely resolved helper. The
+synthetic fixture verifies the framework sink and excludes a custom `data`
+method. Findings are candidate CWE-918 paths, pending live Joern and
+held-out-repository validation.
+
+### Go Joern cross-function request-to-net/http URLs (2026-12-20)
+
+The Go Joern data-flow query now checks first URL arguments to resolved
+`net/http` `Get`, `Head`, `Post`, and `PostForm` calls in addition to its
+existing command sinks. The scanner maps these paths to CWE-918, and a mocked
+Joern integration test verifies that category and CWE metadata survive
+normalization. The local test does not compile or execute the Joern Scala
+query; live Joern validation remains necessary.
+
+### C/C++ Joern cross-file request-to-libcurl URL option (2026-12-20)
+
+The C/C++ CPG adapter now recognizes tainted third arguments to
+`curl_easy_setopt` only when the call also specifies the URL option. This
+avoids treating tainted timeout, TLS, or other option values as SSRF. A
+synthetic C++ CPG test follows an HTTP request value through a uniquely
+resolved helper into the URL option and confirms that a same-value
+timeout-option control stays quiet. Findings carry candidate CWE-918;
+live Joern validation remains necessary.
+
+### Python Joern cross-file request-to-file paths (2026-12-20)
+
+The Python CPG adapter now reports request-derived values reaching the path
+argument of the built-in `open`, `io.open`, or `os.open` across a uniquely
+resolved helper, as candidate CWE-22 findings. A CPG fixture verifies the
+cross-file built-in `open` flow and keeps a custom method also named `open`
+quiet. This CPG candidate does not prove path normalization or containment;
+route reachability can raise it to a medium-confidence hint, and live Joern
+validation remains necessary. The combined Joern extraction/scanner, query
+shape, shared-model, and Semgrep scanner suite passed (**87 tests**, 311.60
+seconds), including the uncapped 1.1 MB source regression.
+
+### Cross-file JavaScript and Java request-to-file paths (2026-12-20)
+
+The JavaScript/TypeScript CPG adapter now recognizes Node `fs` read/write,
+stream, and open path arguments only when their resolved full names identify
+the standard filesystem API. The Java adapter recognizes NIO file-read APIs,
+`Paths.get`/`Path.of`, and file-reader constructors. Synthetic cross-file
+fixtures pair each language's framework sink with a same-named custom-method
+control. These are candidate CWE-22 flows; they do not prove path containment
+and remain subject to route and sanitizer evidence.
+
+### Internal call-graph route reachability (2026-12-20)
+
+Route-to-finding annotation now also consumes Aletheore's own resolved
+cross-file call graph, in addition to the bounded AST/import resolver. This
+lets resolved edges extend route context to functions that the local
+name-based resolver cannot connect. The evidence is explicitly reachability
+only: a call edge does not establish that request data is passed to the sink,
+so it cannot alone promote a finding to a confirmed flow. The full-repo CLI
+scan path supplies the uncapped graph to this annotation step; results remain
+available through ordinary scan output and AIR. Focused static-analysis,
+Joern-adapter, and CLI tests passed (**81 tests**, 6.57 seconds). The broader
+call-edge and graph suites across the supported language extractors also
+passed (**727 tests**, 98.79 seconds).
+An additional synthetic route fixture verifies the internal graph connects a
+typed-receiver call that the local AST resolver leaves unknown, while keeping
+the result at reachability context rather than confirmed taint.
+
+### Python path-containment sanitizer model (2026-12-20)
+
+The shared Python path sanitizer now recognizes `os.path.commonpath` checks
+over real paths and `Path.resolve().is_relative_to` containment checks, in
+addition to the existing framework `safe_join` and `relative_to` forms. This
+reduces repeated safe-case alerts without treating normalization alone as
+containment. The model compilation and targeted containment tests passed
+(**5 tests**, 5.20 seconds). A live Semgrep check could not finish in this
+environment: the full wrapper hit its 60-second limit and a scan restricted
+to the path rule timed out at 90 seconds, so engine-level precision for these
+new patterns remains unverified here.
+
+### SQL schema-index dialect regression check (2026-12-20)
+
+The current index/query correlation fixtures cover the supported MySQL,
+MariaDB, PostgreSQL, SQLite, and SQL Server syntax cases, including partial
+and filtered indexes, expression indexes, and safe negative controls. The
+schema-index and SQL-focused test set passed (**59 tests**, 1.05 seconds).
+
+### Go SCA vulnerable-symbol reachability (2026-12-21)
+
+When a Go advisory includes the Go database's affected import paths and
+symbols, SCA now carries those symbols into AIR. Aletheore resolves direct
+imported calls in bounded Go source and uses its internal call graph, Go
+`main` functions, and mapped HTTP handlers to classify each affected package
+as reachable, referenced with unresolved entry-point reachability, or without
+a static reference.
+Advisory findings are retained in every case. Missing symbol metadata,
+partial source coverage, missing graph roots, and platform-specific symbols
+remain explicitly unknown or conditional; dynamic reflection, dot imports,
+and inter-module call paths beyond Aletheore's resolved graph are not proven.
+The regular `scan` CLI reports the Go reachability counts, while per-finding
+evidence is stored in AIR. Non-Go ecosystems remain `unknown` pending their
+own vulnerable-symbol data and graph adapters. The [Go vulnerability
+database schema](https://go.dev/doc/security/vuln/database) documents the
+`affected[].ecosystem_specific.imports` path/symbol fields that support this
+first adapter. SCA extraction, graph reachability, evidence integration and
+CLI tests passed (**144 tests**, 2.64 seconds).
+
+### Conservative Go imported-symbol name handling (2026-12-21)
+
+Go SCA symbol reachability now treats absent calls as `unknown` when an
+advisory-affected package was imported without an explicit alias. Go's package
+clause name can differ from the final import-path component, and dot imports
+also omit the qualifier, so a guessed alias cannot support a reliable absence
+claim. Qualified calls that do match still use Aletheore's call graph to
+establish reachable or referenced-unresolved status. This changes only the
+reachability annotation; package advisories remain visible. The focused SCA
+and evidence regression selection passed (11 tests), with Ruff and
+`git diff --check` clean. Reflection and function-value dispatch remain outside
+the direct-call model.
+
+### npm package-call route reachability (2026-12-21)
+
+For npm SCA findings, the scanner now recognizes direct calls through
+JavaScript/TypeScript `import` and literal `require` bindings, including
+scoped package names and named-import aliases. Aletheore's call graph then
+checks whether those calls are reachable from a uniquely mapped API route
+over resolved internal call edges, including across files. Findings use package-call-specific states so this
+evidence is not confused with an advisory-listed vulnerable-symbol match;
+all package advisories remain in the result. Parse/size skips, missing route
+roots, or failed graph extraction leave reachability unknown. Dynamic imports,
+computed property dispatch, side-effect-only imports, and indirect uses now
+remain `unknown` rather than being counted as no package call. Shadowed
+bindings are also kept unknown, and npm aliases remain outside this adapter.
+The regular CLI
+shows npm package-call counts alongside Go vulnerable-symbol counts.
+Focused SCA, CLI, and evidence tests passed (**57 tests**); the broader SCA,
+dependency, Go/TypeScript call-edge, route-orchestrator, CLI, and evidence
+selection passed (**293 tests**). Ruff and `git diff --check` passed. This
+does not establish that a reachable package call invokes the vulnerable
+functionality or that package usage analysis is complete.
+
+### Cargo package-call route reachability (2026-12-21)
+
+Cargo findings now also receive package-call reachability from Rust source.
+The adapter maps package names to normalized crate identifiers, reads aliases
+from the root manifest and literal/glob workspace-member manifests, recognizes
+Rust `use` aliases and direct crate-qualified calls, and follows only resolved
+Aletheore call edges from uniquely mapped route handlers. It has explicit
+source/manifest bounds and records skips; manifest symlinks are not followed,
+and workspace paths cannot escape the repository. Indirect crate values and function pointers remain unknown, while
+macro calls without a resolved direct call are not treated as proof. Calls
+without a unique route mapping stay unknown or unresolved. As with npm, package-call reachability
+does not prove that the advisory-vulnerable symbol was called. The normal CLI
+reports Cargo counts. Focused SCA, CLI, and evidence tests passed (**63
+tests**); the broader SCA, Go/Rust/TypeScript graph, dependency,
+route-orchestrator, CLI, and evidence selection passed (**306 tests**).
+
+### PyPI package-call route reachability (2026-12-21)
+
+PyPI advisories now receive package-call reachability when an installed
+distribution name and imported module root normalize exactly (hyphens,
+underscores, and periods). Direct calls through imported names are associated
+with their Python function and checked against Aletheore's resolved route call
+graph, including cross-file edges. These annotations are evidence only: they
+do not identify an advisory-vulnerable symbol and never suppress an advisory.
+
+Dynamic imports, indirect imported values, local modules that shadow the
+matching import root, files skipped by the bounded parser pass, failed graph
+extraction, and distributions with differently named import modules remain
+`unknown`. A matched import with no direct calls is only reported as
+`no_static_package_call` when the route graph is available. The CLI summary
+includes PyPI counts. Focused tests cover normalized module roots, named import
+aliases across a resolved edge, dynamic imports, local shadowing, and an
+unmatched distribution/module name.
+
+### Aletheore-native Python cross-file SQL candidates (2026-12-21)
+
+The internal resolved call graph now also carries a narrow Python
+request-to-SQL analysis. It starts from a uniquely mapped Python route handler,
+tracks request fields through simple ordered assignments and positional or
+keyword arguments on resolved local calls, and checks SQL text arguments in
+the reached callee. The reported flow includes the source, call hops, and sink
+in `dataflow_paths`. It is an INFO/LOW candidate only; findings are retained
+alongside Semgrep/Joern evidence and exact same-location/CWE overlaps are
+merged with the dataflow evidence preserved.
+
+The initial model covers request/req args, form, values, JSON/data, Django
+GET/POST, and common query/params/body access; SQL sinks are common
+`execute`/`query`/`raw` variants with visible SQL keywords. It deliberately
+does not claim framework-independent sanitizer or control-flow proof. Numeric
+conversions and separately bound query values are quiet controls. Unsupported
+language, indirect-call, reassignment, and non-simple alias flows remain
+outside this first internal-graph model. Existing Joern and Semgrep passes
+remain available for broader patterns; other supported-language adapters are
+still outstanding. Ten focused graph-taint tests pass, including nested-scope,
+assignment-order, parameter-binding, sanitizer, multi-hop, and AST-size controls.
+The combined graph, orchestrator, and evidence selection passed (**143 tests**)
+after integration; the focused suite has since added the AST-cap control.
+
+### Cross-engine duplicate sink handling (2026-12-21)
+
+Semgrep already combined overlapping findings from its own rule set, but a
+graph-derived Joern candidate could still repeat the same security sink as a
+finding from another scanner. The orchestrator now merges only when both
+findings name the exact same file and positive line, share a CWE, and exactly
+one is a Joern or Aletheore-native cross-file candidate. The other scanner's
+row stays primary; the candidate rule ID and its source/hops are retained as
+corroborating evidence.
+Different lines, CWEs, same-engine hits, and non-security findings remain
+separate. Unit and orchestrator tests cover merge behavior, preserved flow
+evidence, the distinct-location/CWE boundaries, and retained CLI dataflow
+paths.
+Ruff and `git diff --check` passed. This does not establish that reachable
+package calls invoke vulnerable functionality or that package-use mapping is
+complete.
+
+### Aletheore-native JavaScript/TypeScript cross-file SQL candidates (2026-12-21)
+
+- Added a second native graph-taint adapter for JavaScript and TypeScript, integrated into the route-reachability annotation pipeline alongside Python. It uses Aletheore's resolved call edges and emits low-confidence, hint-only candidates with source and call-hop evidence.
+- Added route-template parameter seeding in the shared graph-taint layer. Python and JavaScript handlers whose arguments match Flask/FastAPI/Django-style `<name>` or Express-style `:name` route parameters can now carry that input across resolved calls.
+- The focused checks cover CommonJS JavaScript and TypeScript, parameterized SQL controls, orchestrator/dataflow integration, and route-parameter flows in Python and JavaScript. The focused graph-taint test module passes 15 tests.
+- This is an additional Aletheore-owned analysis signal; Semgrep remains in the pipeline and can corroborate the same sink. It is not a claim of general JavaScript/TypeScript taint coverage: framework-specific sources, sanitizer semantics, callback/async propagation, and broader SQL sink APIs still need held-out validation. Other supported languages still need native adapters.
+
+### Aletheore-native Java cross-file SQL candidates (2026-12-21)
+
+- Added a Java adapter using resolved Aletheore call edges. It seeds Spring/JAX-RS-style request parameters and route-template handler arguments, transfers explicit values through resolved local calls, and recognizes dynamic SQL at common JDBC/JPA sink methods.
+- Added positive, parameterized-query control, and route-annotation/dataflow integration tests. The focused graph-taint module passes 18 tests across Python, JavaScript, TypeScript, and Java.
+- Java coverage remains bounded to explicit argument transfer and simple local assignments. Field/alias mutation, framework-specific sanitizer models, async/callback paths, and broader SQL API validation remain open. The remaining supported languages also need native adapters.
+
+### Aletheore-native C# cross-file SQL candidates (2026-12-21)
+
+- Added a C# adapter over resolved Aletheore call edges. It seeds route-template and ASP.NET binding-attribute parameters, transfers explicit values through local calls, and checks dynamic raw SQL API arguments.
+- Positive flow, raw SQL parameter control, and orchestrator/dataflow integration tests cover the adapter. Graph-taint tests pass for Python, JavaScript, TypeScript, Java, and C#.
+- C# handling remains limited to explicit parameters and simple local assignments. `SqlCommand` property/constructor-based execution, alias/field mutation, broad framework source/sanitizer semantics, and held-out validation remain open. Other supported languages still need native adapters.
+
+### Aletheore-native Go cross-file SQL candidates (2026-12-21)
+
+- Added a Go adapter using Aletheore's resolved package and method call edges, complementing the existing Go deep-analysis path. It seeds route-template parameters and common net/http/Gin/Echo/Fiber request-value patterns, then follows explicit argument transfers into SQL calls.
+- Supports `database/sql` query/exec/prepare forms including context variants, and GORM-style `Raw`. Tests cover cross-file route input, context-query argument position, a bound-parameter control, and CLI dataflow integration. The combined graph-taint and orchestrator selection passes 60 tests.
+- Go coverage remains bounded to direct argument and simple assignment flow; receiver/field aliases, broader framework sources/sanitizers, and held-out precision are open. Native adapters for the remaining supported languages are still required.
+
+### Aletheore-native PHP cross-file SQL candidates (2026-12-21)
+
+- Added PHP graph taint over resolved function and method edges. It recognizes request superglobals and request-object input patterns, seeds route-template handler arguments, and follows explicit PHP variable arguments into SQL query APIs.
+- Positive route-to-query, prepared-query control, and CLI dataflow integration tests were added. The PHP target lookup accounts for the extractor's unqualified method callee names while requiring a unique same-file definition.
+- This adapter does not yet model framework-specific request wrappers, query builders, aliases, prepared-statement execution sequences, or broad sanitizer behavior. The remaining supported languages and held-out validation remain outstanding.
+
+### Aletheore-native Ruby cross-file SQL candidates (2026-12-21)
+
+- Added Ruby graph taint over resolved method/function edges. It seeds route-template handler arguments, recognizes common Rails request parameter access, and follows explicit arguments into common dynamic SQL APIs.
+- Tests cover a route-to-query flow, a bound-query control, and CLI dataflow integration. The graph-taint, orchestrator, and Ruby call-edge selection passes 77 tests.
+- Ruby source and SQL API models remain incomplete for custom request wrappers, ActiveRecord query-builder chains, aliases, and sanitizer semantics. Remaining supported languages and held-out precision validation are still outstanding.
+
+### Aletheore-native Rust cross-file SQL candidates (2026-12-21)
+
+- Added a Rust adapter over resolved module/impl call edges. It seeds route-template handler arguments and tracks explicit values into SQL query calls, including formatted SQL string arguments.
+- Tests cover cross-module flow, an impl method used as a route handler, a bound-query control, and orchestrator dataflow. The graph-taint, orchestrator, and Rust call-edge selection passes 76 tests.
+- Rust macro-driven SQL APIs, trait-object dispatch, aliases/field flow, framework-specific request extractors, and sanitizer semantics remain incomplete. C/C++, Kotlin, and Swift native adapters and held-out precision validation are outstanding.
+
+### Aletheore-native Kotlin cross-file SQL candidates (2026-12-21)
+
+- Added Kotlin graph taint over resolved class/object method edges. It seeds route-template arguments and common Ktor/Spring/Android request sources, then transfers explicit arguments into common database SQL calls.
+- Tests cover a cross-file dynamic SQL flow, Android raw-query parameter control, and orchestrator dataflow. The graph-taint, orchestrator, and Kotlin call-edge selection passes 93 tests.
+- Kotlin custom framework wrappers, alias/field flow, database-specific parameterization semantics, and held-out precision remain open. C/C++, Swift, and the remaining backlog items still need work.
+
+### Aletheore-native Swift cross-file SQL candidates (2026-12-21)
+
+- Added Swift graph taint using resolved labeled-call edges. It seeds route-template and annotated handler arguments, tracks direct argument flow across files, and recognizes common SQL execution/query methods.
+- Tests cover route-to-query flow, a bound-argument control, and CLI dataflow integration. The graph-taint, orchestrator, and Swift call-edge selection passes 93 tests.
+- Swift source/sink models remain incomplete for framework wrappers, closure/async propagation, SQL builder APIs, aliases, and sanitizers. C/C++ and held-out precision validation remain open.
+
+### Aletheore-native C/C++ graph-backed buffer candidates (2026-12-21)
+
+- Added a C/C++ adapter for the explicitly identified memory-safety gap. It seeds argv and common environment, file, and socket input APIs, including APIs that fill caller-provided buffers, then follows Aletheore's resolved named-function edges into unbounded copy and formatting sinks.
+- Covers unbounded string copying, concatenation, and formatting, plus direct memory copying and input APIs. `snprintf` is a quiet bounded control. The analysis runs in CLI scans without requiring web routes and emits source/hops/sink dataflow evidence.
+- C/C++ graph-memory, graph-taint, orchestrator, and resolver tests pass 92 cases. This is a conservative candidate check, not a proof of buffer size or memory safety; pointer aliasing, C++ object/string semantics, bounded-size errors, and held-out precision remain open.
+
+### Aletheore-native C/C++ cross-file SQL candidates (2026-12-21)
+
+- Extended the native C/C++ graph pass to follow external input over resolved calls into SQL-text arguments for SQLite, MySQL, PostgreSQL, and ODBC APIs. Shared source models include external reads plus libmicrohttpd/Mongoose request accessors and Crow URL parameters/body/headers. The pass tracks tainted writes through `sprintf`/`snprintf` and related format/string builders, while respecting a later formatted overwrite of the query buffer. Findings carry CWE-89 and source/call-hop/sink evidence into CLI `dataflow_paths`.
+- The matcher checks the query-text argument only; a fixed prepared statement with tainted values passed separately to a bind API remains quiet. C and C++ request-to-SQL positives, built-query positives, prepared-value and overwrite negatives, and CLI mapping tests pass. The graph-taint, orchestrator, and shared-model selection passed **227 tests**, and Ruff plus `git diff --check` passed.
+- This is a bounded direct-argument candidate model. Native graph taint now follows a direct function-local field assignment and read in the same function (for example, `state.query = value` followed by `sqlite3_exec(..., state.query, ...)`) across C and C++ as well as the other supported language adapters. Cross-function object state, query-builder semantics, general pointer/object aliases, and broad parameterization flows remain unmodeled; held-out precision validation is also still outstanding.
+
+### Shared source and sanitizer models (2026-12-21)
+
+- Added a `runtime_models` section to the existing `taint_models.yaml`; the Semgrep rule materializer and native graph propagation now read source/sanitizer definitions from the same registry file. `graph_taint_models.py` is the runtime accessor, preserving the existing `taint_models.py` materializer and its tests.
+- The shared registry has common and framework-specific entries for Python (Flask, Django, FastAPI, Starlette), JavaScript/TypeScript (Express, Koa, Fastify, Next.js, Hono, Lambda), Java (Spring, Servlet, JAX-RS), C# (ASP.NET), Go (net/http, Gin, Echo, Fiber), PHP (Laravel), Ruby (Rails, Sinatra), Rust (Axum, Actix), Kotlin (Ktor, Spring, Android), Swift (Vapor, Kitura), and C/C++ input APIs. Numeric sanitizer recognition is centralized for Python, JavaScript/TypeScript, Java, C#, and Go with receiver checks where needed.
+- Existing Semgrep model tests plus graph registry, graph-taint, and orchestrator coverage pass **110 tests**. This centralization makes model updates consistent but does not prove framework completeness or held-out precision; additional source/sanitizer models and flow semantics remain open.
+
+### FastAPI handler parameter sources in native graph taint (2026-12-21)
+
+- The Aletheore-native Python graph pass now seeds handler arguments explicitly declared with FastAPI `Query`, `Path`, `Header`, `Cookie`, `Body`, `Form`, or `File` models. It propagates those names over resolved call edges into cross-file SQL sinks and retains source and hop evidence.
+- A paired positive and negative integration test verifies a `Query(...)` parameter is followed to a cross-file SQL sink while an ordinary unmarked handler parameter stays quiet. The graph-taint, shared-model, Semgrep materializer, and orchestrator tests passed **112 tests**; Ruff and `git diff --check` passed.
+- This is explicit FastAPI declaration coverage. Plain typed parameters and inferred request-derived values are intentionally not treated as sources without framework metadata or a recognized declaration.
+
+### Deterministic scan comparison isolates live registry lookups (2026-12-21)
+
+The broad static-analysis/Joern/SCA/graph-taint/evidence selection completed with
+279 passed, 17 skipped, and one failure in the overlapped-versus-sequential
+evidence test. The differing field was the expected network audit: one run
+performed a live PyPI lifecycle lookup while the other did not. The test helper
+now stubs lifecycle registry status, keeping this orchestration comparison
+offline and deterministic without changing production scanner behavior. The
+reproduced determinism test, hosted opt-out test, and dependency lifecycle suite
+pass together (**8 passed**), as do Ruff and `git diff --check`. The full broad
+static-analysis, graph-taint, Joern, SCA-reachability, and evidence selection
+was rerun after the change and passed (**280 passed, 17 skipped in 201.29
+seconds**).
+
+### Node-SAML response correlation setting (2026-12-21)
+
+Added a JavaScript/TypeScript SAML configuration hint for an explicit
+`validateInResponseTo: "never"`. Node-SAML documents that this skips matching
+responses to generated requests, allowing unsolicited or replayed responses
+until other validation or expiry rejects them. The rule deliberately ignores
+`"ifPresent"`, `"always"`, and boolean lookalikes; IdP-initiated flows can
+require different policy, so the finding stays LOW-confidence and hint-only.
+Positive and safe-control fixtures cover JavaScript and TypeScript. The full
+marked-line Semgrep catalog, shared Semgrep model tests, and graph-model tests
+pass (**43 passed**); Ruff and `git diff --check` pass. The catalog is now 467
+rules. This adds one Node-SAML configuration pattern, not comprehensive SAML
+coverage across protocols, libraries, or supported languages.
+
+### Spring Security lambda clickjacking control (2026-12-21)
+
+The clickjacking rule now catches Spring Security's lambda API form
+`frameOptions(frameOptions -> frameOptions.disable())` in addition to the
+older no-argument form and explicit weak header values. A safe `mode(SAMEORIGIN)`
+control was added alongside the disabled lambda fixture. Spring documents that
+frame options are enabled by default and that the lambda `disable()` method
+removes this response header ([Spring Security headers reference](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)).
+The full marked-line catalog, model materializer, and graph-model suite passed
+**43 tests**; Ruff and `git diff --check` passed. This is a targeted Spring
+configuration pattern, not an audit of final response headers or all proxy and
+framework defaults.
+
+### TOCTOU path check hints for JavaScript/TypeScript and Java (2026-12-21)
+
+Added native Semgrep rules for `fs.existsSync(path)` followed by a same-path
+read/open and `Files.exists(path)` followed by selected same-path Java NIO
+reads/opens. Each rule has a positive fixture and controls for a different
+path and direct reads; JavaScript and TypeScript controls cover both accepted
+and rejected paths. This extends the existing Python, Go, C, and C++ checks;
+TOCTOU coverage remains partial across supported languages and does not prove
+that a race is exploitable. The full marked-line catalog, shared-model tests,
+and graph-model tests passed **43 tests**. Ruff and `git diff --check` passed;
+the catalog now contains 469 rules.
+
+### TOCTOU path check hints across six more languages (2026-12-21)
+
+Added paired positive and safe-control fixtures for PHP, Ruby, C#, Rust,
+Kotlin, and Swift. These checks look for a same-path file existence test
+followed by selected read/open APIs in the guarded block. They remain
+LOW-confidence INFO hints: syntax matching cannot establish attacker control,
+the exact race window, filesystem semantics, or exploitability, and framework
+or API variants outside these patterns remain uncovered. The catalog now has
+475 rules. The complete marked-line Semgrep catalog plus shared taint and graph
+model tests passed (**43 passed**); Ruff and `git diff --check` passed.
+
+### Aletheore-native cross-file Python SSRF candidates (2026-12-21)
+
+The Python route graph now follows request-derived URL values over resolved
+cross-file calls into common `requests`, `httpx`, `aiohttp`, and `urllib`
+outbound HTTP APIs. Findings retain source, resolved call-hop, sink and CWE-918
+evidence and appear in the static-analysis dataflow paths as
+`request-input-to-ssrf`. Positive, fixed-destination negative, and integration
+tests pass as part of the graph-taint, model, and orchestrator selection
+(**111 passed**); Ruff and `git diff --check` pass. This remains a LOW-confidence
+candidate: the pass does not model destination allowlists, redirects, DNS/IP
+resolution, aliases, or every HTTP client, so it cannot establish exploitability.
+
+### Aletheore-native cross-file JavaScript and TypeScript SSRF candidates (2026-12-21)
+
+Extended the same route and resolved-call analysis to JavaScript and TypeScript
+outbound `fetch`, Axios, and Node HTTP(S) method calls. Tainted request URLs
+produce CWE-918 candidates with the call path and `request-input-to-ssrf`
+dataflow category; fixed URL values stay quiet. The positive JavaScript and
+negative TypeScript cases, integration coverage, Python graph tests, model
+tests, and orchestrator tests pass (**114 passed**). Ruff and `git diff
+--check` pass. Framework aliases, redirects, DNS/IP resolution, URL objects,
+and other clients remain outside this bounded analysis.
+
+### Aletheore-native cross-file Java SSRF candidates (2026-12-21)
+
+Extended the Java route graph to follow route-parameter values over resolved
+calls into Spring `RestTemplate` URL methods and common `.uri(...)` builders.
+Candidate findings include CWE-918 and preserve the source, call hops and sink;
+fixed destinations stay quiet. Java positive and safe-control cases pass with
+the graph-taint, shared-model, and orchestrator selection (**116 passed**).
+Ruff and `git diff --check` pass. This bounded hint does not model redirects,
+DNS/IP resolution, destination allowlists, or all Java HTTP clients.
+
+### Aletheore-native cross-file Go SSRF candidates (2026-12-21)
+
+Go route-parameter values now flow across resolved calls into `net/http`
+`Get`, `Post`, `PostForm`, `NewRequest`, and `NewRequestWithContext` URL
+arguments. Findings carry CWE-918 and are exported as
+`request-input-to-ssrf` dataflow paths. Positive and fixed-URL Go cases pass
+with the Python, JavaScript/TypeScript, Java, graph-model, and orchestrator
+selection (**118 passed**); Ruff and `git diff --check` pass. This does not
+follow `http.Client.Do` request objects or validate redirect, DNS, IP, or
+allowlist behavior.
+
+### Aletheore-native cross-file SSRF candidates in C#, PHP, Ruby, Rust, Kotlin, and Swift (2026-12-21)
+
+Extended the bounded route graph for C# `HttpClient` URL methods, PHP URL-capable
+file APIs and cURL initialization, Ruby `URI.open` and `Net::HTTP` calls, Rust
+reqwest/client URL methods, Kotlin client GET/POST/PUT/PATCH/DELETE calls, and
+Swift `URLSession` data/download/upload/bytes calls. Each language has a
+route-parameter-to-helper positive case and a fixed-destination safe control.
+These findings remain LOW-confidence CWE-918 candidates and retain resolved
+source/call/sink evidence in the shared `request-input-to-ssrf` CLI dataflow
+category. The expanded graph, model, and orchestrator selection passed **130
+tests**; Ruff and `git diff --check` passed. These patterns do not establish
+that destinations resolve to external or sensitive networks, and do not model
+redirects, DNS rebinding, allowlists, or every client API.
+
+### Aletheore-native cross-file C and C++ SSRF URL candidates (2026-12-21)
+
+The C/C++ graph pass now follows external values through resolved calls into
+libcurl `curl_easy_setopt` URL settings and supported CPR HTTP URL
+methods. C and C++ positives use environment input and cross-file helpers; a
+fixed libcurl URL remains quiet. Findings carry CWE-918 and the scanner exports
+their source, call hops, and sink under `request-input-to-ssrf`. The complete
+native graph-taint, model, and orchestrator selection passed **133 tests**;
+Ruff and `git diff --check` passed. This detects configured URL candidates,
+not whether the handle is eventually performed or the destination is
+reachable, so results remain LOW-confidence hints.
+
+### Route-reachable native taint confidence promotion (2026-12-21)
+
+When a native Aletheore graph candidate has request-input-to-sink evidence and
+its sink is on a uniquely resolved route or route call path, it now promotes
+from LOW/INFO hint to MEDIUM and appears in the existing tier counts. Same-sink
+Semgrep findings retain the native graph source/hops in corroborating evidence,
+so that combined result can receive the same promotion. HIGH remains reserved
+for confirmed flows; route reachability does not remove the bounded-alias and
+sanitizer limitations. Unit, Python graph integration, and dataflow integration
+tests pass (**3 passed**).
+
+### Aletheore-native cross-file command injection candidates in Python and JavaScript/TypeScript (2026-12-21)
+
+The route graph now follows request-derived handler values across resolved calls
+into Python `os.system`/`os.popen` and `subprocess` APIs with `shell=True`, and
+Node `child_process.exec`/`execSync` and shell-enabled `spawn` calls. Findings
+include CWE-78, source-to-sink hops, and the `request-input-to-command-injection`
+CLI dataflow category. Safe controls cover Python argument-array subprocess,
+Python `shlex.quote`, and Node `execFile` usage. These remain bounded LOW/INFO
+graph candidates unless route evidence promotes them; aliases and framework
+specific command wrappers are not fully modeled. The focused positive,
+safe-control, and CLI dataflow tests passed (**6 passed**); Ruff and
+`git diff --check` passed.
+
+### Aletheore-native Rust shell-command flow (2026-12-21)
+
+The Rust route graph now follows a route parameter across a resolved module
+call into tainted arguments on `std::process::Command` only when the same
+statement explicitly launches a recognized shell and supplies `-c`, `/c`, or
+`-Command`. Direct execution with an argument vector stays quiet. Findings
+carry CWE-78 and export source, call hops, sink, and the same
+`request-input-to-command-injection` CLI category used by Python and
+JavaScript/TypeScript. Positive, safe-control, and CLI-path tests passed
+(**3 passed**); Ruff and `git diff --check` passed. Shell aliases, builder
+chains split across statements, and nonstandard process wrappers are not
+modeled.
+
+### Aletheore-native Go shell-command flow (2026-12-21)
+
+The Go route graph now follows handler parameters across resolved package
+calls into `os/exec.Command` and `CommandContext` when the executable and shell
+mode are explicit (`sh`/`bash`/`zsh`/`cmd`/`powershell` with `-c`, `/c`, or
+`-Command`). Direct execution of a fixed program with a tainted argument
+remains quiet. Findings carry CWE-78 and export under
+`request-input-to-command-injection`. Positive, direct-argument safe-control,
+and CLI integration tests passed (**3 passed**); Ruff and `git diff --check`
+passed. Aliased exec packages and nonstandard shell wrappers are not modeled.
+
+### Aletheore-native Ruby shell-command flow (2026-12-21)
+
+The Ruby route graph now follows handler parameters through resolved calls
+into bare Kernel `system`/`exec` and `IO.popen` command strings. It reads the
+first command argument only, so `system("tool", value)` stays quiet; direct
+`Shellwords.escape` and `Shellwords.shellescape` wrappers suppress modeled
+taint. Findings carry CWE-78 and map to
+`request-input-to-command-injection`. Positive, safe argument, escaped value,
+and CLI integration tests passed (**4 passed**); Ruff and
+`git diff --check` passed. Backtick commands, wrapper aliases, and complex
+shellword construction remain outside this pass.
+
+### Aletheore-native Java shell-command flow (2026-12-21)
+
+The Java route graph now follows request values through resolved calls into
+`ProcessBuilder("sh", "-c", value).start()` and
+`Runtime.getRuntime().exec("sh -c " + value)`. It requires an explicit shell
+and shell execution flag in the invocation, so direct `ProcessBuilder`
+argument execution stays quiet. Findings carry CWE-78 and use the shared
+`request-input-to-command-injection` CLI path category. The two positive cases,
+safe process-argument control, and CLI integration passed (**4 passed**);
+Ruff and `git diff --check` passed. Builder objects assigned in an earlier
+statement and nonstandard shell wrappers remain outside this bounded pass.
+
+### Aletheore-native C# shell-command flow (2026-12-21)
+
+The C# route graph now follows request parameters through resolved calls into
+`Process.Start("cmd.exe", "/c " + value)` and the equivalent PowerShell
+`-Command` form. It requires a literal shell executable and shell-mode flag;
+direct `Process.Start("tool.exe", value)` stays quiet. Findings carry CWE-78
+and export under `request-input-to-command-injection`. Positive, safe-control,
+and CLI integration tests passed (**3 passed**); Ruff and `git diff --check`
+passed. `ProcessStartInfo` objects assembled or configured separately are not
+yet linked to their eventual `Process.Start` call.
+
+### Aletheore-native PHP shell-command flow (2026-12-21)
+
+The PHP route graph now follows request parameters into `system`, `exec`,
+`shell_exec`, pass-through shell, `popen`, and `proc_open` command strings. It checks
+the command argument rather than separate program arguments and suppresses
+modeled `escapeshellarg`/`escapeshellcmd` wrappers. Findings carry CWE-78 and
+export under `request-input-to-command-injection`. Positive, separate-argument
+and escaped controls, plus CLI integration passed (**4 passed**); Ruff and
+`git diff --check` passed. Backticks and custom command wrappers remain
+outside the graph pass.
+
+### Aletheore-native Kotlin shell-command flow (2026-12-21)
+
+The Kotlin route graph follows request parameters through resolved calls into
+`ProcessBuilder("sh", "-c", value).start()` and matching explicit
+`Runtime.exec` shell forms. Direct `ProcessBuilder("tool", value)` execution
+stays quiet. Findings carry CWE-78 and map to
+`request-input-to-command-injection`. Positive, safe-control, and CLI
+integration tests passed (**3 passed**); Ruff and `git diff --check` passed.
+Builders stored for later use and shell aliases remain unmodeled.
+
+### Aletheore-native Swift shell-command flow (2026-12-21)
+
+The Swift route graph follows request parameters through resolved calls into
+the shell-invoking `system` and `popen` APIs. A fixed command remains quiet.
+Findings carry CWE-78 and map to `request-input-to-command-injection`.
+Positive, fixed-command safe-control, and CLI integration tests passed
+(**3 passed**); Ruff and `git diff --check` passed. Swift `Process` objects
+configured through separate property assignments and wrappers are not linked
+to their eventual `run()` call by this pass.
+
+### Aletheore-native C and C++ shell-command flow (2026-12-21)
+
+The C/C++ graph pass follows external values through resolved calls into
+`system` and `popen`. It exports CWE-78 with source and call-hop evidence under
+`external-input-to-command-injection`; fixed shell commands stay quiet. C and
+C++ positives, a safe control, and CLI dataflow mapping passed (**4 passed**);
+Ruff and `git diff --check` passed. The source is external process input such
+as environment values, not a mapped HTTP route, and this does not follow
+custom shell wrappers or prove every input is attacker-controlled.
+
+### Aletheore-native Python cross-file path traversal candidate (2026-12-21)
+
+The native Python route graph now follows request-derived values across a
+resolved file boundary into built-in `open` and common `pathlib` file
+operations. Findings carry CWE-22 plus source and call-hop evidence and map to
+the CLI `request-input-to-path-traversal` dataflow category. Cross-file
+`safe_join` and `secure_filename` assignments suppress the modeled flow. The
+sanitizer names come from the shared runtime taint registry, which is also
+used alongside the Semgrep model materializer. Positive, safe-control, and
+CLI integration tests and shared models passed with the graph-taint suite
+(**201 passed** after the later language expansions); Ruff and
+`git diff --check` passed. The shared runtime registry now models Python's
+branch-sensitive `is_relative_to` and `commonpath` guard primitives. A
+`relative_to` guard must check a resolved candidate and the sink must use that
+same resolved path. A `commonpath` guard must use canonicalized paths and the
+sink must use the checked canonical candidate; raw or unresolved checks and
+checking one path before opening another remain findings. General aliases,
+custom wrappers, complex normalization, and complete TOCTOU proofs remain
+outside the model, so findings stay low-confidence hints.
+
+### Aletheore-native JavaScript and TypeScript cross-file path candidates (2026-12-21)
+
+The native JavaScript/TypeScript route graph now follows request-derived
+values over resolved call edges into common Node filesystem read, write,
+metadata, and directory APIs. Findings carry CWE-22 and map to the CLI
+`request-input-to-path-traversal` dataflow category. Assignments through
+`path.basename` use the shared sanitizer registry; `path.join` and
+`path.resolve` alone do not suppress taint because neither proves containment.
+JavaScript and TypeScript positives, the basename safe control, CLI dataflow,
+shared taint models, and the existing graph suite passed (**146 passed**);
+Ruff, YAML parsing, and `git diff --check` passed. The model does not yet
+resolve filesystem aliases or prove containment through custom helpers, and
+the path analysis remains a low-confidence candidate.
+
+### Aletheore-native Java cross-file path candidate (2026-12-21)
+
+The native Java route graph now follows route parameters through resolved
+cross-file calls into `java.nio.file.Files` read, write, metadata, and delete
+operations. It emits CWE-22 and maps the source and sink to CLI
+`request-input-to-path-traversal` dataflow. A value assigned from
+`Path.getFileName()` is removed from path taint using the shared sanitizer
+registry. Cross-file positive, safe-control, and CLI integration tests passed
+with the graph and shared-model suites (**149 passed**); Ruff, YAML parsing,
+and `git diff --check` passed. This pass does not prove containment through
+custom path helpers or link constructor-based `File`/stream sinks; it remains
+a low-confidence candidate.
+
+### Aletheore-native Ruby cross-file path candidate (2026-12-21)
+
+The native Ruby route graph now follows route parameters through resolved
+cross-file calls into common `File` and `Pathname` read, write, and metadata
+operations. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Assignments through `File.basename` use the
+shared sanitizer registry. Positive, safe-control, and CLI integration cases
+passed with the graph and shared-model suites (**155 passed**); Ruff, YAML
+parsing, and `git diff --check` passed. This pass does not track path aliases
+or custom containment wrappers and remains a low-confidence candidate.
+
+### Aletheore-native Go cross-file path candidate (2026-12-21)
+
+The native Go route graph now follows route parameters through resolved calls
+into common `os` and `io/ioutil` path-taking APIs, including reads, writes,
+metadata, and deletion. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Assignments through `filepath.Base` use the
+shared sanitizer registry. Go positive, safe-control, and CLI integration
+cases passed with the graph and shared-model suites (**152 passed**); Ruff,
+YAML parsing, and `git diff --check` passed. Path aliases and custom
+containment helpers remain unmodeled, so the result remains a candidate.
+
+### Aletheore-native PHP cross-file path candidate (2026-12-21)
+
+The native PHP route graph follows route parameters through resolved calls
+into local path-taking operations such as `unlink`, `mkdir`, `rename`,
+`copy`, `chmod`, and filesystem metadata checks. URL-aware functions such as
+`file_get_contents` remain handled by the existing URL candidate pass to
+avoid conflating local paths and remote destinations. Findings carry CWE-22
+and map to CLI `request-input-to-path-traversal`. `basename` assignments use
+the shared sanitizer registry. Positive, safe-control, and CLI integration
+tests passed with the graph and shared-model suites (**158 passed**); Ruff,
+YAML parsing, and `git diff --check` passed. Alias and custom containment
+tracking remain incomplete, so findings stay low-confidence candidates.
+
+### Aletheore-native Rust cross-file path candidate (2026-12-21)
+
+The native Rust route graph follows route parameters through resolved calls
+into common `std::fs` and `File` path-taking APIs for reads, writes, metadata,
+and deletion. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Assignments through `Path::file_name` use
+the shared sanitizer registry. Positive, safe-control, and CLI integration
+tests passed with the graph and shared-model suites (**161 passed**); Ruff,
+YAML parsing, and `git diff --check` passed. Complex `PathBuf` transformations,
+aliases, and custom containment wrappers remain outside this pass; findings
+stay low-confidence candidates.
+
+### Aletheore-native Kotlin cross-file path candidate (2026-12-21)
+
+The native Kotlin route graph follows request-derived values through resolved
+cross-file calls into Java NIO `Files` and Kotlin `File` read, write, delete,
+and metadata methods. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Values assigned from `File.name` use the
+shared sanitizer registry. Positive, safe-control, and CLI integration tests
+passed with the graph and shared-model suites (**164 passed**); Ruff, YAML
+parsing, and `git diff --check` passed. Aliases, custom path wrappers, and
+more complex NIO containment checks remain unmodeled, so findings stay
+low-confidence candidates.
+
+### Aletheore-native C and C++ external-input path candidates (2026-12-21)
+
+The bounded C/C++ graph pass now follows process and buffer input through
+resolved calls into common local file APIs (`fopen`, `open`, `unlink`,
+`rename`, `stat`, and related calls). Findings carry CWE-22 and export to CLI
+`external-input-to-path-traversal`, reflecting the modeled external input
+source rather than an HTTP route. C and C++ positives plus C CLI dataflow
+integration passed with the graph and shared-model suites (**172 passed**);
+Ruff, YAML parsing, and `git diff --check` passed. This pass does not model
+`std::filesystem` object construction, stream constructors, aliases, or path
+containment checks; findings remain candidates.
+
+### Aletheore-native Swift cross-file path candidate (2026-12-21)
+
+The native Swift route graph follows request-derived values through resolved
+cross-file calls into `FileManager` read, write, delete, and metadata APIs.
+Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Values assigned from
+`URL.lastPathComponent` use the shared sanitizer registry. Positive,
+safe-control, and CLI integration tests passed with the graph and shared-model
+suites (**167 passed**); Ruff, YAML parsing, and `git diff --check` passed.
+Foundation wrappers and aliases remain unmodeled; findings stay
+low-confidence candidates.
+
+### Aletheore-native C# cross-file path candidate (2026-12-21)
+
+The native C# route graph follows route parameters through resolved calls into
+`File` and `Directory` read, write, delete, and metadata APIs. Findings carry
+CWE-22 and map to CLI `request-input-to-path-traversal`. Assignments through
+`Path.GetFileName` use the shared sanitizer registry. Positive, safe-control,
+and CLI integration tests passed with the graph and shared-model suites
+(**170 passed**); Ruff, YAML parsing, and `git diff --check` passed. This
+does not yet link `FileStream`/`FileInfo` constructors or custom containment
+wrappers, so findings remain low-confidence candidates.
+
+### C++ SQL external-input model expansion (2026-12-21)
+
+The shared C++ source registry now models command-line and environment input,
+socket and descriptor reads, C stdio buffer reads, and `std::getline` / stream
+line input. The SQL taint rule consumes this shared model, so input read into a
+buffer can be followed into SQL text sinks. Aletheore's C/C++ graph-memory pass
+also follows both `std::getline` and `std::cin.getline` input across a resolved
+call edge to a SQL text sink, contributing native CLI dataflow evidence
+alongside Semgrep. Added Semgrep fixtures for both input styles and graph tests
+for both cross-file flows. Also corrected a C SQL fixture marker that pointed
+at the preceding comment instead of the `snprintf` finding. The full
+deterministic Semgrep fixture matcher, shared model checks, and graph-taint
+suite passed (**164 passed**). Held-out precision has not been established by
+this development-corpus change. The shared runtime registry was then aligned
+with all three line-input forms and direct registry plus graph regressions
+passed (**24 passed**); Ruff passed.
+
+### Aletheore-native JavaScript/TypeScript cross-file reflected and DOM XSS (2026-12-21)
+
+The native JS/TS graph follows request-derived values across resolved helper
+calls into Express `res.send`, and browser URL input into `innerHTML`,
+`outerHTML`, `dangerouslySetInnerHTML` property assignments, `document.write`,
+and `insertAdjacentHTML`. It emits CWE-79 and the CLI `request-input-to-xss`
+flow category, including browser flows in client-only projects without server
+routes. HTML taint has its own sanitizer state: `DOMPurify.sanitize`
+suppresses an HTML candidate without erasing taint for another sink class such
+as SQL; `res.json` stays quiet. Positive, sanitizer, JSON-response,
+cross-class sanitizer, and CLI dataflow tests passed with the complete
+graph-taint and graph-model suites (**207 passed**); Ruff and
+`git diff --check` passed. Framework-specific source/sink models beyond these
+Express and browser DOM patterns remain to be added and validated.
+
+### Aletheore-native Go cross-file raw HTML flow (2026-12-21)
+
+The Go route graph now follows request-derived values across resolved package
+calls into `template.HTML`, where the standard `html/template` autoescaping is
+explicitly bypassed. It emits CWE-79 and maps to CLI `request-input-to-xss`.
+`template.HTMLEscapeString` and `html.EscapeString` are modeled as HTML-only
+sanitizers, so they suppress the raw-HTML candidate without clearing taint for
+SQL or other sinks. Positive, escaped controls, cross-class taint, and CLI
+dataflow checks passed with the complete deterministic Semgrep fixture,
+shared-model, and graph suites (**218 passed**). Ruff and `git diff --check`
+passed. Import aliases and other Go HTML output APIs remain outside this
+model.
+
+### Aletheore-native Java cross-file servlet XSS (2026-12-21)
+
+The Java route graph now follows request-derived values across resolved helper
+calls into raw servlet `PrintWriter` sinks (`write`, `print`, `append`,
+`printf`, and `format` where an HTML format literal is present). It emits
+CWE-79 and maps to CLI `request-input-to-xss`. The shared Java HTML encoder
+registry recognizes OWASP Encoder, Spring `HtmlUtils`, Apache Commons Text,
+and ESAPI encoders. Sanitizer state is HTML-specific, so encoded output does
+not erase SQL taint. Positive writer and format cases, encoder controls,
+cross-class taint, CLI mapping, and the complete deterministic Semgrep,
+shared-model, and graph suites passed (**224 passed**). Ruff and
+`git diff --check` passed. This models servlet response writers; template
+engines and frameworks with implicit response encoding need separate models.
+
+### Aletheore-native C# cross-file raw HTML flow (2026-12-21)
+
+The C# route graph now follows request-derived values across resolved calls
+into Razor `Html.Raw`, `HtmlString` construction, and ASP.NET
+`HttpResponse.Write`, producing CWE-79 and
+CLI `request-input-to-xss`. The shared C# HTML sanitizer registry recognizes
+`WebUtility.HtmlEncode`, `HttpUtility.HtmlEncode`, and the default
+`HtmlEncoder.Encode`. HTML encoding suppresses the XSS candidate without
+clearing SQL taint. Positive sinks, encoded control, cross-class SQL flow,
+CLI mapping, and the complete deterministic Semgrep, shared-model, and graph
+suites passed (**231 passed**). Ruff and `git diff --check` passed. Razor
+specific implicit output behavior still needs additional parser support and
+tests.
+
+### Aletheore-native cross-file XSS expansion (2026-12-21)
+
+The native graph now also follows Python request input into Django `mark_safe`
+and MarkupSafe `Markup`, PHP route arguments into raw `echo`/`print`, Ruby
+route arguments into Rails `html_safe`/`raw`, Rust route arguments into `Html`
+and `RawHtml` response wrappers, Kotlin route arguments into Android WebView
+HTML loading methods, and Swift route arguments into `WKWebView.loadHTMLString`.
+Shared HTML sanitizer models cover the corresponding explicit escape/clean
+helpers. Each language has unsafe and safe controls plus CLI dataflow mapping
+to `request-input-to-xss`. Python, PHP, Ruby, Rust, Kotlin, and Swift additions
+passed the combined deterministic Semgrep, shared-model, and graph suite
+(**249 passed**). Findings remain LOW-confidence candidates; import aliases,
+framework wrappers, and complete context-sensitive HTML safety are open.
+
+### C/C++ format strings and use-after-free candidates (2026-12-21)
+
+The C/C++ graph pass now treats tainted arguments to `printf`, `fprintf`,
+`sprintf`, and `snprintf` families as CWE-134 sinks, including input values
+written through `sscanf` output pointers. Same-function sources are scanned
+alongside cross-function flows. A pinned CASTLE-C250 development slice covering
+10 CWE-134 cases produced 6 true positives, 1 false positive, 0 false
+negatives, and 3 true negatives when each micro-benchmark was scanned in
+isolation. The false positive is the alphabetic-input validator case; the
+dynamic-format case built from `sscanf` output is now detected. This corpus has
+informed rule changes and is not held-out precision evidence.
+
+The graph pass also emits LOW-confidence CWE-416 candidates for a direct
+`free`/`delete` followed by a recognized read or dereference before visible
+pointer reassignment. C `puts` and C++ member-access positives, reassignment
+controls, and CLI dataflow mapping are covered. Alias ownership, branch
+conditions, smart pointers, and benchmark-wide use-after-free precision remain
+open. The combined deterministic Semgrep, shared-model, and graph suite passes
+**255 tests**; Ruff and `git diff --check` pass.
+
+The UAF state now also follows a locally defined helper when its body proves a
+straight-line temporary-based swap of two pointer-to-pointer parameters. Address
+passing (`&pointer`) is not counted as a dereference, and the freed-pointer state
+moves with the swapped value. Cleanup frees in a conditional block that ends in
+an unconditional return are scoped to that branch, so they do not contaminate
+the state of code that can only run when the branch was not taken. C and C++
+fixtures verify safe and unsafe post-swap dereferences. On the complete pinned
+CASTLE C250 CWE-416 slice, native graph analysis reports **2 TP / 0 FP / 4 FN /
+4 TN** with no skipped files. This is development-corpus evidence with low
+recall, not held-out precision. The focused C/C++ graph selection passes **45
+tests**; arbitrary helpers, general branch joins, aliases, and ownership remain
+outside this narrow model.
+
+### Uncapped source-file size for native graph taint (2026-12-21)
+
+All native graph-taint language passes now read analyzable source files without
+a per-file byte cap, including C/C++. A Python regression fixture larger than
+the former 2 MiB limit still produces its cross-file SQL candidate. File-count,
+AST-node, call-edge, and flow-state budgets remain explicit and report skips.
+The complete graph-taint suite passes (**217 passed**); Ruff and
+`git diff --check` pass.
+
+The C graph suite also has positive cross-file source cases for `read`,
+`recv`, `fgets`, and `fread` flowing into `strcpy`, plus a no-external-input
+control.
+
+### Uncapped structured document size (2026-12-21)
+
+GraphQL and Terraform syntax validation no longer skips individual documents
+because they exceed 1 MiB, and it no longer stops after a fixed aggregate byte
+budget. A valid Terraform JSON document above the previous 16 MiB aggregate
+budget is parsed and counted in the scan summary. The document-count and
+GraphQL token budgets remain in force. The focused structured-syntax suite
+passes (**7 passed**).
+
+### Maven package-call route reachability (2026-12-21)
+
+Java Maven findings now receive Aletheore graph-backed package-call
+reachability when a unique Maven group ID matches the Java import prefix.
+Java and Kotlin direct static/imported calls, locally typed Java objects, and
+imported Java field types can be followed through resolved Aletheore call
+edges from a uniquely mapped route handler. Shared or ambiguous groups,
+wildcard imports, shadowed Kotlin bindings, skipped source, and missing route
+roots remain `unknown`; all advisory findings stay in the result. The regular scan
+CLI now includes Maven counts. Group mapping considers the complete pinned
+Maven inventory, including nonvulnerable siblings, to avoid falsely crediting
+one artifact for calls through another. Java SCA and CLI reachability tests
+pass (**75 passed**). This evidence does not identify the advisory-vulnerable
+symbol or prove that a reachable package call triggers it.
+
+### NuGet package-call route reachability (2026-12-21)
+
+- Added an Aletheore-native C# source pass for fully qualified calls whose CLR
+  namespace prefix exactly matches a NuGet package ID, including explicit
+  namespace aliases. Calls are attached to resolved C# method nodes and
+  checked against mapped route roots using Aletheore's call graph.
+- NuGet package IDs do not generally map to CLR namespaces. Similar names,
+  overlapping package prefixes, unqualified namespace/static imports,
+  top-level statements, lambdas, and package uses outside the exact model
+  stay `unknown`; package advisories
+  remain present regardless of reachability.
+  The normal scan CLI now reports NuGet graph reachability counts.
+- Regression coverage includes direct and aliased exact namespace calls,
+  competing package-prefix ambiguity, route-reachable C# package calls, and
+  CLI summary/help output. The SCA reachability and CLI selection passed
+  (**81 passed**); Ruff and `git diff --check` passed.
+
+### Packagist package-call route reachability (2026-12-21)
+
+- Added an Aletheore-native PHP pass that reads dependency namespace prefixes
+  from Composer lockfile `autoload.psr-4` and `autoload.psr-0` metadata, follows
+  explicit `use` aliases and fully qualified class construction/static calls,
+  and attaches those calls to PHP function or method nodes in the route graph.
+- Composer package IDs without autoload metadata, overlapping prefixes,
+  top-level/lambda uses, and calls outside the supported direct class model
+  remain `unknown`. Package advisory findings are retained. CLI summaries and
+  both scan/audit help expose Packagist reachability.
+- Regression coverage includes PSR-4 aliases, fully qualified names, PSR-0
+  prefixes, overlapping namespace ownership, route reachability, advisory
+  retention, and CLI output. The combined SCA/CLI test selection passed
+  (**87 passed**); Ruff and `git diff --check` passed.
+
+### Uncapped source reads in native SCA reachability (2026-12-21)
+
+- Removed the 2 MiB per-file read ceiling from native package reachability for
+  JavaScript/TypeScript, Rust, Python, Java, Kotlin, and Go, including Cargo
+  manifests. The source-file count and call-graph node budgets remain visible
+  safeguards; files are no longer silently skipped solely for size.
+- Replaced the old Go oversized-file skip test with a 2 MiB+ source fixture
+  that contains a real imported package call after the large region, checking
+  that native parsing still extracts the function and call evidence.
+- This keeps Aletheore's graph pass useful as an additive SCA signal alongside
+  Semgrep and other scanner evidence. The size regression plus the SCA and CLI
+  integration selection passed (**75 passed**).
+
+### Uncapped per-file cache hashing (2026-12-21)
+
+- The shared per-file cache now hashes incrementally in 1 MiB chunks until EOF,
+  without the former 2 MiB per-file hashing ceiling. Large files remain in
+  Semgrep's target set and their results can now be reused by content hash.
+- Added a 3 MiB+ cache regression that runs the same file twice and confirms
+  the second result is reused without recomputation. This cache is used by
+  local file-scoped stages and Semgrep custom-rule findings; cross-file native
+  graph-taint analysis still recomputes its flow pass.
+- The cache and Semgrep scanner selection passed (**65 passed**), including
+  the real Semgrep large-target integration with `SSL_CERT_FILE` pointed at
+  the system CA bundle. Ruff and `git diff --check` passed.
+
+### Branch-guarded C/C++ numeric validator proof (2026-12-21)
+
+- The native graph now suppresses a C/C++ SQL candidate only when every
+  indexed definition with that validator name has a narrow ASCII
+  digit-rejection loop, the value is guarded by
+  `if (!validator(value)) return;`, and the original source is known to be
+  NUL-terminated (`getenv`, `fgets`, `gets`, `getline`, `argv`, or `envp`).
+  Socket and raw buffer reads do not inherit this sanitizer proof. Unknown or
+  incomplete validator shapes remain findings.
+- The pinned ten-case CASTLE SQL replay moved the native graph from 6 TP / 2 FP
+  / 0 FN / 2 TN to 6 TP / 1 FP / 0 FN / 3 TN. The remaining graph false
+  positive is the custom validator outside the proved digit-check shape. The
+  combined Semgrep-plus-graph result remains 6 TP / 2 FP / 0 FN / 2 TN because
+  Semgrep continues to report the safe validator and MySQL-escaped cases.
+- C and C++ safe controls, an incomplete-validator positive control, and a
+  non-NUL-terminated socket-input positive control pass; the graph-taint and
+  model suite passed (**262 passed**). Ruff and
+  `git diff --check` pass. CASTLE remains development evidence, not held-out
+  repository precision.
+
+### CLI reporting for unsupported SCA reachability (2026-12-21)
+
+- The regular scan summary now includes `unknown (no reachability adapter)`
+  counts for ecosystems whose dependency advisories are retained but lack a
+  static call-reachability model. The scan and audit option help states this
+  limit, so an absent summary is no longer confused with no vulnerable package.
+- The CLI summary regression includes Hex alongside supported ecosystems and
+  verifies its finding appears in the unknown count.
+
+### RubyGems package-call route reachability (2026-12-21)
+
+- Added a Ruby adapter that maps an exact `require` of a pinned gem to its
+  canonical top-level constant, then follows direct calls through Aletheore's
+  Ruby route graph. Aliases, metaprogramming, and noncanonical gem-to-constant
+  mappings remain `unknown`; package advisories stay visible.
+- RubyGems route-reachability counts now appear in the regular scan CLI and
+  scan/audit help. Fixtures cover a Rack call reached through a helper and an
+  AWS SDK naming pattern that must remain unknown. SCA reachability and CLI
+  tests passed (**89 passed**); Ruff and `git diff --check` passed.
+
+### Swift and GitHub CocoaPods package-call route reachability (2026-12-21)
+
+- SwiftURL advisories from `Package.resolved` now map a SwiftPM package
+  identity through `Package.swift` product names to exact Swift imports, then
+  match direct module-qualified calls against Aletheore's route call graph.
+  Public GitHub CocoaPods with an exact resolved tag map through the canonical
+  alphanumeric pod name to a Swift import. Registry Specs pods, mismatched tags,
+  indirect imports, and packages without a SwiftPM product mapping stay
+  unknown; advisory findings remain present.
+- SwiftPM reachability appears in scan/audit help and the normal scan summary.
+  Fixtures cover a helper-mediated `SwiftSoup` call, a missing product mapping
+  control, a route-reachable GitHub CocoaPod call, and a mismatched pod tag
+  that must remain unknown. The SCA reachability, vulnerability parser, and
+  CLI suites passed (**227 passed**); Ruff and
+  `git diff --check` passed.
+
+### Aletheore-native Python cross-file XPath injection (2026-12-21)
+
+- The Python graph-taint pass now follows request-derived handler values over
+  resolved cross-file calls into lxml `xpath(...)` and `etree.XPath(...)`
+  expression arguments. Findings carry CWE-643, source and call-hop evidence,
+  and the CLI `request-input-to-xpath-injection` category. The existing Semgrep
+  XPath rule remains active for syntax variants outside this bounded graph
+  model.
+- Paired integration fixtures verify unsafe `document.xpath(...)` and
+  `etree.XPath(...)` expression flows are reported, while a fixed expression
+  using XPath variable binding stays quiet. The complete graph-taint module
+  passed (**227 passed**); Ruff and `git diff --check`
+  passed. This is development fixture evidence, not held-out precision; custom
+  XPath wrappers and expression-construction aliases remain outside the model.
+
+### Aletheore-native Python cross-file open redirect (2026-12-21)
+
+- The Python graph-taint pass now follows request-derived route input across
+  resolved helper calls into `redirect`, `HttpResponseRedirect`, and
+  `RedirectResponse` destinations. Findings carry CWE-601 and the CLI
+  `request-input-to-open-redirect` flow category. Semgrep's existing rules
+  remain active for single-file syntax forms and additional framework idioms.
+- Fixtures cover all three sink shapes, a fixed local destination control, and
+  CLI dataflow export. The complete graph-taint module passed (**232 passed**);
+  Ruff and `git diff --check` passed. This is fixture evidence, not held-out
+  precision; custom redirect wrappers, aliases, and explicit origin-allowlist
+  proofs remain outside this candidate model.
+
+### Aletheore-native JavaScript and TypeScript cross-file open redirect (2026-12-21)
+
+- The JavaScript/TypeScript graph-taint pass now follows request-derived route
+  input through resolved helpers into `res.redirect(...)` and browser
+  `location` assignments. Findings carry CWE-601 and map to the CLI
+  `request-input-to-open-redirect` category. Semgrep still covers direct
+  single-file patterns and additional syntax forms.
+- Positive tests cover Express-style response redirects and browser location
+  writes; a fixed local redirect is a safe control. The complete graph-taint
+  module passed (**235 passed**); Ruff and `git diff --check` passed. This is
+  fixture evidence, not held-out precision; custom wrappers, aliases, and
+  origin-allowlist proofs remain outside the model.
+
+### Aletheore-native Go cross-file open redirect (2026-12-21)
+
+- The Go graph-taint pass follows request query input through a resolved helper
+  into the URL argument of `http.Redirect`. Findings carry CWE-601 and the CLI
+  `request-input-to-open-redirect` category.
+- A route-to-redirect integration case and a fixed local destination control
+  pass. The complete graph-taint module passed (**237 passed**); Ruff and
+  `git diff --check` passed. Aliased `net/http` imports and custom redirect
+  wrappers remain outside this bounded model; this is not held-out precision.
+
+### Aletheore-native PHP cross-file open redirect (2026-12-21)
+
+- The PHP graph-taint pass follows route input through resolved helpers into
+  `header("Location: ...")` when the location text contains tainted data.
+  Findings carry CWE-601 and map to the shared CLI open-redirect flow category.
+- Tests cover a tainted header destination and a fixed local location. The
+  complete graph-taint suite passed (**243 passed**); Ruff and
+  `git diff --check` passed. This remains bounded to the common `header` form;
+  custom wrappers and origin-allowlist proofs are not modeled.
+
+### Aletheore-native Ruby cross-file open redirect (2026-12-21)
+
+- The Ruby graph-taint pass follows route parameters through resolved helpers
+  into `redirect_to(...)`. Findings carry CWE-601 and the shared CLI
+  `request-input-to-open-redirect` category.
+- Positive flow and fixed local destination controls pass with the complete
+  graph-taint suite (**243 passed**); Ruff and `git diff --check` passed.
+  Framework wrappers and same-origin / allowlist proofs remain outside this
+  LOW-confidence candidate model.
+
+### Aletheore-native Java cross-file open redirect (2026-12-21)
+
+- The Java graph-taint pass follows a route parameter through a resolved helper
+  into servlet `sendRedirect(...)`, emits CWE-601, and exports the shared CLI
+  open-redirect dataflow category.
+- A cross-file servlet redirect and fixed local destination control pass with
+  the complete graph-taint suite (**243 passed**); Ruff and `git diff --check`
+  passed. Other redirect APIs and origin-allowlist proofs remain unmodeled.
+
+### Dev Container automatic lifecycle command hint (2026-12-21)
+
+- Added `devcontainer-lifecycle-command` for the Dev Container JSON lifecycle
+  keys `initializeCommand`, `onCreateCommand`, `updateContentCommand`,
+  `postCreateCommand`, `postStartCommand`, and `postAttachCommand`. It is an
+  INFO/LOW hint because lifecycle commands are common and require trust/context
+  review; the rule points to the external-code execution boundary rather than
+  claiming each command is malicious.
+- The fixture corpus includes a repository bootstrap command and a safe
+  Dev Container with no lifecycle command. The full Semgrep fixture replay,
+  CWE metadata check, and audited safe-control check passed (**3 passed**).
+  Catalog positive-language and safe-control invariants passed (**2 passed**);
+  Ruff and `git diff --check` passed.
+
+### `.envrc` remote code sourcing hint (2026-12-21)
+
+- Added `envrc-remote-code-execution` for `source_url` and download-to-shell
+  pipelines in `.envrc`, which can run when a developer trusts the directory.
+  It is an INFO/LOW hint; it does not flag ordinary local environment setup.
+- Fixtures cover a remote bootstrap with checksum syntax and a local `PATH_add`
+  setup control. The full Semgrep fixture replay, security metadata and audited
+  safe-control checks validate the new rule and its marked lines; five catalog
+  tests passed (**5 passed in 33.77 seconds**), with Ruff and
+  `git diff --check` clean.
+
+### Aletheore-native Python cross-file template injection (2026-12-21)
+
+- The Python graph-taint pass follows route-derived values through resolved
+  helper calls into `jinja2.Template`, `Environment.from_string`, and
+  `render_template_string` source arguments. Findings carry CWE-1336 and map
+  into the CLI `request-input-to-template-injection` dataflow category.
+- A request-to-helper-to-template-source flow is detected, while ordinary
+  untrusted template context data remains quiet. The full graph-taint suite
+  passed (**245 passed**); Ruff and `git diff --check` passed. The model is
+  intentionally limited to common Python template-source APIs and resolved
+  local call edges.
+
+### Aletheore-native template injection across backlog languages (2026-12-21)
+
+- Extended graph-backed source-to-sink candidates to JavaScript/TypeScript
+  (`Handlebars.compile`, `ejs.render`, `pug.compile`), Ruby (`ERB.new`,
+  `Haml::Engine.new`), and Java FreeMarker `Template` constructors that read
+  source through `StringReader`. Python continues to cover Jinja `Template`,
+  `Environment.from_string`, and `render_template_string`.
+- All four languages export CWE-1336 with the CLI
+  `request-input-to-template-injection` category. Cross-file positive tests
+  validate each language; static template source with untrusted context data
+  is quiet for all four. The full graph-taint suite passed (**253 passed**),
+  Ruff passed, and `git diff --check` passed. Framework aliases, other Java
+  template engines, and dynamic render APIs remain outside this bounded model.
+
+### Aletheore-native Java JNDI lookup flow (2026-12-21)
+
+- The Java graph-taint pass now follows route parameters through resolved
+  cross-file calls into `Context.lookup(...)` and `InitialContext.lookup(...)`
+  style receivers, emitting CWE-90 and CLI
+  `request-input-to-jndi-injection` dataflow paths. The model only covers
+  common context receiver names and direct lookup arguments.
+- A route-to-helper lookup is detected, while a fixed server-owned JNDI name
+  stays quiet. The full graph-taint suite passed (**255 passed**), Ruff passed,
+  and `git diff --check` passed. This is candidate evidence, not proof of
+  complete JNDI alias, wrapper, or sanitizer coverage.
+
+### Shared Python LDAP source, sanitizer, and native graph flow (2026-12-21)
+
+- The Python LDAP Semgrep rule now consumes the shared Flask, Django, and
+  FastAPI request source models plus a named `ldap.filter.escape_filter_chars`
+  sanitizer model. The native Python graph also follows a request value across
+  a resolved helper into an LDAP `search`/`search_s` filter and uses the same
+  runtime sanitizer registry for local assignments.
+- The graph reports CWE-90 and the CLI `request-input-to-ldap-injection`
+  path. Cross-file positive and escaped-value controls pass. Shared graph/model
+  tests passed (**302 passed**); the full deterministic Semgrep catalog passed
+  (**13 passed in 42.87 seconds**).
+
+### Aletheore-native Python and JavaScript NoSQL structure flows (2026-12-21)
+
+- Added a shared runtime source model for structured request JSON and keep it
+  separate from scalar query/form sources for Python and JavaScript. The
+  native graphs carry that structured-data label through resolved helpers into
+  common document database query methods (`find`, `find_one`, update/delete
+  variants, and `aggregate` for Python; `find`, `findOne`, `updateOne`,
+  `deleteOne`, and `aggregate` for JavaScript).
+- Structured JSON reaching a query is reported as CWE-943 and maps into CLI
+  `request-input-to-nosql-injection`; a scalar request value used as an
+  ordinary query field stays quiet. Cross-file positives and safe scalar
+  controls are covered in both languages. The combined graph/model suite
+  passed (**313 passed**); Ruff and `git diff --check` passed.
+
+### Native graph and Semgrep same-sink corroboration (2026-12-21)
+
+- Confirmed the orchestrator merges a native Aletheore graph candidate with a
+  Semgrep finding only when path, line, security category, and CWE agree. The
+  Semgrep row stays primary and retains the graph source and call hops as
+  corroborating evidence.
+- Added regression coverage for both result orderings using the cross-file
+  NoSQL flow shape. This extends the existing Joern-specific merge test and
+  guards against duplicate author-facing findings when the engines corroborate
+  one sink. The regression exposed and fixed an order-dependent case where a
+  native graph finding arrived before its Semgrep counterpart; the old
+  classifier recognized only Joern in the existing-row path.
+- Both ordering cases passed, along with Ruff and `git diff --check`.
+
+### Current custom-catalog benchmark replay (2026-12-21)
+
+- Replayed the current 477-rule custom catalog on the pinned OWASP Java
+  Benchmark 1.2 checkout. Semgrep 1.177.0 ran 80 applicable custom rules on
+  2,740 Java files with four workers, a 10-second rule timeout, a three-timeout
+  threshold, and uncapped target size; it reported 2,813 findings, zero errors,
+  and zero skipped rules. The benchmark was scanned statically and not built or
+  executed.
+- Raw case-level score across ten catalog-supported CWEs: 630 TP, 407 FP, 702
+  FN, and 875 TN (60.8% precision, 47.3% recall). The production Java constant
+  branch filter removed 137 SQL safe-case hits, keeping all 227 SQL vulnerable
+  cases; filtered total was 630 TP, 270 FP, 702 FN, and 1,012 TN (70.0%
+  precision, 47.3% recall). CWE-89 was 100% precision and 83.5% recall on this
+  same inspected planted benchmark. This does not qualify rules for promotion.
+- The reproduction now runs Aletheore's shared taint-model materializer before
+  Semgrep. Directly scanning the source rule directory fails because the shared
+  taint-model references are not Semgrep's native rule schema.
+- Java constant-branch, Semgrep scanner, and shared taint-model tests passed
+  (**74 passed**) with the local system CA bundle set; Ruff and `git diff
+  --check` passed. The full deterministic fixture/catalog suite passed earlier
+  on this head (**13 passed**).
+
+### Java legacy HTML sanitizer and benchmark follow-up (2026-12-21)
+
+- Added the exact Apache Commons Lang `StringEscapeUtils.escapeHtml` call to
+  the shared Java sanitizer registry used by Semgrep materialization and the
+  native runtime model. The Java safe fixture exercises it, and the runtime
+  sanitizer regression confirms its language-scoped lookup.
+- On the same pinned OWASP development benchmark, the updated catalog kept all
+  207 vulnerable CWE-79 cases while safe-case alerts fell from 119 to 115.
+  Raw CWE-79 precision rose from 63.5% to 64.3%, with 84.1% recall unchanged.
+  Rules remain hints; this corpus has already informed rule development.
+- The deterministic catalog, graph taint-model, and shared Semgrep taint-model
+  suites passed (**65 passed**); Ruff and `git diff --check` passed.
+- Interprocedural sanitizer verification remains open: the remaining benchmark
+  XSS alerts include sanitization performed inside a separate helper method.
+
+### Java and JavaScript graph sanitizer-return summaries (2026-12-21)
+
+- The native cross-file graph now recognizes a uniquely resolved Java or
+  JavaScript/TypeScript helper as an HTML sanitizer only when every explicit
+  return directly applies a shared, language-specific sanitizer to the same
+  declared parameter. The caller's taint transfer then marks the helper call
+  safe, including when the request expression is passed directly.
+- Raw-return and mixed sanitized/raw-return helpers remain tainted. Ambiguous
+  helpers, aliases, non-direct sanitizer expressions, and unresolved calls do
+  not receive a safe summary. This improves graph-backed XSS precision; it does
+  not suppress separate Semgrep findings or establish held-out precision.
+- Cross-file positive/safe and raw/mixed-return controls pass. The full native
+  graph-taint suite passed (**267 passed**); Ruff and `git diff --check` passed.
+- Equivalent return-value summaries remain to be added to the other native
+  language passes, and return/alias propagation beyond direct HTML sanitizer
+  wrappers is still incomplete.
+
+### Python and Go graph sanitizer-return summaries (2026-12-21)
+
+- Extended the strict direct-return proof to Python helpers using the shared
+  HTML sanitizer registry and Go helpers using `html.EscapeString` or
+  `template.HTMLEscapeString`. Resolved calls that return an encoded parameter
+  no longer carry XSS taint into a later helper; mixed encoded/raw returns
+  remain tainted.
+- Cross-file positive and mixed-return regressions pass for both languages.
+  The full graph-taint suite passed (**271 passed**); Ruff and `git diff
+  --check` passed.
+- Native HTML sanitizer-return summaries now cover Python, JavaScript/
+  TypeScript, Go, and Java. Equivalent proofs remain for C#, PHP, Ruby, Rust,
+  Kotlin, and Swift; generic return-value and alias propagation are still
+  incomplete.
+
+### Rust graph sanitizer-return summary (2026-12-21)
+
+- The Rust graph now proves a return value safe when every explicit return and
+  the function's tail expression directly applies a shared HTML sanitizer to
+  the same parameter. It handles borrowed parameter expressions used by
+  `html_escape::encode_text`; conditional mixed raw/encoded returns stay
+  tainted.
+- Positive wrapper and mixed-return controls pass. The full graph-taint suite
+  passed (**273 passed**); Ruff and `git diff --check` passed. Native
+  sanitizer-return summaries now cover five of the 13 supported languages.
+
+### C# and Kotlin graph sanitizer-return summaries (2026-12-21)
+
+- Extended the same conservative proof to C# methods returning framework HTML
+  encoders and Kotlin helpers returning Jsoup-cleaned values. Kotlin argument
+  wrapper nodes are unwrapped before both direct sanitizer checks and resolved
+  helper-call checks.
+- Paired positive and mixed raw/encoded-return controls pass for both
+  languages. The full graph-taint suite passed (**277 passed**); Ruff and
+  `git diff --check` passed. Native HTML sanitizer-return summaries now cover
+  seven of 13 supported languages; PHP, Ruby, and Swift remain for this
+  sanitizer-specific improvement.
+
+### PHP, Ruby, and Swift graph sanitizer-return summaries (2026-12-21)
+
+- Added strict return summaries for PHP functions, Ruby methods, and Swift
+  functions. A helper is treated as an encoder only when all recognized
+  returns directly apply a shared sanitizer to the same declared parameter;
+  mixed encoded/raw paths keep their taint.
+- Cross-file positive and mixed-return controls pass in all three languages.
+  The full graph-taint suite passed (**283 passed**); Ruff and `git diff
+  --check` passed. Sanitizer-return summaries now cover the 11 web-oriented
+  parser languages (including JavaScript and TypeScript); C and C++ focus on
+  other native security flows. Generic return-value and alias propagation
+  remain incomplete.
+
+
+### Native graph taint consumes exact SCIP edges (2026-12-21)
+
+- Native cross-file taint now traverses both statically resolved call edges and
+  compiler-grade exact edges merged from SCIP, across all 13 supported language
+  families. Inferred edges remain excluded from taint paths to preserve the
+  conservative behavior.
+- Added a regression proving an exact cross-file edge carries request input to
+  a SQL sink; the existing inferred-edge negative control remains in place.
+  The full graph-taint suite passed (**284 passed**). Ruff passed on the graph
+  taint modules and test, and `git diff --check` passed.
+- This makes SCIP integration useful to the native taint engine, but does not
+  resolve the broader graph-coverage gaps: ambiguous/dynamic calls, alias
+  propagation, and missing compiler indexes still limit paths in real repos.
+
+### Native SCA reachability consumes exact SCIP edges (2026-12-21)
+
+- The native SCA reachability layer now follows both resolved call-graph edges
+  and compiler-grade exact SCIP edges for package-call and Go vulnerable-symbol
+  reachability. Inferred edges remain excluded, preserving the existing
+  unresolved result for uncertain calls.
+- Added exact-edge regressions for Go symbol reachability and npm package-call
+  reachability, while retaining inferred-edge negative coverage. The full SCA
+  reachability suite passed (**58 passed**); Ruff and `git diff --check` passed.
+
+### SCIP merge to native taint integration (2026-12-21)
+
+- Added an end-to-end graph regression that builds a synthetic SCIP index,
+  merges its compiler-grade handler-to-helper edge into Aletheore's call graph,
+  then confirms the native Python taint pass follows that exact edge from a
+  request source to a cross-file SQL sink. Existing resolved and inferred-edge
+  controls remain covered.
+
+### Rust Axum and Actix extractor parameter sources (2026-12-21)
+
+- Native Rust graph taint now seeds request data from modeled `Query`, `Path`,
+  and `Form` handler parameters, including destructured bindings such as
+  `Query(query): Query<Input>`. Parameter binding extraction skips extractor
+  type names so they are not mistaken for request values, while preserving
+  formal argument positions for interprocedural call transfer.
+- Added an Axum handler-to-helper-to-SQL regression with no route-template
+  parameter and no in-body request accessor; the source exists only in the
+  handler's extractor argument. The focused regression and full graph-taint suite passed (**286 passed**);
+  Ruff and `git diff --check` passed.
+
+### Native TypeScript NestJS parameter sources (2026-12-21)
+
+- The native TypeScript graph now seeds request values from NestJS `@Query`,
+  `@Param`, `@Body`, and `@Headers` method parameters when the route graph marks
+  the handler as NestJS. Added cross-file SQL coverage for a decorated handler,
+  plus a safe literal-argument route control.
+- The graph and shared runtime-model tests pass as part of the **340-test**
+  graph/model suite. The full real-Semgrep marked-fixture replay also passes
+  (**1 passed**, 12 deselected) after removing invalid decorator patterns.
+- Semgrep's current JS/TS parser rejects parameter-decorator patterns in the
+  shared taint registry, so this NestJS parameter flow is currently supplied by
+  Aletheore's native graph engine; direct Semgrep-only scans do not gain this
+  source model yet.
+
+### CodeQL regex hardening for SQL identifiers (2026-12-21)
+
+- Made quoted, bracketed, and bare SQL identifier components possessive in
+  `_IDENT`, preventing backtracking inside the identifier portions used by
+  qualified-name regexes. This preserves complete token consumption while
+  bounding the hostile repeated-identifier suffix called out by CodeQL.
+- Added a 10,000-component adversarial qualified-identifier control. The full
+  schema-index scanner suite passed (**51 passed**); Ruff and `git diff
+  --check` passed.
+- The separate URL finding from the PR thread is already addressed in current
+  code: configured SonarQube URLs are reduced with `urlsplit(...).hostname`,
+  and the network-plan test compares the expected GitHub API domain by exact
+  equality.
+
+### Native graph object-field taint forwarding across supported languages (2026-12-21)
+
+- Native graph taint now follows explicit function-local field writes such as
+  `state.query = value` across all 13 supported language IDs: Python,
+  JavaScript, TypeScript, Java, C#, Go, Rust, Kotlin, Ruby, PHP, Swift, C, and
+  C++. Indexed containers and general heap aliasing remain out of scope. Swift
+  assignment nodes now expose their assignable expression and right-hand side
+  to the taint pass.
+- Added cross-file SQL positive cases across the language adapters, numeric
+  sanitizer quiet controls for Python and JavaScript/TypeScript, and a Swift
+  fixed-literal quiet control. Added a Python integration case confirming the
+  native field flow is emitted through CLI `dataflow_paths`. The focused
+  field-flow set passed (**11 passed**); the full graph-taint suite passed
+  (**303 passed**), along with Ruff and `git diff --check`.
+
+### Scope C/C++ numeric validator proofs to caller-resolved definitions (2026-12-21)
+
+- The graph-memory pass no longer groups numeric validators by simple name
+  across the entire repository. A caller can use a proven validator only when
+  a unique same-file definition exists or a trusted graph edge resolves to a
+  unique proven definition. This prevents an unrelated same-named helper from
+  blocking a valid proof or lending a proof to an unsafe helper.
+- Added a duplicate-name regression. Replaying the local CASTLE CWE-89 C250
+  subset now gives native graph SQL candidates on cases 89-1 through 89-6 and
+  none on safe case 89-8. Semgrep 1.177.0 reports cases 89-1 through 89-5,
+  89-8, and 89-9 with no scan errors. The combined case-level result remains
+  six true positives, two false positives, zero false negatives, and two true
+  negatives; the two combined false positives are Semgrep's safe-case alerts.
+  The full graph-taint suite passes (**304 passed**); Ruff and
+  `git diff --check` pass. This small development corpus is not held-out
+  precision evidence.
+
+### Track C++ standard input extraction in native graph taint (2026-12-21)
+
+- C++ `std::cin >> value` and chained extraction previously did not seed the
+  native graph flow, even though `std::getline` and `std::cin.getline` did.
+  The pass now follows extraction from the standard input stream into the
+  extracted variable, including chained `>>` operations.
+- Added cross-file SQL positive cases for single and chained extraction, plus
+  quiet controls for `std::cout` and integer right shift. The focused cases
+  pass; the full graph-taint suite passes (**307 passed**) and Ruff passes.
+
+### Exercise Python framework route-parameter graph sources (2026-12-21)
+
+- Added cross-file SQL graph fixtures for Flask `<path:item>`, FastAPI
+  `Path(...)`, and Django `kwargs` route inputs. Added a quiet control proving
+  a Flask handler parameter absent from the route is not treated as
+  request-derived.
+- All four cases pass. The full graph-taint suite passes (**311 passed**),
+  and Ruff passes. These fixtures exercise existing route-source behavior;
+  broader held-out framework precision is still outstanding.
+
+### Follow Python function-local imports in package reachability (2026-12-21)
+
+- PyPI reachability previously recognized imports only at module scope. A
+  route handler importing a vulnerable package inside its function was left
+  `unknown` even when the package call was direct and the handler was known.
+  The SCA pass now maps unconditional function-body imports and named imports
+  to the function's package calls. Reassigned local import names remain
+  unknown rather than being promoted.
+- Added route-reachable and reassigned-name controls. The full SCA reachability
+  suite passes (**60 passed**), and Ruff passes. Conditional imports, indirect
+  dispatch, and advisory-vulnerable-symbol proof remain outside this direct
+  package-call model.
+
+### Add Java graph LDAP filter flows and sanitizer semantics (2026-12-21)
+
+- Java native graph taint now follows request-derived filter text across a
+  resolved call into `DirContext.search`. It keeps the common parameterized
+  `search(base, "(uid={0})", values, controls)` overload quiet and recognizes
+  Spring LDAP `LdapEncoder.filterEncode` for local sanitizer assignments.
+- The same sanitizer is registered in the shared Semgrep taint model and used
+  by the JVM LDAP rule. A Semgrep fixture covers both a tainted filter and an
+  encoded assertion value. The Java graph-taint suite passes (**314 passed**);
+  shared graph/Semgrep taint-model tests pass (**53 passed**); and the live
+  deterministic fixture test passes (**1 passed**). Broader held-out LDAP
+  precision remains unmeasured.
+
+### Detect explicit C# XML resolver enablement (2026-12-21)
+
+- The C# XML entity rule now also detects assigning an `XmlUrlResolver` to
+  parser settings, in addition to enabling DTD parsing. A null resolver and
+  prohibited DTD controls remain quiet in the fixture.
+- The live Semgrep deterministic fixture run passes (**1 passed**). This is
+  configuration-pattern coverage; XML parser wrappers and held-out XXE
+  precision remain open.
+
+### Cover Java StAX external-entity properties (2026-12-21)
+
+- The Java XML rule now detects StAX `XMLInputFactory` settings that enable
+  external entities or DTD support, both by constants and by their property
+  strings. The fixture includes enabled and disabled forms alongside the
+  existing SAX feature controls.
+- The full live deterministic Semgrep fixture test passes (**1 passed**).
+  This remains configuration-pattern coverage, not a general proof that all
+  XML parsing paths are safe.
+
+### Expand Python XXE parser configuration coverage (2026-12-21)
+
+- The Python XXE rule now flags lxml `load_dtd=True` and Python SAX settings
+  that explicitly enable external general or parameter entities, by constants
+  or standard feature URIs. Disabled parser settings remain quiet.
+- The full live deterministic Semgrep fixture test passes (**1 passed**).
+  Dynamic feature-name construction and custom parser wrappers remain outside
+  the rule's static configuration model.
+
+### Model browser message data as a client-side XSS source (2026-12-21)
+
+- The shared JavaScript/TypeScript browser source model now treats `event.data`
+  as attacker-controlled only inside a `message` listener. Added a DOM sink
+  positive, a DOMPurify-sanitized negative, and a non-message `.data` negative.
+- The full live deterministic Semgrep fixture test passes (**1 passed**),
+  shared taint-model tests pass (**4 passed**), and Ruff passes. Origin-check
+  control-flow is not modeled, so a validated message source can still remain
+  a candidate.
+
+### Flag broad HTTPS framing in CSP policies (2026-12-21)
+
+- The CSP hint now flags `frame-ancestors https:` and `frame-ancestors http:`
+  because each permits framing by every origin using that scheme. A
+  `frame-ancestors 'self'` control remains quiet.
+- The full live deterministic Semgrep fixture test passes (**1 passed**).
+  This remains a syntax-level CSP hint; policy composition across multiple
+  headers and meta tags is not evaluated.
+
+### Shared cross-file return and alias summaries (2026-12-21)
+
+- Integrated the shared graph-return-flow engine from PR #1960 into the latest
+  #1942 graph code. It summarizes returned request sources and parameters,
+  sanitizer returns, caller-visible parameter/field/container writes, and
+  receiver field reads/clears across Python, JavaScript/TypeScript, Java,
+  Kotlin, C#, Go, PHP, Ruby, Rust, Swift, C, and C++.
+- Kept the later framework and security models active, including NestJS
+  decorated parameters, Java LDAP filter flow, and C/C++ call-site-scoped
+  numeric validator proofs. A regression uncovered that writes through an
+  object parameter were being treated as local rebinding; summaries now
+  preserve the caller-side access path and keep simple parameter rebinding
+  local.
+- The return/alias and graph-model batch passed (**582 passed, 17 skipped**).
+  The scanner/CLI/Semgrep batch passed (**495 passed**); its uncapped-file
+  integration test also passes when given the system certificate bundle.
+  Ruff and `git diff --check` pass. These are fixture and integration results,
+  not held-out precision evidence.
+- Remaining graph precision work includes path-sensitive proof that a check
+  dominates the sink, more framework source/sanitizer validation on held-out
+  repositories, and real-repository false-positive measurement. The
+  repository-wide local pytest run remains in progress and has no final result
+  yet.
+
+### Native language-checker inventory visibility (2026-12-21)
+
+- Removed the per-source 512 KB cutoff from the opt-in native language checker
+  inventory, so larger supported-language files are passed through to the
+  checker. Source paths are now ordered deterministically, and symlinked source
+  files are explicitly reported as skipped instead of being followed.
+- The existing 500-file and 8 MiB aggregate inventory budgets remain, but every
+  source omitted by either budget is now reported through `tools_skipped`;
+  repositories where all candidates are omitted return an unchecked result.
+  The orchestrator preserves those details even when no language checker ran,
+  avoiding a truncated inventory being presented as a complete clean run.
+- Added integration coverage for a 2 MiB+ source file, both inventory budgets,
+  and symlink skips. `src/tests/test_language_tools.py` passes (**17 passed**),
+  Ruff passes for the changed implementation and tests, and `git diff --check`
+  passes. The repository-wide test session started at the earlier graph head is
+  still live and does not cover this change.
+- Orchestrator coverage verifies the inventory skip survives when all checkers
+  are skipped. The full static-analysis orchestrator suite passes (**38
+  passed**).
+
+### C and C++ dependency lockfile coverage (2026-12-21)
+
+- Added vcpkg manifest and lockfile discovery, plus Conan text/Python manifest
+  and lockfile-presence checks. Conan Python coverage recognizes package
+  declarations in `requirements()` and top-level `requires` assignments, while
+  ignoring `self.requires` calls in unrelated methods. Empty manifests and
+  Conan generator-only files do not require a lockfile; dependency declarations
+  do. This complements the existing C/C++ floating-version and Git/URL rules.
+- These checks establish lockfile presence only. They do not claim vulnerability
+  advisory coverage or package-call reachability for vcpkg or Conan; SCA output
+  keeps those ecosystems outside supported advisory adapters.
+- Regression cases cover missing/present lockfiles for vcpkg, Conan text, and
+  both Conan Python forms, plus empty-manifest controls. The dependency
+  lockfile suite, including the controls, passes (**52 passed**); the combined
+  dependency lockfile and vulnerability suites pass (**186 passed**). Ruff and
+  `git diff --check` pass.
+
+### Keep DAST MCP coverage explicit (2026-12-21)
+
+- Added the bounded DAST tool to the MCP evidence-coverage map as an
+  evidence-backed operation: it reads mapped endpoints, sends authorized live
+  HTTP requests, and saves a report. It is listed as a network operation in
+  the tool inventory instead of the offline unknown-target lookup sweep.
+- The MCP definition budget now includes the permission-gated DAST tool and
+  its request bounds. MCP coverage, inventory, profile budget, and DAST
+  authorization/report tests pass (**8 passed**).
+
+### Run deterministic safe controls against the combined rule catalog (2026-12-21)
+
+- The full real-Semgrep fixture replay now loads the single combined config
+  used by repository scans and asserts that every explicit `ok:` control in
+  the catalog's declared fixture cases stays quiet after the same Java and
+  Python post-filters used in production. This complements the existing
+  positive-line checks, which previously could pass while an `ok:` line also
+  matched.
+- The first run surfaced an ambiguous PHP fixture marker placed between an
+  unused cURL handle and a separate positive case. Moving the safe marker onto
+  the actual unused-handle line fixed the fixture annotation. Added the
+  remaining safe-only ASP.NET, Go template, and Python performance fixture
+  cases; a catalog-ID inventory confirms all **1,310** rule-tagged `ok:`
+  controls are represented. The combined 477-rule replay, positive markers,
+  and safe controls pass (**1 passed in 65.99 seconds**); Ruff and
+  `git diff --check` pass. These fixture controls improve regression coverage
+  but do not measure real-repository precision.
+
+### C/C++ scanf memory input follow-up (2026-12-21)
+
+- Added C and C++ coverage for unbounded `scanf` string/scanset conversions,
+  with bounded widths, assignment suppression, and escaped percent controls.
+  C and C++ external-input models now carry `scanf`, `fscanf`, and `sscanf`
+  buffer writes into existing unbounded append and string-copy rules; both
+  rules link the language-specific input models, and the copy rule recognizes
+  `std::strcpy` as well. Regression fixtures cover `read`, `recv`, `fgets`,
+  `fread`, `getenv`, `scanf`, and quiet trusted literals.
+- The full combined-catalog gate exposed both a missing C++ model link and the
+  qualified `std::strcpy` sink form. After correcting both, the complete
+  positive/safe-control gate passed (**1 passed in 69.05 seconds**); Ruff and
+  `git diff --check` passed.
+- The current catalog contains 479 rules. CASTLE observations prompted this
+  targeted gap closure. Aletheore's C/C++ graph now proves direct ASCII string
+  literal copies that exceed an unambiguous local `char` array capacity. It
+  skips escaped/non-ASCII literals, unknown capacities, and ambiguous local
+  declarations; an exact-fit copy remains quiet. Exact same-sink/CWE Semgrep
+  overlaps retain the primary rule row and carry the graph capacity proof as
+  corroborating evidence, promoting that row to HIGH confidence. On the
+  pinned ten-case CWE-787 slice, the Semgrep input/copy rules plus this graph
+  proof reports 5 TP, 0 FP, 1 FN, and 4 TN (100% precision, 83.3% recall). The
+  graph adds the statically provable oversized-literal case; the one remaining
+  miss is an array-length calculation bug. This corpus was inspected during
+  development and is not held-out; this narrow score is not broad C/C++ memory-safety
+  recall. Checksums and reproduction details are in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.
+
+### Exact path-containment evidence in graph guard facts (2026-12-21)
+
+- A bare `Path.is_relative_to(base)` call is not enough to prove safety: the
+  candidate may be unresolved and the base may be attacker controlled. Graph
+  guard facts now keep that shape weak and only promote a path sink when the
+  exact sink value is canonicalized, the root is trusted and resolved, and the
+  containment check dominates the sink. The proof reuses the native Python
+  path-containment logic and covers `is_relative_to`, `commonpath`, and early
+  rejection. Untrusted roots, candidate overwrites, and checks of another path
+  remain unproven.
+- Opaque-call uncertainty recognizes PHP `$this` when the current class
+  defines the method and Go receivers when the receiver's declared or literal
+  type has the matching repository method. External same-named methods remain
+  unclassified as repository calls.
+- Added positive proof cases for both APIs and negative cases for unresolved
+  candidates and caller-controlled roots, plus unresolved PHP/Go receiver
+  cases and a Go same-name non-method control. The affected guard, helper,
+  graph-taint, and Python containment suites passed (**675 tests**); Ruff and
+  `git diff --check` passed. These tests establish the modeled proof cases, not
+  held-out path-traversal precision.
+- Follow-up review hardening keeps one shared proof result for validation and
+  reported evidence, so a weaker earlier check cannot be reported when a later
+  guard is the one that actually proves the sink safe. Post-check early-exit
+  validation must be a direct statement in the containing function/module;
+  conditional and nested guards no longer promote sinks after a bypass path.
+  Regression tests cover nested early exits, a nested-function guard, and a
+  reassignment followed by a valid later guard. The four affected suites now
+  pass (**678 tests**); Ruff
+  and `git diff --check` pass.
+
+### C/C++ in-place shell allowlist proof (2026-12-24)
+
+The C/C++ graph pass now recognizes a narrow in-place cleanup helper that
+copies only alphanumeric, slash, underscore, and dot characters into a fresh
+buffer and overwrites the original argument. It clears a shell finding only
+when the call cleans the exact untrusted suffix after a fixed literal command
+prefix, the full buffer reaches `system` afterward, and there are no
+intervening writes, aliases, or calls that receive the command buffer.
+Regression controls keep findings when cleanup starts one byte too late or
+when tainted data is appended again after cleanup.
+
+CASTLE-C250's label-based replay moved to **27 true positives, 5 false
+positives, 123 false negatives, 95 true negatives, and 0 skipped cases** over
+250 cases, 25 CWEs, and 94 graph edges. The remaining misses mostly come from
+CWE classes outside this scanner's current implementation. This is
+same-corpus development evidence, not held-out precision evidence. The full
+C/C++ graph suite passes **752 tests**; Ruff and `git diff --check` pass.
+
+### C/C++ unreachable fixed-prefix command guard (2026-12-24)
+
+The C/C++ graph pass now proves a shell sink unreachable when a same-function
+loop scans a command string from index zero, rejects a character that is
+fixed by a preceding literal prefix, returns on that rejection, and the
+command buffer is unchanged before the later shell call. The proof checks
+the same branch reaches both guard and sink and rejects `goto` paths. A
+control where the guard logs but does not return retains the finding.
+
+CASTLE-C250 now scores **27 true positives, 4 false positives, 123 false
+negatives, 96 true negatives, and 0 skipped cases** across all 250 cases.
+This suppresses the safe-labeled CASTLE-78-8 shell alert while preserving its
+separate buffer-overflow finding. The remaining misses mostly come from CWE
+families outside this graph pass's current coverage; these are same-corpus
+development results, not held-out precision evidence. The complete C/C++
+graph suite, Ruff, and `git diff --check` pass.
+
+### C/C++ proof for cleared path input (2026-12-24)
+
+The graph pass now suppresses a path-traversal candidate when `main` clears
+`argv[1][0]` to NUL before a fixed-root `snprintf` uses `argv[1]`, and the
+resulting destination is passed to the filesystem sink without intervening
+input or destination writes. The proof is exact to that argument, builder,
+root literal, and sink path. A control without the clearing assignment keeps
+the finding. The CASTLE-C250 replay now produces **27 true positives, 3 false
+positives, 123 false negatives, 97 true negatives, and 0 skipped cases**.
+CASTLE-22-7 remains flagged because its prefix-only canonical path check
+accepts sibling paths; other remaining misses still reflect unsupported CWE
+families. These are same-corpus development results, not held-out precision
+evidence.
+
+### Native C/C++ cross-file CGI XSS candidates (2026-12-21)
+
+- The native C/C++ graph pass now follows modeled CGI input to the same narrow
+  `printf`/`std::printf` text/html response shape as the Semgrep rules. It
+  emits low-confidence CWE-79 candidates with source and resolved call-hop
+  evidence and maps them into CLI `dataflow_paths`.
+- The shared C/C++ sanitizer model recognizes `xmlEncodeSpecialChars`.
+  Controls cover encoding inside the response helper and before a cross-file
+  call. Source roots include CGI environment values and modeled HTTP accessors
+  such as libmicrohttpd and Crow URL parameters; a raw cross-file response is
+  reported for both C and C++.
+- The focused C/C++ XSS, shared sanitizer-model, return-export, and CLI mapping
+  checks pass. This is intentionally limited to the existing CGI response
+  contract; it does not claim general C/C++ HTML sink coverage or held-out
+  precision.
+
+### Guard control-flow and C/C++ helper-mediated use-after-free (2026-12-21)
+
+- JavaScript `res.sendStatus()`, `next()`, and arbitrary `.next()` calls no
+  longer count as function exits: statements after those calls remain on the
+  analyzed path. An explicit `return next()` still exits through the ordinary
+  return-statement handling. Regression cases keep an invalid-value path
+  unguarded after response/middleware calls and prove the return case.
+- JavaScript regex literal flags are preserved by the guard parser. Multiline
+  (`m`) anchors and stateful global/sticky (`g`/`y`) `.test()` calls cannot
+  establish a strong check; ordinary anchored numeric regexes remain covered
+  by the existing positive fixtures. Slash delimiters inside escaped patterns
+  and character classes are parsed without dropping the trailing flags; `[` is
+  treated as class content until its closing `]`. The `v` flag stays
+  conservative because it changes character-class syntax.
+- The C/C++ graph memory pass now summarizes direct unconditional frees of
+  pointer parameters across resolved call edges and tracks simple pointer
+  copies and reassignments. This finds helper-mediated use-after-free in both
+  C and C++ while preserving reassignment and pointer-swap controls. On the
+  development CASTLE CWE-416 slice, it reports cases 1 through 6, including
+  the previously missed helper-mediated cases; all four labeled safe cases
+  remain quiet. A summary is discarded if a formal pointer is reassigned
+  before the free, including `++`/`--` update expressions, avoiding a false
+  report when a helper frees a replacement allocation or shifted pointer.
+  Summary composition follows wrappers into uniquely resolved helper chains.
+  Helper summaries now include a free only when the helper call is a direct
+  top-level statement reachable before a terminal statement. Calls nested in
+  `if` branches or short-circuit expressions, and calls after `return`, do not
+  make the wrapper appear to free its parameter on every returning path.
+  A conditional early `return` or `goto` also stops later free-summary
+  collection, because some normal-return path can bypass that free.
+  The complete ten-case slice scores **6 TP / 0 FP / 0 FN / 4 TN** with no
+  skipped files. This small, inspected slice is development evidence, not
+  held-out recall or precision evidence; reproduction details are in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE416_2026-12-21.md`. Summary
+  composition's two-hop cross-file regression covers the wrapper path.
+- The graph guard, helper, path-containment, return-flow, and graph-taint suites
+  pass (**893 tests** after adding C/C++ conditional-helper and JavaScript
+  regex-constructor regressions). Ruff F checks and `git diff --check` pass. The PR's
+  hosted matrix was queued at this revision, so hosted cross-platform results
+  were not yet available when this entry was written.
+
+### Python CLI entry points in native PyPI reachability (2026-12-21)
+
+- Native PyPI package-call reachability now recognizes functions invoked under
+  an exact module `__main__` guard as CLI roots, including direct `main()`,
+  `SystemExit(main())`, and `asyncio.run(main())`. Root detection reuses the
+  existing Python source parse pass. Calls to an ordinary `main` function with
+  no guarded entrypoint stay unknown when there are no route roots.
+- The SCA advisory remains present in every status; this only adds
+  route-or-CLI call-path evidence and does not prove the advisory-listed
+  vulnerable symbol was called. The SCA reachability and CLI summary suites
+  pass (**102 passed**), with Ruff F checks and `git diff --check` clean.
+
+### npm executable bins in native SCA reachability (2026-12-21)
+
+- Native npm reachability now recognizes a direct top-level dependency call in
+  a file named by the package manifest's `bin` field as a CLI root. Ordinary
+  module-level calls remain unpromoted when the file is not a declared binary;
+  absolute and parent-traversing bin paths are rejected, and a symlinked or
+  malformed root manifest is reported as a skip.
+- Positive CLI-bin and non-bin controls pass with the complete SCA reachability
+  suite (**70 passed**), Ruff F checks, and `git diff --check`. This evidence
+  identifies a reachable package call, not use of an advisory-vulnerable
+  function, and never suppresses the advisory.
+
+Rust SCA now also roots package calls in Cargo binary `main` functions. It
+recognizes conventional `src/main.rs` and `src/bin` targets plus explicit
+`[[bin]]` paths, including workspace members; a function named `main` inside
+`src/lib.rs` remains unrooted. Binary paths that escape their package are
+rejected. Default/custom binary positives and the library negative control
+pass with the full SCA reachability suite (**73 passed**), Ruff F checks, and
+`git diff --check`. The annotation still describes package-call reachability,
+not use of the advisory-vulnerable symbol.
+
+Java Maven reachability now recognizes only a `public static void main` with
+the supported `String[]`/`String...` command-line parameter shapes as a CLI
+root. Calls in ordinary helpers, instance methods, wrong return types, and
+invalid `main` signatures stay unresolved without route evidence. Positive and
+negative cases pass with the full SCA reachability suite (**78 passed**), Ruff
+F checks, and `git diff --check`; package-call reachability still does not
+establish vulnerable-symbol use.
+
+Kotlin Maven reachability now recognizes top-level `main()` and
+`main(args: Array<String>)` (including the fully qualified Kotlin array/string
+types) as CLI roots. Ordinary helpers and functions named `main` with an
+unsupported parameter signature remain unresolved without route evidence.
+Positive and negative cases pass with the full SCA reachability suite
+(**81 passed**); this annotation identifies package-call reachability, not
+vulnerable-symbol use.
+
+C# NuGet reachability now recognizes a unique valid static `Main` in an
+unambiguously scoped project whose unconditional `OutputType` is `Exe` or
+`WinExe`. It accepts the C# entrypoint's supported return and parameter forms;
+library projects, invalid signatures, and projects with multiple valid
+entrypoints remain unresolved. The NuGet advisory remains present, and the
+reachability annotation does not prove that the advisory-vulnerable symbol was
+called. The SCA reachability suite passes (**98 passed**), along with Ruff F
+checks and `git diff --check`.
+
+RubyGems reachability now recognizes direct dependency calls under the positive
+body of Ruby's `if __FILE__ == $PROGRAM_NAME` guard, including the reversed
+comparison and `$0` aliases. Calls outside that guard, in its negative or else
+branch, or in helper methods without a resolved call path remain unresolved.
+The advisory remains present; this is package-call reachability evidence, not
+proof that the advisory-vulnerable symbol executed.
+
+SwiftPM reachability now recognizes Swift files under manifest-declared
+`.executableTarget` roots and targets selected by `.executable` products. It
+roots top-level calls in `main.swift` and a valid static, parameterless `main`
+on an `@main` type. Ordinary `.target` libraries and targets with manifest
+`exclude`/`sources` lists stay unresolved because their compiled source set
+needs more manifest evaluation. Positive and safe-control cases pass with the
+SCA reachability suite (**104 passed**), Ruff F checks, and `git diff --check`.
+
+Composer/PHP reachability now roots module calls in files declared by the root
+`composer.json` `bin` field, including extensionless PHP scripts. The PHP graph
+now resolves statically named module-level calls to repository functions, so a
+declared bin can reach a dependency call through a local helper. Ordinary PHP
+files are not roots; absolute, parent-traversing, and symlinked bin paths are
+rejected. The advisory remains present. SCA reachability and PHP call-edge
+suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
+`git diff --check` clean.
+
+### XPath injection source and sink coverage in Ruby, PHP, and C# (2026-12-21)
+
+- Added taint rules for Rails request parameters reaching Nokogiri `xpath` or
+  `at_xpath`, PHP request fields reaching `DOMXPath::query` or `evaluate`, and
+  ASP.NET request values reaching `XPathNavigator.Select`/`Evaluate` or
+  `XPathExpression.Compile`. Each rule uses the shared per-language request
+  source model and carries CWE-643 metadata.
+- Added marked unsafe fixtures and fixed-query controls. The full deterministic
+  Semgrep gate and taint-model registry checks pass (**18 passed**), including
+  the real marked-line replay; Ruff and `git diff --check` pass. This expands
+  explicit framework/API coverage and does not claim complete XPath API or
+  held-out repository coverage.
+
+### SCA reachability and Prisma SQL review corrections (2026-12-21)
+
+- Tightened NuGet CLI roots so a conditional parent `PropertyGroup`, a generic
+  containing type, or an interface cannot make calls package-reachable. Ruby
+  CLI detection now excludes deferred lambda/block bodies while following
+  immediate class-body calls under the positive `__FILE__` guard. SwiftPM
+  manifest label extraction safely handles calls without value arguments.
+- Constrained Prisma raw SQL taint sinks to the exact `$queryRawUnsafe` and
+  `$executeRawUnsafe` method names; added safe controls for unrelated methods.
+  The SCA reachability, taint-model, and complete deterministic Semgrep suites
+  pass (**133 passed**), Ruff F checks and `git diff --check` pass. These fixes
+  keep package reachability as evidence only and do not suppress advisories.
+
+### Java and Kotlin XML external-resource settings (2026-12-21)
+
+- Extended the Java and Kotlin XML entity rules to flag explicit external DTD
+  loading and XInclude enablement, in addition to external entity features and
+  StAX DTD/entity settings. Both fixtures include unsafe and explicitly
+  disabled controls for the new settings.
+- The combined-catalog positive and safe-control replay passed (**1 passed,
+  12 deselected**, 27.73 seconds). The rule remains a configuration signal; it
+  does not prove that a particular parser receives attacker-controlled XML.
+
+### Ruby Nokogiri external DTD loading (2026-12-21)
+
+- Extended the Ruby XML rule to report Nokogiri `DTDATTR` and `DTDVALID` parse
+  options alongside `NOENT` and `DTDLOAD`, which enable external DTD loading or
+  entity substitution. Added marked positive cases for all four settings and a
+  quiet `STRICT` control. This is a parse-option configuration signal, not proof
+  that the parsed XML is attacker controlled.
+
+### Prisma unsafe raw SQL APIs in JavaScript and TypeScript (2026-12-21)
+
+- Added Prisma `$queryRawUnsafe` and `$executeRawUnsafe` as explicit sinks in
+  the JavaScript and TypeScript Semgrep rules and native graph taint adapter.
+  Interpolated request input is covered; values supplied separately to a
+  placeholder query stay quiet, as do Prisma's tagged `$queryRaw`/
+  `$executeRaw` parameterized forms.
+- The cross-file native graph regression passed (**1 passed, 359 deselected**).
+  The combined marked-line positive/safe-control replay also passed (**1
+  passed, 12 deselected**). Afterward, the full graph-taint module passed
+  (**360 passed**) and the full deterministic-rule module passed (**13 passed**).
+  Ruff and `git diff --check` passed. These fixture results do not measure
+  precision on repositories outside the development corpus.
+
+### Hono request sources in native JavaScript/TypeScript SQL flow (2026-12-21)
+
+- The native JS/TS graph now seeds Hono `c.req.query()`, `param()`, `json()`,
+  and `header()` expressions from the shared framework registry. Cross-file
+  tests show request data reaching dynamic SQL while separately bound query
+  values stay quiet.
+- A trial Semgrep source-pattern expansion caused its fixture gate to report
+  separately bound Hono values. That expansion was removed; Semgrep Hono
+  coverage remains open until the rule can distinguish SQL text from bind
+  arguments. Native graph/model tests pass (**410 passed**) and the complete
+  deterministic rule suite passes (**13 passed**).
+
+### C/C++ helper counts divided by a mismatched element type (2026-12-21)
+
+- The native graph now reports a LOW-confidence INFO hint when a resolved helper
+  starts a loop index at zero, increments it by one, and writes
+  `pointer[index]` while it is bounded by its count parameter. The caller must
+  pass `sizeof(array) / sizeof(lower-ranked-floating-type)` for an array that
+  matches the helper's pointer element type. This catches the remaining CASTLE
+  CWE-787 length-calculation shape without promoting it to a proven overflow:
+  C implementations may give the two floating types equal sizes.
+- Cross-file C and C++ regressions cover the mismatched divisor, an exact
+  matching-type control, and a wider divisor that under-counts rather than
+  over-counts. The detector retains the source file and line and marks the
+  finding as a hint with `portable_size_order_proven: false`. This
+  surfaces in CLI findings without inventing a request-to-sink dataflow path.
+  This closes one narrowly modeled development-corpus gap; it is not broad
+  array-bounds or held-out memory-safety coverage.
+- Replaying all ten labeled CASTLE-C250 CWE-787 programs through the current
+  native graph pass now yields six candidate cases and four quiet safe cases.
+  Four candidates are HIGH confidence; the case 787-3 unsafe-copy signal and
+  case 787-6 element-count mismatch remain LOW/INFO hints. This is development
+  coverage, not a six-of-six confirmed-finding claim. The reproducible replay
+  and source/dataset hashes are recorded in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md`.
+
+### C# SqlCommand property and constructor SQL sinks (2026-12-21)
+
+- The native C# graph now recognizes request-derived SQL in a `SqlCommand`
+  `CommandText` assignment followed by `ExecuteReader`, `ExecuteScalar`,
+  `ExecuteNonQuery`, or `ExecuteXmlReader`. It also recognizes SQL text supplied
+  to a `SqlCommand` constructor and later executed through the same local
+  command object or an inline `new SqlCommand(...).ExecuteReader()` call.
+  Receiver types must resolve to `SqlCommand`, including a bounded local
+  variable alias or a declared class field/property of that type.
+- Cross-file route-handler coverage includes unsafe property and constructor
+  forms, direct constructor execution, an aliased receiver, a separately bound
+  parameter control, a command reassigned to a fixed query before execution,
+  a typed class field, and a custom class with the same method/property names.
+  The adapter keeps those distinctions in its LOW-confidence candidate model;
+  custom wrappers, non-local aliases, and held-out precision remain open. The
+  complete native graph-taint suite passes (**364 tests**), along with Ruff and
+  `git diff --check`.
+
+### JavaScript Unicode case-folding in regex guard proofs (2026-12-21)
+
+- A targeted guard harness exposed an unsafe proof: `/^[a-z]+$/iu` can admit
+  non-ASCII code points such as U+212A KELVIN SIGN through Unicode-aware case
+  folding. JavaScript checks carrying both `i` and `u` now remain weak for
+  regex literals and `RegExp` constructors. Multiline, global, sticky, and
+  Unicode-set flags remain rejected by the existing guard model.
+- Node runtime checks confirm the Kelvin-sign case and confirm that `$` without
+  `m` is an end-of-input assertion, so ordinary `/^[0-9]+$/` proofs remain
+  eligible. A safe `i`-flagged digit control also remains proven. The graph
+  guard suite passes (**201 passed**); Ruff and `git diff --check` pass.
+
+### C++ unique_ptr reset use-after-free candidates (2026-12-21)
+
+- The native C/C++ memory pass now treats zero-argument `reset()` on an
+  explicitly declared `std::unique_ptr` as releasing its owned object. It
+  tracks direct dereferences after reset and raw aliases captured by `.get()`
+  before reset. A unique_ptr assigned a fresh allocation before use stays
+  quiet.
+- Resolved unconditional helper calls now carry the reset summary through a
+  reference parameter, including one wrapper layer. Tests cover direct reset
+  dereference, stale `.get()` aliases, local and parameter declarations,
+  helper/wrapper null and fresh-allocation resets, and reassignment to a fresh
+  allocation. A reset with a new allocation retires the caller's old raw
+  aliases and keeps the owner live. Shared-pointer ownership, moved unique_ptr
+  values, and dynamic aliases remain unresolved.
+  The complete graph-taint suite passes (**367 passed**); Ruff and
+  `git diff --check` pass.
+
+### C/C++ constant memcpy and memmove bounds (2026-12-21)
+
+- The fixed-array proof now also checks `memcpy` and `memmove` when the
+  destination is a uniquely sized local `char` array, the source is a simple
+  ASCII literal, and the copy count is an integer literal larger than the
+  destination but no larger than the literal storage. It handles C and
+  namespace-qualified C++ calls.
+- Safe controls cover a larger destination, a smaller or exactly bounded copy,
+  `sizeof(destination)`, and a nonconstant count. These checks prove only this
+  literal-and-constant shape; they do not establish general dynamic copy
+  safety. The full graph-taint suite passes (**369 passed**); Ruff and
+  `git diff --check` pass.
+
+### C# asynchronous SqlCommand flows and C++ reset(nullptr) (2026-12-21)
+
+- C# SQL command sink recognition includes the four asynchronous execution
+  methods. Constructor-taint alias resolution now evaluates an alias at its
+  assignment point, so later reassignment of the original command cannot
+  erase an earlier tainted value or taint an alias that already captured a
+  safe command. Local and parameter shadowing stops class-field fallback.
+- C# taint paths normalize explicit `this.` access with implicit field access;
+  tests cover tainted `this.shared.CommandText`, a safe overwrite through
+  `this.shared`, and a shadowing local. C++ `unique_ptr::reset(nullptr)` now
+  creates a release event for `nullptr`, `NULL`, and `0`, detecting later uses
+  through stale `.get()` raw pointers. For `reset(new T(...))`, it retires the
+  old pointee identity and assigns a fresh live owner identity, so stale raw
+  aliases are flagged while dereferencing the reset owner stays quiet.
+- The full graph-taint suite passes (**371 passed**); Ruff and
+  `git diff --check` pass. These remain bounded graph models, not general
+  alias analysis or held-out precision measurements.
+
+### JavaScript guard proofs with a shadowed process binding (2026-12-21)
+
+- The path-sensitive guard engine no longer treats `process.exit()` as a
+  terminating call when `process` is shadowed by a parameter, local binding,
+  or other file-level declaration. The global Node `process.exit()` case still
+  terminates the path. Regressions cover both the true global and shadowed
+  parameter/object-method forms, alongside the existing `sendStatus`, `.next()`
+  and JavaScript regex-flag guard cases. The guard-fact suite passes
+  (**204 passed**); Ruff and `git diff --check` pass.
+
+### Go guard proofs with a shadowed panic binding (2026-12-21)
+
+- Go's built-in `panic` still ends a path, but a parameter, local function
+  value, package declaration, or import binding named `panic` is treated as an
+  ordinary call. The package scope includes declarations from sibling Go
+  files. Unresolved third-party package names and any skipped Go file disable
+  the builtin proof conservatively. Positive and negative cases cover the
+  builtin, same-file bindings, a package function in another file, and an
+  uncertain imported package. The guard, graph-taint, and helper suites pass
+  (**750 passed**), including an unparseable sibling-file control; Ruff and
+  `git diff --check` pass.
+
+### Java and C# qualified exit calls with shadowed bindings (2026-12-22)
+
+- `System.exit()` and `Environment.Exit()` count as non-returning only when
+  their root names are not shadowed by a type, parameter, local binding, or
+  import/using alias in the analyzed file. Positive tests retain the genuine
+  platform exit behavior; shadowed classes, parameters, and aliases continue
+  to the guarded sink and therefore cannot prove a guard. Combined guard,
+  graph-taint, and helper suites pass (**758 passed**); Ruff and
+  `git diff --check` pass.
+
+### Python process-exit guard calls with shadowed names (2026-12-22)
+
+- Python's `sys.exit()`, `os._exit()`, `os.abort()`, and interactive `exit()`/
+  `quit()` models now check for parameters, assignments, imports, and other
+  declarations that shadow their names. The unqualified `abort()` call is no
+  longer treated as a Python process exit. True system calls stay recognized;
+  tests cover shadowed modules, imported names, and builtin names. The
+  combined guard, graph-taint, and helper suites pass (**769 passed**) with
+  `PYTHONPATH=src` so the test process imports this worktree; Ruff and
+  `git diff --check` pass.
+
+### Ruby Kernel exit methods with overrides and class reopening (2026-12-22)
+
+- Bare `exit`, `abort`, `raise`, and `fail` no longer terminate guard paths
+  when a same-file method, `define_method`, or `alias_method` overrides the
+  Kernel method. Ruby graph loading carries method, dynamic-definition, alias,
+  and included-module overrides across reopened classes in sibling files. An
+  unresolved included module or any skipped Ruby source disables the proof;
+  explicit Kernel and unshadowed builtin behavior remain proven. The combined
+  guard, graph-taint, and helper suites pass (**781 passed**) with
+  `PYTHONPATH=src`; Ruff and `git diff --check` pass.
+
+### Rust exit-macro imports with `#[macro_use]` (2026-12-22)
+
+- Rust guard proofs now refuse to assume `panic!` and `unreachable!` are the
+  standard terminating macros when `#[macro_use]` can import a replacement
+  from another module. Rust function metadata now carries uncertainty across
+  files in the nearest Cargo package; unreadable, malformed, or over-budget
+  sibling files also disable the proof because they could define a macro.
+  Regressions cover local and sibling-module macro definitions, custom
+  qualified macros, `macro_use`, grouped imports, package isolation, skipped
+  siblings, and the unshadowed builtin. The combined guard, graph-taint, and
+  helper suites pass (**790 passed**); Ruff and `git diff --check` pass.
+
+### Follow-up review: shadowed exit bindings across Go, Python, and Ruby (2026-12-22)
+
+- Go guard analysis now collects every name in grouped parameter, variable,
+  constant, and type declarations, including `type_identifier` names and
+  sibling-file package declarations. Regressions cover a multi-name function
+  parameter, package type conversion named `panic`, and grouped package vars.
+- Python exit checks now distinguish qualified `sys.exit`/`os.abort` calls
+  from unrelated local names, recognize direct and aliased `from os import
+  abort`, and collect parameter/assignment bindings without mistaking
+  attribute names or parameter default expressions for bindings. Tests keep
+  fake imports and actual shadows non-terminating; relative `from` imports
+  also remain parse-safe.
+- Ruby guard facts now honor explicit `self.exit` overrides, every module in a
+  multi-module `include`/`prepend`, fully qualified nested class owners, and
+  locally resolved superclass exit overrides across files. A locally resolved
+  superclass with no override retains the builtin exit proof; unknown external
+  superclasses remain conservative. The combined guard, graph-taint, and
+  helper suites pass (**806 passed**); Ruff and `git diff --check` pass.
+
+### Follow-up review: JavaScript response and middleware calls (2026-12-22)
+
+- Guard control-flow handling now treats `next` as a loop-control keyword only
+  for Ruby. JavaScript `next()`, `res.next()`, and other `.next()` calls remain
+  ordinary calls, just like `res.sendStatus(400)`, so statements after them
+  remain reachable in the function-level proof.
+- Added combined regressions where a multiline `/^[0-9]+$/m` check is followed
+  on the rejection path by `sendStatus` or `next` calls. Since multiline `$`
+  can accept a digit prefix followed by a newline, none of these response or
+  middleware calls can establish containment. The combined guard, graph-taint,
+  and helper suites pass (**810 passed**) with `PYTHONPATH=src`; `git diff
+  --check` passes. Ruff is not installed in this worktree.
+
+### C/C++ constant-cap buffer writes (2026-12-22)
+
+- The native C/C++ graph-memory pass now compares literal byte limits on
+  `read`, `pread`, `recv`, `recvfrom`, `fgets`, `fread`, `memcpy`, `memmove`,
+  `memset`, `strncpy`, `snprintf`, `vsnprintf`, `bzero`, and `bcopy` with a
+  uniquely sized local `char` array. It reports a CWE-787 candidate only when
+  the maximum write count exceeds the array capacity. Literal `memcpy` and
+  `memmove` cases already proven by the stronger string-copy analysis stay
+  single findings. Direct `gets(buffer)` also has an explicit graph regression.
+- Cases where the API's limit exceeds capacity remain MEDIUM hints because
+  actual overflow depends on how many bytes the input supplies. Positive and
+  within-capacity controls cover C and C++; dynamic counts and `sizeof`-based
+  expressions stay unresolved rather than guessed. Same-file user-defined
+  functions and uniquely resolved cross-file callees shadow unqualified
+  standard API names, avoiding false proofs for project helpers such as a
+  custom `read`. The combined guard, graph-taint, and helper suites pass
+  (**854 passed**) with `PYTHONPATH=src`;
+  `git diff --check` passes. Ruff is not installed in this worktree.
+
+### Follow-up review: scoped native buffers and exit bindings (2026-12-22)
+
+- C/C++ fixed-buffer proofs now resolve the nearest visible lexical binding at
+  each call site. A nested array can no longer lend its capacity or element
+  type to an outer pointer with the same name, and constant string-copy,
+  constant write, and helper-count checks share that lookup. Explicitly
+  qualified C++ calls are not suppressed by an unrelated unqualified local
+  function with the same short name; resolved project callees remain excluded
+  from standard-library API proofs.
+- Ruby superclass exit modeling now requires exact resolved owner matches.
+  A nested local `A::B` no longer masks an unresolved external superclass `B`;
+  unresolved superclass behavior stays conservative.
+- Python exit-alias discovery now excludes package-relative `from` imports and
+  imports scoped to unrelated functions or classes. Those imports cannot be
+  mistaken for standard-library `os`/`sys` exits in another function.
+- Guard facts, native graph taint, and helper regressions pass together
+  (**862 passed** with `PYTHONPATH=src`). `git diff --check` passes. Ruff is
+  unavailable in this worktree. These are targeted correctness regressions,
+  not held-out precision evidence.
+
+### Release validation on PR #1962 head (2026-12-22)
+
+- `PYTHONPATH=src pytest -q src/tests/semgrep_rules/test_deterministic_rules.py`
+  passes (**13 passed in 38.91s**), exercising the complete deterministic-rule
+  catalog fixture gate, including positive and safe-control markers across
+  supported languages.
+- `ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1 PYTHONPATH=src pytest -q
+  src/tests/test_hostile_repository_corpus.py` passes (**2 passed in
+  219.45s**). This executes the generated 100,000-file repository and validates
+  deep structured inputs, malformed documents, large files, pathological call
+  graphs, symlink loops, changing files, and visible skip evidence within the
+  test's child-process resource bounds.
+- These are release-regression results on the current development branch; they
+  do not replace the missing held-out public-repository precision evaluation.
+
+### Unbounded concurrent fan-out API coverage (2026-12-22)
+
+- The bounded-concurrency hint now recognizes JavaScript and TypeScript
+  `Promise.all`, `allSettled`, `any`, and `race` when used with `.map(...)`, plus
+  Python `asyncio.gather`, `as_completed`, `create_task` loops, and TaskGroup
+  task-creation loops. `asyncio.wait` is kept out because it only waits on
+  already-created Tasks/Futures. Go loop fan-out includes both `go` statements
+  and `errgroup.Group.Go`. Fixtures exercise each API and retain quiet controls
+  for a concurrency-limited mapper, semaphore, plain `asyncio.wait`, and
+  sequential Go worker loop.
+- The real Semgrep deterministic-catalog fixture gate passes (**13 passed**).
+  This remains a LOW-confidence hint: it does not prove that the input
+  collection is attacker-controlled or large, does not resolve aliases of the
+  scheduling APIs, and requires review when `errgroup.SetLimit` or another
+  concurrency bound may already apply.
+
+### Cookie header documentation false positive (2026-12-22)
+
+- The public Flask sample exposed a cookie hint on `Set-Cookie` text in a
+  method docstring. The generic rule now requires raw `Set-Cookie:` header
+  syntax or a recognized header-writing call, including `setHeader`; the
+  Python documentation control and positive/safe JS `setHeader` cases cover
+  both behaviors. The sampled cohort informed this change and is no longer
+  held out for subsequent precision claims.
+
+### Route path equality versus filesystem path equality (2026-12-22)
+
+- The public Nest sample matched a route-object `.path` comparison as a
+  filesystem portability hint. Python and JavaScript/TypeScript checks now
+  require direct identifier operands with path-like names, so route properties
+  stay quiet while `left_path == right_path` and `leftPath === rightPath`
+  remain covered. This improves precision for the reviewed case but leaves
+  filesystem aliases and computed expressions outside the syntax rule.
+
+### Node filesystem access checks before use (2026-12-22)
+
+- The JavaScript/TypeScript TOCTOU hint now covers `fs.accessSync(path)` before
+  a later synchronous open/read/write and awaited `fs.promises.access(path)`
+  before a later promise-based open/read/write. Callback-style `fs.access`
+  with both an error-return guard and a success-only branch is also covered.
+  Positive fixtures exercise the three APIs in JavaScript and TypeScript. Safe
+  controls check a different marker path before using the target path, and
+  remain quiet.
+- Semgrep 1.177.0 reported all eight unsafe markers across the four JS and TS
+  fixtures, with no safe-control findings or rule errors. The full
+  deterministic catalog fixture gate passes (**13 passed**). This remains a
+  syntax-level hint and does not resolve path aliases that obscure identity.
+
+### Whole-file read candidate deduplication (2026-12-22)
+
+- An uncapped custom-rule dogfood scan of this checkout completed across 9,880
+  targets with 3,420 candidate findings, nine partial-parse errors, and no
+  skipped rules. The largest categories were Python reads without visible
+  size checks (**464**) and generic whole-file reads (**336**). This is an
+  internal development snapshot, not held-out precision evidence.
+- The two whole-file rules emitted 30 exact duplicate path-and-line sinks.
+  Python `Path.read_text`, `read_bytes`, zero-argument `read`, CSV loading,
+  and zero-length `mmap` coverage now lives in the Python-specific rule; the
+  generic rule remains for JavaScript and TypeScript. Explicitly sized
+  `read(4096)` calls are not treated as whole-file reads. Direct Semgrep
+  verification reports each Python fixture sink once, keeps positive CSV and
+  whole-file mmap cases, and has zero rule errors. The deterministic catalog
+  fixture gate passes (**13 passed**).
+
+### Preserve partial Semgrep payloads and retry parser-hostile JavaScript (2026-12-22)
+
+- Semgrep can exit with status 2 while still emitting valid JSON containing
+  partial-parse diagnostics and useful findings. The scanner now retains that
+  payload when structured errors explain the status; an exit 2 without such
+  errors remains a failed scan. This lets the existing visible-skip and
+  normalized-retry paths run instead of losing the entire payload.
+- Added a byte-length-preserving JavaScript normalization for the common
+  `/<!--[\\s\\S]*?-->/g` regex, using an equivalent literal that avoids the
+  parser's HTML-comment token confusion. The real combined custom-rule config
+  was replayed on the eight files from the uncapped dogfood parse-error list:
+  partial errors fell from **8 to 2** with all **73 findings** retained. The
+  two remaining errors are a raw-ampersand JSX URL and the shorter `/<!--/`
+  pattern; both continue to be reported as coverage gaps. Real Semgrep retry,
+  same-line finding mapping, source-preservation and exit-code regressions are
+  covered in `test_semgrep_scanner.py`.
+
+### Deduplicate Python default-encoding read findings (2026-12-22)
+
+- The uncapped dogfood output contained **61 exact path-and-line overlaps**
+  between `python-implicit-text-encoding` and
+  `python-text-read-no-encoding`. The read-specific rule now covers variable
+  receiver `path.read_text()` calls only; the broader rule retains `open()`
+  and literal `Path(...).read_text()` coverage. The read fixture confirms an
+  unconfigured variable receiver is reported while explicit UTF-8, literal
+  `Path(...)` receivers, and binary reads stay quiet. A metavariable regex
+  enforces that the specific rule's receiver is a bare identifier. The
+  deterministic catalog fixture gate passes (**13 passed**).
+
+### Integrate bounded DAST MCP safety fixes into PR #1962 (2026-12-22)
+
+- Carried the latest DAST MCP registration and target-safety fixes into the
+  graph-guard PR while retaining the existing DAST engine. The MCP tool accepts
+  loopback targets by default; an operator can allow additional exact hostnames
+  through `ALETHEORE_DAST_ALLOWED_HOSTS` set in the MCP server environment.
+  The CLI remains operator-directed. The operator allow-list is not read from
+  scanned repository content.
+- Restored the DAST CLI documentation in the current branch, updated MCP
+  argument descriptions, and retained the stronger existing crawl-query
+  redaction fixture while adding host allow/deny cases.
+- Focused DAST, MCP DAST tool, and dashboard coverage passed (**146 passed,
+  1 deselected**); the loopback HTTP end-to-end DAST test passed separately
+  (**1 passed**). The unfiltered combined command hit a sandbox loopback bind
+  denial and later a native watchdog teardown segfault in an unrelated MCP
+  watcher test, so it is not counted as a clean combined-suite pass.
+- Merged the three newer base-branch commits into #1962, including the SCA
+  privacy change that makes public npm/PyPI dependency-confusion lookups opt-in
+  and reports them as skipped by default. The post-merge affected-subsystem
+  run had **607 passed** and one deliberately deselected loopback test; the
+  three dashboard tests that initially failed under sandbox socket limits
+  passed on rerun with local-network permission, and the DAST loopback
+  end-to-end test passed separately. The merge now includes the current base
+  head and GitHub reports #1962 as mergeable.
+
+### Retain compound Python text-read receivers without duplicate findings (2026-12-22)
+
+- The Python read-specific encoding hint no longer limits its receiver to a
+  bare identifier. It excludes direct `Path(...).read_text()` and
+  `pathlib.Path(...).read_text()` expressions already covered by the broader
+  encoding rule, while keeping attribute, subscript, and call receivers.
+- The shared real-Semgrep fixture now runs both rules against the same file:
+  direct `Path(...)` is reported only by the broader rule; `self.path`,
+  `config.file`, `paths[0]`, and `get_path()` are reported by the read-specific
+  rule; an explicit UTF-8 attribute read stays quiet for both.
+- The complete deterministic Semgrep fixture/catalog gate passes (**13
+  passed**). The corresponding #1962 review thread is resolved. This remains a
+  portability hint and does not prove the runtime encoding requirement of a
+  particular file format.
+
+### Revalidate remaining guard and native graph review fixes (2026-12-22)
+
+- Rechecked the C# SQL graph's asynchronous `SqlCommand` execution sinks,
+  alias assignment-position handling, and local/parameter shadowing controls;
+  the current regression fixture covers all three findings and their quiet
+  controls. Rechecked global-qualified C++ `::memcpy` handling alongside a
+  same-named project helper, plus Python `from os import abort` import and
+  shadowing behavior.
+- The focused review regressions passed (**9 passed**), followed by the full
+  cross-language guard-facts and graph-taint suites (**698 passed**). All five
+  corresponding review threads were resolved after verification; all 60 PR
+  review threads are currently resolved.
+
+### Helper-returned request values reaching route-local sinks (2026-12-22)
+
+- Native graph taint now inspects sinks in a route handler when its request
+  value arrives through a resolved helper return, even if the source and sink
+  are in different files while the sink stays in the handler file. The shared
+  call-path evidence follows direct and wrapped source-returning helpers.
+- Python, JavaScript/TypeScript, Go, C#, Java, Kotlin, PHP, Ruby, Rust, and
+  Swift route analyzers use the shared behavior. Positive local-sink regressions
+  cover Python, JavaScript, and Java, including a wrapped Java helper; a bound
+  SQL parameter control stays quiet. Existing cross-language graph-taint tests
+  remain in the verification set. This is graph-based candidate coverage, not
+  held-out precision evidence.
+
+### Java route-local SQL and collection lookup precision (2026-12-22)
+
+- Java's native route graph now checks route-local sinks alongside cross-file
+  sinks. It follows servlet parameter-map/array values and constant-key or
+  constant-index lookups in locally constructed maps and lists. List updates
+  (`add`, indexed `add`/`set`, and `remove`) are processed once in source order;
+  unknown keys, indexes, and escapes do not receive a safety proof.
+- Constant-branch SQL flows proven unreachable by the existing Java control
+  proof are removed from these native candidates. A local request parameter
+  concatenated into SQL is detected; prepared SQL remains quiet. Mismatched map
+  keys and list indexes after removal stay quiet, including when the same
+  collection mutators also appear as graph call-effect events. Matching tainted
+  map keys and list indexes are also confirmed to reach the SQL sink. Composite
+  lookups retain taint from other request-derived operands, replacing a map
+  resets its old keys, `clear()` empties tracked state, and unknown bulk list
+  updates such as `addAll()` invalidate the precise index model. Known
+  read-only calls such as `toString()` and `stream()` retain the tracked
+  collection contents. Callback or method-reference use invalidates precise
+  contents when the callback can mutate the collection, while a print-only
+  callback retains safe contents; a lambda that only reads values preserves
+  tracked indexes and keys. Taint is attributed to the collection when it
+  comes from the callback's collection-mutator arguments, with unresolved
+  callback aliases and nested state changes handled conservatively.
+- Focused collection and parameter-map regressions cover the three review
+  findings plus positive and safe flows. The complete native graph-taint,
+  returned-source, and dataflow-edge suites passed (**688 passed**); Ruff and
+  `git diff --check` passed. This is fixture
+  evidence for the native graph candidate layer, not held-out precision data.
+
+### Scope CSP warnings to relevant directives (2026-12-22)
+
+- The CSP hint now inspects `script-src` and `default-src` for wildcard or
+  unsafe script sources and `frame-ancestors` for wildcard or web-scheme
+  sources. A wildcard in an unrelated `img-src` directive no longer warns
+  when `script-src` stays restricted. Scheme-only `script-src https:` remains
+  a warning, while a host-pinned HTTPS script origin is a safe control.
+- The real Semgrep deterministic-catalog marked-line test passed with both
+  positive and safe CSP cases (**1 passed**); Ruff and `git diff --check`
+  passed. This remains a LOW-confidence policy hint, not proof of exploitability
+  or held-out precision.
+
+### Restrict Java collection proofs to standard implementations (2026-12-22)
+
+- The Java route-local SQL lookup model now tracks collection contents only
+  when the constructed type is a recognized `java.util` implementation, proven
+  by its qualified name or import. Custom implementations can override lookup
+  and mutation semantics, so they no longer receive constant-key/index safety
+  proofs. Reassignment applies the same restriction.
+- Regression coverage verifies qualified names, explicit and wildcard imports,
+  custom implementations, and explicit imports that shadow a wildcard import.
+  The complete Java graph-taint file passed (**470 passed**); Ruff and
+  `git diff --check` passed. This is fixture evidence, not held-out precision
+  data.
+
+### Keep Python path containment proofs tied to a trusted root (2026-12-22)
+
+- A cross-file regression exposed a false negative: the graph path guard
+  accepted a `commonpath` comparison against a request-controlled root. It
+  now tracks whether the canonical root was derived from untrusted parameters
+  or request sources, and invalidates canonical-root facts after direct or
+  conditional overwrites.
+  A containment check suppresses a path candidate only for a direct positive
+  equality/identity or `is_relative_to` condition whose root is trusted.
+  Inverted, negated, and `or`-combined branches stay findings.
+- The shared Python source registry also no longer treats generic FastAPI
+  parameter factories such as `Path(...)` as request data in arbitrary code.
+  These factories are modeled separately and only included when the caller
+  supplies FastAPI framework context. This prevented `pathlib.Path(...)` from
+  contaminating path-sanitizer analysis.
+- Graph-taint, shared-model, Python path-containment, and Semgrep taint-model
+  suites passed together (**545 passed**). The high-traffic Semgrep
+  framework-source check also passed (**1 passed**); Ruff and `git diff
+  --check` passed. These are targeted fixture results, not held-out precision
+  measurements.
+
+### Scope Rust extractor types to framework parameter contexts (2026-12-22)
+
+- Axum and Actix `Query`, `Path`, and `Form` extractor patterns now live in
+  framework parameter models. Generic Rust source matching excludes those
+  type names, avoiding false request-source seeds for user-defined types such
+  as `Path<T>`. The Rust graph pass enables extractor models only when the
+  handler's file imports or fully qualifies a matching framework extractor;
+  importing an unrelated type from that framework is insufficient.
+- Positive cross-file SQL flows pass for Axum and Actix path/query extractors;
+  a custom generic `Path<T>` parameter stays quiet. The complete graph-taint,
+  shared-model, path-containment, and Semgrep taint-model suites pass (**548
+  passed**); Ruff and `git diff --check` pass. These are fixture results, not
+  held-out precision measurements.
+
+### Scope Swift route property wrappers to Vapor files (2026-12-22)
+
+- Swift's generic runtime source model no longer treats `@Query`, `@Path`,
+  `@Body`, or `@Header` as HTTP input in every Swift file. Such annotations
+  are considered only for route parameters in files importing Vapor; generic
+  request accessors remain available across frameworks. This avoids
+  conflating app-level query property wrappers with client-controlled HTTP
+  values.
+- Shared-model coverage verifies the wrappers are sources with Vapor context
+  and quiet without it. The Swift graph-taint cases passed (**15 passed**),
+  and the full shared taint-model suite passed (**52 passed**); Ruff and
+  `git diff --check` passed. This is model/fixture evidence, not held-out
+  precision data.
+
+### Preserve Rust extractor aliases and import scope (2026-12-22)
+
+- Rust extractor imports retain aliases instead of treating an aliased import
+  as if its canonical name were in scope. Explicit extractor imports now
+  activate only their imported type; glob imports remain framework-wide, and
+  module-qualified or fully qualified types are checked in the parameter
+  where they occur. This prevents a framework import from turning a local
+  same-named type such as `Path<T>` into an HTTP source.
+- Regression fixtures cover aliased positive extractors, alias/local-type
+  collisions, unrelated explicit imports, grouped/glob imports, and Actix and
+  Axum cases. The complete graph-taint and shared-model suites passed
+  (**541 passed**); Ruff and `git diff --check` passed. These are fixture
+  results, not held-out precision measurements.
+
+### Align C and C++ Semgrep input sources with graph taint (2026-12-22)
+
+- The shared C/C++ taint models now treat `pread`, `recvfrom`, and `gets` as
+  external input sources, matching the native graph taint source inventory.
+  These output-buffer APIs previously could feed an unsafe append without
+  seeding the Semgrep buffer-overflow rule.
+- Added marked C and C++ fixtures for all three APIs. The complete deterministic
+  Semgrep marked-line gate passed (**1 passed**), proving the positives and
+  existing safe controls across the catalog. This remains fixture evidence,
+  not held-out precision data.
+
+### Model C++ standard input stream reads (2026-12-22)
+
+- C++ `std::cin.read` and `std::wcin.read` now seed the destination buffer in
+  both the shared Semgrep model and native graph taint. The graph binder keeps
+  these methods distinct from POSIX `read(fd, buffer, size)` and ignores
+  project-defined `reader.read` methods instead of tainting their size argument
+  as input. The shared classifier also retains C++ `std::scanf`, `std::fscanf`,
+  and `std::sscanf` buffer positions.
+- Cross-file SQL regressions confirm standard-stream and namespaced scanf input
+  reaches the sink; a same-named project-method control stays quiet. The
+  graph-taint and shared-model suites passed (**545 passed**), as did the
+  complete deterministic Semgrep marked-line gate (**1 passed**), Ruff, and
+  `git diff --check`. These are fixture results, not held-out precision
+  measurements.
+
+### C/C++ format-string taint sources and qualified sinks (2026-12-22)
+
+- The deterministic format-string rule now reuses the shared C and C++ external-input models, including stream and buffer reads, instead of recognizing only direct `argv` expressions.
+- C++ `std::printf`, `std::fprintf`, `std::sprintf`, and `std::snprintf` sinks are modeled alongside their C spellings. C `fgets` and C++ `std::cin.read` positives have constant-format controls.
+- The variadic `vprintf`, `vfprintf`, `vsprintf`, and `vsnprintf` families are covered in both namespace spellings; new `vprintf` and `std::vprintf` fixtures keep tainted and literal format cases separate.
+- The full deterministic Semgrep marked-line gate passed (**1 passed**), including all positive and safe-control fixtures. The new tests check that the rule stays quiet on `printf("%s", input)`.
+
+### JavaScript and TypeScript LDAP filter injection (2026-12-22)
+
+- Added a shared taint rule for request input reaching the `filter` option of
+  LDAP `search` calls. The model recognizes the documented `escapeFilterValue`
+  helper and ldapts `Filter.escape()` as filter-value sanitizers. Search
+  structure remains server-controlled in the fix guidance.
+- JavaScript and TypeScript fixtures cover interpolated request data and the
+  escaped control. The complete deterministic Semgrep marked-line gate passed
+  (**1 passed**), and the shared taint-model consistency suite passed (**5
+  passed**). This is fixture evidence, not held-out precision data.
+
+### Python request-to-regex ReDoS candidate (2026-12-22)
+
+- Added an Aletheore taint hint for Flask, Django, and FastAPI input reaching Python regex calls whose literal pattern has a nested quantified group (for example, `(a+)+`). Ordinary repeated character classes stay quiet in the paired control.
+- This is a focused candidate rule: it does not attempt to infer catastrophic behavior from arbitrary regex syntax, compiled pattern aliases, or dynamic patterns. The full deterministic Semgrep marked-line gate passed (**1 passed**).
+- JavaScript/TypeScript and Java now have matching taint hints for direct regex execution (`RegExp.test`/`exec`, string match/search, and `Pattern` matcher APIs). Request sources use the existing framework models; nested-quantifier positives and ordinary-regex safe controls pass the same full catalog gate.
+- C, C++, C#, Kotlin, PHP, Ruby, Rust, and Swift now have matching taint hints using POSIX `regcomp`/`regexec`, `std::regex`, .NET `Regex`, Kotlin `Regex`, PCRE functions, Ruby `Regexp`, Rust's `fancy_regex` crate, and `NSRegularExpression`. Each has a nested-quantifier positive and ordinary-pattern control. The Rust rule is crate-specific, so the standard linear-time `regex` crate stays quiet; Go's standard regexp engine is also linear-time.
+- Nested regex groups such as `((a|b)+)+` are covered in positive fixtures across the backtracking-engine rules. Constructor forms with options are covered for C++, C#, Kotlin, Ruby, and Swift, including case-insensitive flags.
+- The C/C++ graph input model now normalizes leading global qualification and accepts standard-library C input functions in `std::`, including `scanf`/`fscanf`/`sscanf`, `fgets`/`fread`/`gets`, plus `::std::getline` and `::std::cin.read`. Cross-file SQL flow fixtures cover these spellings.
+- The existing language-agnostic regex-shape hint can overlap these flow findings at the same sink. A scanner regression confirms overlapping same-CWE spans collapse to one result while retaining both rule IDs.
+- C and C++ CGI XSS checks also recognize a prior literal `Content-Type: text/html` output via `printf`, `puts`, or `fputs(..., stdout)`, followed by a separate tainted `printf("%s", value)` body write in the same function. The graph pass tracks the latest explicit content type; text/plain, headerless, reverse-order, and `fputs(..., stderr)` controls stay quiet. This remains a same-function, lexical-order hint and does not prove branch dominance or headers emitted by a different function.
+- Verification: the full deterministic Semgrep marked-line gate passed (**1 passed**); the targeted C++ stream/input cross-file graph test passed (**12 passed**); Ruff and `git diff --check` passed.
+
+### XPath injection coverage across remaining supported languages (2026-12-22)
+
+- Added taint rules for Go `htmlquery`/`xmlquery`, Rust `sxd_xpath`, C/C++ libxml2 XPath evaluation and compilation, and Swift `XMLDocument.nodes(forXPath:)`. Each uses the existing shared source model for its language and carries CWE-643 metadata.
+- Added positive and safe-control fixtures for all five additions, and registered their source models in the consistency test. This fills the explicit XPath rule inventory across all 13 supported languages (Java and Kotlin share their JVM rule).
+- Verification: the complete deterministic Semgrep marked-line gate and shared taint-model checks passed (**6 passed**); Ruff and `git diff --check` passed. These fixture results do not establish held-out precision or exhaustive library/API coverage.
+
+### Rust and Swift LDAP filter injection (2026-12-22)
+
+- Added taint rules for Rust `ldap3` search filters and Swift `PerfectLDAP` search filters, using the existing shared Rust and Swift external-input models. The Swift rule matches its labeled `filter:` argument; the Rust rule follows an environment-provided filter into `LdapConn::search`.
+- Added tainted-filter positives and server-controlled literal controls for both libraries. Verification: the complete deterministic Semgrep marked-line gate and shared taint-model checks passed (**6 passed**). This is fixture evidence for these APIs, not held-out precision data or coverage of every LDAP client library.
+
+### Caught exception details in HTTP responses (2026-12-22)
+
+- Added shared caught-exception source models for Python, JavaScript/TypeScript, and Java, plus taint sinks for common Flask/Django/FastAPI JSON responses, Express/Web response writers, and Java servlet writers. Detailed exception values reaching those response sinks are reported as LOW-confidence INFO hints under CWE-209.
+- Each language has a response leak positive and a fixed generic-message safe control; JavaScript/TypeScript both have controls. The complete deterministic Semgrep marked-line gate and shared taint-model checks passed (**6 passed**). This does not establish that exception text is confidential or cover every framework response API; findings remain hints pending held-out review.
+
+### Environment-variable reads through exact helper bindings (2026-12-22)
+
+- Environment-variable checks now recognize identifier-based reads in all 13 supported graph languages. For these indirect reads, Aletheore's graph data-flow export follows only exact argument-to-parameter bindings; static environment names can pass through bounded helper chains across files. Ambiguous dispatch, dynamic expressions, spreads, and other inexact bindings do not create guessed reads.
+- Added cross-file exact-binding regressions for environment-key helpers in all 13 supported languages, plus a two-hop Python chain and an unresolved Rust module control. Unknown calls do not create guessed reads and are surfaced as skipped indirect checks. The full environment scanner suite passed (**48 passed**); scanner and orchestrator suites passed together (**88 passed**), and those suites plus the graph data-flow edge suite passed (**148 passed**). Ruff and `git diff --check` passed. The checks remain advisory and do not infer runtime-only deployment configuration or assignments whose values are not explicit helper arguments.
+
+### C++ namespace-qualified standard input sources (2026-12-22)
+
+- Added `std::fgets` and `std::fread` as by-side-effect sources in the shared C++ model, matching the native graph taint API inventory. Both now have tainted-input-to-unbounded-append positives and bounded `snprintf` controls in the C/C++ memory fixtures.
+- The complete marked-line gate and model consistency suite passed (**18 passed**) after updating the exact rule catalog count to **506**. Native graph-taint positives and bounded-output controls passed (**4 passed**); Ruff and `git diff --check` passed. These fixtures prove the covered standard-library spellings and controls, not every C/C++ input API or buffer-capacity condition.
+
+### Bound parser reads while retaining large-source coverage (2026-12-22)
+
+- Source files are now read through one shared bounded reader with a 64 MiB
+  per-file budget. It requests at most `limit + 1` bytes, so a file that grows
+  after discovery is rejected without loading the full contents. This keeps
+  multi-megabyte files above the former 1 MiB limit analyzable while preventing
+  unbounded parser reads from hostile repositories.
+- The graph builder records oversized source files as unparseable. AST pattern
+  search keeps matches from other files and returns each skipped path with its
+  reason. Swift/Kotlin signature scans and Rust/Kotlin/PHP helper reads use the
+  same budget. Repository configuration parsing, including `package.json`, now
+  uses the same 64 MiB cap instead of its previous 2 MiB config-specific cap.
+- Regression tests cover exact-limit reads, a simulated file growing during
+  read, graph reporting, and AST search continuing past an oversized source.
+  Targeted source I/O, AST-pattern, and module-graph suites passed (**116
+  passed**); the combined source, AST, graph, native graph-taint, exact-edge,
+  and environment-scanner batch passed (**744 passed**). Ruff and
+  `git diff --check` passed. This supersedes the uncapped-source behavior recorded
+  earlier in this audit.
+
+### Inline test code is explicitly collapsed as a hint (2026-12-22)
+
+- Semgrep finding normalization now uses the existing Tree-sitter test-node
+  classifier to mark findings inside inline test functions and Rust
+  `#[cfg(test)]` modules as `test_code` and `hint`. Detection is cached per
+  finding file and uses the shared 64 MiB bounded source reader. Added coverage
+  for inline test constructs in all 13 supported languages and a Rust module
+  regression.
+- The complete Semgrep scanner unit module passed (**76 passed**), including
+  its real-target scan case; the deterministic rule marked-line gate and taint
+  model consistency suite passed (**18 passed**). Ruff and `git diff --check`
+  passed.
+- A deterministic 50-finding sample from previously scanned Flask, Axum, and
+  NestJS public snapshots was reclassified with the new inline-span logic. It
+  marks 20/50 findings as test code, compared with 7/50 from path naming alone.
+  All 50 sampled findings are still hints, and the snapshots have prior
+  development/review exposure. This is a noise-classification check, not
+  held-out precision evidence.
+- Preliminary local-catalog scan output on the same pinned public snapshots
+  contained 31 Flask, 786 Axum, and 429 NestJS findings. Registry rules were
+  unavailable in this environment; the local catalog completed and the skip
+  was reported in each result. These raw counts are not precision or recall
+  measurements, and the replay cohort is not held out.
+
+### Revalidate path-sensitive guard and cross-file graph taint (2026-12-22)
+
+- The integrated path-sensitive guard engine tracks checked value identity,
+  branch dominance, reassignment, helper summaries, and sink-specific
+  containment. Its regression suite includes JavaScript `res.sendStatus(400)`
+  and `.next()` calls as non-exits, plus multiline regex flags as weak checks.
+- On the current PR #2041 head, `tests/test_graph_guard_facts.py` passed (**274
+  passed**) and the native graph taint, model, and return-flow suites passed
+  (**731 passed**). These results verify the graph behavior and its explicit
+  controls; they do not establish held-out precision across real repositories.
+
+### SAML signature-failure handling hint (2026-12-22)
+
+- Added a Ruby-specific LOW-confidence INFO hint for ruby-saml's explicit
+  `security[:soft] = true` setting, which suppresses exceptions from failed
+  signature or certificate validation. The rule does not infer authentication
+  reachability or whether the caller separately rejects invalid responses.
+- Positive `true` forms and safe `false`/signed-assertion controls are included.
+  The complete deterministic catalog fixture and taint-model suites passed
+  (**18 passed**), including the marked-line and safe-control gate. This is a
+  library-specific candidate, not broad SAML coverage or held-out precision.
+
+### Align config parsing with large-source and hostile-corpus bounds (2026-12-22)
+
+- The opt-in 100,000-file hostile corpus exposed a stale 2 MiB config cap on
+  repository manifests: its 5 MiB valid `package.json` was skipped even though
+  source and AST scans now accept files up to 64 MiB. Config readers now use the
+  shared 64 MiB limit, retaining a bounded `limit + 1` read and explicit skip
+  evidence above that threshold. The corpus assertion now requires the 5 MiB
+  manifest to be readable under the shared cap.
+- The first stress run therefore failed on an assertion that encoded the old
+  config cap. After sharing the 64 MiB bounded reader, the large-manifest unit
+  regression passed (**1 passed**) and the full opt-in hostile-repository
+  corpus passed (**2 passed in 242.43s**). The result covers the generated
+  100,000-file repository and its malformed, oversized, mutating, symlink,
+  deep-tree, large-line, and call-graph inputs within the child limits; it is
+  still one generated corpus, not a universal resource guarantee.
+
+### Current DAST and SCA integration verification (2026-12-22)
+
+- `tests/test_dast.py`, `tests/test_dependency_lockfile_scanner.py`, and
+  `tests/test_sca_reachability.py` passed together (**275 passed**), including
+  a loopback HTTP application exercising the bounded DAST engine. The run
+  required local-network permission for its test server to bind `127.0.0.1`.
+- DAST report import, CLI, MCP target guard, and dashboard integration checks
+  passed (**28 passed**, 206 unrelated tests deselected). These checks validate
+  this focused surface; they do not represent the full test suite or prove
+  external CI success.
+- Native graph flow CLI, AIR persistence/output hardening, and exact-edge
+  integration suites passed (**76 passed** across `test_code_graph_cli.py`,
+  `test_dataflow_hardening.py`, and `test_graph_dataflow_edges.py`). These
+  checks exercise the graph data-flow feature through the user-facing CLI as
+  well as its edge representation.
+- The static-analysis orchestration and scanner-exclusion suites passed
+  (**47 passed**), checking that combined findings and scanner skip behavior
+  remain intact when the graph-backed, Semgrep, dependency, and other static
+  checks are selected together.
+
+### Repair Go graph-taint return and field propagation (2026-12-23)
+
+- The cross-language return-flow gate exposed three Go regressions. The Go
+  grammar's named return list uses a `parameters` node, direct assignments use
+  `assignment` nodes, and composite literals expose keyed values under a
+  `value` field. Missing these shapes dropped a bare-return flow, dropped a
+  slice append flow, and widened a tainted constructor field to a constant
+  sibling field.
+- Go graph taint now models those grammar shapes while retaining field-level
+  constructor precision. The full return-flow suite passed (**159 passed**);
+  the combined SCA reachability, shared taint-model, and return-flow gate passed
+  (**326 passed**). Ruff and `git diff --check` passed. This validates the
+  covered Go shapes and existing safe controls, not every Go alias or struct
+  mutation pattern.
+
+### Close Go path-guard and malformed-sibling proof gaps (2026-12-23)
+
+- Go `if_statement` nodes label the alternate body `else`; the shared guard
+  interpreter now reads that field alongside grammars' `alternative` field, so
+  a validation that fails into a terminating branch protects the sink in the
+  surviving else branch.
+- Go files with unrecoverable syntax and no function node are now reported as
+  skipped. Their unknown package declarations conservatively disable builtin
+  `panic` proofs. Recoverable file errors continue to report the specific
+  malformed function while retaining clean sibling functions.
+- The full graph-taint, path-sensitive guard, and return-flow suites passed
+  (**963 passed**). Ruff and `git diff --check` passed. This checks explicit
+  branch and parse-error cases; it does not prove every Go parser recovery or
+  package-shadowing shape.
+
+### Remove the default source-file scan size cap (2026-12-23)
+
+- This supersedes the earlier 64 MiB source-reader cap recorded above.
+- The shared source reader now reads the complete file by default; callers that
+  need a format-specific bound can still pass an explicit byte limit. Core
+  source parsing, AST pattern search, Semgrep finding-source reads, and
+  repository config parsing no longer inherit a 64 MiB default cap. JavaScript
+  directory resolution also reads `package.json` manifests above its former
+  1 MB limit.
+- Pytest's global timeout remains disabled (`timeout = 0`); no new outer test
+  timeout was added. A unit test verifies the default reader performs an
+  unbounded read, and a package-resolution regression uses a manifest larger
+  than 1 MB. The source I/O, graph, AST-pattern, JavaScript resolution, and
+  config-detection suites passed (**219 passed**). The Semgrep scanner module
+  passed 77 cases, including its greater-than-1 MB
+  target test; two real parser-recovery cases initially hit environment
+  settings-path errors and then passed on a targeted rerun (**2 passed**,
+  296.05 seconds) with the CA bundle and temporary Semgrep paths configured.
+  Ruff and `git diff --check` passed. The whole parser/graph suite was not run.
+
+### Remove the language-checker aggregate source-byte cap (2026-12-23)
+
+- The native language-checker inventory retained an 8 MiB aggregate source
+  budget after the shared source reader's per-file cap was removed. That meant
+  large files could be omitted from L1-L3 checks even though the scanner's
+  ordinary source path accepted them. Removed the byte budget; the separate
+  500-file inventory limit remains explicit and reported.
+- Added an inventory regression with a Python source larger than 8 MiB and a
+  later small file; both are included and no byte-budget skip is emitted.
+  The language-checker module passed (**17 passed**). This is coverage
+  evidence for inventory behavior, not a run of language checkers on the large
+  source.
+
+### Recognize bounded retry counters by name (2026-12-23)
+
+- The generic retry rules recognized `attempts < N` and `maxRetries`, but
+  missed common counters such as `retry_count < 3`. This could classify a
+  finite retry loop as unbounded. Both the unbounded-retry and missing-backoff
+  rules now recognize retry-named counters compared with integer limits in
+  either direction.
+- Added Python fixtures for capped retry counters with and without backoff.
+  Semgrep 1.177.0 ran both rules on the fixture: the two capped no-backoff
+  loops matched only the missing-backoff rule, the sleep-protected loop stayed
+  quiet, and the existing unbounded loop still matched the unbounded rule.
+  This verifies the covered counter forms, not arbitrary retry-state logic.
+
+### Remove IDOR hint source and handler size caps (2026-12-23)
+
+- The route-parameter object-lookup hint still skipped handler files above
+  512,000 bytes and truncated extracted bodies at 128,000 bytes. It now reads
+  the complete source and asks the shared handler extractor for the complete
+  body. Other callers retain the extractor's existing default bound.
+- Added a regression with a Python handler larger than both previous limits
+  and an object lookup after the old body boundary. The webhook/route security
+  scanner, OpenAPI contract, and upload scanner suites passed together
+  (**35 passed**); Ruff and `git diff --check` passed.
+  This verifies the large Python handler case and supported-language route
+  lookup fixtures, not arbitrary handler syntax at every source size.
+
+### Remove route webhook, authorization, and upload source caps (2026-12-23)
+
+- Mapped webhook-signature, route-sibling authorization, and upload checks also
+  stopped after 512,000 source bytes and inherited the 128,000-byte handler
+  extraction limit. They now read complete source files and request complete
+  handler bodies; route-count limits remain unchanged.
+- Added large-source/late-handler controls for webhook signature validation,
+  auth sibling comparison, and upload type/size/filename validation. The
+  webhook, OpenAPI, and upload scanner suites passed together (**37 passed**).
+  Ruff and `git diff --check` passed. These cases validate the supported Python
+  paths and existing cross-language fixtures, not every framework's large
+  handler syntax.
+
+### Remove lock-order source-byte budgets (2026-12-23)
+
+- The native lock-order graph pass previously skipped any source over 2 MiB or
+  after 32 MiB of cumulative input. Removed both byte budgets and retained the
+  visible 5,000-file inventory cap. The scanner still reports `bytes_scanned`
+  as the actual number of bytes read.
+- Added a Python lock-order inversion fixture with a source larger than 2 MiB.
+  Lock-order, webhook, OpenAPI, and upload scanner suites passed together
+  (**132 passed**); Ruff and `git diff --check` passed. This validates the
+  previous byte-limit case and existing language fixtures, not arbitrary huge
+  repository resource behavior.
+
+### Remove feature-flag source byte budgets (2026-12-23)
+
+- Feature-flag drift scanning previously excluded each source/config file over
+  256,000 bytes and stopped after 32 MiB total input. Removed both byte
+  budgets; the 5,000-file and 20,000-directory inventory caps remain explicit.
+- Added a source fixture larger than the old per-file limit with its undefined
+  flag use at the end. The feature-flag, lock-order, webhook, OpenAPI, and
+  upload scanner suites passed together (**138 passed**); Ruff and
+  `git diff --check` passed. This covers the former source-file-size boundary,
+  not all large configuration formats.
+
+### Remove migration and model source byte budgets (2026-12-23)
+
+- Migration safety analysis still dropped files above 1 MB and stopped at
+  32 MiB cumulative input. Its migration inventory and Django model inventory
+  now read source without byte caps; their file and directory count limits
+  remain.
+- Added a SQL migration larger than 1 MB with a destructive operation. The
+  suite also includes a Django model source larger than 1 MB with a field
+  after the old read boundary. The migration scanner suite passed (**12
+  passed**); these regressions cover the former SQL and Django source limits.
+
+### Remove SQL and ORM index source byte budgets (2026-12-23)
+
+- SQL schema/index checks retained a 2 MiB per-file limit and a 32 MiB total
+  limit for ORM model parsing. Removed both byte limits while retaining the
+  20,000 candidate SQL/source-file cap and the 2,000 ORM-file cap.
+- Added SQL and SQLAlchemy model fixtures larger than 2 MiB with the missing
+  index evidence at the end. The schema index scanner suite passed (**53
+  passed**); Ruff and `git diff --check` passed. These cases target the former
+  SQL/ORM source boundaries, not all database dialect semantics.
+
+### Remove parser-cap hint source byte budgets (2026-12-23)
+
+- The sibling parser-cap hint scanner stopped after 2 MiB per file and 32 MiB
+  total. Removed those byte budgets while keeping the visible 5,000-file cap.
+- Added a >2 MiB Python source with the uncapped sibling parser after the old
+  boundary. The parser-cap scanner suite passed (**16 passed**); the new
+  large-source regression passed separately as well. Schema-index and
+  migration-safety suites passed (**53** and **12 passed**, respectively) in
+  their focused runs. Ruff and `git diff --check` passed. The initial combined
+  run used an earlier 100,000-line fixture and has not returned yet; no result
+  from that run is counted as passing evidence. The smaller one-line padding
+  fixture avoids that excessive parser workload.
+
+### Remove environment-variable source byte budgets (2026-12-23)
+
+- Environment-variable analysis skipped source/config files above 256,000 bytes
+  and stopped after 16 MiB total. Removed both byte budgets while retaining the
+  2,000-file inventory cap.
+- Added a >256,000-byte Python source with an environment read at the end, and
+  updated the skip-control test to exercise the file-count cap. The
+  environment-variable scanner suite passed (**49 passed**); Ruff and
+  `git diff --check` passed. This covers the former source-file boundary and
+  supported-language fixtures.
+
+### Remove event-contract source byte budgets (2026-12-23)
+
+- Event producer/consumer comparison skipped files over 256,000 bytes and
+  stopped at 32 MiB aggregate input. Removed both byte budgets; the 5,000-file
+  and 20,000-directory traversal caps remain explicit.
+- Added a >256,000-byte source with an unmatched event producer at the end.
+  The event-contract scanner suite passed (**5 passed**); Ruff and
+  `git diff --check` passed. This tests the former source boundary and
+  supported-language event fixtures.
+
+### Remove duplicate-code source byte budgets (2026-12-23)
+
+- Duplicate-code analysis skipped files over 2 MiB and stopped after 64 MiB
+  total. Removed both byte budgets while retaining the 10,000-file and
+  250,000-candidate block caps.
+- Added two identical Python blocks in source files larger than 2 MiB. The
+  duplicate-code suite passed (**17 passed**); this covers the old per-file
+  source limit and existing supported-language fixtures.
+
+### Remove internationalization source byte budgets (2026-12-23)
+
+- Translation-key analysis skipped source/catalog files above 256,000 bytes
+  and stopped after 16 MiB total. Removed both byte budgets while retaining the
+  2,000-file and 20,000-directory inventory caps plus YAML structure limits.
+- Added a >256,000-byte source with a missing-locale key at the end.
+  The internationalization scanner suite passed (**10 passed**); Ruff and
+  `git diff --check` passed. This targets the old source-file limit and keeps
+  the YAML alias/depth safety controls.
+
+### Remove error-handling source byte budget (2026-12-23)
+
+- Error and exception inventory skipped any source file above 2 MiB. Removed
+  this per-file byte budget; the existing output caps still bound emitted
+  types, raise sites, and handlers.
+- Added a Python source file larger than 2 MiB whose exception class appears at
+  the end, so the regression proves scanning continues through the full file.
+  The error-handling suite passed (**40 passed**); Ruff and
+  `git diff --check` passed.
+
+### Remove endpoint-client source byte budget (2026-12-23)
+
+- Cross-service route impact mapping skipped source files above 512,000 bytes.
+  Removed the per-file byte cap while retaining the 4,000-file, 500-route, and
+  1,000-impact limits.
+- Added a >600,000-byte Python client with the literal route call at the end;
+  the endpoint-client suite passed (**20 passed**); Ruff and `git diff --check`
+  passed.
+
+### Remove CLI documentation byte budgets (2026-12-23)
+
+- CLI documentation analysis skipped Markdown files above 512,000 bytes and
+  stopped after 8 MiB aggregate. Removed both byte budgets while retaining the
+  1,000-document inventory cap.
+- Updated the large-document regression to place a stale command after the old
+  512,000-byte boundary. The CLI documentation suite passed (**6 passed**);
+  Ruff and `git diff --check` passed.
+
+### Remove dead-code source byte budget (2026-12-23)
+
+- Dead-code analysis used a shared 2 MiB text reader for repository sources and
+  root project metadata. Removed the byte budget so full source files reach
+  language-specific analyzers.
+- Added a direct reader regression above 2 MiB with a sentinel at end of file.
+  The dead-code suite passed (**113 passed**); Ruff and `git diff --check`
+  passed.
+
+### Remove schema migration byte budgets (2026-12-23)
+
+- Schema dialect config and migration replay used 2 MiB read limits. Removed
+  those source-document limits while keeping per-statement output summaries
+  bounded.
+- Added a >2 MiB SQL migration with a table declaration after the old cutoff.
+  The schema-map suite passed (**63 passed**); Ruff and `git diff --check`
+  passed.
+
+### Remove code-locator source byte budgets (2026-12-23)
+
+- Repository code lookup skipped files above 1,000,000 bytes in both fallback
+  matching and snippet rendering. Removed those limits; rendered snippets stay
+  bounded by existing output line and character caps.
+- Added a >1,000,000-byte source with searched identifiers at the end and
+  verifies both ranking and snippet output. The code-locator suite passed
+  (**12 passed**); Ruff and `git diff --check` passed.
+
+### Remove manifest and YAML byte budgets (2026-12-23)
+
+- Dependency manifest reads and the shared safe YAML loader rejected documents
+  above 2 MiB. Removed byte-only limits while keeping YAML event, alias,
+  expanded-node, and nesting budgets.
+- Added a large JSON manifest with its dependency after the old boundary and a
+  large YAML document with a value at the end. The safe-YAML and dependency
+  lockfile suites passed (**62 passed**); Ruff and `git diff --check` passed.
+
+### Remove search-index source byte budget (2026-12-23)
+
+- Search-index chunk construction skipped source above 2 MiB. Removed the
+  per-file source cap; chunk line and character budgets still bound index
+  entries.
+- Added a >2 MiB Python file whose indexed function appears at the end.
+  The targeted search-index regression pair passed (**2 passed**); Ruff and
+  `git diff --check` passed.
+
+### Remove Bandit source byte budget (2026-12-23)
+
+- Bandit's B608 precision filter read at most 2 MiB of source, which could
+  turn a suppressible HTML/JavaScript false positive into a reported SQLi
+  candidate when the relevant code was later in a large file. Removed the
+  source-byte cap.
+- Added a >2 MiB HTML/JavaScript-shaped source with the B608 candidate at its
+  end and verifies the precision filter still suppresses it. Focused test
+  suite passed (**17 passed**); Ruff and `git diff --check` passed.
+
+### Remove usages fallback source byte budget (2026-12-23)
+
+- The non-Git usage graph fallback skipped source files above 1,000,000 bytes.
+  Removed the cap so it can find calls at the end of large files.
+- Added a >1,000,000-byte source with the requested symbol occurrence at the
+  end. The usages suite passed (**14 passed**); Ruff and `git diff --check`
+  passed.
+
+### Remove Terraform source byte budget (2026-12-23)
+
+- Terraform resource reference analysis skipped `.tf` files above 2 MiB.
+  Removed the per-file source cap while retaining the resource-site and edge
+  output limits.
+- Added a >2 MiB Terraform file whose resource declarations and reference are
+  after the old cutoff. The Terraform reference suite passed (**3 passed**);
+  Ruff and `git diff --check` passed.
+
+### Remove API protocol client source byte budgets (2026-12-23)
+
+- gRPC and GraphQL client mapping skipped source files above 2 MiB across
+  contract calls, client documents, and fragment discovery. Removed those
+  byte checks while retaining file, call, link, and import-count limits.
+- Added a >2 MiB standalone GraphQL client document with its operation after
+  the old cutoff. The API protocol client suite passed (**44 passed**); Ruff
+  and `git diff --check` passed.
+
+### Remove cross-file HTTP client source byte budgets (2026-12-23)
+
+- HTTP client route mapping, URL constants, and imported wrapper analysis used
+  2 MiB limits across supported languages. Removed those byte checks while
+  retaining endpoint, call, path traversal, and graph-depth/output limits.
+- Added large Python and Ruby source regressions with client calls and module
+  declarations after the old cutoff. The complete HTTP client test module
+  passed (**271 passed**). Ruff reports 23 pre-existing F841/E701/F601 issues
+  in this large module; comparing the untouched branch version produces the
+  same findings. Ruff with those baseline categories excluded and
+  `git diff --check` passed.
+
+### Remove service catalog byte budgets (2026-12-23)
+
+- Backstage catalog scanning used 1 MB per-file and 10 MB aggregate budgets.
+  Removed both while retaining the 2,000-file and 10,000-entity limits; YAML
+  parsing still uses the shared event, depth, alias, and node budgets.
+- Added a >1 MB catalog file with its service entity after the old cutoff.
+  The contract-discovery suite passed (**4 passed**); Ruff and
+  `git diff --check` passed.
+
+### Remove environment graph source byte budget (2026-12-23)
+
+- Environment declaration and source-read discovery skipped files above 2 MiB.
+  Removed the byte limit while keeping regular-file and symlink checks.
+- Updated the former oversized-file skip control to prove a use after the old
+  limit is found while a symlink remains excluded. The focused tests passed
+  (**4 passed**); Ruff and `git diff --check` passed.
+
+### Remove symbol-source and caller-search byte budgets (2026-12-23)
+
+- CLI/MCP symbol-source extraction and blast-radius caller confirmation stopped
+  reading source after 2 MiB. Removed those caps so a symbol or call at the
+  end of a large file remains available.
+- Added a >2 MiB symbol-source regression with the complete function after the
+  old cutoff. The query suite passed (**74 passed**); Ruff and
+  `git diff --check` passed.
+
+### Remove OpenAPI source byte budgets (2026-12-23)
+
+- OpenAPI specs, client/response shape sources, and route handler extraction
+  used 1 MB, 512 KB, and 128 KB byte caps. Removed those caps while keeping
+  spec/client file counts and YAML structure budgets.
+- Added regressions for a >1 MB OpenAPI spec and a handler after the former
+  handler limit. The OpenAPI contract suite passed (**24 passed**); cross-
+  scanner integration exposed three callers of the shared handler extractor
+  still passing the removed byte-budget argument. Updated IDOR, upload, and
+  webhook callers to use complete bodies. The OpenAPI, upload, and webhook
+  suites passed (**39 passed**), along with the two evidence route regressions.
+
+### Remove test-assertion source byte budgets (2026-12-23)
+
+- Test assertion review skipped test files above 2 MiB and stopped at 32 MiB
+  aggregate. Removed both byte budgets while keeping the 5,000-file cap.
+- Added 17 >2 MiB test files totaling over the previous aggregate limit, with
+  assertion-free test functions at the end. The test-assertion suite passed
+  (**32 passed**); Ruff and `git diff --check` passed.
+
+### Remove finding-fingerprint source byte budget (2026-12-23)
+
+- Static finding deduplication fingerprints stopped reading source after 2 MiB,
+  leaving findings later in a large file without a stable content identity.
+  Removed the byte limit; the fingerprint still hashes only the finding line
+  and its immediate context.
+- Added a large-file regression with the finding line after the old cutoff.
+  The focused fingerprint tests passed (**2 passed**); Ruff and
+  `git diff --check` passed.
+
+### Remove Rails model source byte budgets (2026-12-23)
+
+- Rails association graph extraction skipped model files above 1 MB and
+  stopped after 50 MB aggregate. Removed both budgets.
+- Added a 51-file regression totaling over 50 MB, including one file over
+  1 MB, and verifies every source reaches the association extractor. The
+  regression and both previously failing route integration cases passed
+  (**3 passed**); Ruff and `git diff --check` passed.
+
+### Remove CODEOWNERS attribution byte budget (2026-12-23)
+
+- Owner resolution previously truncated `.github/CODEOWNERS` at 512 KB, which
+  could hide later matching ownership rules. Removed the cap and added a
+  regression with the matching rule after 512 KB of comments. The evidence
+  resolution suite passed (**34 passed**); Ruff and `git diff --check` passed.
+
+### Remove changed-manifest SCA byte budget (2026-12-23)
+
+- Shield dependency-diff analysis returned no content for working-tree
+  manifests above 2 MB, preventing dependency additions late in large
+  manifests from being compared. Removed the read cap and added a regression
+  for a manifest over 2 MB. The Shield dependency suite passed (**142
+  passed**); Ruff and `git diff --check` passed.
+
+### Remove endpoint and TypeScript config source budgets (2026-12-23)
+
+- API route extraction skipped source files above 2 MB across 13 extraction
+  paths. Removed the shared source cap and added a late-route regression.
+- JS/TS graph resolution ignored tsconfig files above 2 MB, losing `paths`
+  aliases. Removed the config cap and added a >2 MB alias regression. The
+  endpoint suite passed (**159 passed**) and JS graph suites passed (**34
+  passed**). Ruff passed with the two pre-existing E731 findings excluded;
+  `git diff --check` passed.
+
+### Remove environment and Rust resolver source budgets (2026-12-23)
+
+- Environment read analysis skipped source files above 2 MB. Removed that
+  limit and added a late-read regression.
+- Rust workspace, module, and macro resolution truncated source and manifest
+  reads at 2 MB. Removed these limits and added a late `pub use` regression.
+  Environment and Rust resolver suites passed (**57 passed**); Ruff and
+  `git diff --check` passed.
+
+### Remove ORM migration source budget (2026-12-23)
+
+- Django, Alembic, and Rails migration extraction read only the first 2 MB of
+  each source. Removed that cutoff and added a Django migration regression
+  with the operation after 2 MB. The migration safety suite passed (**13
+  passed**); Ruff and `git diff --check` passed.
+
+### Remove C# project and OpenAPI route document budgets (2026-12-23)
+
+- C# project graph extraction refused project files above 2 MB. Removed the
+  byte ceiling while retaining DOCTYPE/entity rejection; a >2 MB project
+  reference regression passes.
+- OpenAPI route extraction ignored documents above 4 MB. Removed the parser
+  byte ceiling and added a late route regression. The C# project, endpoint,
+  and OpenAPI suites passed (**190 passed**); Ruff and `git diff --check`
+  passed.
+
+### Remove AsyncAPI document byte budgets (2026-12-23)
+
+- AsyncAPI documents and local references were individually capped at 4 MB,
+  with a 32 MB aggregate budget. Removed those byte limits and added a
+  regression resolving an operation through two >4 MB documents. AsyncAPI
+  and event contract suites passed (**10 passed**); Ruff and `git diff
+  --check` passed.
+
+### Remove secret scan file-size ceiling (2026-12-23)
+
+- Secret scanning and Shield changed-file selection omitted regular text
+  files above 10 MB. Removed the per-file ceiling, updated the walker
+  equivalence fixture, and added a >10 MB file with a credential after the
+  former limit. Secret, walker, and Shield guard suites passed (**246
+  passed**); Ruff and `git diff --check` passed.
+
+### Remove dependency manifest SCA byte ceilings (2026-12-23)
+
+- Vulnerability pin extraction read at most 2 MB from dependency manifests
+  and 64 MB from npm package JSON. Removed both ceilings and added a Python
+  manifest regression with a pin after 2 MB. The vulnerability suite passed
+  (**135 passed**); Ruff and `git diff --check` passed.
+
+### Collapse duplicate Semgrep findings at one sink (2026-12-23)
+
+- Exact path, line, and CWE matches from two Semgrep rules previously remained
+  separate findings even when both referred to one sink. Same-engine Semgrep
+  duplicates now retain the first row, list the second rule in
+  `also_matched_by`, and preserve its evidence. Distinct CWEs, locations,
+  tools, and graph candidates remain independent. The orchestrator suite
+  passed (**42 passed**); Ruff and `git diff --check` passed.
+
+### Apply path-sensitive safe-flow proofs in SAST output (2026-12-23)
+
+- Native graph-taint findings carried `guard.status: proven`, but orchestration
+  did not consume the proof, leaving validated flows in actionable findings.
+  Proven flows now move to `guarded_flows` for retained evidence, while
+  unguarded and unknown findings stay actionable. Route-added graph candidates
+  use the same partition.
+- Added an orchestration regression that checks actionable tier counts and
+  retained guard evidence. The graph-taint and orchestrator suites passed
+  (**573 passed**); the guard-facts and orchestrator suites passed (**317
+  passed**). Ruff and `git diff --check` passed. These checks cover plumbing
+  and explicit guard cases, not held-out precision.
+- The integration is now versioned in AIR as optional
+  `security.static_analysis.guarded_flows`, and the CLI summary includes its
+  count. A regression covers the route-annotation pass as well as initial
+  scanner output. AIR, CLI, orchestrator, and evidence suites passed (**202
+  passed**). The local environment needed its declared `tree-sitter-golang`
+  dependency installed before end-to-end scans could run.
+
+### Correct Go helper guard proofs (2026-12-23)
+
+- Guard revalidation exposed a lost Go `if` initializer: `if err := validate(x);
+  err != nil { return }` did not carry the helper's success-only validation
+  summary into the success branch. The Go tree-sitter field is
+  `init_statement`, so the structured interpreter now evaluates it alongside
+  other languages' `initializer` fields.
+- The same run showed unresolved method calls on `&pkg.Type{}` and
+  `new(pkg.Type)` receivers were reported unguarded even when that type's
+  method exists in the repository. Qualified Go type expressions are now
+  resolved to their declared type name for uncertainty tracking, keeping these
+  cases `unknown` when the method call graph edge is missing.
+- The targeted regressions passed (**3 passed**); the full graph guard facts,
+  helper, and static-analysis orchestrator suites passed (**486 passed**).
+  Ruff and `git diff --check` passed.
+
+### Close PHP XML entity-expansion gaps (2026-12-23)
+
+- The PHP XML rule only caught `libxml_disable_entity_loader(false)`. It now
+  also catches `LIBXML_NOENT` and `LIBXML_DTDLOAD` supplied to SimpleXML and
+  `DOMDocument::load`/`loadXML`, including flag combinations. Fixtures cover
+  each parser API and retain quiet controls for disabled entity loading and
+  default parser options.
+- The uncapped deterministic catalog fixture run passed (**1 passed**),
+  confirming every marked rule hit and no unmarked hit after materializing the
+  shared taint models.
+
+### Recognize PHP retry backoff calls (2026-12-23)
+
+- The retry-loop hint treated a capped PHP loop with `usleep()` as missing
+  backoff because its delay matcher only recognized `sleep()`. Added
+  `usleep()` and `time_nanosleep()` to delay recognition; the existing PHP
+  fixture verifies the delayed loop stays quiet while no-delay loops still
+  alert. The full deterministic catalog fixture run passed (**1 passed**).
+
+### Ignore comments and strings in route-auth hints (2026-12-23)
+
+- The route authorization sibling heuristic searched raw handler text. A
+  comment or string containing `authenticate`/`require_auth` could therefore
+  hide an unprotected route. It now masks comments and quoted literals while
+  preserving line boundaries before evaluating auth signals.
+- Added a route regression with a genuinely protected sibling and an open
+  handler whose only auth-like text is in a comment and string. The full
+  webhook/signature/route-auth/IDOR suite passed (**10 passed**); Ruff and
+  `git diff --check` passed.
+- A language matrix now verifies comment/string masking for every supported
+  language, including Rust raw strings and C# verbatim strings. The expanded
+  suite passed (**11 passed**).
+- FastAPI dependency recognition now masks the handler declaration too, so a
+  string default such as `label="Depends(get_current_user)"` cannot stand in
+  for a real dependency. That regression brings the route-auth scanner suite
+  to **12 passed**.
+
+### Suppress explicitly owner-scoped IDOR lookup hints (2026-12-23)
+
+- IDOR route lookup hints now stay quiet when the same lookup binds an owner,
+  user, tenant, account, or organization field to a recognized current-principal
+  expression. The check is intentionally narrow: both the ownership binding and
+  principal expression must occur inside the lookup arguments.
+- A regression keeps hints for unscoped lookups even when comments or unrelated
+  string values mention owner and requester expressions. The webhook/signature,
+  route-auth, and IDOR scanner suite passed (**13 passed**); Ruff and
+  `git diff --check` passed. This check recognizes explicit same-query filters;
+  it does not prove authorization implemented in separate statements or helpers.
+
+### Require code evidence for IDOR owner-scoped lookup hints (2026-12-23)
+
+- Tightened owner-scoped lookup recognition to blank quoted literals and
+  comments before looking for an owner/tenant binding and current principal in
+  the same call. This prevents text such as `label="owner=request.user"` from
+  suppressing a hint when no ownership predicate is present.
+- The route lookup regression now includes that deceptive string alongside an
+  unscoped lookup and a genuine owner filter. The scanner suite passed (**13
+  passed**); Ruff and `git diff --check` passed. Quoted field-name query keys
+  are conservatively not used as proof of ownership.
+
+### Detect common Python archive extraction aliases (2026-12-23)
+
+- The decompression-bomb review hint recognized archive extraction only when
+  the receiver had an archive-like name, and missed the standard library's
+  `shutil.unpack_archive` API. It now recognizes `unpack_archive()` and
+  generic receiver names on Python's `extractall()`/`extract_all()` methods.
+- Added a fixture for an imported `unpack_archive` alias and a `ZipFile` held
+  in the common `zf` variable. Semgrep 1.177.0 reported both marked cases with
+  no rule errors; the full deterministic catalog fixture gate passed (**1
+  passed**). These remain LOW-confidence review hints because generic method
+  names do not establish archive type or attacker control.
+
+### Recognize Java archive streams copied with Files.copy (2026-12-23)
+
+- Java archive entries are often expanded through `Files.copy(zipInputStream,
+  destination)` instead of `transferTo`. The decompression-bomb hint now
+  recognizes `Files.copy` when its source uses a conventional archive-stream
+  identifier (`zipInputStream`, `zis`, `gzipInputStream`, and related forms).
+- Added a positive fixture for `zipInputStream` and a quiet control for an
+  ordinary `InputStream`; Semgrep 1.177.0 reports only the archive-stream case.
+  Full catalog verification follows before this change is pushed. The rule
+  remains a LOW-confidence naming-based review hint.
+
+### Cover Python framework response constructors for exception leaks (2026-12-23)
+
+- The CWE-209 Python taint rule now treats FastAPI/Starlette
+  `PlainTextResponse` and `JSONResponse`, Flask `make_response`, and generic
+  `Response` calls as HTTP sinks alongside existing Flask and Django forms.
+- Added exception-derived positive fixtures for each response family and a
+  fixed-message `PlainTextResponse` control. Full deterministic catalog
+  verification is running; the rule remains a LOW-confidence hint because
+  framework and response-wrapper coverage is not exhaustive.
+
+### Cover Spring ResponseEntity exception leak chains (2026-12-23)
+
+- The Java CWE-209 sink model now recognizes Spring's
+  `ResponseEntity.status(...).body(...)` pattern, plus status/body and
+  status/entity response builder chains. This covers common framework response
+  paths that did not use `HttpServletResponse.getWriter()` or the constructor
+  form.
+- Added a Spring-style leaked `getMessage()` case and a fixed public-message
+  control. Full deterministic catalog verification follows; confidence remains
+  LOW because this is syntax-level sink coverage.
+
+### Add Go request header and route parameter sources to header/log injection
+
+- The Go header/log injection taint rule now models standard-library
+  `Request.Header.Get`, `Request.Header.Values`, and `Request.PathValue` in
+  addition to query and form inputs.
+- Added positive response-header and structured-log cases for header and route
+  values, plus a fixed-value control after reading a request header. The
+  deterministic catalog gate is running to verify marked hits and safe
+  controls across the shared catalog.
+
+### Include asynchronous Node whole-file reads in R23 hints
+
+- The JavaScript/TypeScript whole-file read hint recognized `fs.readFile` and
+  `fs.readFileSync`, but missed the common `fs.promises.readFile` form. The
+  generic rule now recognizes both promise and synchronous namespaces.
+- Added JavaScript and TypeScript positives for `fs.promises.readFile` and
+  streaming `createReadStream` controls that remain quiet. Full deterministic
+  catalog verification follows.
+
+### Detect weak script directives in DAST Content-Security-Policy headers
+
+- The bounded DAST scanner previously treated any `Content-Security-Policy`
+  header as present protection. It now emits a low-impact `weak-script-csp`
+  observation for an effective script policy that permits `unsafe-eval`,
+  unrestricted inline scripts without a nonce/hash, wildcard script sources,
+  or has no effective `script-src`/`default-src` directive.
+- Directive evaluation distinguishes `script-src-elem` from `script-src`:
+  inline and loaded script sources use the former when present, while
+  `unsafe-eval` is checked against `script-src` or its `default-src` fallback.
+  Tests cover weak policy, a nonce-protected inline policy, split directives,
+  and a policy with no script directive. The complete DAST module passed (**125
+  passed**) with loopback access; Ruff and `git diff --check` passed. This is a
+  response-header observation and does not establish exploitability.
+
+### Respect CSP directive fallback and multiple enforcing headers in DAST
+
+- Refined weak-CSP evaluation for `script-src-attr`, distinct `unsafe-eval`
+  fallback rules, and multiple enforcing CSP headers. A risky script capability
+  is reported only when every enforcing policy permits it, so a strict policy
+  cannot be mistaken as weakened by a separate permissive header.
+- Added controls for inline event-handler policy, `script-src-elem` alongside
+  `script-src 'unsafe-eval'`, and strict-plus-weak duplicate policies. The
+  focused regression and full DAST module passed (**125 passed**) with loopback
+  access; Ruff and `git diff --check` passed.
+
+### Stream secret scanning without a file-size ceiling (2026-12-23)
+
+- The full-tree secret scanner now matches its line-oriented credential
+  patterns against read-only memory-mapped files. It no longer creates a
+  Python string copy of every complete source file or line. Very large matched
+  values are hashed in 1 MiB chunks and remain visible as findings; they are
+  not downgraded based on placeholder heuristics that require materializing or
+  compressing the full value. Private-key body context is checked through the
+  mapped input with a three-nonblank-line lookahead.
+- Existing secret-format, redaction, placeholder, newline, and baseline cases
+  remain covered. Added regressions for a 1.2 MB credential value on one line
+  and mixed CR/CRLF line endings. The secret scanner suite passed (**88
+  passed**); Ruff and
+  `git diff --check` passed. This bounds Python-side copies for the secret
+  scanner while preserving scans of files larger than the former 1 MB limit.
+
+### Stream YAML inputs in dependency lock scanning (2026-12-23)
+
+- Added `safe_load_file` to pass seekable UTF-8 file streams through the
+  existing event, depth, alias, and expanded-node validation. PyYAML reads the
+  stream incrementally, avoiding a separate full-file string allocation.
+- Pubspec manifests, YAML lockfiles, and Backstage catalog files now use
+  stream-backed YAML APIs. Added tests for incremental reads, file-backed
+  multi-document loading, and existing YAML budgets. The YAML, catalog, and
+  dependency-lock scanner suites passed (**69 passed**); Ruff and
+  `git diff --check` passed. A single oversized YAML scalar is still
+  materialized by PyYAML during parsing, so this change does not claim a hard
+  memory bound for adversarial scalar sizes.
+
+### Detect Java recursion through braceless branches and early returns (2026-12-23)
+
+- The Java unbounded-recursion rule now recognizes braceless `if`, `while`,
+  and `for` bodies, recursion in an `else` branch, and non-void early-return
+  base cases. Its overload-dispatch exclusion now applies to the casted
+  dispatch call itself, so it no longer hides other recursive calls in the
+  same method.
+- Added fixture coverage for each missed shape and a safe overloaded-dispatch
+  control. The full deterministic Semgrep fixture scan passed (**1 passed,
+  28.22s**), with no unexpected findings; `ruff check` and
+  `git diff --check` passed.
+
+### Cover `toml.load` parse errors in recursion handling rule (2026-12-23)
+
+- Added the `toml.load` / `toml.TomlDecodeError` case to the missing
+  `RecursionError` rule, matching its existing `toml.loads` coverage. Added a
+  regression fixture where deeply nested decoded data is walked after parsing.
+- The full deterministic Semgrep fixture scan passed (**1 passed, 29.97s**),
+  including the safe controls. Ruff and `git diff --check` passed.
+
+### Cover Ruby file reads across common loop forms (2026-12-23)
+
+- The Ruby file-read-in-loop hint now recognizes brace-form `each`, `while`,
+  `for`, `times`, `map`, and `loop` blocks, as well as `File.open(...).read`
+  without parentheses. Added fixture cases for each form and a loop with no
+  file read as a safe control.
+- The full deterministic Semgrep fixture scan passed (**1 passed, 29.58s**),
+  with all expected findings and no safe-control hits. Ruff and
+  `git diff --check` passed.
+
+### Preserve IDOR owner checks through language-specific syntax (2026-12-23)
+
+- IDOR lookup filtering now masks comments and literals according to the
+  handler language. Python floor division and triple-quoted strings no longer
+  hide owner checks; JavaScript private fields and regex literals no longer
+  start phantom comments or quotes. Call-boundary matching uses the same
+  masker and stays within the existing 2 KiB argument window.
+- Added regressions for all four review cases. The complete route-auth,
+  webhook, and IDOR scanner module passed (**17 passed**); Ruff and
+  `git diff --check` passed.
+
+### Stream Terraform source into the HCL parser (2026-12-23)
+
+- Terraform reference scanning now memory-maps each `.tf` file and passes
+  64 KiB slices to tree-sitter's read callback. It no longer creates and
+  retains a complete Python `bytes` copy for every Terraform source file; the
+  second pass also reopens the mapping instead of retaining raw inputs.
+- The >2 MiB reference regression now fails if `Path.read_bytes` is used. The
+  Terraform reference suite passed (**3 passed**); Ruff and `git diff
+  --check` passed. Tree-sitter still constructs a full syntax tree, so this
+  bounds raw-input copies but does not establish a hard AST memory ceiling for
+  adversarial high-node-count files.
+
+### Seed framework request objects in native graph taint (2026-12-23)
+
+- Python route handlers now seed implicit FastAPI scalar/body parameters and
+  Django request parameters before cross-file helper calls. FastAPI dependency
+  and security injections and response/background-task objects remain
+  untainted.
+- JavaScript and TypeScript route handlers now seed request objects passed to
+  cross-file helpers for Express, Fastify, Koa, and Hono. Response and
+  continuation parameters are not used as request sources. Positive tests
+  cover all four framework models and a typed TypeScript Fastify handler; safe
+  controls cover dependency injection and an Express response parameter.
+- Go route handlers now seed typed Gin, Echo, and Fiber contexts and standard
+  `go_net_http` request objects passed to cross-file helpers; a `net/http`
+  response-writer safe control remains quiet. The standard-library test obtains
+  its `go_net_http` endpoint from the real route mapper before checking taint.
+- Java route handlers now seed `HttpServletRequest` parameters for Spring,
+  Servlet, and JAX-RS metadata before cross-file helper calls; a
+  `HttpServletResponse` safe control remains quiet.
+- Kotlin Spring handlers now seed typed `HttpServletRequest` objects before
+  cross-file calls. The Kotlin request model also recognizes servlet parameter
+  and header reads while keeping response-object reads out of source patterns.
+- C# ASP.NET route handlers now seed typed `HttpRequest` objects before
+  cross-file calls; `HttpResponse` remains a safe control.
+- PHP route handlers now seed typed Laravel and Symfony `Request` objects
+  before cross-file calls; a Laravel `Response` remains untainted.
+- Rust Actix handlers now seed `HttpRequest` objects before cross-file helper
+  calls; an `HttpResponse` control remains quiet.
+- Swift Vapor handlers now seed typed `Request` objects before cross-file
+  helper calls, and the positive regression obtains its endpoint from the
+  actual Vapor route mapper. A `Response` safe control stays quiet.
+- Swift Kitura handlers now seed typed `RouterRequest` objects before
+  cross-file helper calls; a `RouterResponse` safe control stays quiet.
+- The graph-taint, return-flow, and shared-model suites passed (**787 passed**);
+  the taint-model materializer suite also passed (**5 passed**). Ruff and
+  `git diff --check` passed. This closes implicit handler-parameter sources for
+  these frameworks only; aliases, framework wrappers, custom sanitizers, and
+  held-out precision measurement remain open.
+
+### Preserve path sanitizer facts across graph calls (2026-12-24)
+
+- Native graph-taint walkers now carry path-specific taint independently from
+  general, HTML, and structured taint. Resolved helper calls transfer the path
+  state through each language's shared path model, so helper return summaries
+  retain sanitizer evidence without erasing unsafe mixed-return paths.
+- Added cross-file safe and unsafe helper-return regressions for Python,
+  JavaScript, Go, Java, Kotlin, C#, PHP, Ruby, Rust, and Swift. The safe
+  `safe_join`, `basename`, and `lastPathComponent` helper cases stay quiet;
+  mixed safe/unsafe returns continue to produce findings.
+- The graph-taint, return-flow, shared-model, and materializer suites passed
+  (**804 passed**). Ruff and `git diff --check` passed.
+
+### Add path-specific helper summaries to C/C++ graph taint (2026-12-24)
+
+- C/C++ path sinks now use the shared path return model separately from general
+  taint. `filename` and `basename` sanitizer calls retain their evidence across
+  resolved helper returns; an unsafe branch in a mixed return stays tainted.
+- Added C++ helper-return controls for `std::filesystem::path(...).filename()`
+  and a mixed safe/unsafe return. The graph-taint, return-flow, shared-model,
+  and materializer suites passed (**806 passed**); Ruff and
+  `git diff --check` passed.
+
+### Keep native security candidates in test paths as hints (2026-12-24)
+
+- Native request-to-sink findings in test, fixture, and spec paths now receive
+  `test_code` metadata and stay hints. This also blocks route-reachability
+  promotion for test-only code while preserving the evidence in detailed output.
+- Added an annotation regression for a C/C++ path-traversal candidate under
+  `tests/`. The static-analysis orchestrator and graph-taint suites passed
+  (**852 passed**); Ruff and `git diff --check` passed.
+- The held-out C/C++ graph pass on cJSON and fmt completed without skips and
+  found one path candidate in each. cJSON's candidate is its command-line
+  fuzzing entry point; fmt's is in `test/gtest/` and now receives test-code
+  hint treatment. This is a spot check, not a precision estimate.
+
+### Apply Java dead-input proofs across security sinks (2026-12-24)
+
+- The Java graph pass now uses the existing value-and-branch proof for every
+  security sink. Previously, only SQL candidates used the proof; response
+  writer candidates could survive even when the request-derived value only
+  reached an impossible branch or a proven-safe collection read.
+- Added paired graph regressions for constant-dead and live Java XSS flows.
+  The dead flow is dropped, while the live request-to-writer flow remains.
+- Re-scored the cached materialized Semgrep plus native-graph OWASP replay
+  after applying the same production proof to graph candidates. The all-CWE
+  case-level false positives fell from 174 to 151; true positives remained
+  660. For CWE-89, native graph coverage remained at 242 TP, 0 FP, and 30 FN
+  (1.0 precision, 0.890 recall). For CWE-79, the replay returned to the
+  Semgrep-only 220 TP, 9 FP, and 26 FN after safe graph duplicates were
+  removed. This is a planted benchmark signal, not a held-out repository
+  precision claim.
+
+### Tighten route-source and React sink matching (2026-12-24)
+
+- Framework handler parameters with absent metadata now stay unclassified;
+  FastAPI method receivers, response types, and background-task helpers are
+  not treated as request input. Ordinary route fields remain sources.
+- React `dangerouslySetInnerHTML` follows only the top-level `__html` key.
+  Missing keys and nested lookalikes no longer create an XSS sink.
+- ASP.NET attribute routes now carry a qualified controller and handler name.
+  Native graph roots use that identity when present, avoiding collisions with
+  same-named methods in another class in the same file.
+- Added focused positive and negative regressions. C# graph taint passed
+  (**25 tests**), JavaScript/TypeScript graph taint passed (**52 tests**),
+  framework model tests passed (**73 tests**), and endpoint suites passed
+  (**163 tests**). Ruff and `git diff --check` passed.
+- YAML stream event budgets now validate from byte zero before the parser
+  rewinds and loads. A stream already positioned at EOF can no longer bypass
+  the alias-count check. The safe-YAML suite passed (**13 tests**).
+- Empty and partially dynamic `@WebServlet` pattern lists now remain
+  unresolved instead of claiming a resolved `/` route. Servlet endpoints also
+  retain class-qualified handler identity for graph entry-point matching.
+- Internationalization lookup results now commit per file only after the
+  complete streamed source decodes. A late UTF-8 error discards earlier lookup
+  matches from that file and reports the file as skipped; regression and
+  focused endpoint/internationalization suites pass (**30 tests**).
+- Duplicate-code and error-handling AST scans now check the opened descriptor
+  for empty files and report mapping races (`ValueError` after concurrent
+  truncation) as skipped paths instead of failing the scan silently. Focused
+  scanner tests pass (**59 tests**); Ruff and whitespace checks are clean.
+- Java native graph taint now tracks request-derived text across a resolved
+  helper call into `Document.parse(...)` at MongoDB query methods (CWE-943).
+  A paired scalar `Filters.eq` control remains quiet, and CLI dataflow uses the
+  existing NoSQL category. The complete graph-taint and return-flow suites
+  passed (**742 tests**); the added CLI integration and negative controls pass.
+- The Java graph NoSQL sink model now includes MongoDB replacement and
+  find-and-update/delete operations in addition to query methods. It follows
+  parsed documents supplied in both filter and update/replacement positions
+  for the APIs that accept those arguments, including Spring Data
+  `updateFirst`/`updateMulti` and MongoDB `findOneAndReplace`. Parameterized
+  cross-file positives cover these paths, and scalar filter controls ensure
+  ordinary `Filters.eq` values stay quiet.
+
+### Demote graph flows that originate in fuzz/test code
+
+- The held-out C/C++ scan had 19 `c-cpp-graph-untrusted-buffer-operation`
+  findings in cJSON: 18 reached production sinks from `fuzzing/afl.c` or
+  `fuzzing/fuzz_main.c`, and one was in a fuzzer source file. The finding path
+  alone missed the test context because the sink was often in `cJSON.c`.
+- `fuzz/`, `fuzzing/`, and `fuzzers/` are now recognized test directories.
+  Native graph findings become test-code hints when the sink, source, or any
+  recorded call hop is in a test, fixture, spec, or fuzzing path. Findings are
+  retained; the annotation downranks their PR presentation without claiming
+  the flow is absent.
+- A live graph replay on the held-out cJSON checkout reproduced all 19
+  findings and marked all 19 as test code, including the 18 whose sinks are in
+  `cJSON.c`. The annotation also runs when the module graph is empty; that case
+  had previously returned before test-context marking.
+- Revalidated on the current integration tree against cJSON commit
+  `6d9f2443ab071f86e5d9b43025a40929ec41c46c`: the direct C/C++ graph helper
+  returned 25 candidates with zero graph-pass skips; same-sink deduplication
+  reduced these to 16. Three are separate out-of-bounds reads on the same
+  source line; they now carry graph-tool/evidence metadata and exact columns so
+  deduplication preserves the distinct array accesses. The full static-analysis,
+  module-graph, and route annotation pipeline emitted 16 C/C++ graph findings,
+  all marked `test_code=true` (three out-of-bounds reads, 10 buffer-operation,
+  one path-traversal, one log-injection, and one format-string candidate). It
+  reported 188 skips across the other full-scan checks, so only the C/C++ graph
+  pass was skip-free. This is a
+  current-tree test-origin replay, not held-out production precision evidence;
+  marking a test-origin path does not prove the corresponding production sink
+  safe for other callers.
+- Added a regression proving that same-line C/C++ out-of-bounds reads retain
+  distinct columns, graph provenance, bounds evidence, and test-code hint
+  treatment. The graph-taint and static-analysis orchestrator suites pass
+  (**1,199 tests**).
+- This specifically addresses test-origin flow noise. It does not prove that
+  the production sink is safe for production callers.
+
+### Narrow Ruby header and log sinks while retaining event streams
+
+- A live run of the previous Ruby rule on the saved Sinatra cohort reproduced 16 findings. The rule treated every `$LOGGER.$METHOD(...)` call as a logger sink, so it matched unrelated request-driven rendering, route helpers, and stream writes.
+- Logger sinks are now limited to `error`, `warn`, `info`, `debug`, `trace`, `fatal`, and `log`. Ruby event-stream writes remain candidates when they occur in a `stream :keep_open` block or a `connections.each` fan-out. Fixture controls cover ordinary `render` methods, while logger and event-stream positives remain expected.
+- A live run of the updated rule on the same Sinatra cohort returned one candidate: `examples/chat.rb:31`, where request data is interpolated into an SSE `data:` line. The 15 other previous matches were removed. This is a retained candidate, not a confirmed vulnerability; no runtime exploit or sanitization proof was performed.
+- `tests/semgrep_rules/test_deterministic_rules.py` passes (**13 tests**).
+- The native Ruby graph follows route request input through resolved cross-file calls to response-header assignments and recognized logger methods, as well as `<<` writes inside `stream :keep_open` and `connections.each`. Positive/control tests verify `logger.render` and ordinary collection appends stay quiet. Whole-value `delete`, `gsub`, and `tr` CR/LF removal is recognized; a mixed expression with an additional unsanitized request value remains a candidate. The orchestrator integration test confirms a route-reachable candidate receives the existing MEDIUM-confidence promotion. **29 Ruby graph-taint tests pass.** These are still candidates, not proven exploits, and branch-sensitive sanitizer proof remains open. Rust native graph taint models logging sinks; its Semgrep rule no longer treats `HeaderValue::from_str` or `from_bytes` construction as a header-injection sink, because the standard `http::HeaderValue` conversion rejects invalid header bytes. Custom raw-header APIs remain unmodeled. C/C++ native response-header candidates are limited to literal CGI header blocks before the header/body delimiter.
+
+### Extend native cross-file header and log analysis to Java, PHP, Kotlin, Swift, and Rust
+
+- Java now follows route input through resolved helper calls to recognized logger methods and response-header writes. A chained literal `replace`/`replaceAll` sanitizer is accepted only when it removes both CR and LF. Positive and safe-control tests cover logging, headers, and CLI dataflow mapping.
+- PHP now follows route input through resolved helper calls into `error_log`, named logger methods, and non-redirect `header` values. A literal `str_replace` pattern array is accepted only when it removes both CR and LF; unrelated methods, fixed redirects, and sanitized values remain quiet.
+- Kotlin now follows route input across resolved calls into recognized logger methods and response-header builders. Chained literal `replace` calls must remove both CR and LF; unrelated logger-like methods and sanitized values stay quiet.
+- Swift now follows route input across resolved calls into named logger methods and response-header builders. Chained literal `replacingOccurrences` calls are accepted only when they remove both CR and LF.
+- Rust now indexes `log` and `tracing` macros as native sinks across resolved calls, accepts literal chained `replace` calls only when both CR and LF are removed, and leaves unrelated macro namespaces quiet.
+- These integrations emit low-confidence Aletheore graph candidates with CWE-117 or CWE-113 and map into `request-input-to-header-log-injection`. Cross-file positives, safe controls, and route-to-CLI cases are covered. They do not yet prove exploitability or replace the held-out precision target in the backlog.
+
+### Add native C/C++ graph log sinks
+
+- The C/C++ graph pass now follows external input through resolved cross-file
+  calls to `syslog`, `fprintf(stderr, ...)`, and `fputs(..., stderr)`. It checks
+  message arguments rather than treating arbitrary output as logging; ordinary
+  `printf` output remains quiet. Findings carry CWE-117 and map to the CLI
+  category `external-input-to-log-injection`.
+- C and C++ positives, a non-log output control, and CLI dataflow mapping are
+  covered by graph-taint tests. The matching graph-taint and orchestrator suites
+  passed (**811 tests**, including sanitizer-model, modeled logger sinks, and native C/C++ XML entity-flow positives with safe controls).
+- C `strcspn(value, "\\r\\n")` truncation is accepted only when the resulting
+  indexed write stores NUL unconditionally and remains the latest write to
+  that value before the sink. Conditional-only truncation and later raw writes
+  restore the candidate.
+- A direct C++ `std::regex_replace` is accepted only when a literal pattern
+  removes both CR and LF, the replacement contains neither control, and every
+  tainted occurrence in the sink expression is inside the sanitized input.
+  Partial removal, newline reintroduction, and mixed raw/sanitized values stay
+  candidates.
+- A resolved one-argument helper is accepted only when its sole return
+  expression independently proves one of those sanitizers. Conditional-only
+  C truncation, unproven wrappers, later writes, and multi-level wrapper chains
+  remain candidates or unresolved.
+- Response headers are limited to `%s` substitutions in literal `printf` CGI
+  header blocks before the header/body delimiter; other writers and dynamic
+  templates remain outside this model. These are still candidates, not proven
+  exploits or held-out precision results.
+
+
+Native C/C++ graph taint also follows external XML input through resolved
+helper calls into libxml2's in-memory `xmlReadMemory`, `xmlCtxtReadMemory`,
+`xmlReadDoc`, and `xmlCtxtReadDoc` APIs when entity or DTD processing flags
+are present. `XML_PARSE_NO_XXE` suppresses the candidate; `XML_PARSE_NONET`
+alone does not, because it does not disable local external entities. Findings
+carry CWE-611 and map to `external-input-to-xxe`. This flow is separately
+implemented in Aletheore's graph scanner; the Semgrep rules remain additional
+syntax-level coverage. C/C++ XML file-reading APIs and dynamic option values
+are not inferred by this graph check.
+
+### Add native CSP policy parsing and broaden HTTP timeout coverage (2026-12-24)
+
+- Aletheore now parses Content-Security-Policy values from HTML meta elements,
+  literal response-header calls and assignments, and static deployment config.
+  It checks script directive fallback, `frame-ancestors`, broad scheme and
+  wildcard sources, unsafe evaluation, and unsafe-inline. A hard-coded nonce
+  does not suppress the unsafe-inline candidate; hashes and recognizable
+  runtime nonce placeholders do. Test-path findings carry `test_code` and
+  corroborate matching Semgrep findings rather than duplicating them.
+- The CSP self-scan found five candidate policies, all in fixtures or tests,
+  and reported two oversized files as skipped at the former 1 MB parsing cap.
+  That cap has since been removed; a >1 MB regression confirms weak policies
+  later in large HTML files are still analyzed. Positive and safe-policy fixtures, source-header cases in Python and Java, YAML
+  configuration, nonce/hash controls, and Semgrep corroboration are tested.
+- The native HTTP timeout check now recognizes aliased `requests.Session`
+  constructors and session methods, while discarding session aliases rebound
+  elsewhere. Axios `get`/`delete`, `post`/`put`/`patch`, and `request` config
+  argument positions are handled separately. Java `HttpClient.send` and
+  `sendAsync` are checked when both the client and request builder are
+  statically recognizable; visible request-builder timeouts are respected and
+  unrelated client methods stay quiet.
+- The timeout, CSP, and static-analysis orchestrator suites passed (**80
+  passed**); Ruff and `git diff --check` passed. These checks are still bounded
+  to statically visible configuration and builder flows; unknown clients,
+  runtime policy assembly, and dynamic timeout aliases are not inferred.
+
+### Native SQL guard filtering of exact-site Semgrep hints (2026-12-24)
+
+Aletheore's graph-taint candidates now include the native sink column across
+the supported graph languages. When the native path-sensitive guard engine
+proves that the exact SQL value reaching a sink is numeric on every path, the
+scanner removes a Semgrep SQL hint only when its canonical file path, line,
+and column match that native sink. A missing location, another sink on the same
+line, an unknown proof, or an unguarded flow keeps the Semgrep alert
+actionable. The native proof remains in `guarded_flows` with its check and
+cross-file binding evidence. This is a precise duplicate-finding reduction;
+it does not claim that all SQL hints are semantically proven or that the
+catalog has held-out precision.
+
+The guard suite passed **277 tests** and the complete graph-taint suite passed
+**704 tests**. Ruff passed for the changed analysis and test files. An
+integration fixture exercises a request value checked in a route handler,
+passed through the graph to a dynamic SQL sink, and matched to a same-site
+Semgrep result; the paired unchecked flow remains actionable.
+
+### Native per-file result cache (2026-12-24)
+
+The Aletheore-owned file scanners now use the shared SQLite cache by
+repository-relative path and source content hash. Scanner implementation,
+shared file-reading and enumeration code, and installed tree-sitter grammar
+versions contribute to each cache version. Unchanged files reuse findings and
+parse-skip reasons; changed bytes trigger fresh analysis. Results are stored
+only when the file hash is unchanged across analysis, so concurrent edits are
+not cached under stale content. The cache stays disabled in hosted scans unless
+the trusted caller supplies its own cache path.
+
+This wiring covers archive bombs and slips, CSP, CRLF regexes, reads in loops,
+linear membership, mutable defaults, network timeouts, parse-recursion
+handlers, regex compilation in loops, relative paths, subprocess encoding,
+swallowed exceptions, unbounded caches and reads, and XML entity settings.
+The Semgrep rule cache remains separate and unchanged. Cache tests cover reuse,
+content-change invalidation, and persistence of parse-skip reporting; the
+combined graph, orchestration, and native scanner suites passed **939 tests**.
+
+### Java standard HttpClient SSRF flow (2026-12-24)
+
+The Java graph now recognizes request-tainted `HttpRequest` values passed to
+`HttpClient.send` and `sendAsync` when the receiver is declared as a JDK
+`HttpClient` local or enclosing-class field. Local `var` receivers are also
+recognized when initialized by `HttpClient.newHttpClient()` or
+`HttpClient.newBuilder().build()`. Typed Apache `HttpClient` and
+`CloseableHttpClient.execute` receivers are recognized for tainted request
+objects such as `HttpGet`. `URL.openConnection` and `URL.openStream` are also
+recognized when the receiver is a typed or directly constructed `URL`; the
+`URI.create(...).toURL()` conversion is covered with exact receiver checks.
+OkHttp `newCall(request).execute()` and `enqueue(...)` are recognized when
+`newCall` is invoked on a declared `OkHttpClient` and the request argument is
+tainted.
+This extends route-to-sink SSRF analysis beyond the existing Spring
+`RestTemplate` calls while keeping unrelated methods named `send` or `execute`
+outside the sink model. Regression fixtures cover route parameters wrapped
+through JDK and Apache request builders, URL open calls, literal safe URLs,
+unrelated fake client methods, and same-named local shadowing, including a
+local whose lexical block ends before a later field call. The Java-focused
+graph suite passed **221 tests**. Ambiguous cross-file inherited client
+fields and dynamic request-builder flows remain unresolved; this is additional
+native coverage, not a claim of complete Java SSRF coverage.
+
+The Java receiver-type check now follows a bounded superclass chain for
+inherited HTTP client fields and for repository-defined subclasses of known
+HTTP client types. It resolves classes in the same source file and unique
+repository-local superclass declarations across files; private inherited
+fields and ambiguous superclass names do not establish a client receiver.
+Route fixtures confirm that inherited JDK `HttpClient` fields and a local
+subclass retain their SSRF findings, while the existing fake-client shadowing
+cases stay quiet. The Java graph subset passed **225 tests**, and the full
+cross-language graph-taint test file passed **852 tests** with Ruff clean.
+Superclasses outside the scanned repository and the other listed gaps remain
+unresolved.
+
+Apache `var` receiver inference now recognizes `HttpClients.createDefault()`,
+`createSystem()`, and `createMinimal()` for the supported Apache 4 and 5
+factory namespaces. Simple-name calls require the matching import; a fake
+`FakeHttpClients` factory remains quiet.
+
+Java interface dispatch now follows a call to an abstract interface method
+only when the receiver has a `final` local or field initialized directly with
+one repository implementation whose method matches the interface parameter
+shape. Unbound receivers and same-named local shadows stay quiet. A three-file
+route-to-wrapper-to-HTTP-client regression confirms the finding maps to CLI
+dataflow category `request-input-to-ssrf`; ambiguous implementation controls
+stay quiet. The cross-language graph-taint file passed **852 tests**, including
+these interface controls and Ruff.
+
+The Java graph also tracks a staged JDK `HttpRequest.Builder` when it is
+initialized with the recognized `HttpRequest.newBuilder()` factory, carries a
+request-derived value through `builder.uri(...)`, and is later passed to
+`HttpClient.send`. Both staged `var` and explicit builder declarations and
+single-expression fluent builder chains are covered.
+The builder's `.uri(...)` setter is not reported as the network sink; the
+finding is attached to the later `send`. Literal fixed URLs, resetting the
+builder to a fresh factory, and replacing a tainted URI with a fixed URI stay
+quiet. The model clears stale taint when a staged builder's URI is overwritten.
+The full graph-taint suite passed **859 tests**; the staged and fluent builder
+cases passed **7 tests**, and Ruff plus `git diff --check` passed. This models
+local staged and direct fluent JDK builders; other builder APIs and complex
+aliasing remain open.
+
+### Browser `window.name` as a client-side XSS source (2026-12-24)
+
+The shared JavaScript/TypeScript taint registry now treats `window.name` as
+browser-controlled input for both Semgrep materialization and Aletheore's
+native graph pass. Cross-file regressions confirm that it reaches `innerHTML`,
+`outerHTML`, `document.write`, `dangerouslySetInnerHTML`, and
+`insertAdjacentHTML` sinks through resolved calls. Both raw `window.name` and
+`DOMPurify.sanitize(window.name)` are tested, and the sanitized control stays
+quiet. The graph-taint and taint-model suites passed **870 tests**; Ruff and
+`git diff --check` passed. This remains
+a browser-input hint and does not claim that every browser state source or DOM
+sink is modeled.
+
+### Java graph path traversal and File API sinks (2026-12-24)
+
+The Java graph scanner now treats path arguments to `FileInputStream`,
+`FileOutputStream`, `FileReader`, `FileWriter`, `RandomAccessFile`, `ZipFile`,
+and `JarFile` as filesystem sinks. It also follows tainted `File` receivers
+through metadata and mutation methods such as `exists`, `isDirectory`,
+`canRead`, `delete`, and `listFiles`. Path-specific taint propagation keeps
+constant-dead assignments and proven safe collection reads quiet while
+preserving taint across null-fallback branches.
+
+The local OWASP Benchmark Java CWE-22 replay covered all 268 expected cases
+(133 vulnerable and 135 safe), using 804 path-traversal routes and 7,837 call
+graph edges. It produced **133 true positives, 0 false positives, 0 false
+negatives, 135 true negatives, and 0 skipped cases**. The focused Java
+constant-branch and graph-taint test files passed **790 tests**. This is
+benchmark-specific evidence for the mapped Java path-traversal cases; it does
+not establish precision on arbitrary repositories or cover every Java
+filesystem API and dynamic path transformation.
+
+### Keep TypeScript and TSX scanner grammars separate (2026-12-24)
+
+The duplicate-code, lock-order, and parser-cap scanners cached parsers by the
+shared language label `typescript`. Once a `.ts` file selected the TypeScript
+grammar, later `.tsx` files reused it instead of the TSX grammar. The cache is
+now keyed by source extension in all three scanners. A regression puts `.ts`
+before `.tsx` and verifies each scanner parses the TSX file without a grammar
+skip. Their combined regression suites passed **130 tests**; Ruff and
+`git diff --check` passed.
+
+A full self-scan of this worktree with static analysis then reduced reported
+scanner skips from **399 to 112**. Duplicate-code, lock-order, and parser-cap
+parsing now each report only four parse-error skips; duplicate-code also
+reports its independent result cap. Remaining parse skips include deliberately
 invalid fixture files and `site/src/components/site/footer.tsx`, where the
 current TSX grammar reports a raw ampersand in a quoted URL attribute. The
 self-scan completed with **206 HIGH, 138 MEDIUM, and 4,899 INFO** findings.
@@ -1734,6 +6709,237 @@ slice still had **6/6 vulnerable cases detected and 0/4 safe cases alerted**:
 four HIGH findings, one MEDIUM finding, and one LOW ABI-dependent hint. The
 replay details and hashes are in the [CASTLE CWE-787 report](../benchmarks/deterministic-sast-corpora/CASTLE_CWE787_2026-12-21.md).
 This same-corpus result is not a held-out precision measurement.
+
+### Same-line cross-engine finding identity (2026-12-24)
+
+Semgrep findings now preserve their start column in normalized output, and the
+cross-engine merger uses that column when both findings provide one. Findings
+with the same path, line, and CWE but different known sink columns stay
+separate; matching columns still merge and retain corroborating evidence.
+Findings without a column keep the prior line-level fallback for compatibility
+with scanners that do not expose a sink column. The static-analysis
+orchestrator suite passed **67 tests**, including regressions for both distinct
+same-line sinks and matching sink locations. The Semgrep scanner suite passed
+**78 tests** with the system certificate bundle and temporary Semgrep log,
+settings, and version-cache paths set for the sandbox.
+
+### C/C++ graph proof hardening against CASTLE-C250 (2026-12-24)
+
+The C/C++ graph scanner now recognizes a bounded digit validator that loops
+with `i < strlen(value)` and rejects non-digits with `isdigit`, allowing the
+validated value to stop propagating into an integer-only command format. The
+path-validator proof was tightened during benchmark replay: `realpath` strips
+trailing slashes, so a `strncmp(real_path, base_path, strlen(base_path))`
+check alone does not prove containment. The scanner only clears path taint
+when the rejection condition also checks that the character after the prefix
+is `/` or NUL. Regression controls cover prefix-only rejection and the
+separator-or-exact-match check.
+
+The local CASTLE-C250 replay covered 250 cases, 94 call-graph edges, and 25
+CWEs. Against the corpus labels it produced **27 true positives, 7 false
+positives, 123 false negatives, 93 true negatives, and 0 skipped cases**. This
+is not a benchmark-wide success claim: most misses are CWEs not implemented by
+this scanner. One safe-labeled case, CASTLE-22-7, is counted as a false
+positive above, but its validator checks only the string prefix. A path such
+as `/var/www/html-evil/file` passes the shown comparison against
+`/var/www/html`; the finding is retained as an actual path-boundary weakness.
+The new digit proof removes the safe-labeled CASTLE-78-7 alert. The graph test
+file passes **746 tests**; Ruff and `git diff --check` pass. CASTLE is a
+development corpus and these same-corpus results are not held-out precision
+evidence.
+
+### C/C++ format-validator precision follow-up (2026-12-24)
+
+The graph scanner now recognizes a narrow whole-string alphabetic validator
+and suppresses a CWE-134 candidate only when `main` checks the exact same
+`argv[index]`, returns on validation failure, and later passes that unchanged
+expression as the format argument. The proof is scoped to format-string
+findings and does not clear taint for SQL, shell, or other sinks. Tests cover
+the matching guard, a guard on a different argument, and a non-negated guard.
+
+On the same 250-case CASTLE-C250 replay, label-based results moved to **27
+true positives, 6 false positives, 123 false negatives, 94 true negatives,
+and 0 skipped cases**. The remaining false negatives mostly reflect CWE
+families not implemented by this C/C++ graph pass; the result is not
+held-out precision evidence. The 746-test C/C++ graph suite, Ruff, and
+`git diff --check` pass.
+
+### C/C++ signed integer overflow proof (2026-12-24)
+
+The native C/C++ graph memory pass now reports constant signed `int`, `short`,
+and `long long` addition, subtraction, or multiplication when locally known
+operands provably exceed the type's signed range, including chained
+initializers whose earlier values can be evaluated exactly. It also reports a literal
+out-of-range decimal passed to `atoi`. The finding includes the evaluated
+operands, result, and assumed type width. This is deliberately limited to
+constant proofs; it does not claim general detection of input-dependent
+overflow, loop-carried overflow, implementation-defined integer widths, or
+floating-point underflow. A regression confirms `INT_MAX + 1` is reported,
+an in-range neighboring expression stays quiet, chained multiplication is
+evaluated, and an out-of-range `atoi` literal is reported. The graph suite passes **778 tests**; Ruff and
+`git diff --check` pass. No CASTLE replay was run for this change, so there is
+no benchmark metric claim.
+
+The same pass also adds a distinct medium-confidence hint when external input
+reaches a multiplied `malloc` or `realloc` size in the same function. A tainted
+count in `malloc(count * sizeof(int))` and `realloc(items, count * sizeof(int))`
+is reported, while a constant allocation stays quiet. This is a review
+candidate rather than an overflow proof: no range or guard-dominance claim is
+made. The rule currently covers local flows to these two allocators, not
+interprocedural allocation sizes or other allocation APIs.
+
+### C/C++ SQL sink coverage additions (2026-12-24)
+
+Expanded the native SQL-text sink map for SQLite's UTF-16 prepare APIs,
+MySQL's `mysql_stmt_prepare`, PostgreSQL's `PQprepare`, and ODBC's wide and
+explicitly encoded `SQLExecDirect` / `SQLPrepare` variants. Query-string
+arguments are tracked at their API-specific positions so tainted SQL reaches a
+CWE-89 finding. Six cross-file taint regressions cover these APIs. Existing
+tests still verify that a fixed SQLite prepared query with an untrusted bound
+value remains quiet. The full graph suite passes **785 tests**, and Ruff plus
+`git diff --check` pass. No held-out SQL precision number is claimed.
+
+### JavaScript NoSQL method coverage (2026-12-24)
+
+The native JavaScript graph NoSQL sink model now includes MongoDB update,
+replace, delete, find-and-modify, count, distinct, and bulk-write methods.
+`distinct` checks its second positional argument as the filter; the other
+listed methods check their filter or operation argument. Eight route-to-helper
+regressions verify structured request data reaches these sinks while existing
+tests continue to keep scalar request values out of structure-taint findings.
+The full graph suite passes **794 tests**, and Ruff plus `git diff --check`
+pass. Nine same-repository method cases are covered; this is not held-out
+NoSQL precision evidence.
+
+### Go standard HTTP request body source coverage (2026-12-24)
+
+Added `http.Request.Body` to the shared Go request-source model, including the
+`net_http` framework model. A regression follows `io.ReadAll(r.Body)` through
+`string(body)` and a cross-file query builder to a dynamic SQL sink; a
+parameterized query using that same body remains quiet. The full graph suite
+passes **797 tests**, and Ruff plus `git diff --check` pass. The flow model also
+propagates body taint through standard `json.Decoder.Decode(&target)` and
+`json.Unmarshal(body, &target)` calls. Regressions confirm both decoded values
+reach cross-file dynamic SQL and remain quiet when the SQL uses a bound value.
+
+The same structured decoder output now reaches MongoDB Go-driver operations
+when the value is passed as a typed document variable (`bson.M`, `bson.D`,
+`bson.A`, `bson.Raw`, or supported map/slice forms). A route-to-helper test
+reports a decoded request map at `collection.Find`, while a scalar request
+value placed into a server-built `bson.M` stays quiet. Mongo method candidates
+are gated on the MongoDB Go-driver import and require the query argument to be
+typed document variable; server-built BSON filters with a fixed key and only
+an untrusted scalar value remain quiet, including filters stored in a local
+variable. Cross-file regressions cover Find/FindOne, count, delete, update,
+replace, find-and-modify, distinct, and aggregate operations. The full graph
+suite passes **810 tests**, and Ruff plus `git diff --check` pass.
+
+### Native Python XXE flow to configured lxml parsers (2026-12-24)
+
+Added a native cross-file CWE-611 flow for request-controlled XML passed to
+`lxml.etree.fromstring`, `fromstringlist`, or `XML` with a local parser that
+explicitly enables `resolve_entities=True` or `load_dtd=True`. Both options
+are checked independently. A parser with `resolve_entities=False`,
+`load_dtd=False`, and `no_network=True` remains quiet. The finding maps into
+CLI dataflow as `external-input-to-xxe`. This does not claim coverage for every
+XML library or XML configuration. The full graph suite passes **813 tests**,
+and Ruff plus `git diff --check` pass.
+
+### Native JavaScript cross-file ReDoS flow (2026-12-24)
+
+The native ReDoS check also follows JavaScript/TypeScript request input across
+resolved route-to-helper calls into `RegExp.prototype.test`/`exec` and string
+regex methods when the pattern is a literal or a local `RegExp` constructed
+from a literal. Direct regex literals and `new RegExp` variables are covered;
+a linear literal stays quiet. The finding maps to `request-input-to-redos` and
+remains a LOW-confidence INFO hint. This does not claim general regex
+complexity analysis or prove worst-case runtime behavior.
+Direct and constructed regex positives, a safe linear control, and CLI flow
+mapping pass in the graph suite: **820 tests**. Ruff and `git diff --check`
+pass.
+
+### Native Java cross-file ReDoS flow (2026-12-24)
+
+The native Java graph pass follows route parameters through resolved helper
+calls into `Pattern.matches` and `Pattern.compile(...).matcher(...).matches()`
+when the regex is a literal or a locally precompiled literal. Nested
+quantifiers and overlapping alternatives are reported as LOW-confidence INFO
+hints; a linear pattern stays quiet. CLI dataflow uses
+`request-input-to-redos`. Regressions cover a direct positive, a precompiled
+pattern, a safe linear control, and CLI mapping. The full graph suite passes
+**838 tests**; Ruff and `git diff --check` pass.
+
+The shared regex shape classifier now treats only unbounded `{n,}` quantifiers
+as nested repetition. Bounded `{n}` and `{n,m}` groups do not trigger the
+ReDoS hint by themselves. Regression cases cover bounded, unbounded, nested,
+and overlapping patterns, plus an end-to-end safe bounded Python flow.
+Python's third-party `regex` module is also modeled when a call supplies a
+literal positive timeout of at most one second. That bounded call remains
+quiet; a longer timeout still produces the LOW-confidence shape hint. Direct
+and precompiled calls are covered. The classifier ignores regex operators and
+alternation characters inside character classes and respects escaped tokens;
+`([+])+` and `([a|aa])+` remain safe controls. It also requires the repeated
+group's outer quantifier to be unbounded, keeping `(a+){1,5}` and
+`(a|aa){1,5}` quiet while `(a+){1,}` remains a candidate.
+
+### Python pathlib TOCTOU checks (2026-12-24)
+
+Extended the CWE-367 hint beyond `os.path.exists(path)` plus `open(path)` to
+same-expression `Path.exists()`/`Path.is_file()` checks followed by
+`Path.open()`, `read_text()`, `read_bytes()`, or built-in `open(path)`. Added
+three positive pathlib fixtures and a direct `Path.read_text()` with exception
+handling as a safe control. The `os.path` branch now covers `exists`, `isfile`,
+and `isdir` before same-path `open()`, with positive fixtures for the latter
+two checks. It also covers `os.path.lexists()` and `os.access()` before a
+same-path built-in `open()`. The shared deterministic-rule fixture gate passed
+with all eight Python positives matched and the Python safe controls quiet.
+This remains a syntax hint and does not prove attacker control or an
+exploitable race window.
+
+The C/C++ TOCTOU rule also detects `stat()` and `lstat()` followed by
+`fopen()` on the same pathname, in addition to `access()`. The shared
+deterministic-rule fixture gate passed with the new C positives while the
+existing C and C++ direct-open controls stayed quiet. This is still a same-path
+syntax check; it does not establish attacker control or prove an exploitable
+race window.
+
+The Go TOCTOU rule now also detects `os.Lstat()` followed by `os.Open()` on
+the same path. The shared deterministic-rule fixture gate passed with the new
+positive case and the direct-open safe control quiet. This remains a syntactic
+same-path candidate.
+
+### Semgrep startup and large-file regression runtime (2026-12-24)
+
+- Local Semgrep startup was spending about 98 seconds in its unrelated
+  version/banner request on this host. The scanner now passes
+  `--disable-version-check` for both normal runs and the cache-version probe;
+  `--config=auto` registry resolution remains enabled. A direct version check
+  returned in 1.7 seconds with the flag.
+- The real >1 MB target fixture keeps the uncapped-file assertion while using
+  one large comment line instead of 1.1 million empty lines. Its focused test
+  fell from 99.64 seconds to 3.45 seconds with the version check disabled.
+- With the same CA/settings environment, the complete Semgrep scanner module
+  passed **79 tests in 72.51 seconds**, compared with **78 tests in 476.39
+  seconds** before the startup change. Ruff and `git diff --check` passed.
+
+### JavaScript SSRF scope and per-rule timeout recovery (2026-12-24)
+
+- The JavaScript SSRF rule repeatedly hit Semgrep's taint fixpoint timeout on
+  `src/aletheore/static/map.js`, a browser-side asset that has no server request
+  input sources. Running the rule alone and increasing the subprocess budget
+  to 300 seconds still produced the fixpoint timeout.
+- The JavaScript SSRF rule now excludes `**/static/**` assets. A direct
+  Semgrep run on the affected file completed with no findings or errors after
+  the exclusion. This keeps the server-side SSRF rule focused on executable
+  server code; it does not claim coverage for client-side request risks.
+- The scanner also retries remaining rule/file timeout pairs with the
+  individual compiled rule. Its regression test verifies successful recovery
+  replaces only that pair's findings and clears the corresponding timeout;
+  unresolved isolated timeouts remain reportable. The real isolated check
+  confirmed that Semgrep's fixpoint error must stay visible when the rule
+  itself still cannot complete.
+- After these changes, `src/tests/test_semgrep_scanner.py` passed all **80
+  tests in 45.18 seconds**; Ruff and `git diff --check` passed.
 
 ### Recheck previously missed OWASP Java SQL cases on the current graph (2026-12-25)
 
