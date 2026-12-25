@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from aletheore.orm_migrations import (
@@ -2134,3 +2135,61 @@ return new class extends Illuminate\\Database\\Migrations\\Migration {
     )
     schema = extract_schema(repo, [str(repo / "database" / "migrations")])
     assert any(t["name"] == "a" for t in schema["tables"])
+
+
+def test_interpolated_python_and_ruby_sql_strings_are_unsupported_not_truncated(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "app/migrations/0002_dynamic.py": """from django.db import migrations
+class Migration(migrations.Migration):
+    operations = [migrations.RunSQL(f"ALTER TABLE {tbl} ADD COLUMN x INT")]
+""",
+            "db/migrate/20260101000000_dyn.rb": """class Dyn < ActiveRecord::Migration[7.0]
+  def change
+    execute "DROP TABLE #{tbl}"
+  end
+end
+""",
+        },
+    )
+    schema = extract_schema(repo, ["app/migrations", "db/migrate"])
+    assert schema["tables"] == []
+    statements = [u.get("statement", "") for u in schema["unsupported"]]
+    assert any("RunSQL" in s and "ALTER TABLE" in s for s in statements)
+    assert any("DROP TABLE" in s for s in statements)
+
+
+def test_interpolated_foreign_key_column_is_reported_not_a_crash(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_fk.rb": """class Fk < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.integer :owner_id
+      t.foreign_key :users, column: "editor_#{suffix}"
+    end
+    add_foreign_key :posts, :users, column: "author_#{suffix}"
+    add_foreign_key :posts, :users, column: :owner_id
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert [r["from_column"] for r in schema["relations"]] == ["owner_id"]
+    statements = [u.get("statement", "") for u in schema["unsupported"]]
+    assert any("editor_" in s for s in statements)
+    assert any("author_" in s for s in statements)
+
+
+@pytest.mark.parametrize("sql,tables", [
+    (r'"CREATE TABLE \"users\" (id INT)"', ["users"]),
+    (r'"CREATE TABLE us\x65rs (id INT)"', []),     # an escape we do not decode: reported, never read as `usrs`
+])
+def test_ruby_string_escapes_are_decoded_or_reported(tmp_path, sql, tables):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_e.rb": f"""class E < ActiveRecord::Migration[7.0]
+  def change
+    execute {sql}
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert [t["name"] for t in schema["tables"]] == tables
+    assert bool(schema["unsupported"]) is not bool(tables)
