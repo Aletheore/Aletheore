@@ -89,6 +89,7 @@ def check_pmd(repo_path: Path, timeout: int | None = None) -> dict:
     # shadow with its own same-named executable (Strix security review,
     # 2026-10-15).
     binary = os.path.abspath(binary)
+    repo_path = repo_path.resolve()
 
     resolved_timeout = timeout if timeout is not None else _scaled_timeout(file_count)
     cmd = [
@@ -148,29 +149,31 @@ def check_pmd(repo_path: Path, timeout: int | None = None) -> dict:
             "findings": [],
         }
 
+    if not isinstance(payload, dict):
+        return {
+            "checked": False,
+            "reason": f"pmd produced unexpected output type: {type(payload).__name__}",
+            "findings": [],
+        }
+
     findings = []
-    for file_entry in payload.get("files", []):
-        raw_path = file_entry.get("filename", "")
-        # PMD's "filename" is absolute when -d is given an absolute path
-        # (confirmed live, same real gap gosec_scanner.py already
-        # relativizes for) - so paths line up with every other tool's
-        # `path` field and with the diff-scoping this evidence feeds
-        # elsewhere in the pipeline.
-        # Real bug found on Windows CI (same pattern, same fix, as
-        # semgrep_scanner.py's identical helper): str(Path(...)) renders
-        # with the OS's native separator - a backslash-joined path on
-        # Windows - while every other path in this codebase's evidence
-        # uses .as_posix() specifically so paths are comparable and
-        # joinable regardless of the scanning host's OS.
+    for file_entry in payload.get("files") or []:
+        if not isinstance(file_entry, dict):
+            continue
+        raw_path = file_entry.get("filename") or ""
+        raw_p = Path(raw_path)
+        candidate = raw_p if raw_p.is_absolute() else (repo_path / raw_p)
         try:
-            path = Path(raw_path).resolve().relative_to(repo_path.resolve()).as_posix()
+            path = candidate.resolve().relative_to(repo_path).as_posix()
         except ValueError:
             path = raw_path
         for violation in file_entry.get("violations") or []:
-            rule = violation.get("rule", "")
+            if not isinstance(violation, dict):
+                continue
+            rule = violation.get("rule") or ""
             if rule in _NOISY_RULES:
                 continue
-            ruleset = violation.get("ruleset", "")
+            ruleset = violation.get("ruleset") or ""
             findings.append(
                 {
                     "tool": "pmd",
@@ -179,7 +182,7 @@ def check_pmd(repo_path: Path, timeout: int | None = None) -> dict:
                     "type": "vulnerability" if ruleset == "Security" else "bug",
                     "path": path,
                     "line": violation.get("beginline", 0),
-                    "message": violation.get("description", "").strip(),
+                    "message": (violation.get("description") or "").strip(),
                 }
             )
 
