@@ -11,7 +11,7 @@ _LIMIT = 200
 def _matches(file: str, qual: str, want_file: str, want_symbol: str | None) -> bool:
     if file != want_file:
         return False
-    return want_symbol is None or qual == want_symbol or qual.endswith("." + want_symbol)
+    return want_symbol is None or qual == want_symbol or qual.endswith(("." + want_symbol, "::" + want_symbol))
 
 
 def calls_from_index(repo: Path, target: str, symbol: str | None = None) -> dict | None:
