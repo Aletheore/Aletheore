@@ -370,3 +370,17 @@ def test_receiver_rejects_truncated_gzip_and_handles_concatenated_members_and_he
         assert len(buf.spans) == 1
     finally:
         server.shutdown()
+
+
+def test_many_small_gzip_members_decompress_in_linear_time():
+    import gzip
+    import os
+    import time
+
+    from aletheore.trace_evidence import receiver
+
+    large = os.urandom(10_000)          # one member spanning several input pieces
+    body = gzip.compress(large) + gzip.compress(b"") * 300_000 + gzip.compress(b"end")
+    start = time.monotonic()
+    assert receiver._decompress_gzip(body) == large + b"end"
+    assert time.monotonic() - start < 5

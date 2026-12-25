@@ -86,19 +86,21 @@ def _read_chunked(handler: BaseHTTPRequestHandler) -> bytes:
 def _decompress_gzip(data: bytes) -> bytes:
     """Decompress one or more concatenated gzip members up to MAX_BODY_BYTES."""
     out = bytearray()
-    remaining = data
-    while remaining:
+    view = memoryview(data)
+    pos = 0
+    while pos < len(view):
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        chunk = decoder.decompress(remaining, MAX_BODY_BYTES + 1 - len(out))
-        out += chunk
-        if len(out) > MAX_BODY_BYTES or decoder.unconsumed_tail:
-            raise OverflowError("decompressed body too large")
-        if not decoder.eof:
-            raise ValueError("truncated gzip stream")
-        out += decoder.flush(MAX_BODY_BYTES + 1 - len(out))
-        if len(out) > MAX_BODY_BYTES:
-            raise OverflowError("decompressed body too large")
-        remaining = decoder.unused_data
+        # Fed in small pieces: `unused_data` is a copy of what follows a member, so handing over the whole rest of the
+        # body each time would be quadratic in the number of members.
+        while not decoder.eof:
+            if pos >= len(view):
+                raise ValueError("truncated gzip stream")
+            piece = view[pos:pos + 1024]
+            out += decoder.decompress(piece, MAX_BODY_BYTES + 1 - len(out))
+            pos += len(piece)
+            if len(out) > MAX_BODY_BYTES or decoder.unconsumed_tail:
+                raise OverflowError("decompressed body too large")
+        pos -= len(decoder.unused_data)
     return bytes(out)
 
 
