@@ -990,14 +990,14 @@ Semgrep tests passed (**75 tests**); the focused Java graph suite passed
 
 ### CWE-78 Java ProcessBuilder collection flow follow-up (2026-12-26)
 
-Aletheore's native Java graph now resolves a uniquely declared local `List` built with `ArrayList`, `LinkedList`, or `Vector` when its explicit `add` calls feed a `ProcessBuilder` constructor or `command(...)` setter. It requires a shell executable, shell flag, and request-derived command argument to coexist on a compatible control-flow path. Unsupported mutations, aliases, and branch-dependent builder state stay unknown. Positive tests cover the constructor and setter; safe tests cover a non-shell executable and mutually exclusive shell/input branches.
+Aletheore's native Java graph resolves a uniquely declared local `List` built with `ArrayList`, `LinkedList`, or `Vector` when explicit `add` calls feed a `ProcessBuilder` constructor or `command(...)` setter. It requires a shell executable, shell flag, and request-derived command argument on a compatible control-flow path. The command argument's source line is passed to the existing Java constant-branch proof, which removes candidates whose only input is proven dead. Unsupported mutations, aliases, and branch-dependent builder state remain unknown.
 
-On the pinned OWASP Benchmark Java 1.2 snapshot, the native graph analyzed all 251 servlet `doPost` endpoints labeled CWE-78, across 7,837 call edges, with 21 candidates and zero graph skips. The combined CWE-78 case-level score moved from **46 TP / 3 FP / 80 FN / 122 TN** to **65 TP / 5 FP / 61 FN / 120 TN** (precision 92.9%, recall 51.6%, specificity 96.0%). Across the supported ten-CWE cohort, the combined score moved from **1,182 / 39 / 150 / 1,243** to **1,201 / 41 / 131 / 1,241** (TP / FP / FN / TN; 96.7% precision, 90.2% recall, 96.8% specificity, 93.3% F1). The two added CWE-78 false positives and the 61 remaining misses mean the command-injection gap is still open; this is development evidence from a planted benchmark, not held-out precision or promotion evidence.
+On the pinned OWASP Benchmark Java 1.2 snapshot, all 251 labeled CWE-78 servlet `doPost` endpoints were mapped. The graph analyzed 7,837 call edges, emitted 19 candidates after proof filtering, and reported zero skips. The combined CWE-78 case-level score moved from **46 TP / 3 FP / 80 FN / 122 TN** to **65 TP / 3 FP / 61 FN / 122 TN** (95.6% precision, 51.6% recall, 97.6% specificity). Across the supported ten-CWE cohort, the result moved from **1,182 / 39 / 150 / 1,243** to **1,201 / 39 / 131 / 1,243** (TP / FP / FN / TN; 96.9% precision, 90.2% recall, 97.0% specificity, 93.4% F1). The proof removed two safe-case candidates without dropping vulnerable cases. The 61 remaining CWE-78 misses keep this work open; these planted-benchmark results are not held-out precision or promotion evidence.
 
 Artifacts are outside the repository under `/private/tmp`:
 
-- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `532740be5ccae052dae048e5ccd2a3c7a970498c47a5614cf2e39915211d1d74`.
-- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `77fb7b977b2a374c685c48c83ec8cd9fd64af71bdc9c3de2d4b14ace6d981172`.
-- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `2c8ccf3150e06bd03ac6c1d67c5d4edfb097d67de9be4d861663bec68a2888ae`.
+- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `7575908da0443ea0d489ee958602b61036bfda6d34258d163ea626ce6005197c`.
+- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `4e4245040a2f7f763adcb84d28f6a93713cb65816abd12b9abbb75438253382d`.
+- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `c3f1fbbd8467a211bafcae99cb193e133d2cf58bd82197f31c32e38b27383fcc`.
 
-Validation: Java graph-taint tests **165 passed**; Ruff and `git diff --check` passed.
+Validation: Java graph-taint tests **167 passed**; Ruff and `git diff --check` passed.
