@@ -29,7 +29,7 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_flows, fx_steps,
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
@@ -44,6 +44,11 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
 _RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
 _RUBY_HTTP_METHODS = {"get", "post", "get_response"}
+_RUBY_SENSITIVE_VALUE = re.compile(
+    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
+    re.IGNORECASE,
+)
+_RUBY_SENSITIVE_BODY = re.compile(r"\b(?:raw_post|body\s*\.\s*read)\b", re.IGNORECASE)
 
 
 def _ruby_name(node, source: bytes) -> str:
@@ -256,6 +261,49 @@ def superclass_ancestors(owner, superclasses, exit_overrides, defined_owners, se
 
 def _ruby_is_source(node, source: bytes) -> bool:
     return request_source_text("ruby", _text(source, node))
+
+
+def _ruby_sensitive_request_source(node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _ruby_is_source(node, source) and bool(
+        _RUBY_SENSITIVE_VALUE.search(text) or _RUBY_SENSITIVE_BODY.search(text)
+    )
+
+
+def _ruby_sensitive_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    """Track request fields with sensitive names and full request bodies."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        name = _text(function.source, left).lstrip("$")
+        if fx_flows(
+            fx, right, function.source, names,
+            _ruby_sensitive_request_source, _contains_identifier_base,
+        ):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _ruby_sensitive_log_sinks(function: _Function):
+    for call in function.calls:
+        if call.type != "call":
+            continue
+        method = _ruby_call_name(call, function.source).casefold()
+        receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+        if method in {"error", "warn", "info", "debug", "trace", "fatal", "log"} and "logger" in receiver:
+            for value in _ruby_arguments(call):
+                yield call, value
 
 
 def _ruby_structured_source(node, source: bytes) -> bool:
@@ -1016,6 +1064,10 @@ def _ruby_is_path_sanitizer(call, source: bytes) -> bool:
 def _ruby_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _ruby_tainted_names_at, _ruby_is_source, _contains_identifier_base, lambda node, source: False),
+        "sensitive": ClassModel(
+            "sensitive", _ruby_sensitive_names_at, _ruby_sensitive_request_source,
+            _contains_identifier_base, lambda _node, _source: False,
+        ),
         "html": ClassModel("html", _ruby_html_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_is_html_sanitized),
         "path": ClassModel("path", _ruby_path_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_path_clean),
         "structured": ClassModel("structured", _ruby_structured_names_at, _ruby_structured_source, _contains_identifier_base, lambda node, source: False),
@@ -1050,11 +1102,19 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call", "element_reference", "identifier", "call_with_block"} and _ruby_is_source(node, root.source)] if body is not None else []
+        sensitive_sources = [
+            node for node in _walk(body)
+            if node.type in {"call", "element_reference", "identifier", "call_with_block"}
+            and _ruby_sensitive_request_source(node, root.source)
+        ] if body is not None else []
         route_params = _route_parameter_names(root, route_endpoints)
         returned_sources = flow.returned_sources(root)
         if not sources and not route_params and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        sensitive_source_line = min(
+            (node.start_point[0] + 1 for node in sensitive_sources), default=root.line,
+        )
         flow_source_file = root.path
         if not sources and not route_params and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
@@ -1062,13 +1122,13 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         root_origin_names = _ruby_tainted_names_at(
             root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(root_origin_names), frozenset(), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1258,6 +1318,52 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     },
                     "flow_hops": list(hops),
                 })
+            sensitive_logs: dict[int, tuple[object, list[object]]] = {}
+            for sensitive_log_sink, log_value in _ruby_sensitive_log_sinks(current):
+                if sensitive_log_sink.start_byte not in sensitive_logs:
+                    sensitive_logs[sensitive_log_sink.start_byte] = (sensitive_log_sink, [])
+                sensitive_logs[sensitive_log_sink.start_byte][1].append(log_value)
+            for sensitive_log_sink, log_values in sensitive_logs.values():
+                sensitive_names = _ruby_sensitive_names_at(
+                    current, set(sensitive_seed_names), sensitive_log_sink.start_byte, fx["sensitive"],
+                )
+                with use_fx(fx["sensitive"]):
+                    sensitive_log_flow = any(
+                        _ruby_sensitive_request_source(value, current.source)
+                        or _contains_identifier(value, current.source, sensitive_names)
+                        for value in log_values
+                    )
+                if not sensitive_log_flow:
+                    continue
+                line = sensitive_log_sink.start_point[0] + 1
+                direct_sources = [
+                    source for value in log_values for source in _walk(value)
+                    if _ruby_sensitive_request_source(source, current.source)
+                ]
+                source_line = min(
+                    (source.start_point[0] + 1 for source in direct_sources),
+                    default=sensitive_source_line,
+                )
+                identity = (current.path, line, root.path, source_line, "ruby-graph-sensitive-data-in-logs")
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                guard = guard_annotation(
+                    "ruby", flow, root, hops, current, sensitive_log_sink,
+                    set(sensitive_names), "ruby-graph-sensitive-data-in-logs",
+                )
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": "ruby-graph-sensitive-data-in-logs",
+                    "rule_name": "Sensitive request data may reach a Ruby logger through Aletheore's resolved call graph",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-532"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line,
+                    "column": sensitive_log_sink.start_point[1] + 1,
+                    "message": "Sensitive request data reaches a Ruby logger through Aletheore's resolved call graph; redact credentials and avoid logging request bodies.",
+                    "flow_source": {"file": root.path, "line": source_line},
+                    "flow_hops": list(hops), "guard": guard,
+                })
             if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
                 for sink in current.calls:
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
@@ -1338,9 +1444,15 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 if call is None:
                     continue
                 tainted = _ruby_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                sensitive_names = _ruby_sensitive_names_at(
+                    current, set(sensitive_seed_names), call.start_byte, fx["sensitive"],
+                )
                 html_tainted = _ruby_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
+                sensitive_transferred = flow.transfer(
+                    current, call, target, sensitive_names, models["sensitive"],
+                )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
@@ -1348,8 +1460,8 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
                 )
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or path_transferred or structured_transferred or origin_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                if transferred or html_transferred or path_transferred or structured_transferred or origin_transferred or sensitive_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

@@ -851,6 +851,7 @@ def annotate_route_reachable_findings(
                             "java-graph-sensitive-data-in-logs",
                             "csharp-graph-sensitive-data-in-logs",
                             "php-graph-sensitive-data-in-logs",
+                            "ruby-graph-sensitive-data-in-logs",
                         }
                         else "request-input-to-sql"
                     ),
