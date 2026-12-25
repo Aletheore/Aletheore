@@ -1,3 +1,4 @@
+import pytest
 from aletheore.call_edges import build_call_graph
 
 
@@ -80,3 +81,23 @@ def test_a_prototype_returning_a_function_pointer_is_still_a_function(tmp_path):
     files = {"a.c": "int (*helper(void))(int);\nint (*helper(void))(int){return 0;}\n"
                     "int f(void){return (helper)() != 0;}\n"}
     assert {(e[0], e[2]) for e in _edges(tmp_path, files)} == {("f", 2)}
+
+
+@pytest.mark.parametrize("body", [
+    "#define helper other\n#undef helper\nint f(void){return helper();}\n",
+    "int f(void){return helper();}\n#define helper other\n",
+], ids=["undefined-again", "defined-later"])
+def test_an_alias_macro_only_applies_where_it_is_active(tmp_path, body):
+    edges = _edges(tmp_path, {"a.c": "int helper(void){return 1;}\n" + body})
+    assert {(e[0], e[2]) for e in edges} == {("f", 1)}
+
+
+def test_a_function_like_macro_still_expands_over_an_object_of_the_same_name(tmp_path):
+    source = "int real(int x){return x;}\nint (*run)(int);\n#define run(x) real(x)\nint f(void){return run(1);}\n"
+    assert {(e[0], e[2]) for e in _edges(tmp_path, {"a.c": source})} == {("f", 1)}
+
+
+def test_a_definition_in_the_other_branch_is_not_the_target(tmp_path):
+    source = ("int helper(void);\n#ifdef F\nint helper(void){return 1;}\n#else\n"
+              "int f(void){return helper();}\n#endif\n")
+    assert _edges(tmp_path, {"a.c": source}) == set()
