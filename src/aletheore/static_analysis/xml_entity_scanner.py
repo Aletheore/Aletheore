@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import tree_sitter_c_sharp
@@ -113,6 +114,18 @@ def _walk(root: Node):
         stack.extend(reversed(node.named_children))
 
 
+def _java_external_access_enabled(key: str, value: str) -> bool:
+    normalized_key = re.sub(r"\s+", "", key).casefold()
+    is_external_access_property = any(
+        name in normalized_key
+        for name in ("access_external_dtd", "access_external_schema", "accessexternaldtd", "accessexternalschema")
+    )
+    literal = value.strip()
+    if not is_external_access_property or len(literal) < 2 or literal[0] not in {"'", '"'} or literal[-1] != literal[0]:
+        return False
+    return bool(literal[1:-1].strip())
+
+
 def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
     tree = Parser(_JAVA).parse(source)
     if tree.root_node.has_error:
@@ -130,6 +143,11 @@ def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None
             key = _text(source, values[0])
             enabled = _text(source, values[-1]).strip()
             if enabled == "true" and any(feature in key for feature in _JAVA_FEATURES):
+                findings.append(_finding(relative, node.start_point.row + 1, "java"))
+            elif name == "setProperty" and _java_external_access_enabled(key, enabled):
+                findings.append(_finding(relative, node.start_point.row + 1, "java"))
+        elif name == "setAttribute" and len(values) >= 2:
+            if _java_external_access_enabled(_text(source, values[0]), _text(source, values[-1])):
                 findings.append(_finding(relative, node.start_point.row + 1, "java"))
     return findings, None
 
@@ -156,6 +174,14 @@ def _kotlin_findings(source: bytes, relative: str) -> tuple[list[dict], str | No
         if method == "setXIncludeAware" and values and _text(source, values[-1]).strip() == "true":
             findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
             continue
+        if method == "setAttribute" and len(values) >= 2:
+            if _java_external_access_enabled(_text(source, values[0]), _text(source, values[-1])):
+                findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
+            continue
+        if method == "setProperty" and len(values) >= 2 and _java_external_access_enabled(
+            _text(source, values[0]), _text(source, values[-1])
+        ):
+            findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
         if method not in {"setFeature", "setProperty"} or len(values) < 2:
             continue
         key = _text(source, values[0]).strip()

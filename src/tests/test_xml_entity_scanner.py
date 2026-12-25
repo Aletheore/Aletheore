@@ -60,3 +60,46 @@ def test_native_xml_entity_finding_is_primary_when_semgrep_reports_same_rule():
     assert len(findings) == 1
     assert findings[0]["tool"] == "aletheore_xml_entity"
     assert findings[0]["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_java_external_access_protocols_are_reported_but_empty_values_are_safe(tmp_path):
+    path = tmp_path / "ParserConfig.java"
+    path.write_text(
+        "class ParserConfig {\n"
+        "  void configure(DocumentBuilderFactory factory, String protocols) {\n"
+        '    factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "all");\n'
+        '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file,http");\n'
+        '    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");\n'
+        '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");\n'
+        "    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, protocols);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, reason = _analyze(path, path.name)
+
+    assert reason is None
+    assert [finding["line"] for finding in findings] == [3, 4]
+    assert all(finding["rule_id"] == "java-xml-entity-expansion-enabled" for finding in findings)
+
+
+def test_kotlin_external_access_protocols_are_reported_but_empty_values_are_safe(tmp_path):
+    path = tmp_path / "ParserConfig.kt"
+    path.write_text(
+        "class ParserConfig {\n"
+        "  fun configure(factory: DocumentBuilderFactory) {\n"
+        '    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "all")\n'
+        '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file")\n'
+        '    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")\n'
+        '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, reason = _analyze(path, path.name)
+
+    assert reason is None
+    assert [finding["line"] for finding in findings] == [3, 4]
+    assert all(finding["rule_id"] == "kotlin-xml-entity-expansion-enabled" for finding in findings)

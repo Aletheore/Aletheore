@@ -7449,3 +7449,14 @@ graph-taint, return-flow, and shared-model suites passed (**1,276 tests**),
 Ruff passed, and `git diff --check` passed. This is LOW/INFO candidate coverage
 for the modeled Nokogiri APIs; it does not establish coverage for every Ruby
 XML parser or all parser option combinations.
+
+### Detect Java and Kotlin external XML protocol allowlists (2026-12-25)
+
+The native JVM XML settings scanner now reports non-empty string values assigned
+through `setAttribute` or `setProperty` to JAXP `ACCESS_EXTERNAL_DTD` and
+`ACCESS_EXTERNAL_SCHEMA` settings. Empty strings remain safe controls, and
+non-literal values are left unknown rather than treated as proven enabled
+settings. Java and Kotlin positive/safe tests pass alongside all existing XML
+fixture checks (**4 tests**); Ruff and `git diff --check` pass. This covers
+explicit JAXP property values only and does not resolve aliases or prove the
+runtime parser uses the configured factory.
