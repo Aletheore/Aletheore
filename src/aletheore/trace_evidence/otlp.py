@@ -206,7 +206,7 @@ def _documents(path: Path, report: ReadReport) -> Iterator[dict]:
             return
     # A pretty-printed single document (or a file that is not JSON at all).
     try:
-        whole = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        whole = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
     except ValueError:
         report.unreadable_files.append(str(path))
         return
