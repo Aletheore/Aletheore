@@ -763,13 +763,16 @@ def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> boo
         "appendfilesync", "unlink", "unlinksync", "readdir", "readdirsync",
         "createreadstream", "createwritestream", "stat", "statsync", "access", "accesssync",
         "rm", "rmsync", "mkdir", "mkdirsync", "rmdir", "rmdirsync",
-        "rename", "renamesync",
+        "rename", "renamesync", "copyfile", "copyfilesync", "cp", "cpsync",
     }:
         return False
     if not any(prefix in qualified for prefix in ("fs.", "filesystem.", "file.", "readfile", "writefile")):
         return False
     positional, keywords = _call_arguments(call, function.source)
-    paths = positional[:2] if name in {"rename", "renamesync"} else positional[:1]
+    multi_path_operations = {
+        "rename", "renamesync", "copyfile", "copyfilesync", "cp", "cpsync",
+    }
+    paths = positional[:2] if name in multi_path_operations else positional[:1]
     if not paths and (path := keywords.get("path")) is not None:
         paths.append(path)
     return any(
