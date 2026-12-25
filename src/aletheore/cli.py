@@ -1980,6 +1980,11 @@ def _dast(
             f"Explicit write probes: {result.get('write_operations_probed', 0)} operation(s), "
             f"{result.get('write_request_count', 0)} request(s)."
         )
+        if result.get("body_fields_unprobed", 0):
+            print(
+                f"Request body probe limit left {result['body_fields_unprobed']} field(s) untested; "
+                "review the endpoint result for affected routes."
+            )
     if result.get("authorization_rules_checked"):
         print(
             f"Authorization checks: {result['authorization_rules_checked']} rule(s), "

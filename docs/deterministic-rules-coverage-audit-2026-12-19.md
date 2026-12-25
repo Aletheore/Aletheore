@@ -7604,3 +7604,12 @@ constants and safe parser options stay quiet. Native XML scanner tests passed
 Ruff passed, and `git diff --check` passed. Alias tracking is intentionally
 local and conservative; conditional assignments and cross-function aliases
 are not proven.
+
+### Report bounded JSON body-probe coverage in DAST results (2025-12-25)
+
+Opt-in JSON body probes prioritize redirect-like fields and test at most three
+primitive fields per write route. Results now state how many fields remained
+untested and whether the per-route probe limit was reached; the aggregate JSON
+result and CLI summary also report the total untested count. Regression tests
+cover limit reached, all fields tested, and CLI reporting. The full DAST test
+file passed (**138 tests**), Ruff passed, and `git diff --check` passed.

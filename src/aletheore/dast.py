@@ -1198,6 +1198,7 @@ def _inspect_request_body(
         }
     body = body_spec.get("body")
     content_type = body_spec.get("content_type")
+    body_paths_unprobed = 0
     if no_body:
         body_paths = []
     else:
@@ -1209,12 +1210,15 @@ def _inspect_request_body(
         redirect_path_set = set(redirect_paths)
         other_paths = [path for path in all_body_paths if path not in redirect_path_set]
         body_paths = (redirect_paths + other_paths)[:MAX_DAST_BODY_PROBES]
+        body_paths_unprobed = max(0, len(all_body_paths) - len(body_paths))
     result = {
         "endpoint": _public_endpoint(endpoint),
         "url": url,
         "status_code": None,
         "findings": [],
         "body_fields_tested": [_body_path_label(field_path) for field_path in body_paths],
+        "body_fields_unprobed": body_paths_unprobed,
+        "body_probe_limit_reached": body_paths_unprobed > 0,
         "request_body_values_saved": False,
         "write_operation": no_body or bool(body_paths),
         "request_count": 0,
@@ -1639,6 +1643,7 @@ def run_dast(
         "write_methods_enabled": allow_write_methods,
         "write_operations_probed": sum(bool(entry.get("write_operation")) for entry in results),
         "write_request_count": sum(len(entry.get("probes", [])) for entry in results if entry.get("write_operation")),
+        "body_fields_unprobed": sum(entry.get("body_fields_unprobed", 0) for entry in results),
         "requests_attempted": (
             sum(entry.get("request_count", 0) for entry in results)
             + (crawl_result.get("requests_attempted", 0) if crawl_result else 0)

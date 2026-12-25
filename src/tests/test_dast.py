@@ -1330,6 +1330,51 @@ def test_opt_in_json_body_probes_report_reflection_without_saving_values(monkeyp
     assert any(item["rule_id"] == "reflected-input" for item in result["findings"])
 
 
+def test_body_probe_limit_reports_fields_left_untested(monkeypatch):
+    import aletheore.dast as dast
+
+    opener = _FakeOpener()
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", opener)
+    result = run_dast(
+        [{"method": "POST", "path": "/api/items", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /api/items": {
+                "body": {"next": "/home", "a": "x", "b": "y", "c": "z", "d": "w"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    entry = result["results"][0]
+    assert entry["body_fields_tested"] == ["next", "a", "b"]
+    assert entry["body_fields_unprobed"] == 2
+    assert entry["body_probe_limit_reached"] is True
+    assert result["body_fields_unprobed"] == 2
+
+
+def test_body_probe_limit_is_not_reported_when_all_fields_are_tested(monkeypatch):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _FakeOpener())
+    result = run_dast(
+        [{"method": "POST", "path": "/api/items", "source": "openapi"}],
+        "http://example.test",
+        allow_write_methods=True,
+        request_bodies={
+            "POST /api/items": {
+                "body": {"a": "x", "b": "y"},
+                "content_type": "application/json",
+            }
+        },
+    )
+
+    entry = result["results"][0]
+    assert entry["body_fields_unprobed"] == 0
+    assert entry["body_probe_limit_reached"] is False
+
+
 def test_post_cors_check_requires_and_confirms_matching_preflight(monkeypatch):
     import aletheore.dast as dast
 
@@ -1884,6 +1929,7 @@ def test_dast_cli_reports_route_write_and_authorization_counts(tmp_path, monkeyp
             "requests_attempted": 7, "query_probes_planned": 3, "query_probes_attempted": 2,
             "active_check_routes_skipped": 1, "response_truncations": 1,
             "write_methods_enabled": True, "write_operations_probed": 1, "write_request_count": 2,
+            "body_fields_unprobed": 2,
             "authorization_rules_checked": 1, "authorization_role_requests": 2,
         },
     )
@@ -1898,6 +1944,7 @@ def test_dast_cli_reports_route_write_and_authorization_counts(tmp_path, monkeyp
 
     assert result.exit_code == 0, result.output
     assert "Checked 2 route(s); 1 skipped; 0 observations." in result.output
+    assert "Request body probe limit left 2 field(s) untested" in result.output
     assert "Requests attempted: 7; query probes: 2/3; active checks skipped after missing-method responses: 1; response truncations: 1." in result.output
     assert "Explicit write probes: 1 operation(s), 2 request(s)." in result.output
     assert "Authorization checks: 1 rule(s), 2 role request(s)." in result.output
