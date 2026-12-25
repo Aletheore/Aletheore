@@ -4,6 +4,32 @@ import pytest
 import yaml
 
 from aletheore.static_analysis.taint_models import materialize_semgrep_rules
+from aletheore.static_analysis.graph_taint_models import is_sensitive_request_source
+
+
+@pytest.mark.parametrize(("language", "text"), [
+    ("python", "request.body.read()"),
+    ("javascript", "req.body"),
+    ("go", "r.Body"),
+    ("java", "request.getInputStream()"),
+    ("csharp", "Request.Body"),
+    ("php", "file_get_contents('php://input')"),
+    ("ruby", "request.raw_post"),
+    ("kotlin", "call.receive<LoginRequest>()"),
+    ("swift", "req.content"),
+    ("rust", "req.body()"),
+    ("c", 'getenv("PASSWORD")'),
+    ("cpp", 'std::getenv("API_TOKEN")'),
+    ("cpp", "request.body"),
+])
+def test_shared_sensitive_data_models_cover_supported_language_sources(language, text):
+    assert is_sensitive_request_source(language, text)
+
+
+def test_shared_sensitive_data_models_keep_ordinary_queries_and_literals_quiet():
+    assert not is_sensitive_request_source("python", 'request.args.get("search")')
+    assert not is_sensitive_request_source("javascript", 'req.query.search')
+    assert not is_sensitive_request_source("python", '"password reset page"')
 
 
 def test_high_traffic_security_rules_use_shared_source_sanitizer_models():

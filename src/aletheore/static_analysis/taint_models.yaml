@@ -1426,6 +1426,20 @@ models:
           - pattern: ::Shellwords.shellescape(...)
           - pattern: $VALUE.shellescape
 runtime_models:
+  sensitive-data-in-logs:
+    value-patterns: ['\b(?:authorization|password|passwd|secret|token|api[_-]?(?:key|token|secret)|credential|cookie|session)\b']
+    body-sources:
+      python: ['\b(?:request|req|ctx\s*\.\s*request)\s*\.\s*(?:body|json|data|payload)\b', '\b(?:get_json|get_data)\s*\(']
+      javascript: ['\b(?:req|request|ctx\s*\.\s*request|context\s*\.\s*request|event)\s*\.\s*body\b']
+      go: ['\b(?:r|req|request)\s*\.\s*Body\b']
+      java: ['@RequestBody\b', '\b(?:request|req)\s*\.\s*(?:getInputStream|getReader)\s*\(']
+      csharp: ['\[FromBody\b', '\bRequest\s*\.\s*Body\b']
+      php: ['php://input', '\b(?:getContent|getBody|all)\s*\(']
+      ruby: ['\braw_post\b', '\bbody\s*\.\s*read\b']
+      kotlin: ['\b(?:receive|RequestBody|getInputStream|getReader)\b']
+      swift: ['\b(?:httpBody|content(?:\s*\.\s*decode)?|body)\b']
+      rust: ['\b(?:body|bytes|to_bytes)\s*\(']
+      c_cpp: ['\b(?:req|request)\s*\.\s*body\b']
   python:
     common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
     django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*(?:\[|\.\s*get\s*\()']

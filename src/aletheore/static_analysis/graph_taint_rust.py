@@ -33,17 +33,15 @@ from aletheore.static_analysis.graph_taint_flow import (
     Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
     make_base_of, make_path_of, use_fx,
 )
-from aletheore.static_analysis.graph_taint_models import is_header_log_sanitizer, is_html_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import (
+    is_header_log_sanitizer, is_html_sanitizer, is_sensitive_request_source,
+    is_sensitive_value_text, request_source_text,
+)
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _RUST_FUNCTIONS = {"function_item"}
 _RUST_SQL_SINKS = {"query", "query_as", "query_one", "query_opt", "execute", "execute_many", "raw", "from_sql"}
 _RUST_HTTP_SINKS = {"get", "post", "put", "patch", "delete"}
-_RUST_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_RUST_SENSITIVE_BODY = re.compile(r"\b(?:body|bytes|to_bytes)\s*\(", re.IGNORECASE)
 
 
 def _walk_rust_scope(node):
@@ -366,10 +364,7 @@ def _rust_is_source(node, source: bytes) -> bool:
 
 
 def _rust_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _rust_is_source(node, source) and bool(
-        _RUST_SENSITIVE_VALUE.search(text) or _RUST_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("rust", _text(source, node))
 
 
 def _rust_sensitive_names_at(
@@ -1079,7 +1074,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 name = parameter.child_by_field_name("pattern")
                 name_text = _text(root.source, name) if name is not None else ""
                 if name_text and (
-                    _RUST_SENSITIVE_VALUE.search(text)
+                    is_sensitive_value_text(text)
                     or re.search(r"\b(?:Json|Bytes|Body|String)\s*<", text)
                     or re.search(r"\b(?:body|payload)\b", text, re.IGNORECASE)
                 ):

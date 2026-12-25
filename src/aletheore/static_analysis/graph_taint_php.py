@@ -30,7 +30,8 @@ from aletheore.static_analysis.graph_taint_flow import (
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
+    is_sensitive_request_source, request_source_text,
 )
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
@@ -43,14 +44,6 @@ _PHP_SQL_SINKS = {
     "pg_query", "sqlite_query", "select",
 }
 _PHP_HTTP_SINKS = {"file_get_contents", "fopen", "readfile", "curl_init"}
-_PHP_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_PHP_SENSITIVE_BODY = re.compile(
-    r"\b(?:getContent|getBody|all)\s*\(|php://input",
-    re.IGNORECASE,
-)
 
 
 def _php_name(node, source: bytes) -> str:
@@ -148,10 +141,7 @@ def _php_is_source(node, source: bytes) -> bool:
 
 
 def _php_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _php_is_source(node, source) and bool(
-        _PHP_SENSITIVE_VALUE.search(text) or _PHP_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("php", _text(source, node))
 
 
 def _php_sensitive_names_at(

@@ -36,6 +36,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
+    is_sensitive_request_source,
     request_source_text,
 )
 
@@ -51,11 +52,6 @@ _GO_NOSQL_QUERY_ARGUMENTS = {
 }
 _GO_HTTP_METHODS = {"Get", "Post", "PostForm"}
 _GO_LOG_METHODS = {"debug", "info", "warn", "warning", "error", "print", "printf", "println", "fatal", "fatalf", "fatalln", "panic", "panicf", "panicln", "log", "logattrs", "infocontext", "warncontext", "errorcontext", "debugcontext"}
-_GO_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_GO_SENSITIVE_BODY = re.compile(r"\b(?:r|req|request)\s*\.\s*Body\b", re.IGNORECASE)
 _GO_STANDARD_IMPORT_ROOTS = frozenset({
     "archive", "bufio", "bytes", "cmp", "compress", "container", "context", "crypto", "database", "debug",
     "embed", "encoding", "errors", "expvar", "flag", "fmt", "go", "hash", "html", "image", "index",
@@ -198,10 +194,7 @@ def _go_is_source(node, source: bytes) -> bool:
 
 
 def _go_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _go_is_source(node, source) and bool(
-        _GO_SENSITIVE_VALUE.search(text) or _GO_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("go", _text(source, node))
 
 
 def _go_sensitive_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
@@ -218,7 +211,9 @@ def _go_sensitive_names_at(function: _Function, seeds: set[str], before_byte: in
             break
         if kind == "decode":
             args = _go_arguments(item)
-            decoder_body = bool(_GO_SENSITIVE_BODY.search(function.source.decode("utf-8", errors="replace")))
+            decoder_body = is_sensitive_request_source(
+                "go", function.source.decode("utf-8", errors="replace"),
+            )
             if _go_call_name(item, function.source) == "Decode":
                 source_flows = decoder_body and "NewDecoder" in function.source.decode("utf-8", errors="replace")
                 target = args[0] if args else None

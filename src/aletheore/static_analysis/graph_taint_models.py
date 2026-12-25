@@ -55,6 +55,21 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
                for patterns in selected for pattern in patterns)
 
 
+def is_sensitive_value_text(text: str) -> bool:
+    """Return whether source text or a binding name denotes a credential-like value."""
+    models = _runtime_models().get("sensitive-data-in-logs", {})
+    return any(re.search(pattern, text, re.IGNORECASE) for pattern in models.get("value-patterns", []))
+
+
+def is_sensitive_request_source(language: str, text: str) -> bool:
+    """Return whether a modeled external source carries an obvious secret or full body."""
+    if not request_source_text(language, text):
+        return False
+    models = _runtime_models().get("sensitive-data-in-logs", {})
+    body_sources = models.get("body-sources", {}).get(_language_key(language), [])
+    return is_sensitive_value_text(text) or any(re.search(pattern, text, re.IGNORECASE) for pattern in body_sources)
+
+
 def is_framework_handler_parameter_source(language: str, text: str, framework: str | None) -> bool:
     """Model request-bound handler parameters that carry values into the graph.
 

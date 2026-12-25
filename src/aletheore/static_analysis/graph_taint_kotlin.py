@@ -31,17 +31,13 @@ from aletheore.static_analysis.graph_taint_flow import (
     make_base_of, make_path_of, use_fx, constructor_suffix, pick_constructor,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
+    is_sensitive_request_source, request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
 _KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
-_KOTLIN_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_KOTLIN_SENSITIVE_BODY = re.compile(r"\b(?:receive|RequestBody|getInputStream|getReader)\b", re.IGNORECASE)
 
 
 def _kotlin_functions(repo_path: Path):
@@ -121,10 +117,7 @@ def _kotlin_is_source(node, source: bytes) -> bool:
 
 
 def _kotlin_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _kotlin_is_source(node, source) and bool(
-        _KOTLIN_SENSITIVE_VALUE.search(text) or _KOTLIN_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("kotlin", _text(source, node))
 
 
 def _kotlin_sensitive_names_at(

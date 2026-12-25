@@ -33,6 +33,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
+    is_sensitive_request_source,
     request_source_text,
 )
 
@@ -49,11 +50,6 @@ _CSHARP_REDIRECT_SINKS = {
     "redirectpermanentpreservemethod",
 }
 _CSHARP_LOG_METHODS = {"logtrace", "logdebug", "loginformation", "logwarning", "logerror", "logcritical", "trace", "debug", "info", "information", "warning", "error", "critical", "log"}
-_CSHARP_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_CSHARP_SENSITIVE_BODY = re.compile(r"\bBody\b|\[\s*FromBody\b", re.IGNORECASE)
 
 
 def _endpoint_names_function(endpoint: dict, function_name: str) -> bool:
@@ -230,10 +226,7 @@ def _csharp_header_log_sink(function: _Function, call, tainted: set[str]) -> str
 
 
 def _csharp_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _csharp_is_source(node, source) and bool(
-        _CSHARP_SENSITIVE_VALUE.search(text) or _CSHARP_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("csharp", _text(source, node))
 
 
 def _csharp_sensitive_names_at(

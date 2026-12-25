@@ -30,6 +30,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
     is_html_sanitizer,
     is_sql_output_sanitizer,
+    is_sensitive_request_source,
     request_source_text,
 )
 
@@ -59,10 +60,6 @@ _SQL_SINK_ARGUMENTS = {
 }
 _XML_ENTITY_OPTIONS = {"XML_PARSE_NOENT", "XML_PARSE_DTDLOAD", "XML_PARSE_DTDATTR", "XML_PARSE_DTDVALID"}
 _SQL_STRING_BUILDERS = {"sprintf", "snprintf", "vsprintf", "vsnprintf", "strcat", "strncat"}
-_C_CPP_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
 
 
 def _c_input_output_index(call, source: bytes) -> int | None:
@@ -1040,8 +1037,7 @@ def _node_is_source(node, source: bytes) -> bool:
 
 
 def _c_sensitive_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _node_is_source(node, source) and bool(_C_CPP_SENSITIVE_VALUE.search(text))
+    return is_sensitive_request_source("c_cpp", _text(source, node))
 
 
 def _source_buffers(function: dict) -> tuple[set[str], int | None]:

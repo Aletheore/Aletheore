@@ -34,6 +34,8 @@ from aletheore.static_analysis.graph_taint_models import (
     is_path_containment_guard,
     is_path_sanitizer,
     is_framework_handler_parameter_source,
+    is_sensitive_request_source,
+    is_sensitive_value_text,
     request_source_text,
 )
 
@@ -60,13 +62,6 @@ _SQL_LITERAL = re.compile(
 _SQL_SINKS = {"execute", "executemany", "executescript", "query", "raw", "executesql", "exec_driver_sql"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
-_SENSITIVE_VALUE_NAME = re.compile(
-    r"(?:password|passwd|secret|token|authorization|credential|cookie|session|api[_-]?key)", re.IGNORECASE,
-)
-_SENSITIVE_BODY_SOURCE = re.compile(
-    r"(?:request|req|ctx\.request)\.(?:body|json|data|payload)\b|(?:get_json|get_data)\s*\(",
-    re.IGNORECASE,
-)
 _CALLABLES = {"function_definition", "async_function_definition"}
 _ROUTE_PARAMETER = re.compile(
     r"\{(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\}"
@@ -196,10 +191,7 @@ def _is_request_source(node: Node, source: bytes) -> bool:
 
 
 def _python_sensitive_request_source(node: Node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _is_request_source(node, source) and bool(
-        _SENSITIVE_VALUE_NAME.search(text) or _SENSITIVE_BODY_SOURCE.search(text)
-    )
+    return is_sensitive_request_source("python", _text(source, node))
 
 
 def _python_sensitive_names_at(
@@ -1925,7 +1917,7 @@ def find_python_graph_sql_candidates(
             root, set(), None, flow.effects(root, origin_model),
         )
         sensitive_parameters = {
-            name for name in route_parameters if _SENSITIVE_VALUE_NAME.search(name)
+            name for name in route_parameters if is_sensitive_value_text(name)
         }
         sensitive_source_line = min(
             [node.start_point[0] + 1 for node in sensitive_sources], default=root.line,

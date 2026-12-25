@@ -37,6 +37,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
     is_ldap_filter_sanitizer,
     is_structured_json_source,
+    is_sensitive_request_source,
     request_source_text,
 )
 
@@ -44,11 +45,6 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _RUBY_FUNCTIONS = {"method", "singleton_method"}
 _RUBY_SQL_SINKS = {"execute", "exec_query", "exec_insert", "exec_update", "exec_delete", "select_all", "find_by_sql"}
 _RUBY_HTTP_METHODS = {"get", "post", "get_response"}
-_RUBY_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_RUBY_SENSITIVE_BODY = re.compile(r"\b(?:raw_post|body\s*\.\s*read)\b", re.IGNORECASE)
 
 
 def _ruby_name(node, source: bytes) -> str:
@@ -264,10 +260,7 @@ def _ruby_is_source(node, source: bytes) -> bool:
 
 
 def _ruby_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _ruby_is_source(node, source) and bool(
-        _RUBY_SENSITIVE_VALUE.search(text) or _RUBY_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("ruby", _text(source, node))
 
 
 def _ruby_sensitive_names_at(

@@ -33,7 +33,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_ldap_filter_sanitizer,
-    is_numeric_sanitizer, request_source_text,
+    is_numeric_sanitizer, is_sensitive_request_source, request_source_text,
 )
 from aletheore.static_analysis.java_constant_branch import (
     finding_uses_only_proven_dead_java_input,
@@ -62,14 +62,6 @@ _JAVA_NOSQL_QUERY_METHODS = {
     "findandmodify", "findandremove", "findoneandupdate", "findoneandreplace", "findoneanddelete",
 }
 _JAVA_LOG_METHODS = {"trace", "debug", "info", "warn", "warning", "error", "severe", "fine", "finer", "finest", "config", "log", "logp"}
-_JAVA_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_JAVA_SENSITIVE_BODY = re.compile(
-    r"\b(?:getInputStream|getReader)\s*\(|@RequestBody\b",
-    re.IGNORECASE,
-)
 
 
 def _walk_java_scope(node):
@@ -320,10 +312,7 @@ def _java_header_log_sink(function: _Function, call, tainted: set[str]) -> str |
 
 
 def _java_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _java_is_source(node, source) and bool(
-        _JAVA_SENSITIVE_VALUE.search(text) or _JAVA_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("java", _text(source, node))
 
 
 def _java_sensitive_names_at(
@@ -2931,16 +2920,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     )
                 ):
                     annotated_sources.add(_text(root.source, name))
-                if name is not None and (
-                    _JAVA_SENSITIVE_BODY.search(parameter_text)
-                    or (
-                        _JAVA_SENSITIVE_VALUE.search(parameter_text)
-                        and (
-                            request_source_text("java", parameter_text)
-                            or any(request_source_text("java", parameter_text, framework) for framework in frameworks)
-                        )
-                    )
-                ):
+                if name is not None and is_sensitive_request_source("java", parameter_text):
                     sensitive_parameter_names.add(_text(root.source, name))
                     sensitive_parameter_lines.append(parameter.start_point[0] + 1)
         route_params = _route_parameter_names(root, route_endpoints)

@@ -41,6 +41,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_html_sanitizer,
     is_numeric_sanitizer,
     is_structured_json_source,
+    is_sensitive_request_source,
     request_source_text,
 )
 from aletheore.static_analysis.source_normalization import (
@@ -52,14 +53,6 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 _JS_LOG_METHODS = {"debug", "info", "warn", "error", "fatal", "trace", "log"}
-_JS_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_JS_SENSITIVE_BODY = re.compile(
-    r"\b(?:req|request|ctx\s*\.\s*request|context\s*\.\s*request|event)\s*\.\s*body\b",
-    re.IGNORECASE,
-)
 _JS_HEADER_METHODS = {"setheader", "appendheader", "header", "set", "append"}
 _JS_SQL_SINKS = _SQL_SINKS | {"$queryrawunsafe", "$executerawunsafe", "queryrawunsafe", "executerawunsafe"}
 _JS_FUNCTIONS = {
@@ -365,10 +358,7 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
 
 
 def _js_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _js_is_source(node, source) and bool(
-        _JS_SENSITIVE_VALUE.search(text) or _JS_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("javascript", _text(source, node))
 
 
 def _js_sensitive_names_at(

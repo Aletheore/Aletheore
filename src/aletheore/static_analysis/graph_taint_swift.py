@@ -31,17 +31,13 @@ from aletheore.static_analysis.graph_taint_flow import (
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, request_source_text,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
+    is_sensitive_request_source, request_source_text,
 )
 
 _SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
 _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
 _SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
-_SWIFT_SENSITIVE_VALUE = re.compile(
-    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
-    re.IGNORECASE,
-)
-_SWIFT_SENSITIVE_BODY = re.compile(r"\b(?:httpBody|content(?:\.decode)?|body)\b", re.IGNORECASE)
 
 
 def _swift_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -169,10 +165,7 @@ def _swift_is_source(node, source: bytes) -> bool:
 
 
 def _swift_sensitive_request_source(node, source: bytes) -> bool:
-    text = _text(source, node)
-    return _swift_is_source(node, source) and bool(
-        _SWIFT_SENSITIVE_VALUE.search(text) or _SWIFT_SENSITIVE_BODY.search(text)
-    )
+    return is_sensitive_request_source("swift", _text(source, node))
 
 
 def _swift_sensitive_names_at(
