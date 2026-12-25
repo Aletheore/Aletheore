@@ -8462,3 +8462,15 @@ The SCA reachability annotator now uses Aletheore's C/C++ parser and call graph 
 ### Preserve distinct same-line security sinks during finding deduplication (2026-12-25)
 
 Same-path, same-line, same-CWE findings now merge across native graph and Semgrep only when both findings have matching sink columns, or when neither producer supplies a column. If only one side has a column, the reports stay separate because the available evidence does not prove that they identify the same call. Same-rule native and Semgrep deduplication also includes column in its identity, preserving multiple findings from one line. The unknown-column fallback remains line-based and can still be ambiguous when both producers omit columns. The orchestrator and real-Semgrep scanner suites passed (**154 tests**) with the local CA trust-anchor environment configured; Ruff and `git diff --check` passed.
+
+
+### MD5/SHA-1 documentation comment precision (2026-12-26)
+
+Inspection of the held-out Zod cohort found that the weak-crypto generic rule
+flagged documentation such as `// MD5 (16 bytes)` and `// SHA1 (20 bytes)` as
+hash calls. Its bare-call branch now requires a plausible code argument start
+and retains one bounded nested call, while qualified API branches are
+unchanged. Added negative controls for the exact TypeScript documentation
+forms and a positive PHP nested-call fixture. This is a targeted regression
+fix, not a precision estimate; its marked-line fixtures are verified by the
+deterministic Semgrep suite.

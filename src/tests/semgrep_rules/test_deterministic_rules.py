@@ -1077,6 +1077,8 @@ CASES = [
     ("weak-crypto-md5-sha1", "weak-crypto/safe.py"),
     ("weak-crypto-md5-sha1", "weak-crypto-comments/go.go"),
     ("weak-crypto-md5-sha1", "weak-crypto-comments/python.py"),
+    ("weak-crypto-md5-sha1", "weak-crypto-comments/typescript.ts"),
+    ("weak-crypto-md5-sha1", "weak-crypto/php-nested.php"),
     ("regex-catastrophic-backtracking", "regex-redos/python.py"),
     ("regex-catastrophic-backtracking", "regex-redos/javascript.js"),
     ("regex-catastrophic-backtracking", "regex-redos/typescript.ts"),
