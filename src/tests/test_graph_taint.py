@@ -146,6 +146,49 @@ def test_python_native_graph_detects_only_credentialed_cors_origin_reflection(
         assert cors[0]["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    ("guard_body", "expected_status"),
+    [
+        (
+            '    if origin not in {"https://trusted.example", "https://app.example"}:\n'
+            '        return {}\n',
+            "proven",
+        ),
+        (
+            '    if origin in {"https://trusted.example", "https://app.example"}:\n'
+            '        note = "allowed"\n',
+            "unguarded",
+        ),
+    ],
+)
+def test_python_cors_origin_allowlist_proof_requires_a_dominating_check(
+    tmp_path, guard_body, expected_status,
+):
+    handler = (
+        'def handler(request):\n'
+        '    origin = request.headers.get("Origin")\n'
+        + guard_body
+        + '    response = {}\n'
+        + '    response["Access-Control-Allow-Origin"] = origin\n'
+        + '    response["Access-Control-Allow-Credentials"] = "true"\n'
+        + '    return response\n'
+    )
+    repo = _repo(
+        tmp_path,
+        handler,
+        "",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    cors, = [item for item in findings if item["rule_id"] == "python-graph-cors-origin-reflection"]
+    assert cors["guard"]["sink_class"] == "cors_origin"
+    assert cors["guard"]["status"] == expected_status, cors["guard"]
+    if expected_status == "proven":
+        assert any(check["kind"] == "allowlist" and check["dominates_sink"] == "yes" for check in cors["guard"]["checks"])
+
+
 def test_python_cors_candidate_requires_credentials_on_same_response(tmp_path):
     repo = _repo(
         tmp_path,

@@ -7580,3 +7580,13 @@ shared-model, and return-flow suites passed (**1,306 tests**), Ruff passed,
 and `git diff --check` passed. Helper-return coverage now exists across all
 supported native web-language graph passes. Branch-sensitive Origin alias
 state and path-sensitive sanitizer protection remain separate follow-up work.
+
+### Prove CORS Origin allowlists with path-sensitive guard facts (2025-12-25)
+
+The shared guard engine now classifies native CORS reflection as a dedicated
+`cors_origin` sink. Its existing exact-value allowlist proof can therefore
+recognize when the same Origin value is checked against a literal set and the
+check dominates the credentialed response header write. A branch-only check
+stays `unguarded`. The end-to-end positive and bypass-branch tests passed, as
+did the complete graph-taint, shared-model, return-flow, and guard-facts suites
+(**1,585 tests**); Ruff and `git diff --check` passed.

@@ -2231,7 +2231,7 @@ def analyze_sink(
     summaries: "Callable[[Node], tuple[GuardSummary, dict[str, Node]] | None] | None" = None,
 ) -> GuardFact:
     """Guard fact for ``sink`` (a call node) in ``function``; ``tainted`` are the paths carrying request data."""
-    if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "generic"}:
+    if sink_class not in {"sql", "command", "path", "html", "ssrf", "redirect", "ldap", "cors_origin", "generic"}:
         raise ValueError(f"unknown sink class {sink_class!r}")
     analysis = GuardAnalysis(language, adapter, function, sink, tainted, sink_class, call_effect, entry, summaries)
     try:
@@ -2243,7 +2243,8 @@ def analyze_sink(
 
 _RULE_CLASS = (
     ("sql", "sql"), ("nosql", "generic"), ("ssrf", "ssrf"), ("command", "command"), ("path", "path"),
-    ("xss", "html"), ("redirect", "redirect"), ("ldap", "ldap"), ("xpath", "generic"), ("template", "generic"),
+    ("xss", "html"), ("redirect", "redirect"), ("ldap", "ldap"), ("cors-origin-reflection", "cors_origin"),
+    ("xpath", "generic"), ("template", "generic"),
 )
 
 
