@@ -94,7 +94,8 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                         pnames = {_t(src, p) for p in (prm.named_children if prm is not None else [])}
                         macro_bodies[_t(src, nm)] = (pnames, _t(src, val))
             elif n.type in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "linkage_specification", "declaration_list"):
-                stack.extend((c, cond or n.type.startswith("preproc")) for c in n.children)
+                inside = cond or (n.type.startswith("preproc") and not _is_include_guard(src, n))
+                stack.extend((c, inside) for c in n.children)
             elif n.type == "function_definition":
                 nm = _declarator_name(src, n.child_by_field_name("declarator"))
                 if nm is not None:
@@ -180,6 +181,8 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 if fn is None:
                     continue
                 graph.call_sites += 1
+                if fn.type == "parenthesized_expression" and len(fn.named_children) == 1:
+                    fn = fn.named_children[0]   # `(name)(x)`, written to stop a macro of that name expanding
                 if fn.type != "identifier":
                     graph.unresolved += 1
                     continue
@@ -205,7 +208,7 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 inc = includes_of(f.rel) | {f.rel}
                 statics = [c for c in cands if c.static and c.rel in inc]
                 pick = None
-                if any(c.conditional for c in cands):
+                if len(cands) > 1 and any(c.conditional for c in cands):
                     graph.unresolved += 1  # defined under #if/#ifdef: which definition is live is not static
                     continue
                 if len(statics) == 1:
@@ -217,9 +220,23 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 if pick is None:
                     graph.unresolved += 1
                     continue
-                graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, "resolved", pick.line, fn.start_point[1]))
+                # the one definition, but compiled only under a condition: the edge is likely, not certain
+                confidence = "inferred" if pick.conditional else "resolved"
+                graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, confidence, pick.line, fn.start_point[1]))
 
     _CRefs(files, by_name, direct_includes, includes_of, graph).run()
+
+
+def _is_include_guard(src: bytes, n: Node) -> bool:
+    """`#ifndef NAME` followed at once by `#define NAME`, with no `#else`: it wraps a header, it selects nothing."""
+    name = n.child_by_field_name("name")
+    if n.type != "preproc_ifdef" or name is None or not n.children or n.children[0].type != "#ifndef":
+        return False
+    if any(c.type in ("preproc_else", "preproc_elif") for c in n.children):
+        return False
+    first = next((c for c in n.named_children if c != name and c.type != "comment"), None)
+    defined = first.child_by_field_name("name") if first is not None and first.type == "preproc_def" else None
+    return defined is not None and _t(src, defined) == _t(src, name)
 
 
 _CALL_IN_BODY = _re.compile(r"\b([A-Za-z_]\w*)\s*\(")
