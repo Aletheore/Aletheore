@@ -64,3 +64,12 @@ def test_a_known_call_is_not_dynamic(path, code):
 ])
 def test_a_function_that_our_own_code_made_or_kept_is_unresolved(path, code):
     assert "unresolved_calls" in _gaps(path, code)
+
+
+def test_reassignment_in_source_order_keeps_later_binding():
+    def h_made_by(code: str) -> str:
+        fn = extract_file("a.py", code.encode(), spec_for("a.py")).functions[0]
+        return next(c.made_by for c in fn.calls if c.callee_text == "h")
+
+    assert h_made_by("def f():\n    h = make()\n    h = lambda: 1\n    h()\n") == ""
+    assert h_made_by("def f():\n    h = lambda: 1\n    h = make()\n    h()\n") == "make"
