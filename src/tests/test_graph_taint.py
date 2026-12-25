@@ -847,6 +847,43 @@ def test_python_graph_path_flow_does_not_rewrite_shadowed_import_alias(tmp_path)
     assert skipped == []
 
 
+
+@pytest.mark.parametrize(
+    ("trailing_statement", "expected_ssrf"),
+    [
+        ("fetch = custom_fetch\\n", False),
+        ("client.fetch = custom_fetch\\n", True),
+        ("cache[fetch] = custom_fetch\\n", True),
+    ],
+)
+def test_python_graph_import_alias_uses_python_local_binding_targets(
+    tmp_path, trailing_statement, expected_ssrf,
+):
+    (tmp_path / "app.py").write_text(
+        "from client import dispatch\\n"
+        "def handler(request):\\n"
+        '    value = request.args.get("url")\\n'
+        "    return dispatch(value)\\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "client.py").write_text(
+        "from requests import get as fetch\\n"
+        "def dispatch(value):\\n"
+        "    fetch(value)\\n"
+        f"    {trailing_statement}",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/fetch"}],
+    )
+
+    ssrf = [item for item in findings if item.get("cwe") == ["CWE-918"]]
+    assert bool(ssrf) is expected_ssrf
+    assert skipped == []
+
+
 @pytest.mark.parametrize(
     ("imports", "unsafe_call", "safe_call", "cwe"),
     [
