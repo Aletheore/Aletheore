@@ -32,7 +32,7 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, Step, fx_contains, fx_event, fx_flows, fx_steps, make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
     framework_destructured_parameter_paths,
@@ -52,6 +52,14 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 _JS_LOG_METHODS = {"debug", "info", "warn", "error", "fatal", "trace", "log"}
+_JS_SENSITIVE_VALUE = re.compile(
+    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
+    re.IGNORECASE,
+)
+_JS_SENSITIVE_BODY = re.compile(
+    r"\b(?:req|request|ctx\s*\.\s*request|context\s*\.\s*request|event)\s*\.\s*body\b",
+    re.IGNORECASE,
+)
 _JS_HEADER_METHODS = {"setheader", "appendheader", "header", "set", "append"}
 _JS_SQL_SINKS = _SQL_SINKS | {"$queryrawunsafe", "$executerawunsafe", "queryrawunsafe", "executerawunsafe"}
 _JS_FUNCTIONS = {
@@ -354,6 +362,59 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
         not _js_header_log_sanitized(value, function.source)
         and (_js_is_source(value, function.source) or _contains_identifier(value, function.source, tainted))
     ) else None
+
+
+def _js_sensitive_request_source(node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _js_is_source(node, source) and bool(
+        _JS_SENSITIVE_VALUE.search(text) or _JS_SENSITIVE_BODY.search(text)
+    )
+
+
+def _js_sensitive_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    """Track only request fields with sensitive names and complete request bodies."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        if isinstance(assignment, Step):
+            continue
+        if assignment.type == "variable_declarator":
+            left = assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("value")
+        else:
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        name = _text(function.source, left)
+        if fx_flows(fx, right, function.source, names, _js_sensitive_request_source, _contains_identifier_base):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _js_sensitive_log_sink(function: _Function, call, sensitive_names: set[str]) -> bool:
+    if call.type != "call_expression":
+        return False
+    method, receiver_node = _js_call_parts(call, function.source)
+    receiver = _text(function.source, receiver_node).replace(" ", "").casefold()
+    if method.casefold() not in _JS_LOG_METHODS or not re.search(
+        r"(?:^|\.)(?:console|log|logger|logging)$", receiver,
+    ):
+        return False
+    args = _js_arguments(call, function.source)
+    values = args[1:] if method.casefold() == "log" and len(args) > 1 and receiver != "console" else args
+    return any(
+        _js_sensitive_request_source(value, function.source)
+        or _contains_identifier(value, function.source, sensitive_names)
+        for value in values
+    )
 
 
 _JS_ORIGIN_SOURCE = re.compile(
@@ -1218,6 +1279,10 @@ def _js_path_clean(node, source: bytes) -> bool:
 def _javascript_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _js_tainted_names_at, _js_is_source, _contains_identifier_base, _js_is_sanitized),
+        "sensitive": ClassModel(
+            "sensitive", _js_sensitive_names_at, _js_sensitive_request_source,
+            _contains_identifier_base, lambda _node, _source: False,
+        ),
         "html": ClassModel("html", _js_html_tainted_names_at, _js_is_source, _contains_identifier_base, _js_is_html_sanitized),
         "path": ClassModel("path", _js_path_tainted_names_at, _js_is_source, _contains_identifier_base, _js_path_clean),
         "structured": ClassModel(
@@ -1277,12 +1342,20 @@ def find_javascript_graph_sql_candidates(
         framework_parameters, framework_source_lines = _js_framework_parameter_sources(root, route_endpoints)
         seeds = route_parameters | framework_parameters
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
+        sensitive_sources = [
+            node for node in _walk_js_scope(root_body)
+            if node.type in {"call_expression", "member_expression", "subscript_expression"}
+            and _js_sensitive_request_source(node, root.source)
+        ] if root_body is not None else []
         returned_sources = flow.returned_sources(root)
         if not sources and not route_parameters and not framework_parameters and not returned_sources:
             continue
         source_line = min(
             (node.start_point[0] + 1 for node in sources),
             default=min(framework_source_lines, default=root.line),
+        )
+        sensitive_source_line = min(
+            (node.start_point[0] + 1 for node in sensitive_sources), default=root.line,
         )
         flow_source_file = root.path
         if not sources and not route_parameters and not framework_parameters and returned_sources:
@@ -1291,13 +1364,13 @@ def find_javascript_graph_sql_candidates(
         root_origin_names = _js_origin_names_at(
             root, set(), None, flow.effects(root, origin_model),
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), frozenset(seeds), frozenset(root_origin_names), frozenset(), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seeds, html_seeds, structured_seeds, path_seeds, origin_names, path = pending.pop()
+            current, seeds, html_seeds, structured_seeds, path_seeds, origin_names, sensitive_seeds, path = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seeds, html_seeds, structured_seeds, path_seeds, origin_names, root.path, source_line)
+            state = (current.key, seeds, html_seeds, structured_seeds, path_seeds, origin_names, sensitive_seeds, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1315,6 +1388,9 @@ def find_javascript_graph_sql_candidates(
                 for sink in sink_nodes:
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])
+                    sensitive_names = _js_sensitive_names_at(
+                        current, set(sensitive_seeds), sink.start_byte, fx["sensitive"],
+                    )
                     prototype_flow = is_call and _js_prototype_pollution_sink(current, sink, tainted)
                     cors_flow = is_call and _js_cors_reflection_sink(
                         current, sink, set(origin_names), flow.effects(current, origin_model),
@@ -1340,19 +1416,25 @@ def find_javascript_graph_sql_candidates(
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _js_xss_sink(current, sink, html_tainted)
                     header_log_flow = cross_file and _js_header_log_sink(current, sink, tainted)
+                    with use_fx(fx["sensitive"]):
+                        sensitive_log_flow = _js_sensitive_log_sink(current, sink, sensitive_names)
                     structured_names = _js_structured_names_at(
                         current, set(structured_seeds), sink.start_byte, fx["structured"],
                     )
                     with use_fx(fx["structured"]):
                         nosql_flow = cross_file and is_call and _js_nosql_sink(current, sink, structured_names)
-                    if not prototype_flow and not cors_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not xxe_flow and not nosql_flow and not header_log_flow:
+                    if not prototype_flow and not cors_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not xxe_flow and not nosql_flow and not header_log_flow and not sensitive_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
                     cors_value = _js_arguments(sink, current.source)[-1] if cors_flow else None
                     candidate_source_file = current.path if cors_flow else flow_source_file
                     candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
+                    if sensitive_log_flow:
+                        candidate_source_file = root.path
+                        candidate_source_line = sensitive_source_line
                     rule_id = (
-                        "javascript-graph-prototype-pollution"
+                        "javascript-graph-sensitive-data-in-logs"
+                        if sensitive_log_flow else "javascript-graph-prototype-pollution"
                         if prototype_flow else "javascript-graph-cors-origin-reflection"
                         if cors_flow else "javascript-graph-cross-file-ssrf"
                         if ssrf_flow else ("javascript-graph-cross-file-command-injection" if cross_file else "javascript-graph-route-command-injection")
@@ -1378,7 +1460,8 @@ def find_javascript_graph_sql_candidates(
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
-                            "Request or browser input may reach lodash's dynamic path setter through Aletheore's flow graph"
+                            "Sensitive request data may reach a logger through Aletheore's resolved JavaScript/TypeScript call graph"
+                            if sensitive_log_flow else "Request or browser input may reach lodash's dynamic path setter through Aletheore's flow graph"
                             if prototype_flow else
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
@@ -1395,11 +1478,12 @@ def find_javascript_graph_sql_candidates(
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-1321" if prototype_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-611" if xxe_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-1321" if prototype_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-611" if xxe_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": root.key in route_root_keys,
                         "path": current.path, "line": sink_line, "column": sink.start_point[1] + 1,
                         "message": (
-                            "Request or browser input reaches lodash's dynamic path setter through Aletheore's flow graph; reject prototype-related path components and use a safe setter."
+                            "Sensitive request data reaches a logger through Aletheore's resolved JavaScript/TypeScript call graph; redact credentials and avoid logging request bodies."
+                            if sensitive_log_flow else "Request or browser input reaches lodash's dynamic path setter through Aletheore's flow graph; reject prototype-related path components and use a safe setter."
                             if prototype_flow else "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's route-reachable call graph; use execFile with an argument array and no shell."
@@ -1426,18 +1510,24 @@ def find_javascript_graph_sql_candidates(
                 if call is None:
                     continue
                 tainted = _js_tainted_names_at(current, set(seeds), call.start_byte, fx["general"])
+                sensitive_names = _js_sensitive_names_at(
+                    current, set(sensitive_seeds), call.start_byte, fx["sensitive"],
+                )
                 html_tainted = _js_html_tainted_names_at(current, set(html_seeds), call.start_byte, fx["html"])
                 structured_names = _js_structured_names_at(current, set(structured_seeds), call.start_byte, fx["structured"])
                 path_tainted = _js_path_tainted_names_at(current, set(path_seeds), call.start_byte, fx["path"])
                 origin_fx = flow.effects(current, origin_model)
                 origin_tainted = _js_origin_names_at(current, set(origin_names), call.start_byte, origin_fx)
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
+                sensitive_transferred = flow.transfer(
+                    current, call, target, sensitive_names, models["sensitive"],
+                )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred or sensitive_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
