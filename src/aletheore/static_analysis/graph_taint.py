@@ -1706,7 +1706,7 @@ def find_python_graph_sql_candidates(
             states_seen.add(state)
             cross_file = flow_source_file != root.path or any(item["file"] != root.path for item in path) or current.path != root.path
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            if cross_file or current.key == root.key:
+            if cross_file or current.key == root.key or bool(path):
                 for sink in [*_call_nodes(current), *(item for item in current.assignments if item.type == "assignment")]:
                     sink_names = _tainted_names_at(current, set(current_names_frozen), sink.start_byte, fx["general"])
                     if sink.type == "assignment":

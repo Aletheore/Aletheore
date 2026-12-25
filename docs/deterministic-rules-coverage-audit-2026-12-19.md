@@ -7839,21 +7839,22 @@ arbitrary option aliases or prove that parsed data is attacker-controlled.
 
 ### Detect route-local open redirects in all modeled web languages (2026-12-25)
 
-The native route graph now reports request-derived destinations passed directly
-to redirect sinks in Python, JavaScript, Go, PHP, and Java handlers. These
-flows previously required a file boundary in four adapters; Java already
-emitted route-local candidates but its CLI dataflow mapping omitted that rule
-ID. Ruby route-local redirect coverage was already present. Findings use the
-existing `request-input-to-open-redirect` CLI category. Fixed destinations in
-the new language controls stay quiet. This closes direct handler-flow coverage
-for S4's six modeled languages; allow-list proof, framework-specific redirect
-wrappers, and held-out precision remain separate work.
+The native route graph now reports request-derived destinations passed to
+redirect sinks in Python, JavaScript, Go, PHP, and Java handlers, including
+flows through same-file helpers. These flows previously required a file
+boundary in four adapters; Java already emitted route-local candidates but its
+CLI dataflow mapping omitted that rule ID. Ruby route-local redirect coverage
+was already present. Findings use the existing
+`request-input-to-open-redirect` CLI category. Fixed destinations in the new
+language controls stay quiet. This closes route and same-file-helper flow
+coverage for S4's six modeled languages; allow-list proof, framework-specific
+redirect wrappers, and held-out precision remain separate work.
 
 ### Report Python route-local path traversal in CLI dataflow (2026-12-25)
 
 The Python graph no longer drops a request-to-file flow solely because the
-source and sink are in the same route handler. Direct request-controlled file
-opens now produce the route-path finding and the existing
+source and sink are in the route handler or in a same-file helper. Direct
+request-controlled file opens now produce the route-path finding and the existing
 `request-input-to-path-traversal` CLI category. A route-local canonical
 `realpath` plus `commonpath` containment guard remains quiet. Existing
 cross-file sanitizer controls for `safe_join`, `relative_to`, and `commonpath`

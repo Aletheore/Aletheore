@@ -812,7 +812,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                 continue
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
-            if cross_file or current.key == root.key:
+            if cross_file or current.key == root.key or bool(hops):
                 for sink in current.calls:
                     cors_flow = _php_cors_reflection_sink(
                         current, sink, set(origin_names), fx["request_origin"],

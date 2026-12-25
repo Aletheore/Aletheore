@@ -2997,6 +2997,53 @@ def test_native_graph_reports_route_local_open_redirects_and_keeps_fixed_destina
             assert path["sink"]["file"] == file_name
 
 
+@pytest.mark.parametrize(
+    ("language", "file_name", "handler", "source"),
+    [
+        (
+            "python", "app.py", "handler",
+            'def handler(request):\n    return send_next(request.args.get("next"))\n'
+            'def send_next(destination):\n    return redirect(destination)\n',
+        ),
+        (
+            "javascript", "app.js", "handler",
+            'function handler(req, res) { return sendNext(res, req.query.next); }\n'
+            'function sendNext(res, url) { return res.redirect(url); }\n',
+        ),
+        (
+            "go", "api.go", "Handler",
+            'package app\nimport "net/http"\n'
+            'func Handler(w http.ResponseWriter, r *http.Request) { sendNext(w, r, r.URL.Query().Get("next")) }\n'
+            'func sendNext(w http.ResponseWriter, r *http.Request, destination string) { http.Redirect(w, r, destination, http.StatusFound) }\n',
+        ),
+        (
+            "php", "Controller.php", "Controller::handler",
+            '<?php\nclass Controller { public function handler() { self::go($_GET["next"]); } '
+            'public static function go($destination) { header("Location: " . $destination); } }\n',
+        ),
+    ],
+)
+def test_native_graph_follows_route_input_through_same_file_redirect_helper(
+    tmp_path, language, file_name, handler, source,
+):
+    (tmp_path / file_name).write_text(source, encoding="utf-8")
+    if language == "go":
+        (tmp_path / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+    endpoint = {"file": file_name, "handler": handler, "path": "/next"}
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [endpoint], tmp_path, build_call_graph(tmp_path, [language]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+    assert finding["rule_id"] == f"{language}-graph-route-open-redirect"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-open-redirect"
+    assert path["source"]["file"] == file_name and path["sink"]["file"] == file_name
+
+
 def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_path):
     repo = _repo(
         tmp_path,

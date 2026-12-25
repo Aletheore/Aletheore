@@ -1183,7 +1183,7 @@ def find_javascript_graph_sql_candidates(
                 continue
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(item["file"] != root.path for item in path)
-            if cross_file or current.key == root.key:
+            if cross_file or current.key == root.key or bool(path):
                 sink_nodes = list(current.calls)
                 if cross_file:
                     sink_nodes.extend(item for item in current.assignments if item.type == "assignment_expression")
