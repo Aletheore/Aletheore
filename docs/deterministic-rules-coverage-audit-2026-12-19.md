@@ -8447,3 +8447,8 @@ are saved outside the repository under `/private/tmp`:
 Validation: Java branch/constant-flow, XPath graph/CLI, and deterministic
 Semgrep tests passed (**75 tests**); the focused Java graph suite passed
 (**161 tests**). Ruff, `py_compile`, and `git diff --check` passed.
+
+
+### Java command-injection collection flow evidence (2026-12-26)
+
+The native Java graph traces request-derived values through explicit local list construction into shell-backed `ProcessBuilder` constructor and setter calls. It rejects incompatible conditional paths and unsupported list mutations. Across 251 labeled Java servlet endpoints and 7,837 call edges, it produced 21 CWE-78 candidates with no graph skips. Combined with the existing filtered catalog and graph findings, the pinned OWASP Benchmark CWE-78 slice scored **65 TP / 5 FP / 61 FN / 120 TN**; the ten-CWE cohort scored **1,201 TP / 41 FP / 131 FN / 1,241 TN**. This improves recall, but leaves false positives and misses; the hint stays LOW/INFO and still needs held-out precision review. Reproduction artifacts and checksums are recorded in the OWASP benchmark report.
