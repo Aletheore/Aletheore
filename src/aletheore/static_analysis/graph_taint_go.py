@@ -425,11 +425,11 @@ def _go_imported_filesystem_sink(function: _Function, package_name: str, method_
     """Resolve filesystem APIs only when their package binding imports the Go standard library."""
     sinks = {
         "os": {
-            "Open", "OpenFile", "ReadFile", "WriteFile", "Create", "Mkdir", "MkdirAll",
-            "Remove", "RemoveAll", "Stat", "Lstat", "Chmod", "Chown", "Rename", "Link",
-            "Symlink",
+            "Open", "OpenFile", "ReadFile", "WriteFile", "ReadDir", "Create", "CreateTemp",
+            "Mkdir", "MkdirAll", "MkdirTemp", "Remove", "RemoveAll", "Stat", "Lstat",
+            "Chmod", "Chown", "Chtimes", "Truncate", "Chdir", "Rename", "Link", "Symlink",
         },
-        "io/ioutil": {"ReadFile", "WriteFile"},
+        "io/ioutil": {"ReadFile", "WriteFile", "TempFile"},
     }
     root = function.node
     while root.parent is not None:
