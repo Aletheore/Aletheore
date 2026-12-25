@@ -1065,7 +1065,9 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         nosql_flow = cross_file and _go_is_nosql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and _go_is_ssrf_sink(current, sink, tainted)
                         command_flow = cross_file and _go_is_command_sink(current, sink, tainted)
-                        redirect_flow = cross_file and _go_is_open_redirect_sink(current, sink, tainted)
+                        redirect_flow = (
+                            cross_file or current.key == root.key or bool(hops)
+                        ) and _go_is_open_redirect_sink(current, sink, tainted)
                     path_tainted = _go_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = (cross_file or current.key == root.key) and _go_is_path_sink(
@@ -1086,7 +1088,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         "go-graph-cross-file-command-injection" if command_flow else
                         ("go-graph-cross-file-path-traversal" if cross_file else "go-graph-route-path-traversal") if path_flow else
                         "go-graph-cross-file-reflected-xss" if xss_flow else
-                        "go-graph-cross-file-open-redirect" if redirect_flow else
+                        ("go-graph-cross-file-open-redirect" if cross_file else "go-graph-route-open-redirect") if redirect_flow else
                         "go-graph-cross-file-header-log-injection" if header_log_flow else
                         "go-graph-cross-file-nosql-injection" if nosql_flow else
                         "go-graph-cross-file-sql-injection"

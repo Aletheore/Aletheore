@@ -1205,7 +1205,9 @@ def find_javascript_graph_sql_candidates(
                         sql_flow = cross_file and is_call and _js_sql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and is_call and _js_ssrf_sink(current, sink, tainted)
                         command_flow = cross_file and is_call and _js_command_injection_sink(current, sink, tainted)
-                        redirect_flow = cross_file and _js_open_redirect_sink(current, sink, tainted)
+                        redirect_flow = (
+                            cross_file or current.key == root.key or bool(path)
+                        ) and _js_open_redirect_sink(current, sink, tainted)
                         template_flow = cross_file and is_call and _js_template_sink(current, sink, tainted)
                         redos_flow = cross_file and is_call and _js_redos_sink(current, sink, tainted)
                         xxe_flow = cross_file and is_call and _js_xxe_sink(current, sink, tainted)
@@ -1236,7 +1238,10 @@ def find_javascript_graph_sql_candidates(
                         if command_flow else
                         ("javascript-graph-cross-file-path-traversal" if cross_file else "javascript-graph-route-path-traversal")
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
-                        if xss_flow else "javascript-graph-cross-file-open-redirect"
+                        if xss_flow else (
+                            "javascript-graph-cross-file-open-redirect"
+                            if cross_file else "javascript-graph-route-open-redirect"
+                        )
                         if redirect_flow else "javascript-graph-cross-file-template-injection"
                         if template_flow else "javascript-graph-cross-file-redos"
                         if redos_flow else "javascript-graph-cross-file-xxe"

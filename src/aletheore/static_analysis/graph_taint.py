@@ -1728,7 +1728,9 @@ def find_python_graph_sql_candidates(
                             ssrf_flow = _ssrf_sink(current, sink, sink_names)
                             command_flow = _command_injection_sink(current, sink, sink_names)
                             xpath_flow = _xpath_sink(current, sink, sink_names)
-                            redirect_flow = _redirect_sink(current, sink, sink_names)
+                            redirect_flow = (cross_file or current.key == root.key or bool(path)) and _redirect_sink(
+                                current, sink, sink_names,
+                            )
                             template_flow = _template_sink(current, sink, sink_names)
                             xxe_flow = _xxe_sink(current, sink, sink_names)
                             redos_flow = _redos_sink(current, sink, sink_names)
@@ -1751,7 +1753,7 @@ def find_python_graph_sql_candidates(
                         cors_flow = False
                     if not cross_file and not cors_flow:
                         sql_flow = ssrf_flow = command_flow = path_flow = xss_flow = xpath_flow = False
-                        redirect_flow = template_flow = xxe_flow = redos_flow = ldap_flow = nosql_flow = False
+                        template_flow = xxe_flow = redos_flow = ldap_flow = nosql_flow = False
                         header_log_flow = None
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xpath_flow and not redirect_flow and not template_flow and not xxe_flow and not redos_flow and not ldap_flow and not nosql_flow and not header_log_flow and not cors_flow:
                         continue
@@ -1766,7 +1768,7 @@ def find_python_graph_sql_candidates(
                         if command_flow else "python-graph-cross-file-path-traversal"
                         if path_flow else "python-graph-cross-file-reflected-xss"
                         if xss_flow else "python-graph-cross-file-xpath-injection"
-                        if xpath_flow else "python-graph-cross-file-open-redirect"
+                        if xpath_flow else ("python-graph-cross-file-open-redirect" if cross_file else "python-graph-route-open-redirect")
                         if redirect_flow else "python-graph-cross-file-template-injection"
                         if template_flow else "python-graph-cross-file-ldap-injection"
                         if ldap_flow else "python-graph-cross-file-nosql-injection"

@@ -724,10 +724,15 @@ def annotate_route_reachable_findings(
                         else "request-input-to-open-redirect"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-open-redirect",
+                            "python-graph-route-open-redirect",
                             "javascript-graph-cross-file-open-redirect",
+                            "javascript-graph-route-open-redirect",
                             "go-graph-cross-file-open-redirect",
+                            "go-graph-route-open-redirect",
                             "php-graph-cross-file-open-redirect",
+                            "php-graph-route-open-redirect",
                             "java-graph-cross-file-open-redirect",
+                            "java-graph-route-open-redirect",
                             "ruby-graph-cross-file-open-redirect",
                             "ruby-graph-route-open-redirect",
                         }

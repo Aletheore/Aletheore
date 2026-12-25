@@ -7836,3 +7836,15 @@ source as a scanner skip. The scanner's fixture replay now includes the
 existing positive and safe C/C++ libxml2 cases (**5 XML scanner tests passed**).
 This is syntax-level parser-configuration coverage: it does not resolve
 arbitrary option aliases or prove that parsed data is attacker-controlled.
+
+### Detect route-local open redirects in all modeled web languages (2026-12-25)
+
+The native route graph now reports request-derived destinations passed directly
+to redirect sinks in Python, JavaScript, Go, PHP, and Java handlers. These
+flows previously required a file boundary in four adapters; Java already
+emitted route-local candidates but its CLI dataflow mapping omitted that rule
+ID. Ruby route-local redirect coverage was already present. Findings use the
+existing `request-input-to-open-redirect` CLI category. Fixed destinations in
+the new language controls stay quiet. This closes direct handler-flow coverage
+for S4's six modeled languages; allow-list proof, framework-specific redirect
+wrappers, and held-out precision remain separate work.

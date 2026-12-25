@@ -2894,6 +2894,68 @@ def test_python_graph_keeps_fixed_local_redirect_quiet(tmp_path):
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("language", "file_name", "handler", "positive", "fixed"),
+    [
+        (
+            "python", "app.py", "handler",
+            'def handler(request):\n    return redirect(request.args.get("next"))\n',
+            'def handler(request):\n    return redirect("/dashboard")\n',
+        ),
+        (
+            "javascript", "app.js", "handler",
+            'function handler(req, res) { return res.redirect(req.query.next); }\n',
+            'function handler(req, res) { return res.redirect("/dashboard"); }\n',
+        ),
+        (
+            "go", "api.go", "Handler",
+            'package app\nimport "net/http"\nfunc Handler(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, r.URL.Query().Get("next"), http.StatusFound) }\n',
+            'package app\nimport "net/http"\nfunc Handler(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/dashboard", http.StatusFound) }\n',
+        ),
+        (
+            "php", "Controller.php", "Controller::handler",
+            '<?php\nclass Controller { public function handler() { header("Location: " . $_GET["next"]); } }\n',
+            '<?php\nclass Controller { public function handler() { header("Location: /dashboard"); } }\n',
+        ),
+        (
+            "java", "Controller.java", "Controller.handler",
+            'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { response.sendRedirect(request.getParameter("next")); } }\n',
+            'class Controller { void handler(javax.servlet.http.HttpServletRequest request, javax.servlet.http.HttpServletResponse response) { response.sendRedirect("/dashboard"); } }\n',
+        ),
+    ],
+)
+def test_native_graph_reports_route_local_open_redirects_and_keeps_fixed_destinations_quiet(
+    tmp_path, language, file_name, handler, positive, fixed,
+):
+    expected_rule = f"{language}-graph-route-open-redirect"
+    for source, should_find in ((positive, True), (fixed, False)):
+        case = tmp_path / ("positive" if should_find else "fixed")
+        case.mkdir()
+        (case / file_name).write_text(source, encoding="utf-8")
+        route = [{"file": file_name, "handler": handler, "path": "/next"}]
+        if language == "go":
+            (case / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+            graph_languages = ["go"]
+        else:
+            graph_languages = [language]
+        modules, _graph, _warnings = build_module_graph(case)
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+        annotate_route_reachable_findings(
+            evidence, modules, route, case, build_call_graph(case, graph_languages),
+        )
+
+        redirect_findings = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
+        assert bool(redirect_findings) is should_find
+        if should_find:
+            finding, = redirect_findings
+            assert finding["rule_id"] == expected_rule
+            path, = evidence["dataflow_paths"]
+            assert path["category"] == "request-input-to-open-redirect"
+            assert path["source"]["file"] == file_name
+            assert path["sink"]["file"] == file_name
+
+
 def test_python_graph_keeps_html_escaped_value_quiet_at_unsafe_html_marker(tmp_path):
     repo = _repo(
         tmp_path,
