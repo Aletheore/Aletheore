@@ -7366,3 +7366,14 @@ The graph-taint, return-flow, and shared-model suites passed (**1,247 tests**),
 Ruff passed, and `git diff --check` passed. This remains LOW/INFO candidate
 coverage and does not model every redirect helper or prove runtime destination
 validation.
+
+### Add Ruby route-local reflected-XSS flow (2026-12-25)
+
+The Ruby native graph pass now checks direct route-handler calls to `raw` and
+`html_safe`. Request-derived HTML passed to `raw` produces a CWE-79 candidate;
+an `html_safe` call whose receiver is wrapped in the recognized
+`CGI.escapeHTML` sanitizer stays quiet. The route-local candidate maps to CLI
+dataflow as `request-input-to-xss`. The graph-taint, return-flow, and
+shared-model suites passed (**1,250 tests**), Ruff passed, and
+`git diff --check` passed. This remains LOW/INFO candidate coverage and does
+not model every Rails rendering helper or HTML sanitizer.
