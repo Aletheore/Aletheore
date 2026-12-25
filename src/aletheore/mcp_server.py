@@ -1124,6 +1124,20 @@ def _register_neighborhood_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         )
 
 
+def _register_decisions_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_decisions", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_decisions(target: str) -> str:
+        """Why `target` (repo-relative file) is built this way: ADRs, commit reasons, WHY/NOTE/DECISION comments, each
+        with evidence. possibly_stale: the file changed a lot since. Empty means none found.
+        """
+        from aletheore.decisions import find_decisions
+
+        try:
+            return _toon_result(find_decisions(repo_path, target))
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+
+
 def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_get_blast_radius", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -2324,6 +2338,7 @@ def build_server(
     _register_changes_tool(mcp_instance, repo_path)
     _register_neighborhood_tool(mcp_instance, repo_path)
     _register_blast_radius_tool(mcp_instance, repo_path)
+    _register_decisions_tool(mcp_instance, repo_path)
     _register_symbol_path_tool(mcp_instance, repo_path)
     _register_list_tool(mcp_instance, repo_path)
     _register_overview_tool(mcp_instance, repo_path)
