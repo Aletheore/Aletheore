@@ -635,7 +635,14 @@ class _Walker:
         src = self.src
         if t in ("compound_statement", "for_statement", "for_range_loop", "if_statement", "while_statement", "lambda_expression", "switch_statement", "catch_clause"):
             env = env.child()
+        if t in ("alias_declaration", "type_definition"):   # a local type name hides a function
+            declared = n.child_by_field_name("name" if t == "alias_declaration" else "declarator")
+            if declared is not None:
+                env.vars[_t(src, declared)] = None
         if t == "lambda_expression":
+            captures = n.child_by_field_name("captures")
+            if captures is not None:   # evaluated outside the lambda: its parameters do not hide them
+                self.visit(captures, env, caller, ns, cls)
             declarator = n.child_by_field_name("declarator")
             params = declarator.child_by_field_name("parameters") if declarator is not None else None
             if params is not None:
@@ -676,7 +683,8 @@ class _Walker:
         if t == "call_expression":
             self.one_call(n, env, caller, ns, cls)
         for c in n.children:
-            self.visit(c, env, caller, ns, cls)
+            if c.type != "lambda_capture_specifier":   # visited above, outside the lambda's parameters
+                self.visit(c, env, caller, ns, cls)
 
     def range_elem(self, e: Node | None, env: _Scope, ns: str, cls: _Cls | None, depth: int = 0) -> str | None:
         if e is None:
@@ -765,7 +773,8 @@ class _Walker:
             return None
         word = _t(self.src, name)
         if word in ("make_shared", "make_unique") and scopes != ["std"]:
-            if scopes or any(self.ctx.free.get(c) for c in self.ctx.ns_candidates(ns, word)):
+            imported = any(not u.lstrip(":").startswith("std::") for u in self.visible("using", ns, word)[1])
+            if scopes or imported or any(self.ctx.free.get(c) for c in self.ctx.ns_candidates(ns, word)):
                 return None  # the repository's own factory: its declared return type says what it makes
         return self.resolve_class(args.named_children[0], ns, cls)
 

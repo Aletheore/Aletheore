@@ -101,7 +101,7 @@ def test_an_alias_of_a_nested_template_class_keeps_the_nested_name(tmp_path):
     source = ("template<class T> struct Outer{void go(){}\n struct Inner{void go(){}};\n};\n"
               "using R = Outer<int>::Inner;\nvoid f(R r){r.go();}\n")
     assert ("f", "A::go", 0) not in _lines(tmp_path, source)
-    assert {line for _, _, line in _lines(tmp_path, source)} <= {3}
+    assert {line for _, _, line in _lines(tmp_path, source)} <= {2}
 
 
 def test_an_alias_in_an_inner_namespace_hides_an_outer_class(tmp_path):
@@ -136,3 +136,17 @@ def test_a_long_chain_of_subscripts_is_typed_quickly(tmp_path):
 ], ids=["parameter", "field", "local"])
 def test_indexing_a_pointer_to_a_vector_gives_a_vector(tmp_path, source):
     assert "A::clear" not in _callees(tmp_path, "#include <vector>\nstruct A{void clear(){}};\n" + source)
+
+
+def test_a_lambda_capture_is_read_before_its_parameters_shadow_it(tmp_path):
+    assert _callees(tmp_path, TWO + "void f(A a){auto l=[x=a.go()](B a){};}\n") == {"A::go"}
+
+
+def test_an_imported_factory_is_not_the_standard_one(tmp_path):
+    source = ("#include <memory>\n" + TWO + "namespace mylib{template<class T> B make_shared(){return B();}}\n"
+              "using mylib::make_shared;\nvoid f(){auto b=make_shared<A>(); b.go();}\n")
+    assert "A::go" not in _callees(tmp_path, source)
+
+
+def test_a_cast_to_a_local_type_name_is_not_a_call(tmp_path):
+    assert _callees(tmp_path, "int helper(int x){return x;}\nvoid f(){using helper=int; (helper)(1);}\n") == set()
