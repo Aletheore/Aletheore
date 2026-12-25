@@ -8533,5 +8533,8 @@ deterministic Semgrep suite.
   controls cover explicit expiry claims and signing options. The rule remains
   advisory because expiry requirements are policy-specific and variable
   claim objects or library wrappers cannot be resolved by this syntax match.
+- Comment-only positive examples, including inline block comments, remain
+  quiet through a paired comment exclusion; a real-Semgrep regression exposed
+  and fixed this generic-regex false positive.
 - The full real-Semgrep deterministic fixture/catalog suite passed (**14
   tests**); Ruff and `git diff --check` passed. Catalog count: **515 rules**.

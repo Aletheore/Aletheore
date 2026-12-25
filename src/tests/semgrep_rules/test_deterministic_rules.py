@@ -1553,6 +1553,7 @@ CASES = [
     ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/rust.rs"),
     ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/ruby.rb"),
     ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/php.php"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/comments.ts"),
     ("jwt-verification-disabled", "jwt-misuse/python.py"),
     ("jwt-token-in-url", "jwt-misuse/python.py"),
     ("jwt-verification-disabled", "jwt-misuse/javascript.js"),
