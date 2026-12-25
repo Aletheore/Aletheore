@@ -8633,6 +8633,86 @@ def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_webview_html(t
     assert finding["path"] == "Db.kt"
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('call.request.headers["Origin"]', '"true"', True, True),
+        ('call.request.headers["Origin"]', "true", True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ('call.request.queryParameters["origin"]', '"true"', True, False),
+        ('call.request.headers["Origin"]', '"false"', True, False),
+        ('call.request.headers["Origin"]', '"true"', False, False),
+    ],
+)
+def test_kotlin_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    handler = (
+        "class Controller {\n"
+        "  fun handler(call: ApplicationCall) {\n"
+        f'    call.response.header("Access-Control-Allow-Origin", {origin_value})\n'
+        + (f'    call.response.header("Access-Control-Allow-Credentials", {credentials})\n' if include_credentials else "")
+        + "  }\n}"
+    )
+    repo = _kotlin_repo(tmp_path, handler, "object Db {}\n")
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/cors", "framework": "ktor"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "kotlin-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_kotlin_cors_candidate_requires_credentials_on_same_response(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        "class Controller {\n"
+        "  fun handler(call: ApplicationCall, other: ApplicationCall) {\n"
+        '    call.response.header("Access-Control-Allow-Origin", call.request.headers["Origin"])\n'
+        '    other.response.header("Access-Control-Allow-Credentials", "true")\n'
+        "  }\n}",
+        "object Db {}\n",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/cors", "framework": "ktor"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "kotlin-graph-cors-origin-reflection" for item in findings)
+
+
+def test_kotlin_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        "class Controller {\n"
+        "  fun handler(call: ApplicationCall) {\n"
+        '    call.response.header("Access-Control-Allow-Origin", call.request.headers["Origin"])\n'
+        '    call.response.header("Access-Control-Allow-Credentials", "true")\n'
+        "  }\n}",
+        "object Db {}\n",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/cors", "framework": "ktor"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["kotlin"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "kotlin-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "Controller.kt"
+    assert path["sink"]["file"] == "Controller.kt"
+
+
 def test_kotlin_graph_taint_keeps_jsoup_clean_webview_html_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,

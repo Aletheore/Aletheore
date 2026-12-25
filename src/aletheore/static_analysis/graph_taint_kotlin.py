@@ -262,6 +262,67 @@ def _kotlin_header_log_sink(function: _Function, call, tainted: set[str]) -> str
     ) else None
 
 
+def _kotlin_cors_reflection_sink(function: _Function, call) -> bool:
+    """Match direct Ktor/servlet Origin reflection and credentials on one response."""
+    if call.type != "call_expression":
+        return False
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    qualified = _text(function.source, function_node)
+    receiver = qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in qualified else ""
+    method = _kotlin_call_name(call, function.source).casefold()
+    if method not in {"header", "setheader", "addheader", "set", "append", "add"}:
+        return False
+    if not (receiver.endswith(".response") or receiver.endswith(".response.headers") or receiver.endswith(".headers")):
+        return False
+
+    def argument_text(argument) -> str:
+        expression = argument.named_children[-1] if argument.type == "value_argument" and argument.named_children else argument
+        return _text(function.source, expression)
+
+    args = _kotlin_arguments(call)
+    if len(args) < 2:
+        return False
+    try:
+        header_name = python_ast.literal_eval(argument_text(args[0]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
+        return False
+    if not re.search(
+        r"\b(?:call\s*\.\s*request\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]|request\s*\.\s*(?:getHeader\s*\(\s*['\"]Origin['\"]\s*\)|headers\s*\[\s*['\"]Origin['\"]\s*\]))",
+        argument_text(args[-1]),
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "call_expression":
+            continue
+        other_function = other.child_by_field_name("function") or (other.named_children[0] if other.named_children else None)
+        other_qualified = _text(function.source, other_function)
+        other_receiver = other_qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in other_qualified else ""
+        if other_receiver != receiver or _kotlin_call_name(other, function.source).casefold() not in {"header", "setheader", "addheader", "set", "append", "add"}:
+            continue
+        other_args = _kotlin_arguments(other)
+        if len(other_args) < 2:
+            continue
+        try:
+            other_name = python_ast.literal_eval(argument_text(other_args[0]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = argument_text(other_args[-1]).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_name, str)
+            and other_name.casefold() == "access-control-allow-credentials"
+            and (credential_text.casefold() == "true" or credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true")
+        ):
+            return True
+    return False
+
+
 def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_byte: int, fx=None) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
@@ -748,24 +809,34 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _kotlin_cors_reflection_sink(current, sink)
+                    if not cross_file and not cors_flow:
+                        continue
                     tainted = _kotlin_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _kotlin_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _kotlin_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _kotlin_is_command_sink(current, sink, tainted)
+                        sql_flow = cross_file and _kotlin_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _kotlin_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _kotlin_is_command_sink(current, sink, tainted)
                     path_tainted = _kotlin_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _kotlin_is_path_sink(current, sink, path_tainted)
+                        path_flow = cross_file and _kotlin_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
-                        xss_flow = _kotlin_is_xss_sink(current, sink, html_tainted)
-                    header_log_flow = _kotlin_header_log_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
+                        xss_flow = cross_file and _kotlin_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _kotlin_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _kotlin_arguments(sink)[-1] if cors_flow else None
+                    if cors_value is not None and cors_value.type == "value_argument" and cors_value.named_children:
+                        cors_value = cors_value.named_children[-1]
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "kotlin-graph-cors-origin-reflection" if cors_flow else
                         "kotlin-graph-cross-file-ssrf" if ssrf_flow else
                         "kotlin-graph-cross-file-command-injection" if command_flow else
                         "kotlin-graph-cross-file-path-traversal" if path_flow else
@@ -781,6 +852,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -789,11 +862,13 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Kotlin input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Kotlin input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or validate arguments."
                             if command_flow else "Request-derived Kotlin input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
@@ -801,7 +876,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if xss_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
                             if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):

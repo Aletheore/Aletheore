@@ -7235,3 +7235,14 @@ dataflow as `request-input-to-cors-origin-reflection`. The graph-taint suite
 passed (**937 tests**), Ruff passed, and `git diff --check` passed. This is a
 LOW/INFO direct-call hint; it does not follow aliases/helpers, prove branch
 dominance, or model framework CORS middleware.
+
+### Add Kotlin route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Kotlin graph pass now recognizes direct Ktor request-header Origin values
+written through the response header API, paired with credential enablement on
+that same response. Fixed origins, query parameters, false or absent
+credentials, and another response object are safe controls. The candidate
+maps to CLI dataflow as `request-input-to-cors-origin-reflection`. The full
+graph-taint suite passed (**945 tests**), Ruff passed, and `git diff --check`
+passed. This is a LOW/INFO direct-call hint and does not follow aliases or
+helpers, prove branch dominance, or model middleware configuration.
