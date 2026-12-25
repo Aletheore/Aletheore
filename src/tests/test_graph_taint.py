@@ -2818,7 +2818,7 @@ def test_javascript_route_local_path_flow_resolves_imported_fs_aliases(
     repo = _js_repo(
         tmp_path,
         ".js",
-        import_statement + f"function handler(req) {{ {call_name}(req.query.name); }}\\n",
+        import_statement + f"function handler(req) {{ {call_name}(req.query.name); }}\n",
         "",
     )
     endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
@@ -2837,8 +2837,8 @@ def test_javascript_graph_does_not_treat_shadowed_imported_fs_alias_as_sink(tmp_
     repo = _js_repo(
         tmp_path,
         ".js",
-        'import { readFileSync as load } from "fs";\\n'
-        "function handler(req) { { const load = value => value; load(req.query.name); } }\\n",
+        'import { readFileSync as load } from "fs";\n'
+        "function handler(req) { { const load = value => value; load(req.query.name); } }\n",
         "",
     )
     endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
