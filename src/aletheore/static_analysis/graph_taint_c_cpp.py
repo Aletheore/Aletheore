@@ -43,7 +43,11 @@ _FORMAT_SINK_ARGUMENTS = {
     "sprintf": 1, "vsprintf": 1, "snprintf": 2, "vsnprintf": 2,
 }
 _SHELL_SINKS = {"system", "popen"}
-_PATH_SINKS = {"fopen", "freopen", "open", "openat", "creat", "remove", "unlink", "rename", "stat", "lstat", "access", "opendir"}
+_PATH_SINKS = {
+    "fopen", "freopen", "open", "openat", "creat", "remove", "unlink", "rename",
+    "stat", "lstat", "access", "opendir", "copy", "copy_file", "remove_all",
+    "create_directory", "create_directories",
+}
 _SQL_SINK_ARGUMENTS = {
     "sqlite3_exec": 1, "sqlite3_prepare": 1, "sqlite3_prepare_v2": 1,
     "sqlite3_prepare_v3": 1, "sqlite3_prepare16": 1,
@@ -1953,8 +1957,12 @@ def _path_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     name = _call_name(call, function["source"])
     if name not in _PATH_SINKS:
         return False
+    if name in {"copy", "copy_file", "remove_all", "create_directory", "create_directories"}:
+        qualified = _text(function["source"], call.child_by_field_name("function"))
+        if not re.search(r"(?:^|::)std::filesystem::(?:copy|copy_file|remove_all|create_directory|create_directories)$", qualified):
+            return False
     args = _arguments(call)
-    paths = args[:2] if name == "rename" else args[:1]
+    paths = args[:2] if name in {"rename", "copy", "copy_file"} else args[:1]
     return any(_contains(arg, function["source"], tainted) for arg in paths)
 
 

@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128797)
-Total output lines: 7953
+Warning: truncated output (original token count: 128919)
+Total output lines: 7963
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,15 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78797 tokens truncated…regression puts `.ts`
-before `.tsx` and verifies each scanner parses the TSX file without a grammar
-skip. Their combined regression suites passed **130 tests**; Ruff and
-`git diff --check` passed.
-
-A full self-scan of this worktree with static analysis then reduced reported
-scanner skips from **399 to 112**. Duplicate-code, lock-order, and parser-cap
-parsing now each report only four parse-error skips; duplicate-code also
-reports its independent result cap. Remaining parse skips include deliberately
+The work was pushed in commits `f…78919 tokens truncated…de deliberately
 invalid fixture files and `site/src/components/site/footer.tsx`, where the
 current TSX grammar reports a raw ampersand in a quoted URL attribute. The
 self-scan completed with **206 HIGH, 138 MEDIUM, and 4,899 INFO** findings.
@@ -2984,3 +2976,13 @@ checks its destination. Request-controlled source or destination paths
 produce CWE-22 findings, while `File.basename` on a move destination stays
 quiet. Focused regressions passed (**8 tests**); full graph and orchestrator
 validation passed (**1,263 tests**).
+
+### Check C++ filesystem copy paths (2026-12-25)
+
+The native C/C++ graph now recognizes `std::filesystem::copy` and
+`copy_file`, checking both source and destination paths, plus
+`remove_all`, `create_directory`, and `create_directories` destinations. A
+request-controlled source or destination produces a CWE-22 candidate; a
+`std::filesystem::path(...).filename()` destination stays quiet. Focused
+regressions passed (**6 tests**); graph and orchestrator suites passed
+(**1,269 tests**).
