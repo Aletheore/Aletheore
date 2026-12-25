@@ -854,6 +854,9 @@ def test_python_graph_path_flow_does_not_rewrite_shadowed_import_alias(tmp_path)
         ("fetch = custom_fetch\n", False),
         ("client.fetch = custom_fetch\n", True),
         ("cache[fetch] = custom_fetch\n", True),
+        ("for fetch in callbacks:\n        pass\n", False),
+        ("with context as fetch:\n        pass\n", False),
+        ("from custom_client import fetch\n", False),
     ],
 )
 def test_python_graph_import_alias_uses_python_local_binding_targets(
