@@ -23,6 +23,9 @@ _ELEMENT_CLOSURE = {"forEach", "map", "flatMap", "compactMap", "filter", "first"
                     "allSatisfy", "sorted", "min", "max", "drop", "prefix", "partition", "removeAll", "compactMap", "contains", "reduce"}
 
 
+_RETURNS_ELEMENT = {"first", "last"}
+
+
 def _t(src: bytes, n: Node) -> str:
     return src[n.start_byte:n.end_byte].decode(errors="ignore")
 
@@ -54,6 +57,7 @@ class _Type:
     props: dict[str, tuple] = field(default_factory=dict)   # name -> (type node|None, init node|None, file)
     nested: dict[str, str] = field(default_factory=dict)
     cases: set = field(default_factory=set)
+    aliased: set = field(default_factory=set)   # names this type redeclares with `typealias`
     ambiguous: bool = False
     has_extension_base: bool = False
 
@@ -176,6 +180,7 @@ class _Ctx:
         self.files: list[_File] = []
         self.types: dict[str, _Type] = {}
         self.funcs: dict[str, list[_Fn]] = {}
+        self.aliases: dict[str, set] = {}   # typealias name -> every target declared for it
         self.extensions: list = []          # (type name text, file, node)
         self.external: dict[str, "_Type"] = {}   # library types (URLRequest, String...) the repo only extends
         self.ext_methods: dict[str, list] = {}   # method name -> declarations in extensions of types outside the repo
@@ -207,6 +212,11 @@ class _Ctx:
                         ty.bases.append((c.child_by_field_name("inherits_from") or (c.named_children[0] if c.named_children else None), f))
                 body = n.child_by_field_name("body")
                 self.index_members(f, body, ty)
+            elif t == "typealias_declaration":
+                name = next((c for c in n.named_children if c.type == "type_identifier"), None)
+                target = next((c for c in n.named_children if c.type == "user_type"), None)
+                if name is not None and target is not None and outer is None:
+                    self.aliases.setdefault(_t(src, name), set()).add(_type_text(src, target))
             elif t == "function_declaration":
                 nm = n.child_by_field_name("name")
                 if nm is not None and outer is None:
@@ -248,6 +258,8 @@ class _Ctx:
                     ty.props[_t(src, bound)] = (tn, val, f)
             elif t in ("class_declaration", "protocol_declaration"):
                 self.index(f, _One(m), ty)
+            elif t == "typealias_declaration":
+                ty.aliased.update(_t(src, c) for c in m.named_children if c.type == "type_identifier")
             elif t == "enum_entry":
                 last = None
                 for c in m.children:
@@ -350,6 +362,16 @@ class _Scope:
             s = s.parent
         return False, None
 
+    def collection(self, prefix: str, name: str):
+        """Element ("[]") or dictionary value ("[:]") type of the variable `name` as bound here: an inner
+        binding of the name hides an outer one's, whether or not it is a collection itself."""
+        s = self
+        while s is not None:
+            if name in s.vars or "[]" + name in s.vars or "[:]" + name in s.vars:
+                return prefix + name in s.vars, s.vars.get(prefix + name)
+            s = s.parent
+        return False, None
+
 
 class _Walker:
     def __init__(self, ctx: _Ctx, f: _File):
@@ -379,6 +401,11 @@ class _Walker:
                     return full
         if name in self.ctx.types and not self.ctx.types[name].ambiguous:
             return name
+        targets = self.ctx.aliases.get(name)
+        if targets and len(targets) == 1 and name not in self.ctx.types and not any(name in t.aliased for t in chain):
+            target = next(iter(targets))
+            if target not in self.ctx.aliases:
+                return self.resolve(target, [])   # a top-level alias names a top-level type
         return None
 
     def bases_of(self, ty: _Type) -> list[str]:
@@ -513,6 +540,13 @@ class _Walker:
 
     def bind_params(self, n: Node, env: _Scope) -> None:
         src = self.src
+        bounds: dict[str, str | None] = {}
+        tps = next((x for x in n.children if x.type == "type_parameters"), None)
+        for tp in (tps.named_children if tps is not None else []):
+            name = next((x for x in tp.named_children if x.type == "type_identifier"), None)
+            bound = next((x for x in tp.named_children if x.type == "user_type"), None)
+            if name is not None and bound is not None:
+                bounds[_t(src, name)] = _type_text(src, bound)
         for c in n.children:
             if c.type == "parameter":
                 names = [x for x in c.children if x.type == "simple_identifier"]
@@ -525,8 +559,12 @@ class _Walker:
                     bound = names[0]
                 tn = next((x for x in c.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
                 if bound is not None:
-                    env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
-                    env.vars["#" + _t(src, bound)] = _type_text(src, tn)
+                    declared = _type_text(src, tn)
+                    env.vars[_t(src, bound)] = self.resolve(bounds.get(declared, declared))
+                    env.vars["#" + _t(src, bound)] = declared
+                    mapping = next((x for x in c.children if x.type == "dictionary_type"), None)
+                    if mapping is not None and mapping.named_children:
+                        env.vars["[:]" + _t(src, bound)] = self.resolve(_type_text(src, mapping.named_children[-1]))
                     pt = next((x for x in c.children if x.type in ("user_type", "optional_type", "array_type", "existential_type", "opaque_type")), None)
                     el = self.elem_from_node(pt)
                     if el:
@@ -535,7 +573,7 @@ class _Walker:
     def visit(self, n: Node, env: _Scope, caller: str) -> None:
         t = n.type
         src = self.src
-        if t in ("function_body", "statements", "if_statement", "for_statement", "guard_statement", "lambda_literal", "switch_entry", "while_statement"):
+        if t in ("function_body", "statements", "if_statement", "for_statement", "lambda_literal", "switch_entry", "while_statement"):
             env = env.child() if t != "statements" else env
         if t == "function_declaration":
             nm = n.child_by_field_name("name")
@@ -581,12 +619,22 @@ class _Walker:
                             iterable = x
                     env.vars[_t(src, b)] = self.elem_of(iterable, env, 0)
         if t in ("if_statement", "guard_statement"):
-            bound = [c for c in n.children if c.type == "simple_identifier" and n.field_name_for_child(list(n.children).index(c)) == "bound_identifier"]
-            conds = [c for c in n.children if n.field_name_for_child(list(n.children).index(c)) == "condition"]
-            for b in bound:
-                src_expr = conds[-1] if conds else None
-                env.vars[_t(src, b)] = self.type_of(src_expr, env, 0) if src_expr is not None and src_expr.type != "=" else None
-                if src_expr is not None and src_expr.type == "simple_identifier":
+            kids = n.children
+            for i, b in enumerate(kids):
+                if b.type != "simple_identifier" or n.field_name_for_child(i) != "bound_identifier":
+                    continue
+                src_expr = None   # this binding's own initializer: up to the next binding
+                for j in range(i + 1, len(kids) - 1):
+                    if kids[j].type in (",", "else", "{"):
+                        break
+                    if kids[j].type == "=":
+                        src_expr = kids[j + 1]
+                        break
+                if src_expr is None:  # `if let a {`: the same a, unwrapped
+                    env.vars[_t(src, b)] = env.lookup(_t(src, b))[1]
+                    continue
+                env.vars[_t(src, b)] = self.type_of(src_expr, env, 0)
+                if src_expr.type == "simple_identifier":
                     f_, raw = env.lookup("#" + _t(src, src_expr))
                     if f_:
                         env.vars["#" + _t(src, b)] = raw
@@ -616,8 +664,11 @@ class _Walker:
             self.one_call(n, env, caller)
             self.closure_hints(n, env)
             self.closure_param_hints(n, env)
+        after_else = False
         for c in n.children:
-            self.visit(c, env, caller)
+            after_else = after_else or c.type == "else"
+            # a guard's else block leaves the scope: what it declares is not seen by what follows
+            self.visit(c, env.child() if t == "guard_statement" and after_else else env, caller)
 
     # ---------- element types of collections ----------
     def elem_from_node(self, node: Node | None, f: _File | None = None, chain=None) -> str | None:
@@ -663,7 +714,7 @@ class _Walker:
             return self.elem_of(inner, env, depth + 1)
         if t == "simple_identifier":
             n = _t(src, e)
-            found, v = env.lookup("[]" + n)
+            found, v = env.collection("[]", n)
             if found:
                 return v
             if env.lookup(n)[0]:
@@ -802,6 +853,10 @@ class _Walker:
             return self.type_of(inner, env, depth + 1)
         if t == "tuple_expression" and len(e.named_children) == 1:
             return self.type_of(e.named_children[0], env, depth + 1)
+        if t in ("ternary_expression", "nil_coalescing_expression"):
+            values = e.named_children[1:] if t == "ternary_expression" else e.named_children
+            found_types = {self.type_of(v, env, depth + 1) for v in values if src[v.start_byte:v.end_byte] != b"nil"}
+            return found_types.pop() if len(found_types) == 1 else None
         if t == "as_expression":
             ty = next((x for x in e.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
             r = self.resolve(_type_text(src, ty))
@@ -828,9 +883,23 @@ class _Walker:
             if tgt is None or sname is None:
                 return None
             rt = self.type_of(tgt, env, depth + 1)
+            if rt is None and _t(src, sname) in _RETURNS_ELEMENT:
+                return self.elem_of(tgt, env, depth + 1)
+            if rt is None and tgt.type == "simple_identifier" and not env.lookup(_t(src, tgt))[0] \
+                    and not any(_t(src, tgt) in ty.props for ty in self.chain):
+                rt = self.resolve(_t(src, tgt))  # `A.shared`
             return self.prop_type(rt, _t(src, sname)) if rt else None
         if t == "call_expression":
             c0 = e.children[0] if e.children else None
+            suffix = next((c for c in e.children if c.type == "call_suffix"), None)
+            if c0 is not None and suffix is not None and src[suffix.start_byte:suffix.start_byte + 1] == b"[":
+                if b".." in src[suffix.start_byte:suffix.end_byte]:
+                    return None   # a range gives a slice, not an element
+                if c0.type == "simple_identifier":
+                    found, value = env.collection("[:]", _t(src, c0))
+                    if found:
+                        return value
+                return self.elem_of(c0, env, depth + 1)
             if c0 is not None and c0.type == "simple_identifier":
                 nm = _t(src, c0)
                 if not env.lookup(nm)[0]:
