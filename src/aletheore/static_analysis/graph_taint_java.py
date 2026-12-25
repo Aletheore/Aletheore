@@ -311,6 +311,64 @@ def _java_header_log_sink(function: _Function, call, tainted: set[str]) -> str |
     ) else None
 
 
+def _java_cors_reflection_sink(function: _Function, call) -> bool:
+    """Match direct request Origin reflection and credentials on one response."""
+    if call.type != "method_invocation":
+        return False
+    receiver_node = call.child_by_field_name("object")
+    if receiver_node is None:
+        return False
+    receiver = _text(function.source, receiver_node).replace(" ", "").casefold()
+    if not re.search(r"(?:^|\.)(?:response|resp|httpservletresponse|headers)$", receiver):
+        return False
+    method = _java_call_name(call, function.source).casefold()
+    args = _java_arguments(call, function.source)
+    if method not in {"setheader", "addheader", "set", "add"} or len(args) < 2:
+        return False
+    try:
+        header_name = python_ast.literal_eval(_text(function.source, args[0]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
+        return False
+    if not re.search(
+        r"\b(?:request|req)\s*\.\s*(?:getHeader\s*\(\s*['\"]Origin['\"]\s*\)|headers\s*\.\s*get\s*\(\s*['\"]Origin['\"]\s*\))",
+        _text(function.source, args[-1]),
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "method_invocation":
+            continue
+        other_receiver = other.child_by_field_name("object")
+        if other_receiver is None or _text(function.source, other_receiver).replace(" ", "").casefold() != receiver:
+            continue
+        other_method = _java_call_name(other, function.source).casefold()
+        other_args = _java_arguments(other, function.source)
+        if other_method not in {"setheader", "addheader", "set", "add"} or len(other_args) < 2:
+            continue
+        try:
+            other_name = python_ast.literal_eval(_text(function.source, other_args[0]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = _text(function.source, other_args[-1]).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_name, str)
+            and other_name.casefold() == "access-control-allow-credentials"
+            and (
+                credential_text.casefold() == "true"
+                or credential_value is True
+                or isinstance(credential_value, str) and credential_value.casefold() == "true"
+            )
+        ):
+            return True
+    return False
+
+
 def _java_call_name(node, source: bytes) -> str:
     return _java_name(node, source)
 
@@ -2042,6 +2100,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 or any(hop["file"] != root.path for hop in hops)
             )
             for sink in current.calls:
+                    cors_flow = _java_cors_reflection_sink(current, sink)
                     names = _java_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
@@ -2062,9 +2121,12 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
                     header_log_flow = _java_header_log_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _java_arguments(sink, current.source)[-1] if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     # The local proof is sink-generic: it traces the value at
                     # a sink through assignments, constant branches, and safe
                     # collection reads. Apply it to every Java security sink,
@@ -2077,6 +2139,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         continue
                     flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
                     rule_id = (
+                        flow_prefix + "cors-origin-reflection" if cors_flow else
                         flow_prefix + "ssrf" if ssrf_flow else
                         flow_prefix + "command-injection" if command_flow else
                         flow_prefix + "path-traversal" if path_flow else
@@ -2098,6 +2161,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through Aletheore's resolved route call graph"
                             if ssrf_flow else "Request input may reach shell execution through Aletheore's resolved route call graph"
                             if command_flow else "Request input may reach a filesystem operation through Aletheore's resolved route call graph"
@@ -2112,11 +2177,13 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved route call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Java input reaches shell execution through Aletheore's resolved route call graph; avoid shell interpreters or use a strict allowlist."
                             if command_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved route call graph; constrain it to an approved base directory."
@@ -2130,7 +2197,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if nosql_flow else "Request-derived Java input reaches dynamic SQL through Aletheore's resolved route call graph; bind values as parameters."
                             if not header_log_flow else "Request-derived Java input reaches an HTTP response header or log message through Aletheore's resolved route call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):

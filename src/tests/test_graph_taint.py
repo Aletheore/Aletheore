@@ -6259,6 +6259,85 @@ def test_go_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     assert path["sink"] == {"file": "api.go", "line": 4}
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('request.getHeader("Origin")', '"true"', True, True),
+        ('request.getHeader("origin")', "true", True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ('request.getParameter("origin")', '"true"', True, False),
+        ('request.getHeader("Origin")', '"false"', True, False),
+        ('request.getHeader("Origin")', '"true"', False, False),
+    ],
+)
+def test_java_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    controller = (
+        "class Controller {\n"
+        "  void handler(HttpServletRequest request, HttpServletResponse response) {\n"
+        f'    response.setHeader("Access-Control-Allow-Origin", {origin_value});\n'
+        + (f'    response.setHeader("Access-Control-Allow-Credentials", {credentials});\n' if include_credentials else "")
+        + "  }\n}"
+    )
+    (tmp_path / "Controller.java").write_text(controller, encoding="utf-8")
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/cors", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "java-graph-route-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_java_cors_candidate_requires_credentials_on_same_response(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller {\n"
+        "  void handler(HttpServletRequest request, HttpServletResponse response, HttpServletResponse other) {\n"
+        '    response.setHeader("Access-Control-Allow-Origin", request.getHeader("Origin"));\n'
+        '    other.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        "  }\n}",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/cors", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "java-graph-route-cors-origin-reflection" for item in findings)
+
+
+def test_java_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller {\n"
+        "  void handler(HttpServletRequest request, HttpServletResponse response) {\n"
+        '    response.setHeader("Access-Control-Allow-Origin", request.getHeader("Origin"));\n'
+        '    response.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        "  }\n}",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/cors", "framework": "spring"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(tmp_path)[0], endpoints, tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "java-graph-route-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "Controller.java"
+    assert path["sink"]["file"] == "Controller.java"
+
+
 
 
 def test_go_graph_taint_does_not_treat_slog_context_as_logged_content(tmp_path):

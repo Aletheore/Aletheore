@@ -7224,3 +7224,14 @@ writer are safe controls. The result is mapped to CLI dataflow under
 (**929 tests**), Ruff passed, and `git diff --check` passed. This remains a
 LOW/INFO direct-call hint: helper returns, aliases, branch dominance,
 framework middleware, and the other supported languages still need coverage.
+
+### Add Java route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Java graph pass now detects direct `request.getHeader("Origin")` values
+written to `Access-Control-Allow-Origin` when the same response object enables
+credentials. Fixed origins, request parameters, false or absent credentials,
+and another response object are safe controls. The candidate maps to CLI
+dataflow as `request-input-to-cors-origin-reflection`. The graph-taint suite
+passed (**937 tests**), Ruff passed, and `git diff --check` passed. This is a
+LOW/INFO direct-call hint; it does not follow aliases/helpers, prove branch
+dominance, or model framework CORS middleware.
