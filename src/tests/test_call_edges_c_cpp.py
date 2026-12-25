@@ -131,3 +131,25 @@ def test_cpp_namespace_qualified_static_call_and_out_of_line_defs_in_earlier_fil
         "m.cpp": "#include \"b.h\"\nnamespace sp { void s() { d::R::instance().sd(); } }\n",
     })
     assert sorted((e.callee, e.callee_file, e.callee_line) for e in g.edges) == [("R::instance", "a-inl.h", 3), ("R::sd", "a-inl.h", 4)]
+
+
+def test_find_calls_matches_cpp_and_rust_scope_qualified_symbols(tmp_path):
+    from aletheore.call_edges.query import find_calls
+
+    ev = {
+        "repository": {
+            "call_graph": {
+                "checked": True,
+                "truncated": False,
+                "files": ["main.cpp", "server.cpp"],
+                "edges": [[0, "App::run", 10, 1, "Server::start", 4, 0]],
+            }
+        }
+    }
+    res_callee = find_calls(tmp_path, "server.cpp", "start", ev)
+    assert res_callee["total_callers"] == 1
+    assert res_callee["callers"][0]["callee"] == "Server::start"
+
+    res_caller = find_calls(tmp_path, "main.cpp", "run", ev)
+    assert res_caller["total_callees"] == 1
+    assert res_caller["callees"][0]["caller"] == "App::run"

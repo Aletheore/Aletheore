@@ -259,7 +259,7 @@ class SQLiteCodeGraphStore:
 
     def calls_matching(self, file: str, symbol: str | None, direction: str) -> list[dict]:
         """Call edges into ("callers") or out of ("callees") a file, optionally one symbol (qualified name equal, or ending
-        in ".symbol"), as dicts shaped like the call-graph rows the `calls` query reads."""
+        in ".symbol" or "::symbol"), as dicts shaped like the call-graph rows the `calls` query reads."""
         if direction == "callers":
             path_col, name_col = "dst_path", "dst_name"
         else:
@@ -269,8 +269,9 @@ class SQLiteCodeGraphStore:
         args: list = [file]
         if symbol:
             # GLOB, not LIKE: LIKE folds ASCII case and a symbol "parse" must not match "Foo.Parse"
-            sql += f" AND ({name_col} = ? OR {name_col} GLOB ?)"
-            args += [symbol, "*." + "".join(f"[{ch}]" if ch in "*?[" else ch for ch in symbol)]
+            sql += f" AND ({name_col} = ? OR {name_col} GLOB ? OR {name_col} GLOB ?)"
+            literal = "".join(f"[{ch}]" if ch in "*?[" else ch for ch in symbol)
+            args += [symbol, "*." + literal, "*::" + literal]
         return [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "confidence": r[5], "callee_line": r[6]}
                 for r in self._conn.execute(sql, args)]
 
