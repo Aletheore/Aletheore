@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128217)
-Total output lines: 7909
+Warning: truncated output (original token count: 128331)
+Total output lines: 7918
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,16 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78217 tokens truncated…s models
-local staged and direct fluent JDK builders; other builder APIs and complex
-aliasing remain open.
-
-### Browser `window.name` as a client-side XSS source (2026-12-24)
-
-The shared JavaScript/TypeScript taint registry now treats `window.name` as
-browser-controlled input for both Semgrep materialization and Aletheore's
-native graph pass. Cross-file regressions confirm that it reaches `innerHTML`,
-`outerHTML`, `document.write`, `dangerouslySetInnerHTML`, and
+The work was pushed in commits `f…78331 tokens truncated…rHTML`, and
 `insertAdjacentHTML` sinks through resolved calls. Both raw `window.name` and
 `DOMPurify.sanitize(window.name)` are tested, and the sanitized control stays
 quiet. The graph-taint and taint-model suites passed **870 tests**; Ruff and
@@ -2981,3 +2972,12 @@ CWE-22 CLI path finding; a destination constrained by the typed JDK
 `Path.getFileName()` model stays quiet. The focused cases passed (**2 tests**)
 and the graph and orchestrator suites passed (**1,237 tests**). Other
 multi-path `Files` overloads and wrapper-based sanitizer proofs remain open.
+
+### Check Java `Files.copy` path overloads (2026-12-25)
+
+The Java graph now checks the destination of `Files.copy` and also checks its
+source when the argument is visibly a `Path` or `File`. It leaves the
+`InputStream` overload out of path-source classification, reports request
+paths on either path argument, and keeps a `Path.getFileName()` destination
+quiet. Focused cases passed (**4 tests**); graph and orchestrator suites
+passed (**1,241 tests**).

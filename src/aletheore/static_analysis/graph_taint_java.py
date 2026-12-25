@@ -1124,13 +1124,29 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
     if "files" not in receiver or name not in {
         "readallbytes", "readstring", "newinputstream", "newbufferedreader",
         "newoutputstream", "write", "delete", "deleteifexists", "exists",
-        "isregularfile", "isdirectory", "move",
+        "isregularfile", "isdirectory", "move", "copy",
     }:
         return False
     arguments = _java_arguments(call, function.source)
     if not arguments:
         return False
-    paths = arguments[:2] if name == "move" else arguments[:1]
+    paths = arguments[:2] if name == "move" else arguments[1:2] if name == "copy" else arguments[:1]
+    if name == "copy" and arguments:
+        source_path = arguments[0]
+        source_is_path = False
+        if source_path.type == "method_invocation":
+            source_receiver = source_path.child_by_field_name("object")
+            source_is_path = (
+                _java_call_name(source_path, function.source) in {"of", "get"}
+                and source_receiver is not None
+                and _text(function.source, source_receiver).rsplit(".", 1)[-1] in {"Path", "Paths"}
+            )
+        elif source_path.type == "identifier":
+            source_is_path = _java_is_declared_receiver_type(
+                function, _text(function.source, source_path), call, {"Path", "File"},
+            )
+        if source_is_path:
+            paths.insert(0, source_path)
     return any(
         not (path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path))
         and (_java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
