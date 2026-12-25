@@ -1238,12 +1238,13 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         template_flow = _ruby_is_template_sink(current, sink, tainted)
                         ldap_flow = _ruby_is_ldap_sink(current, sink, tainted)
                         xpath_flow = _ruby_is_xpath_sink(current, sink, tainted)
+                        xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
                     path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _ruby_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
                         xss_flow = _ruby_is_xss_sink(current, sink, html_tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not ldap_flow and not xpath_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not ldap_flow and not xpath_flow and not xxe_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -1255,6 +1256,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "ruby-graph-cross-file-template-injection" if template_flow else
                         "ruby-graph-cross-file-ldap-injection" if ldap_flow else
                         "ruby-graph-cross-file-xpath-injection" if xpath_flow else
+                        "ruby-graph-cross-file-xxe" if xxe_flow else
                         "ruby-graph-cross-file-sql-injection"
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -1273,10 +1275,11 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if redirect_flow else "Request input may reach dynamic template source through a resolved cross-file call path"
                             if template_flow else "Request input may reach an LDAP filter constructor through a resolved cross-file call path"
                             if ldap_flow else "Request input may reach an XPath expression through a resolved cross-file call path"
-                            if xpath_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xpath_flow else "Request input may reach an XML parser with entity substitution enabled through a resolved cross-file call path"
+                            if xxe_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-643" if xpath_flow else "CWE-89"],
+                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if ldap_flow else "CWE-643" if xpath_flow else "CWE-611" if xxe_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1289,7 +1292,8 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if redirect_flow else "Request-derived Ruby input reaches dynamic template source through Aletheore's resolved cross-file call graph; keep template source static and pass untrusted values as context data."
                             if template_flow else "Request-derived Ruby input reaches an LDAP filter constructor through Aletheore's resolved cross-file call graph; escape assertion values with Net::LDAP::Filter.escape and keep filter structure server-controlled."
                             if ldap_flow else "Request-derived Ruby input reaches an XPath expression through Aletheore's resolved cross-file call graph; keep the expression fixed and bind values through Nokogiri's XPath variables."
-                            if xpath_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
+                            if xpath_flow else "Request-derived Ruby XML reaches Nokogiri with entity substitution enabled through Aletheore's resolved cross-file call graph; disable NOENT and reject external entity processing."
+                            if xxe_flow else "Request-derived Ruby input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
                         "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                     })

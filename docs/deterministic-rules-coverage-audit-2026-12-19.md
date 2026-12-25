@@ -7438,3 +7438,14 @@ tests pass. The graph-taint, return-flow, and shared-model suites passed
 (**1,272 tests**), Ruff passed, and `git diff --check` passed. This remains
 LOW/INFO candidate coverage: the model is method-name based and does not
 understand every XPath library or binding convention.
+
+### Add Ruby cross-file XXE flow coverage (2026-12-25)
+
+The Ruby native graph now follows route-derived XML through resolved helper
+calls into Nokogiri when the sink explicitly enables `ParseOptions::NOENT`.
+Default parsing and `NONET` alone stay quiet. The cross-file candidate carries
+CWE-611, its call hops, and CLI `external-input-to-xxe` dataflow mapping. The
+graph-taint, return-flow, and shared-model suites passed (**1,276 tests**),
+Ruff passed, and `git diff --check` passed. This is LOW/INFO candidate coverage
+for the modeled Nokogiri APIs; it does not establish coverage for every Ruby
+XML parser or all parser option combinations.
