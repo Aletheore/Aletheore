@@ -1525,6 +1525,31 @@ def test_declared_npm_12_uses_package_lock_and_ignores_shrinkwrap(tmp_path):
     assert _parse_npm_pins(tmp_path) == [("example", "3.4.0", "npm")]
 
 
+def test_npm_package_manager_read_error_falls_back_to_legacy_lock_precedence(tmp_path, monkeypatch):
+    import aletheore.vulnerabilities as vulnerabilities
+
+    package_json = tmp_path / "package.json"
+    package_json.write_text('{"packageManager":"npm@12.0.1"}', encoding="utf-8")
+    (tmp_path / "npm-shrinkwrap.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "1.2.0"}}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "9.8.0"}}}),
+        encoding="utf-8",
+    )
+
+    read_package_json = vulnerabilities._read_package_json
+
+    def unreadable_package_manager(path):
+        if path.name == "package.json":
+            raise PermissionError("manifest changed during scan")
+        return read_package_json(path)
+
+    monkeypatch.setattr(vulnerabilities, "_read_package_json", unreadable_package_manager)
+    assert vulnerabilities._parse_npm_pins(tmp_path) == [("example", "1.2.0", "npm")]
+
+
 def test_declared_npm_12_does_not_treat_shrinkwrap_as_active_lock(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 
