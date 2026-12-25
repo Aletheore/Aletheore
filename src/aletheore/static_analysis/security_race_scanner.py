@@ -19,6 +19,11 @@ _SENSITIVE = re.compile(
     r"available|remaining|owner|tenant|limit|approved)",
     re.IGNORECASE,
 )
+_SENSITIVE_ACTION = re.compile(
+    r"\b(delete|remove|update|modify|transfer|withdraw|debit|credit|grant|revoke|"
+    r"approve|save|write|persist|execute|send)\s*\(",
+    re.IGNORECASE,
+)
 _PATH = re.compile(
     r"(?<![\w$])(?:@[A-Za-z_]\w*|\$[A-Za-z_]\w*|[A-Za-z_$][\w$]*)"
     r"(?:\s*(?:\.|->|::)\s*(?:@[A-Za-z_]\w*|\$[A-Za-z_]\w*|[A-Za-z_$][\w$]*))+"
@@ -139,6 +144,11 @@ def _race_sites(body, source: bytes) -> list[tuple[int, str]]:
                 continue
             if any(target == path or target.endswith("." + path) or path.endswith("." + target) for path in checked):
                 sites.append((candidate.start_point[0] + 1, target))
+        if any(_SENSITIVE.search(path.rsplit(".", 1)[-1]) for path in checked):
+            consequence_text = _text(source, consequence)
+            for action in _SENSITIVE_ACTION.finditer(consequence_text):
+                line = consequence.start_point[0] + 1 + consequence_text[:action.start()].count("\n")
+                sites.append((line, f"action:{action.group(1).casefold()}"))
     return sites
 
 

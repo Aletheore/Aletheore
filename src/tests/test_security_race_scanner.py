@@ -130,3 +130,51 @@ def test_atomic_state_update_without_prior_sensitive_check_stays_quiet(
     }])
 
     assert result["findings"] == [], (language, result)
+
+
+@pytest.mark.parametrize(
+    "extension,source,handler",
+    [
+        (
+            ".py",
+            "def delete_account(user, account):\n"
+            "    if user.is_admin:\n"
+            "        account.delete()\n",
+            "delete_account",
+        ),
+        (
+            ".js",
+            "function deleteAccount(user, account) { "
+            "if (user.isAdmin) { account.delete(); } }\n",
+            "deleteAccount",
+        ),
+    ],
+)
+def test_sensitive_authorization_check_then_action_is_reported(tmp_path, extension, source, handler):
+    relative = f"routes{extension}"
+    (tmp_path / relative).write_text(source, encoding="utf-8")
+
+    result = check_security_race_hints(tmp_path, [{
+        "method": "DELETE", "path": "/accounts/{account_id}",
+        "file": relative, "line": 1, "handler": handler,
+    }])
+
+    assert len(result["findings"]) == 1
+    assert "action:delete" in result["findings"][0]["message"]
+
+
+def test_sensitive_authorization_check_without_mutation_stays_quiet(tmp_path):
+    relative = "routes.py"
+    (tmp_path / relative).write_text(
+        "def detail(user):\n"
+        "    if user.is_admin:\n"
+        "        logger.info('authorized')\n",
+        encoding="utf-8",
+    )
+
+    result = check_security_race_hints(tmp_path, [{
+        "method": "GET", "path": "/account", "file": relative,
+        "line": 1, "handler": "detail",
+    }])
+
+    assert result["findings"] == []

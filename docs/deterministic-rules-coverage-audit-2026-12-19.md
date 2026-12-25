@@ -7491,14 +7491,15 @@ passed (**4 tests**), Ruff passed, and `git diff --check` passed.
 ### Flag route-scoped sensitive state check then update (2025-12-25)
 
 Added a native tree-sitter review hint for mapped HTTP handlers that check a
-sensitive state field and then mutate the same field inside that branch. The
-scanner covers the 13 supported code languages and is merged into CLI static
-analysis evidence as `security_race_hints`. It reports LOW confidence, INFO,
-CWE-362 candidates because static syntax alone cannot prove concurrent access,
+sensitive state field and then mutate the same field inside that branch. For
+permission-like checks, it also flags selected state-changing action calls in
+the checked branch. The scanner covers the 13 supported code languages and is
+merged into CLI static analysis evidence as `security_race_hints`. It reports
+LOW confidence, INFO, CWE-362 candidates because static syntax alone cannot prove concurrent access,
 transaction isolation, or cross-process lock behavior. Visible Python `with`
 and Java `synchronized` scopes are honored, as are synchronized and common
 transaction annotations on method declarations. Explicit lock/unlock pairs,
 locks hidden in helper calls, and database isolation semantics remain outside
 this hint's model. Positive candidates across all 13 languages, visible lock
-controls, no-check controls across all 13 languages, and evidence integration
-are covered by focused tests.
+controls, no-check controls across all 13 languages, authorization-check/action
+cases, and evidence integration are covered by focused tests (**33 tests**).
