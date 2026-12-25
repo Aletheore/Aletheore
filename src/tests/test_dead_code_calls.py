@@ -73,3 +73,22 @@ def test_no_edge_and_no_call_graph_leave_findings_as_before(tmp_path):
 def test_scoping_a_query_covers_the_new_list():
     result = {"unreachable_modules": [], "entry_points_detected": [], "reachable_by_call": [{"path": "other/a.rb", "called_from": "x.rb:1"}]}
     assert scope_result("dead-code", result, [], ["pkg"], False)["reachable_by_call"] == []
+
+
+def test_a_watcher_rebuild_keeps_what_the_last_full_scan_cleared(tmp_path, monkeypatch):
+    from aletheore import evidence as evidence_module
+    from aletheore.watch import _carry_forward_skipped_analysis
+
+    (tmp_path / "app.rb").write_text("x")
+    previous = {"dead_code": {
+        "unreachable_modules": [{"path": "lib/maybe.rb", "inferred_caller": "app.rb:3"}],
+        "reachable_by_call": [{"path": "lib/helper.rb", "called_from": "app.rb:7"},
+                              {"path": "lib/gone.rb", "called_from": "deleted.rb:1"}],
+    }}
+    monkeypatch.setattr(evidence_module, "load_evidence", lambda repo: previous)
+    rebuilt = {"dead_code": {"reachable_by_call": [], "unreachable_modules": [
+        {"path": "lib/helper.rb"}, {"path": "lib/maybe.rb"}, {"path": "lib/gone.rb"}]}}
+    _carry_forward_skipped_analysis(rebuilt, tmp_path)
+    assert rebuilt["dead_code"]["unreachable_modules"] == [
+        {"path": "lib/maybe.rb", "inferred_caller": "app.rb:3"}, {"path": "lib/gone.rb"}]
+    assert rebuilt["dead_code"]["reachable_by_call"] == [{"path": "lib/helper.rb", "called_from": "app.rb:7"}]
