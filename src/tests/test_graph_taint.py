@@ -5118,6 +5118,49 @@ def test_java_graph_taint_follows_route_parameter_to_runtime_shell_string(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 1
 
 
+def test_java_graph_taint_resolves_runtime_alias_for_shell_exec(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) throws Exception { Runtime r = Runtime.getRuntime(); '
+        'r.exec("sh -c " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-cross-file-command-injection"]
+    assert finding["path"] == "Db.java"
+    assert skipped == []
+
+
+def test_java_graph_taint_does_not_mistake_project_runtime_type_for_jdk(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Runtime.java").write_text(
+        'class Runtime { void exec(String value) {} }\n', encoding="utf-8"
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { Runtime r = new Runtime(); r.exec("sh -c " + value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["rule_id"] == "java-graph-cross-file-command-injection" for item in findings)
+    assert skipped == []
+
+
 def test_java_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"

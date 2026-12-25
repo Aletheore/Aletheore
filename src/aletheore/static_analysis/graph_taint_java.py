@@ -1626,12 +1626,27 @@ def _java_is_url_value(function: _Function, receiver, call) -> bool:
     )
 
 
-def _java_command_sink(function: _Function, call, tainted: set[str]) -> bool:
+def _java_command_sink(
+    function: _Function,
+    call,
+    tainted: set[str],
+    class_index: dict[str, list[dict[str, object]]],
+) -> bool:
     """Recognize request-tainted values reaching an explicitly invoked shell."""
     name = _java_call_name(call, function.source).casefold()
-    receiver = _text(function.source, call.child_by_field_name("object")).casefold()
+    receiver_node = call.child_by_field_name("object")
+    receiver = _text(function.source, receiver_node).casefold()
+    runtime_alias = (
+        name == "exec"
+        and receiver_node is not None
+        and receiver_node.type == "identifier"
+        and "Runtime" not in class_index
+        and _java_is_declared_receiver_type(
+            function, _text(function.source, receiver_node), call, {"Runtime"}, class_index,
+        )
+    )
     if not (
-        (name == "exec" and "runtime" in receiver)
+        (name == "exec" and ("runtime" in receiver or runtime_alias))
         or (name == "start" and "processbuilder" in receiver)
     ):
         return False
@@ -2124,7 +2139,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     with use_fx(fx["general"]):
                         sql_flow = _java_is_sql_sink(current, sink, names)
                         ssrf_flow = _java_ssrf_sink(current, sink, names, class_index)
-                        command_flow = _java_command_sink(current, sink, names)
+                        command_flow = _java_command_sink(current, sink, names, class_index)
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
                         template_flow = _java_template_sink(current, sink, names)
                         jndi_flow = _java_jndi_sink(current, sink, names)

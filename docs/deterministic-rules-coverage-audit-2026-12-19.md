@@ -7624,3 +7624,15 @@ normalized method. A regression test confirms no request is sent for a
 lowercase POST form with a JSON body; the existing form-encoded positive and
 missing-body controls remain in the focused test set. The complete DAST test
 file passed (**139 tests**), Ruff passed, and `git diff --check` passed.
+
+### Resolve typed Java Runtime aliases in native command taint (2025-12-25)
+
+The native Java command sink now resolves a local or parameter receiver's
+declared type, so request-tainted shell strings passed to
+`Runtime r = Runtime.getRuntime(); r.exec(...)` are followed. A project-defined
+class named `Runtime` is excluded from that JDK sink model. Positive alias and
+shadowing controls pass, along with existing direct-shell and fixed-executable
+controls. The complete native graph-taint file passed (**1,061 tests**), Ruff
+passed, and `git diff --check` passed. This improves Aletheore-native Java
+coverage; it does not claim a change to the Semgrep benchmark score or broad
+command-array/ProcessBuilder alias coverage.
