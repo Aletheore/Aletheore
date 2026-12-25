@@ -725,6 +725,7 @@ def annotate_route_reachable_findings(
                             "python-graph-cross-file-template-injection",
                             "javascript-graph-cross-file-template-injection",
                             "ruby-graph-cross-file-template-injection",
+                            "ruby-graph-route-template-injection",
                             "java-graph-cross-file-template-injection",
                         }
                         else "external-input-to-xxe"

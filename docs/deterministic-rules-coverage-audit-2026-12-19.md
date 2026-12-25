@@ -7388,3 +7388,13 @@ shared-model suites passed (**1,253 tests**), Ruff passed, and
 `git diff --check` passed. This remains LOW/INFO candidate coverage; basename
 is the only direct sanitizer modeled here, and broader resolved-path
 containment checks remain unmodeled.
+
+### Add Ruby route-local template-injection flow (2026-12-25)
+
+The Ruby native graph pass now checks direct route-handler calls that compile
+request-derived input with ERB or Haml. `ERB.new(params[:template])` produces
+a CWE-1336 candidate, while a static ERB template remains quiet. The candidate
+maps to CLI dataflow as `request-input-to-template-injection`. The graph-taint,
+return-flow, and shared-model suites passed (**1,256 tests**), Ruff passed, and
+`git diff --check` passed. This remains LOW/INFO candidate coverage and does
+not model all template engines or sanitization and context semantics.
