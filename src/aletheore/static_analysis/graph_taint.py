@@ -822,8 +822,31 @@ def _python_header_assignment_sink(function: _Function, assignment: Node, tainte
     )
 
 
+def _python_origin_aliases_at(function: _Function, before_byte: int) -> set[str]:
+    """Resolve simple local aliases of a request Origin header up to a sink."""
+    names: set[str] = set()
+    source_pattern = re.compile(
+        r"\b(?:request|req)\s*(?:\.\s*headers\s*(?:\.\s*get\s*\(\s*['\"]origin['\"]\s*\)|\[\s*['\"]origin['\"]\s*\])|"
+        r"\.\s*META\s*\.\s*get\s*\(\s*['\"]HTTP_ORIGIN['\"]\s*\))",
+        re.IGNORECASE,
+    )
+    for item in function.assignments:
+        if item.start_byte >= before_byte:
+            break
+        left, right = item.child_by_field_name("left"), item.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            continue
+        target = _text(function.source, left)
+        rhs = _text(function.source, right)
+        if source_pattern.search(rhs) or _contains_identifier_base(right, function.source, names):
+            names.add(target)
+        else:
+            names.discard(target)
+    return names
+
+
 def _python_cors_reflection_sink(function: _Function, assignment: Node) -> bool:
-    """Match direct request Origin reflection and credential enablement on one response."""
+    """Match request Origin reflection, including simple local aliases, with credentials."""
     target = assignment.child_by_field_name("left")
     value = assignment.child_by_field_name("right")
     if target is None or value is None:
@@ -841,6 +864,8 @@ def _python_cors_reflection_sink(function: _Function, assignment: Node) -> bool:
         r"\b(?:request|req)\s*(?:\.\s*headers\s*(?:\.\s*get\s*\(\s*['\"]origin['\"]\s*\)|\[\s*['\"]origin['\"]\s*\])|\.\s*META\s*\.\s*get\s*\(\s*['\"]HTTP_ORIGIN['\"]\s*\))",
         origin_expression,
         re.IGNORECASE,
+    ) and not _contains_identifier_base(
+        value, function.source, _python_origin_aliases_at(function, assignment.start_byte),
     ):
         return False
     receiver = match.group("receiver").casefold()

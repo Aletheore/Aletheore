@@ -356,8 +356,29 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
     ) else None
 
 
+def _js_origin_aliases_at(function: _Function, before_byte: int) -> set[str]:
+    """Resolve simple local aliases of a request Origin header up to a sink."""
+    names: set[str] = set()
+    source_pattern = re.compile(
+        r"\b(?:req|request|ctx|context|c|event)\s*(?:\.\s*(?:headers\s*\.\s*origin|header\s*\(\s*['\"]origin['\"]\s*\)|get\s*\(\s*['\"]origin['\"]\s*\))|\[\s*['\"]origin['\"]\s*\])",
+        re.IGNORECASE,
+    )
+    for assignment, left, right in _js_assignments(function):
+        if assignment.start_byte >= before_byte:
+            break
+        if left is None or right is None or left.type != "identifier":
+            continue
+        target = _text(function.source, left)
+        rhs = _text(function.source, right)
+        if source_pattern.search(rhs) or _contains_identifier_base(right, function.source, names):
+            names.add(target)
+        else:
+            names.discard(target)
+    return names
+
+
 def _js_cors_reflection_sink(function: _Function, call) -> bool:
-    """Recognize request Origin reflected into ACAO alongside credentials.
+    """Recognize request Origin reflected into ACAO, including local aliases.
 
     Keep this deliberately narrow: a tainted value must reach the specific
     Access-Control-Allow-Origin header, and the same function must enable
@@ -385,6 +406,8 @@ def _js_cors_reflection_sink(function: _Function, call) -> bool:
         r"\b(?:req|request|ctx|context|c|event)\s*(?:\.\s*(?:headers\s*\.\s*origin|header\s*\(\s*['\"]origin['\"]\s*\)|get\s*\(\s*['\"]origin['\"]\s*\))|\[\s*['\"]origin['\"]\s*\])",
         origin_expression,
         re.IGNORECASE,
+    ) and not _contains_identifier_base(
+        args[-1], function.source, _js_origin_aliases_at(function, call.start_byte),
     ):
         return False
     for other in function.calls:

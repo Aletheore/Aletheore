@@ -163,6 +163,34 @@ def test_python_cors_candidate_requires_credentials_on_same_response(tmp_path):
     assert not any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings)
 
 
+@pytest.mark.parametrize(
+    "origin_source,overwrite,expected",
+    [
+        ('request.headers.get("Origin")', "", True),
+        ('request.args.get("origin")', "", False),
+        ('request.headers.get("Origin")', '    origin = "https://trusted.example"\n', False),
+    ],
+)
+def test_python_cors_reflection_tracks_local_origin_alias_and_overwrite(
+    tmp_path, origin_source, overwrite, expected,
+):
+    repo = _repo(
+        tmp_path,
+        "def handler(request):\n"
+        f"    origin = {origin_source}\n"
+        + overwrite
+        + '    response = {}\n'
+        + '    response["Access-Control-Allow-Origin"] = origin\n'
+        + '    response["Access-Control-Allow-Credentials"] = "true"\n',
+        "",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_python_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     repo = _repo(
         tmp_path,
@@ -1468,6 +1496,36 @@ def test_javascript_cors_candidate_requires_credentials_on_same_response(tmp_pat
 
     assert skipped == []
     assert not any(item["rule_id"] == "javascript-graph-cors-origin-reflection" for item in findings)
+
+
+@pytest.mark.parametrize(
+    "origin_source,overwrite,expected",
+    [
+        ("req.headers.origin", "", True),
+        ("req.query.origin", "", False),
+        ("req.headers.origin", '  origin = "https://trusted.example";\n', False),
+    ],
+)
+def test_javascript_cors_reflection_tracks_local_origin_alias_and_overwrite(
+    tmp_path, origin_source, overwrite, expected,
+):
+    source = (
+        "function handler(req, res) {\n"
+        f"  let origin = {origin_source};\n"
+        f"{overwrite}"
+        '  res.setHeader("Access-Control-Allow-Origin", origin);\n'
+        '  res.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        "}\n"
+    )
+    repo = _js_repo(tmp_path, ".js", source, "module.exports = {};\n")
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/cors", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "javascript-graph-cors-origin-reflection" for item in findings) is expected
 
 
 

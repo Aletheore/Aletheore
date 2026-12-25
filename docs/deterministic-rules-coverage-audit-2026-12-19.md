@@ -7503,3 +7503,14 @@ locks hidden in helper calls, and database isolation semantics remain outside
 this hint's model. Positive candidates across all 13 languages, visible lock
 controls, no-check controls across all 13 languages, authorization-check/action
 cases, and evidence integration are covered by focused tests (**33 tests**).
+
+### Follow local Origin aliases in native CORS graph checks (2025-12-25)
+
+Python and JavaScript/TypeScript native route graph checks now preserve
+request-Origin identity through simple local assignments before a credentialed
+`Access-Control-Allow-Origin` write. A later assignment to a fixed origin
+invalidates the alias; request query values remain a quiet control. The
+selected CORS regression tests passed (**72 tests**), Ruff passed, and
+`git diff --check` passed. This extends local alias coverage in these two
+language families only; it does not yet prove cross-file helper returns or
+branch-sensitive alias state.
