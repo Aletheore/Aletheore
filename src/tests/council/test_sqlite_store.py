@@ -50,3 +50,18 @@ def test_old_database_is_migrated_to_per_sender_idempotency(tmp_path):
     store.append(EventDraft("r1", "same", "t", EventType.QUESTION, "bob", None, None, {"text": "yo"}))
     events = store.read_after("r1", 0)
     assert [(e.sender_participant, e.seq) for e in events] == [("alice", 1), ("bob", 2)]
+
+
+def test_append_and_last_seq_advance_past_archived_through_when_all_events_archived(tmp_path):
+    s = SqliteRoomStore(tmp_path / "r.db")
+    s.create_room("r1", "alice")
+    s.append(draft(cid="c1", text="one"))
+    s.append(draft(cid="c2", text="two"))
+    assert s.archive_before("r1", 2) == 2
+
+    assert s.last_seq("r1") == 2
+    after_archive = s.append(draft(cid="c3", text="three"))
+    assert after_archive.seq == 3
+    assert s.last_seq("r1") == 3
+    seen = s.read_after("r1", 0)
+    assert [(e.seq, e.body.get("text")) for e in seen if "text" in e.body] == [(3, "three")]
