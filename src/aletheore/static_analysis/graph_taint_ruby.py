@@ -332,6 +332,8 @@ def _ruby_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
     command = args[0]
     if not (_ruby_is_source(command, function.source) or _contains_identifier(command, function.source, tainted)):
         return False
+    if _ruby_command_is_shell_escaped(function, command, tainted):
+        return False
     text = _text(function.source, command)
     text = re.sub(
         r"(?:Shellwords(?:::|\.)\s*)?(?:shell)?escape\s*\(\s*[A-Za-z_]\w*\s*\)|\b[A-Za-z_]\w*\.shellescape\b",
@@ -342,6 +344,41 @@ def _ruby_is_command_sink(function: _Function, call, tainted: set[str]) -> bool:
     return request_source_text("ruby", text) or any(
         re.search(rf"\b{re.escape(name)}\b", text) for name in tainted
     )
+
+
+def _ruby_command_is_shell_escaped(function: _Function, command, tainted: set[str]) -> bool:
+    candidates = [
+        node for node in _walk(command)
+        if _ruby_is_source(node, function.source)
+        or node.type in {"identifier", "instance_variable"}
+        and _text(function.source, node) in tainted
+    ]
+    untrusted_values = [
+        node for node in candidates
+        if not any(
+            other is not node
+            and node.start_byte <= other.start_byte and other.end_byte <= node.end_byte
+            for other in candidates
+        )
+    ]
+    if not untrusted_values:
+        return False
+    for value in untrusted_values:
+        current = value
+        escaped = False
+        while current is not None and current.start_byte >= command.start_byte and current.end_byte <= command.end_byte:
+            if current.type == "call":
+                method = _ruby_call_name(current, function.source).casefold()
+                receiver = _text(function.source, current.child_by_field_name("receiver")).casefold()
+                if (method == "escape" and receiver in {"shellwords", "shellwords::shellwords"}) or (
+                    method == "shellescape" and bool(receiver)
+                ):
+                    escaped = True
+                    break
+            current = current.parent
+        if not escaped:
+            return False
+    return True
 
 
 def _ruby_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -946,23 +983,35 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     tainted = _ruby_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     with use_fx(fx["general"]):
                         sql_flow = _ruby_is_sql_sink(current, sink, tainted)
-                    if not sql_flow:
+                        command_flow = _ruby_is_command_sink(current, sink, tainted)
+                    if not sql_flow and not command_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    identity = (current.path, line, root.path, source_line, "ruby-graph-route-sql-injection")
-                    if identity in seen:
-                        continue
-                    seen.add(identity)
-                    findings.append({
-                        "tool": "aletheore_graph", "rule_id": "ruby-graph-route-sql-injection",
-                        "rule_name": "Request input may reach dynamic SQL in a route handler",
-                        "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-89"], "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
-                        "path": current.path, "line": line, "column": sink.start_point[1] + 1,
-                        "message": "Request-derived Ruby input may be concatenated into SQL in this route handler; use a prepared statement with bound parameters.",
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
-                    })
+                    for flow_kind, active in (("sql", sql_flow), ("command", command_flow)):
+                        if not active:
+                            continue
+                        rule_id = f"ruby-graph-route-{flow_kind}-injection"
+                        identity = (current.path, line, root.path, source_line, rule_id)
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
+                        findings.append({
+                            "tool": "aletheore_graph", "rule_id": rule_id,
+                            "rule_name": (
+                                "Request input may reach dynamic SQL in a route handler"
+                                if flow_kind == "sql" else "Request input may reach shell execution in a route handler"
+                            ),
+                            "severity": "info", "type": "vulnerability", "category": "security",
+                            "cwe": ["CWE-89" if flow_kind == "sql" else "CWE-78"],
+                            "confidence": "LOW", "hint": True,
+                            "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                            "path": current.path, "line": line, "column": sink.start_point[1] + 1,
+                            "message": (
+                                "Request-derived Ruby input may be concatenated into SQL in this route handler; use a prepared statement with bound parameters."
+                                if flow_kind == "sql" else "Request-derived Ruby input may be concatenated into a shell command in this route handler; pass a fixed executable and validated arguments separately."
+                            ),
+                            "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        })
             for stream_sink in _ruby_event_stream_writes(current):
                 event_tainted = _ruby_tainted_names_at(
                     current, set(seed_names), stream_sink.start_byte, fx["general"]

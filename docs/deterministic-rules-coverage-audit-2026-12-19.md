@@ -7331,3 +7331,16 @@ route-local candidate maps to CLI dataflow as `request-input-to-sql`. It remains
 LOW/INFO and does not claim query-builder or sanitizer coverage beyond the
 existing sink model. The graph-taint, return-flow, and shared-model suites
 passed (**1,237 tests**), Ruff passed, and `git diff --check` passed.
+
+### Add Ruby route-local command injection flow (2026-12-25)
+
+The Ruby native graph pass now checks route-handler calls to `system`, `exec`,
+and `IO.popen` alongside its existing cross-file command analysis. Shell
+escaping is verified from the syntax tree, so a direct expression such as
+`Shellwords.escape(params[:command])` is treated as sanitized, while separate
+command arguments remain quiet. The route-local candidate maps to CLI dataflow
+as `request-input-to-command-injection`. Positive, separate-argument, and
+escaped-input controls pass. The graph-taint, return-flow, and shared-model
+suites passed (**1,241 tests**), Ruff passed, and `git diff --check` passed.
+The findings remain LOW/INFO candidates; this does not establish held-out
+precision or model every Ruby process API.

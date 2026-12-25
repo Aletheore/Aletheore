@@ -672,6 +672,7 @@ def annotate_route_reachable_findings(
                             "php-graph-cross-file-command-injection",
                             "kotlin-graph-cross-file-command-injection",
                             "ruby-graph-cross-file-command-injection",
+                            "ruby-graph-route-command-injection",
                             "swift-graph-cross-file-command-injection",
                             "rust-graph-cross-file-command-injection",
                         }
