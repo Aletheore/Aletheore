@@ -566,12 +566,13 @@ def route(question: str, explicit_target: str | None, paths: list[str]) -> Route
             return Route("high", "impact", "aletheore_get_blast_radius", target, reason="a file with no stated intent")
         return Route("none", reason="no intent matched", candidates=_menu())
     top_score, top = scored[0]
+    if top.name == "skill" and target:
+        # A concrete file in the question means a code question, not a how-to.
+        scored = [pair for pair in scored if pair[1].name != "skill"] or [(1.0, _INTENTS_BY_NAME["impact"])]
+        top_score, top = scored[0]
     # "tests" and "impact" often co-occur ("which tests break if I change x"): tests wins when it is named explicitly.
     if top.name == "impact" and any(i.name == "tests" for _, i in scored) and re.search(r"\btests?\b", intent_text, re.I):
         top = _INTENTS_BY_NAME["tests"]
-    if top.name == "skill" and target:
-        # A concrete file in the question means a code question, not a how-to.
-        top = _INTENTS_BY_NAME["impact" if len(scored) == 1 else scored[1][1].name]
     runner_up = scored[1][0] if len(scored) > 1 else 0.0
     if top.needs_file and target is None:
         reason = "needs a file path"
