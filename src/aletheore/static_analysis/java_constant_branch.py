@@ -35,12 +35,16 @@ _BINARY_OPERATORS = {
     "|": operator.or_,
     "^": operator.xor,
 }
+# Keep request methods aligned with the shared servlet source model. Header
+# names are attacker-controlled too; `_source_variables` propagates those
+# values through enumerator and enhanced-for loop bindings.
 _SOURCE_METHODS = {
     "getParameter",
     "getParameterValues",
     "getParameterMap",
     "getParameterNames",
     "getHeader",
+    "getHeaderNames",
     "getHeaders",
     "getQueryString",
     "getRequestURI",
@@ -307,6 +311,17 @@ def _source_variables(
                     changed = True
                     break
                 stack.extend(_children(node))
+        for loop in _walk(method):
+            if loop.type != "enhanced_for_statement":
+                continue
+            name = _identifier(loop.child_by_field_name("name"))
+            value = loop.child_by_field_name("value")
+            if (
+                name and name not in names and value is not None
+                and _is_tainted_expression(value, names, source, cookie_source_present)
+            ):
+                names.add(name)
+                changed = True
     return names
 
 
