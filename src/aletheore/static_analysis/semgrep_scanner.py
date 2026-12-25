@@ -567,6 +567,7 @@ def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> l
     for item in results:
         if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
             "sql-injection-java-hint", "jvm-ldap-injection", "java-xss-taint",
+            "java-xpath-injection",
             "path-traversal-java-hint", "java-graph-route-path-traversal",
             "java-runtime-exec-command-injection",
         }:
@@ -587,7 +588,14 @@ def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> l
         except (OSError, ValueError):
             filtered.append(item)
             continue
-        if candidate.suffix.lower() != ".java" or not finding_uses_only_proven_dead_java_input(candidate, line):
+        sink_method_names = (
+            {"evaluate", "compile"}
+            if str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xpath-injection"
+            else None
+        )
+        if candidate.suffix.lower() != ".java" or not finding_uses_only_proven_dead_java_input(
+            candidate, line, sink_method_names=sink_method_names,
+        ):
             filtered.append(item)
             continue
         removed += 1
