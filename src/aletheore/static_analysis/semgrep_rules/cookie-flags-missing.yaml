@@ -9,7 +9,7 @@ rules:
       hint: true
       fix: "Set Secure, HttpOnly and an intentional SameSite policy for session cookies; confirm framework defaults in deployment."
       references: ["https://owasp.org/www-project-cheat-sheets/cheatsheets/Session_Management_Cheat_Sheet.html", "https://cwe.mitre.org/data/definitions/614.html"]
-    message: A cookie-writing call has no recognizable security flags on this line; review Secure, HttpOnly and SameSite settings.
+    message: A cookie-writing call appears to omit one or more session-cookie flags; review Secure, HttpOnly and SameSite settings.
     paths:
       include:
         - "**/*.py"
@@ -30,4 +30,4 @@ rules:
       exclude:
         - "**/*.java"
     pattern-regex: >-
-      (?i)(?:\b(?:set_cookie|setcookie|addcookie|http\.setcookie)\s*\((?=[^\n)]*[^\s)])(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|\.cookie\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|document\.cookie\s*=(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*|\bcookies\s*\[[^]\n]+\]\s*=(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*|\bcookies\.append\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|(?:\bheader\s*\(\s*["']set-cookie\s*:|\b(?:printf|fprintf)\s*\([^\n]*["']set-cookie\s*:|\.(?:set|setheader|add|append)\s*\((?:[^\n]*|\r?\n\s*)["']set-cookie(?::[^"']*)?["'])(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*)
+      (?i)(?:\b(?:set_cookie|setcookie|addcookie|http\.setcookie)\s*\((?=[^\n)]*[^\s)])(?:(?![^\n]*(?:httponly|http_only))|(?![^\n]*secure)|(?![^\n]*(?:samesite|same_site)))[^\n]*\)|\.cookie\s*\((?:(?![^\n]*(?:httponly|http_only))|(?![^\n]*secure)|(?![^\n]*(?:samesite|same_site)))[^\n]*\)|document\.cookie\s*=(?:(?![^\n]*secure)|(?![^\n]*(?:samesite|same_site)))[^\n]*|\bcookies\s*\[[^]\n]+\]\s*=(?:(?![^\n]*(?:httponly|http_only))|(?![^\n]*secure)|(?![^\n]*(?:samesite|same_site)))[^\n]*|\bcookies\.append\s*\((?:(?![^\n]*(?:httponly|http_only))|(?![^\n]*secure)|(?![^\n]*(?:samesite|same_site)))[^\n]*\)|(?:\bheader\s*\(\s*["']set-cookie\s*:|\b(?:printf|fprintf)\s*\([^\n]*["']set-cookie\s*:|\.(?:set|setheader|add|append)\s*\((?:[^\n]*|\r?\n\s*)["']set-cookie(?::[^"']*)?["'])(?:(?![^\n]*(?:httponly|http_only))|(?![^\n]*secure)|(?![^\n]*(?:samesite|same_site)))[^\n]*)
