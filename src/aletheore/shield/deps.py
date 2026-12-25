@@ -29,7 +29,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aletheore.manifests import EXTRA_SKIPPED_DIRS, MANIFEST_FILENAMES, MANIFEST_SUFFIXES
-from aletheore.safe_io import requirements_encoding
+from aletheore.safe_io import decode_requirements
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.shield import changes as _changes
 from aletheore.shield import imports
@@ -118,8 +118,9 @@ def _read(repo: Path, rel: str) -> str | None:
         if not path.is_file() or path.stat().st_size > _MAX_SOURCE_BYTES:
             return None
         # The only .txt files Shield reads are pip requirements files, which may be UTF-16 (PowerShell's pip freeze).
-        encoding = requirements_encoding(path) if rel.endswith(".txt") else "utf-8"
-        return path.read_text(encoding=encoding, errors="replace")
+        if rel.endswith(".txt"):
+            return decode_requirements(path.read_bytes())
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
 
@@ -453,7 +454,7 @@ def _gather(repo: Path, working: list[str]) -> _Facts:
             if re.search(r"(?mi)^\s*(extra-)?index[-_]url\s*[=:]", _read(repo, rel) or ""):
                 pip_hits.append(rel)
         elif name.startswith("requirements") and name.endswith(".txt"):
-            if re.search(r"(?m)^[ \t]*(--index-url|--extra-index-url|-i)(\s|=)", _read(repo, rel) or ""):
+            if re.search(r"(?m)^[^\S\r\n]*(--index-url|--extra-index-url|-i)(\s|=)", _read(repo, rel) or ""):
                 pip_hits.append(rel)
         elif name == ".npmrc":
             if _npmrc_private(_read(repo, rel) or ""):

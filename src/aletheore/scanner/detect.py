@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from aletheore import tree_walk
-from aletheore.safe_io import read_text_lenient, requirements_encoding
+from aletheore.safe_io import decode_requirements, read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
 
 # libyaml's C loader when PyYAML was built with it (same safe constructors,
@@ -210,7 +210,7 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
 
     requirements = repo_path / "requirements.txt"
     if requirements.exists():
-        for line in read_text_lenient(requirements, encoding=requirements_encoding(requirements)).splitlines():
+        for line in decode_requirements(read_bytes_or_none(requirements) or b"").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue

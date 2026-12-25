@@ -176,6 +176,14 @@ def test_utf16_requirements_files_are_read_by_their_byte_order_mark(tmp_path):
     assert refs == [] and len(not_checked) == 1  # the private index is seen
 
 
+def test_index_url_after_unicode_whitespace_is_private(tmp_path):
+    # pip strips any leading whitespace from a requirements line, not only spaces and tabs
+    repo = _init(tmp_path / "r", {"app.py": "x = 1\n"})
+    _write(repo, "requirements.txt", "\u00a0--extra-index-url https://x.example/simple\nfastjsonx==1.0\n")
+    refs, not_checked = added_dependencies(repo)
+    assert refs == [] and len(not_checked) == 1
+
+
 def test_repo_without_head_treats_base_as_empty(tmp_path):
     repo = _init(tmp_path / "r", {"requirements.txt": "fastjsonx==1.0\n"}, commit=False)
     refs, _ = added_dependencies(repo)
