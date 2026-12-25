@@ -8200,6 +8200,8 @@ aliases before classifying filesystem sinks. This covers direct imports such
 as `from os import remove as delete_path`, module aliases such as
 `import os as filesystem`, and aliased built-in `open`. Existing path
 containment checks apply to the canonical sink after alias resolution, so a
-guarded aliased `os.remove` remains quiet. The focused alias and path-sink
-selection passed (**11 tests**), and the complete graph-taint suite passed
-(**1,203 tests**). Ruff, `py_compile`, and `git diff --check` passed.
+guarded aliased `os.remove` remains quiet. Local parameter and assignment
+shadowing blocks alias rewriting to avoid treating a same-named project
+callable as an operating-system sink. The focused alias and path-sink
+selection passed (**12 tests**), and the complete graph-taint suite passed
+(**1,204 tests**). Ruff, `py_compile`, and `git diff --check` passed.

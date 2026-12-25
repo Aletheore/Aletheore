@@ -828,6 +828,25 @@ def test_python_graph_path_flow_keeps_import_aliased_os_sink_quiet_after_contain
     assert skipped == []
 
 
+def test_python_graph_path_flow_does_not_rewrite_shadowed_import_alias(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from os import remove as delete_path\n"
+        "def handler(request):\n"
+        '    name = request.args.get("name")\n'
+        "    delete_path = lambda value: print(value)\n"
+        "    return delete_path(name)\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["python"]),
+        [{"file": "app.py", "handler": "handler", "path": "/files/{name}"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
 def test_python_graph_taint_keeps_relative_to_try_guard_alert_when_exception_is_ignored(tmp_path):
     repo = _repo(
         tmp_path,

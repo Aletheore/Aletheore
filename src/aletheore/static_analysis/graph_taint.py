@@ -315,10 +315,22 @@ def _python_imported_call_aliases(source: bytes) -> dict[str, str]:
     return aliases
 
 
-def _python_qualified_call(node: Node, source: bytes) -> str:
+def _python_qualified_call(node: Node, source: bytes, scope: _Function | None = None) -> str:
     """Return the qualified call name, resolving common direct import aliases."""
     function = _text(source, node.child_by_field_name("function")).casefold()
     parts = function.split(".")
+    if scope is not None:
+        if parts[0] in scope.parameters:
+            return function
+        for assignment in scope.assignments:
+            if assignment.end_byte > node.start_byte:
+                continue
+            left = assignment.child_by_field_name("left")
+            if left is not None and any(
+                item.type == "identifier" and _text(source, item).casefold() == parts[0]
+                for item in _walk(left)
+            ):
+                return function
     imported = _python_imported_call_aliases(source).get(parts[0])
     return ".".join([imported, *parts[1:]]) if imported else function
 
@@ -518,7 +530,7 @@ def _path_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
 
 def _path_traversal_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
     """Recognize file operations receiving request-derived paths."""
-    qualified = _python_qualified_call(call, function.source)
+    qualified = _python_qualified_call(call, function.source, function)
     name = qualified.rsplit(".", 1)[-1]
     positional, keywords = _call_arguments(call, function.source)
     path = None
@@ -565,7 +577,7 @@ def _python_node_is_unconditional(function: _Function, node: Node) -> bool:
 
 def _python_path_is_guarded(function: _Function, sink: Node, tainted: set[str]) -> bool:
     """Suppress path flow only inside a branch proving canonical containment."""
-    sink_function = _python_qualified_call(sink, function.source)
+    sink_function = _python_qualified_call(sink, function.source, function)
     positional, keywords = _call_arguments(sink, function.source)
     if sink_function in {"open", "builtins.open", "io.open"}:
         sink_path = positional[0] if positional else keywords.get("file")
