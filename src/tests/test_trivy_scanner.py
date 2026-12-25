@@ -254,3 +254,35 @@ def test_check_trivy_treats_a_timeout_as_a_real_skip_not_a_crash(tmp_path):
     assert result["checked"] is False
     assert "timed out" in result["reason"]
     assert result["findings"] == []
+
+
+def test_check_trivy_handles_null_results_empty_stdout_and_windows_targets(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / ".env").write_text("KEY=value\n")
+
+    null_res = _mock_run(0, stdout=json.dumps({"Results": None}))
+    top_null = _mock_run(0, stdout="null")
+    empty_out = _mock_run(0, stdout="", stderr="cache error")
+    win_target = {
+        "Results": [
+            {
+                "Target": r".\sub\.env",
+                "Misconfigurations": [
+                    {"ID": "DS001", "Title": "Issue", "Severity": "HIGH", "CauseMetadata": {"StartLine": 1}}
+                ],
+            }
+        ]
+    }
+    win_res = _mock_run(0, stdout=json.dumps(win_target))
+
+    with patch("aletheore.static_analysis.trivy_scanner.shutil.which", return_value="/usr/local/bin/trivy"):
+        with patch("aletheore.static_analysis.trivy_scanner.subprocess.run", return_value=null_res):
+            assert check_trivy(tmp_path) == {"checked": True, "reason": None, "findings": []}
+        with patch("aletheore.static_analysis.trivy_scanner.subprocess.run", return_value=top_null):
+            assert check_trivy(tmp_path)["checked"] is False
+        with patch("aletheore.static_analysis.trivy_scanner.subprocess.run", return_value=empty_out):
+            assert check_trivy(tmp_path)["checked"] is False
+        with patch("aletheore.static_analysis.trivy_scanner.subprocess.run", return_value=win_res):
+            out = check_trivy(tmp_path)
+            assert out["checked"] is True
+            assert [f["path"] for f in out["findings"]] == ["sub/.env"]
