@@ -849,3 +849,29 @@ Raw case-level totals: **999 TP / 423 FP / 333 FN / 859 TN** (70.3% precision, 7
 The Java CWE-330 source-to-sensitive-cookie/session flow rule and bounded weak-random byte encoding companion now cover all 218 vulnerable cases with no safe-case alerts. The 27 CWE-327 safe-case alerts remain attributable to the older AES/ECB hint. Results are development evidence on the planted benchmark, not held-out repository precision or promotion evidence.
 
 Full scan JSON SHA-256: 4de94ca82feed76e3b6d4e51d7bcd7ee07461aa294ce9c9b1a9e78d5b5822ea6. Raw score SHA-256: 56abd7588d63558d0be7b09e3faaab2f0cb44ea9306765ca91ff05c566584116. Production-filtered JSON SHA-256: 87edc45de6ec3494c2237223fa38f65bca891d9ff449e978534ec41ffdfb940e. Filtered score SHA-256: 0bf5aa1305a809b341b53652dc668988936b519fd86745325aac2647d4738c0a.
+
+
+### CWE-328 SHA-1 spelling coverage follow-up (2026-12-26)
+
+The weak-hash rule now recognizes Java's `SHA1` provider spelling alongside
+`SHA-1`, including the `MessageDigest.getInstance(algorithm, provider)` form.
+The change remains a LOW-confidence INFO review hint; it does not treat a
+runtime-configured digest name as proven weak.
+
+The pinned OWASP Benchmark Java 1.2 snapshot at
+`86d670ff5ef683a73ba81926c7ba69412e77d364` was replayed with Semgrep 1.177.0
+and the 514-rule catalog. Semgrep scanned 2,740 Java files with 86 applicable
+rules, produced 3,863 findings, and reported zero errors, skipped rules, or
+taint fixpoint timeouts. The full-catalog post-filter case-level result is
+**1,060 TP / 55 FP / 272 FN / 1,227 TN** (95.1% precision, 79.6% recall,
+95.7% specificity, 86.6% F1). CWE-328 is **89 TP / 0 FP / 40 FN / 107 TN**
+(100% precision, 69.0% recall). The prior CWE-328 result was 28 TP / 0 FP /
+101 FN / 107 TN; the spelling fix adds 61 vulnerable cases without alerting
+on any of the 107 safe cases.
+
+Scan JSON SHA-256: `c7868fdcfd81fcb38f0d63bc027ce3c7fb94043c6f22a04ef6a2724c9f672509`.
+Filtered JSON SHA-256: `863edb847595128218c7e21bfd21b1070d43cd3b79ac69fc3d2afed2caa5aa51`.
+Raw score SHA-256: `0005ceb0f26e6fa631b9b0cdcc8a7a98d1a9899eb5f59297d47df3c42039f2d4`.
+Filtered score SHA-256: `b8c3c108bb7b3a4ee4f50101550aac2c506eed64298226d66e49a5a732597106`.
+This is development evidence from the planted benchmark, not held-out
+real-repository precision or rule-promotion evidence.
