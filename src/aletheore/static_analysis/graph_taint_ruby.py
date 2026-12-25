@@ -29,7 +29,8 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
@@ -493,7 +494,10 @@ def _ruby_flows(fx, node, source: bytes, names: set[str]) -> bool:
     return fx.flows(node, names)
 
 
-def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+def _ruby_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+    preserve_conditional: bool = False,
+) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
@@ -511,7 +515,7 @@ def _ruby_tainted_names_at(function: _Function, seeds: set[str], before_byte: in
             continue
         if _ruby_flows(fx, right, function.source, names):
             names.add(name)
-        else:
+        elif not (preserve_conditional and name in names and conditional_write_may_skip(assignment, function.node)):
             names.discard(name)
     return names
 
@@ -1046,7 +1050,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         root_origin_names = _ruby_tainted_names_at(
-            root, set(), None, flow.effects(root, origin_model),
+            root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
             (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
@@ -1207,7 +1211,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 header_log_tainted = _ruby_tainted_names_at(
                     current, set(seed_names), header_log_sink.start_byte, fx["general"]
                 )
-                if not _ruby_flows(fx["general"], value, current.source, header_log_tainted):
+                if not cors_flow and not _ruby_flows(fx["general"], value, current.source, header_log_tainted):
                     continue
                 line = header_log_sink.start_point[0] + 1
                 direct_sources = [
@@ -1331,7 +1335,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
                 origin_tainted = _ruby_tainted_names_at(
-                    current, set(origin_names), call.start_byte, fx["request_origin"],
+                    current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
                 )
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
                 if transferred or html_transferred or path_transferred or structured_transferred or origin_transferred:

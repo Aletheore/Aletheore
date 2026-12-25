@@ -7667,15 +7667,19 @@ that an allowlist or bound is appropriate.
 
 ### Preserve request-Origin aliases across conditional writes (2026-12-25)
 
-The native Python, JavaScript/TypeScript, Go, C#, Kotlin, Rust, and Swift CORS graph passes
-now retain request-Origin provenance when a local alias is reassigned inside
-conditional control flow. A conditional fixed-origin overwrite no longer hides
-the request value on paths where that branch does not run; a conditional
-request-Origin assignment is likewise treated as a possible source.
-Unconditional fixed overwrites and query-parameter controls remain quiet. The
-Go regressions passed (**6 tests**), the C#/Kotlin regressions passed
-(**4 tests**), the Rust/Swift regressions passed (**4 tests**), and the full
-native CORS test selection passed (**123 tests**). Ruff and `git diff --check`
-passed. This is a conservative may-flow. Java, PHP, and Ruby still need
-end-to-end conditional-alias fixes; attempted scanner regressions for those
-adapters did not produce findings, so they remain explicit gaps.
+The native Python, JavaScript/TypeScript, Go, Java, PHP, Ruby, C#, Kotlin,
+Rust, and Swift CORS graph passes now retain request-Origin provenance when a
+local alias is reassigned inside conditional control flow. A conditional
+fixed-origin overwrite no longer hides the request value on paths where that
+branch does not run; a conditional request-Origin assignment is likewise
+treated as a possible source. Unconditional fixed overwrites and query
+parameter controls remain quiet. The Go regressions passed (**6 tests**), the
+C#/Kotlin regressions passed (**4 tests**), the Rust/Swift regressions passed
+(**4 tests**), Java passed (**2 tests**), PHP/Ruby passed (**4 tests**), and
+the full native CORS test selection passed (**129 tests**). Ruff and
+`git diff --check` passed. PHP now admits bracketed `HTTP_ORIGIN` nodes into
+route source discovery, and Ruby lets its dedicated CORS provenance proof
+stand without a second, generic header/log taint proof. Java's existing
+branch-sensitive alias helper passed the end-to-end cases. These are
+conservative may-flows. This entry covers adapters with native web/API graph
+passes; it does not imply web CORS analysis for C/C++.

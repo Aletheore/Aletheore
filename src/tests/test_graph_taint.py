@@ -6903,6 +6903,34 @@ def test_java_native_graph_detects_only_credentialed_cors_origin_reflection(
         assert cors[0]["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('request.getHeader("Origin")', '        origin = "https://trusted.example";\n'),
+        ('"https://trusted.example"', '        origin = request.getHeader("Origin");\n'),
+    ],
+)
+def test_java_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller {\n"
+        "  void handler(HttpServletRequest request, HttpServletResponse response) {\n"
+        f"    String origin = {initial};\n"
+        "    if (condition) {\n"
+        + branch
+        + "    }\n"
+        + '    response.setHeader("Access-Control-Allow-Origin", origin);\n'
+        + '    response.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        + "  }\n}",
+        encoding="utf-8",
+    )
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/cors", "framework": "spring"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "java-graph-route-cors-origin-reflection" for item in findings)
+
+
 def test_java_cors_candidate_requires_credentials_on_same_response(tmp_path):
     (tmp_path / "Controller.java").write_text(
         "class Controller {\n"
@@ -7683,6 +7711,34 @@ def test_php_native_graph_detects_only_credentialed_cors_origin_reflection(
 
 
 @pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('$_SERVER["HTTP_ORIGIN"]', '        $origin = "https://trusted.example";\n'),
+        ('"https://trusted.example"', '        $origin = $_SERVER["HTTP_ORIGIN"];\n'),
+    ],
+)
+def test_php_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    repo = _php_repo(
+        tmp_path,
+        "function handler() {\n"
+        f"    $origin = {initial};\n"
+        "    if ($condition) {\n"
+        + branch
+        + "    }\n"
+        + '    header("Access-Control-Allow-Origin: " . $origin);\n'
+        + '    header("Access-Control-Allow-Credentials: true");\n'
+        + "}\n",
+        "function unused() {}\n",
+    )
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "handler", "path": "/cors", "framework": "laravel"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "php-graph-cors-origin-reflection" for item in findings)
+
+
+@pytest.mark.parametrize(
     "origin_expression,expected",
     [
         ('$_SERVER["HTTP_ORIGIN"]', True),
@@ -8292,6 +8348,34 @@ def test_ruby_native_graph_detects_only_credentialed_cors_origin_reflection(
     if expected:
         assert cors[0]["cwe"] == ["CWE-942"]
         assert cors[0]["flow_hops"] == []
+
+
+@pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('request.headers["Origin"]', '      origin = "https://trusted.example"\n'),
+        ('"https://trusted.example"', '      origin = request.headers["Origin"]\n'),
+    ],
+)
+def test_ruby_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(request)\n    headers = {}\n"
+        f"    origin = {initial}\n"
+        "    if condition\n"
+        + branch
+        + "    end\n"
+        + '    headers["Access-Control-Allow-Origin"] = origin\n'
+        + '    headers["Access-Control-Allow-Credentials"] = "true"\n'
+        + "    headers\n  end\nend\n",
+        "",
+    )
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/cors", "framework": "rails"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "ruby-graph-cors-origin-reflection" for item in findings)
 
 
 @pytest.mark.parametrize(
