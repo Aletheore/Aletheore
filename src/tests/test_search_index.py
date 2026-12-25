@@ -3461,3 +3461,15 @@ def test_detect_query_language_requires_word_boundaries():
     assert _detect_query_language("where is this implemented in C++?") == "cpp"
     assert _detect_query_language("where is this implemented in C#?") == "csharp"
     assert _detect_query_language("where is this implemented in .NET?") == "csharp"
+
+
+@pytest.mark.parametrize("question,language", [
+    ("how does the ASP.NET controller route?", "csharp"),
+    ("where is the vb.net port?", "csharp"),
+    ("does this run on python3?", "python"),
+    ("which c++17 features are used?", "cpp"),
+])
+def test_detect_query_language_keeps_versioned_and_dotted_names(question, language):
+    from aletheore.search_index import _detect_query_language
+
+    assert _detect_query_language(question) == language

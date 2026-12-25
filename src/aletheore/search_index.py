@@ -2178,11 +2178,11 @@ def _fts_candidates(
 # "in C", "the Java implementation".
 _UNAMBIGUOUS_QUERY_LANGUAGES = (
     (r"\bgolang\b", "go"),
-    (r"\bcpp\b|\bc\+\+(?![\w+])", "cpp"),
-    (r"\bcsharp\b|\bc#(?![\w#])|(?<!\w)\.net\b", "csharp"),
+    (r"\bcpp\b|\bc\+\+(?:\d\d)?(?![\w+])", "cpp"),
+    (r"\bcsharp\b|\bc#(?![\w#])|(?<!\w)\.net\b|\b(?:asp|vb|ado)\.net\b", "csharp"),
     (r"\btypescript\b", "typescript"),
     (r"\bjavascript\b", "javascript"),
-    (r"\bpython\b", "python"),
+    (r"\bpython[23]?\b", "python"),
     (r"\bruby\b", "ruby"),
     (r"\brust\b", "rust"),
     (r"\bphp\b", "php"),
