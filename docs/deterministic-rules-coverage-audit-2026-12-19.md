@@ -8319,8 +8319,9 @@ tests**); Ruff, `py_compile`, and `git diff --check` passed.
 
 The native Go route graph now resolves filesystem sinks through imported
 standard-library package aliases, including `os` and `io/ioutil`, instead
-of trusting a receiver's spelling. It covers the common `os.WriteFile` sink
-and both paths to rename/link calls. A project package imported under the
-name `os` and a local variable shadowing an imported alias stay quiet. Graph
-and orchestrator suites passed (**1,304 tests**); Ruff, `py_compile`, and
-`git diff --check` passed.
+of trusting a receiver's spelling. It covers `WriteFile`, `ReadDir`, temp
+file/directory creation, metadata changes, symlink creation, and both paths
+to rename/link calls. A project package imported under the name `os` and a
+local variable shadowing an imported alias stay quiet. Graph and orchestrator
+suites passed (**1,307 tests**); Ruff, `py_compile`, and `git diff --check`
+passed.
