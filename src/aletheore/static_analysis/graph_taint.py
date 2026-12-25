@@ -822,30 +822,43 @@ def _python_header_assignment_sink(function: _Function, assignment: Node, tainte
     )
 
 
-def _python_origin_aliases_at(function: _Function, before_byte: int) -> set[str]:
-    """Resolve simple local aliases of a request Origin header up to a sink."""
-    names: set[str] = set()
-    source_pattern = re.compile(
+_PYTHON_ORIGIN_SOURCE = re.compile(
         r"\b(?:request|req)\s*(?:\.\s*headers\s*(?:\.\s*get\s*\(\s*['\"]origin['\"]\s*\)|\[\s*['\"]origin['\"]\s*\])|"
         r"\.\s*META\s*\.\s*get\s*\(\s*['\"]HTTP_ORIGIN['\"]\s*\))",
         re.IGNORECASE,
-    )
+)
+
+
+def _python_is_origin_source(node: Node, source: bytes) -> bool:
+    return bool(_PYTHON_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _python_origin_names_at(
+    function: _Function,
+    seeds: set[str],
+    before_byte: int | None,
+    fx=None,
+) -> set[str]:
+    """Resolve request-Origin aliases and graph-transferred values up to a sink."""
+    names = set(seeds)
     for item in function.assignments:
-        if item.start_byte >= before_byte:
+        if before_byte is not None and item.start_byte >= before_byte:
             break
         left, right = item.child_by_field_name("left"), item.child_by_field_name("right")
         if left is None or right is None or left.type != "identifier":
             continue
         target = _text(function.source, left)
-        rhs = _text(function.source, right)
-        if source_pattern.search(rhs) or _contains_identifier_base(right, function.source, names):
+        flows = _python_is_origin_source(right, function.source) or (
+            fx.flows(right, names) if fx is not None else _contains_identifier_base(right, function.source, names)
+        )
+        if flows:
             names.add(target)
         else:
             names.discard(target)
     return names
 
 
-def _python_cors_reflection_sink(function: _Function, assignment: Node) -> bool:
+def _python_cors_reflection_sink(function: _Function, assignment: Node, origin_names: set[str]) -> bool:
     """Match request Origin reflection, including simple local aliases, with credentials."""
     target = assignment.child_by_field_name("left")
     value = assignment.child_by_field_name("right")
@@ -859,13 +872,9 @@ def _python_cors_reflection_sink(function: _Function, assignment: Node) -> bool:
     )
     if match is None or match.group("header").casefold() != "access-control-allow-origin":
         return False
-    origin_expression = _text(function.source, value)
-    if not re.search(
-        r"\b(?:request|req)\s*(?:\.\s*headers\s*(?:\.\s*get\s*\(\s*['\"]origin['\"]\s*\)|\[\s*['\"]origin['\"]\s*\])|\.\s*META\s*\.\s*get\s*\(\s*['\"]HTTP_ORIGIN['\"]\s*\))",
-        origin_expression,
-        re.IGNORECASE,
-    ) and not _contains_identifier_base(
-        value, function.source, _python_origin_aliases_at(function, assignment.start_byte),
+    local_origin_names = _python_origin_names_at(function, origin_names, assignment.start_byte)
+    if not _python_is_origin_source(value, function.source) and not _contains_identifier_base(
+        value, function.source, local_origin_names,
     ):
         return False
     receiver = match.group("receiver").casefold()
@@ -1641,10 +1650,14 @@ def find_python_graph_sql_candidates(
     models = _python_models()
     flow = Flow(_PYTHON_ADAPTER, by_key, outgoing, models)
     attach_inferred(flow, call_graph)
+    origin_model = ClassModel(
+        "request_origin", _python_origin_names_at, _python_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
 
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()
-    states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], frozenset[str], str, int]] = set()
+    states_seen: set[tuple[tuple[str, str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], str, int]] = set()
     route_endpoints = _route_endpoint_index(endpoints)
     for root in _route_functions(functions, endpoints):
         root_body = root.node.child_by_field_name("body")
@@ -1666,12 +1679,15 @@ def find_python_graph_sql_candidates(
         if not root_sources and not parameter_source_lines and returned_sources:
             first = returned_sources[0]
             flow_source_file, source_line = first.source_file or root.path, first.source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), frozenset(route_parameters), flow.returned_source_hops(root, flow_source_file))
+        root_origin_names = _python_origin_names_at(
+            root, set(), None, flow.effects(root, origin_model),
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(route_parameters), frozenset(route_parameters), frozenset(), frozenset(route_parameters), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, path = pending.pop()
-            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, root.path, source_line)
+            current, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, origin_names_frozen, path = pending.pop()
+            state = (current.key, current_names_frozen, html_names_frozen, structured_names_frozen, path_names_frozen, origin_names_frozen, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1688,7 +1704,7 @@ def find_python_graph_sql_candidates(
                         ldap_flow = nosql_flow = False
                         xxe_flow = False
                         header_log_flow = "header" if cross_file and _python_header_assignment_sink(current, sink, sink_names) else None
-                        cors_flow = _python_cors_reflection_sink(current, sink)
+                        cors_flow = _python_cors_reflection_sink(current, sink, set(origin_names_frozen))
                         ldap_names = structured_names = path_names = set()
                     else:
                         html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte, fx["html"])
@@ -1844,13 +1860,18 @@ def find_python_graph_sql_candidates(
                     current, set(structured_names_frozen), call.start_byte, fx["structured"],
                 )
                 path_names = _path_tainted_names_at(current, set(path_names_frozen), call.start_byte, fx["path"])
+                origin_fx = flow.effects(current, origin_model)
+                origin_names = _python_origin_names_at(
+                    current, set(origin_names_frozen), call.start_byte, origin_fx,
+                )
                 transferred = flow.transfer(current, call, target, call_names, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_names, models["html"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
                 path_transferred = flow.transfer(current, call, target, path_names, models["path"])
-                if transferred or html_transferred or structured_transferred or path_transferred:
+                origin_transferred = flow.transfer(current, call, target, origin_names, origin_model)
+                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred:
                     next_path = (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), next_path))
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), frozenset(origin_transferred), next_path))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skips.append({"reason": f"Python graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

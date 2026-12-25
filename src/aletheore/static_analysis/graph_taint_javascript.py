@@ -356,29 +356,37 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
     ) else None
 
 
-def _js_origin_aliases_at(function: _Function, before_byte: int) -> set[str]:
-    """Resolve simple local aliases of a request Origin header up to a sink."""
-    names: set[str] = set()
-    source_pattern = re.compile(
+_JS_ORIGIN_SOURCE = re.compile(
         r"\b(?:req|request|ctx|context|c|event)\s*(?:\.\s*(?:headers\s*\.\s*origin|header\s*\(\s*['\"]origin['\"]\s*\)|get\s*\(\s*['\"]origin['\"]\s*\))|\[\s*['\"]origin['\"]\s*\])",
         re.IGNORECASE,
-    )
-    for assignment, left, right in _js_assignments(function):
-        if assignment.start_byte >= before_byte:
+)
+
+
+def _js_is_origin_source(node, source: bytes) -> bool:
+    return bool(_JS_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _js_origin_names_at(function: _Function, seeds: set[str], before_byte: int | None, fx=None) -> set[str]:
+    """Resolve Origin aliases and graph-transferred values up to a sink."""
+    names = set(seeds)
+    for assignment, left, right in _js_assignments(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
             break
         if left is None or right is None or left.type != "identifier":
             continue
         target = _text(function.source, left)
-        rhs = _text(function.source, right)
-        if source_pattern.search(rhs) or _contains_identifier_base(right, function.source, names):
+        flows = _js_is_origin_source(right, function.source) or (
+            fx.flows(right, names) if fx is not None else _contains_identifier_base(right, function.source, names)
+        )
+        if flows:
             names.add(target)
         else:
             names.discard(target)
     return names
 
 
-def _js_cors_reflection_sink(function: _Function, call) -> bool:
-    """Recognize request Origin reflected into ACAO, including local aliases.
+def _js_cors_reflection_sink(function: _Function, call, origin_names: set[str]) -> bool:
+    """Recognize request Origin reflected into ACAO, including graph aliases.
 
     Keep this deliberately narrow: a tainted value must reach the specific
     Access-Control-Allow-Origin header, and the same function must enable
@@ -401,13 +409,9 @@ def _js_cors_reflection_sink(function: _Function, call) -> bool:
         return False
     if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
         return False
-    origin_expression = _text(function.source, args[-1])
-    if not re.search(
-        r"\b(?:req|request|ctx|context|c|event)\s*(?:\.\s*(?:headers\s*\.\s*origin|header\s*\(\s*['\"]origin['\"]\s*\)|get\s*\(\s*['\"]origin['\"]\s*\))|\[\s*['\"]origin['\"]\s*\])",
-        origin_expression,
-        re.IGNORECASE,
-    ) and not _contains_identifier_base(
-        args[-1], function.source, _js_origin_aliases_at(function, call.start_byte),
+    local_origin_names = _js_origin_names_at(function, origin_names, call.start_byte)
+    if not _js_is_origin_source(args[-1], function.source) and not _contains_identifier_base(
+        args[-1], function.source, local_origin_names,
     ):
         return False
     for other in function.calls:
@@ -1082,6 +1086,10 @@ def find_javascript_graph_sql_candidates(
     models = _javascript_models()
     flow = Flow(_JAVASCRIPT_ADAPTER, by_key, outgoing, models)
     attach_inferred(flow, call_graph)
+    origin_model = ClassModel(
+        "request_origin", _js_origin_names_at, _js_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
     findings: list[dict] = []
     states_seen = set()
     seen = set()
@@ -1118,13 +1126,16 @@ def find_javascript_graph_sql_candidates(
         if not sources and not route_parameters and not framework_parameters and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
+        root_origin_names = _js_origin_names_at(
+            root, set(), None, flow.effects(root, origin_model),
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seeds, html_seeds, structured_seeds, path_seeds, path = pending.pop()
+            current, seeds, html_seeds, structured_seeds, path_seeds, origin_names, path = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seeds, html_seeds, structured_seeds, path_seeds, root.path, source_line)
+            state = (current.key, seeds, html_seeds, structured_seeds, path_seeds, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1143,7 +1154,7 @@ def find_javascript_graph_sql_candidates(
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])
                     prototype_flow = is_call and _js_prototype_pollution_sink(current, sink, tainted)
-                    cors_flow = is_call and _js_cors_reflection_sink(current, sink)
+                    cors_flow = is_call and _js_cors_reflection_sink(current, sink, set(origin_names))
                     if not cross_file and not prototype_flow and not cors_flow:
                         continue
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])
@@ -1242,12 +1253,15 @@ def find_javascript_graph_sql_candidates(
                 html_tainted = _js_html_tainted_names_at(current, set(html_seeds), call.start_byte, fx["html"])
                 structured_names = _js_structured_names_at(current, set(structured_seeds), call.start_byte, fx["structured"])
                 path_tainted = _js_path_tainted_names_at(current, set(path_seeds), call.start_byte, fx["path"])
+                origin_fx = flow.effects(current, origin_model)
+                origin_tainted = _js_origin_names_at(current, set(origin_names), call.start_byte, origin_fx)
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
-                if transferred or html_transferred or structured_transferred or path_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(structured_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*path, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"JavaScript/TypeScript graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

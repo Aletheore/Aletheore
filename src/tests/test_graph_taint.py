@@ -191,6 +191,35 @@ def test_python_cors_reflection_tracks_local_origin_alias_and_overwrite(
     assert any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings) is expected
 
 
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('request.headers.get("Origin")', True),
+        ('request.args.get("origin")', False),
+    ],
+)
+def test_python_cors_origin_alias_flows_through_resolved_helper(tmp_path, origin_expression, expected):
+    repo = tmp_path
+    (repo / "app.py").write_text(
+        "from cors import set_cors\n"
+        "def handler(request, response):\n"
+        f"    origin = {origin_expression}\n"
+        "    set_cors(response, origin)\n",
+        encoding="utf-8",
+    )
+    (repo / "cors.py").write_text(
+        "def set_cors(response, origin):\n"
+        '    response["Access-Control-Allow-Origin"] = origin\n'
+        '    response["Access-Control-Allow-Credentials"] = "true"\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_python_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     repo = _repo(
         tmp_path,
@@ -1518,6 +1547,36 @@ def test_javascript_cors_reflection_tracks_local_origin_alias_and_overwrite(
         "}\n"
     )
     repo = _js_repo(tmp_path, ".js", source, "module.exports = {};\n")
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/cors", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "javascript-graph-cors-origin-reflection" for item in findings) is expected
+
+
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ("req.headers.origin", True),
+        ("req.query.origin", False),
+    ],
+)
+def test_javascript_cors_origin_alias_flows_through_resolved_helper(tmp_path, origin_expression, expected):
+    repo = _js_repo(
+        tmp_path, ".js",
+        "const setCors = require('./db');\n"
+        "function handler(req, res) {\n"
+        f"  const origin = {origin_expression};\n"
+        "  setCors(res, origin);\n"
+        "}\n",
+        "function setCors(res, origin) {\n"
+        '  res.setHeader("Access-Control-Allow-Origin", origin);\n'
+        '  res.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        "}\nmodule.exports = setCors;\n",
+    )
 
     findings, skipped = find_javascript_graph_sql_candidates(
         repo, build_call_graph(repo, ["javascript"]),

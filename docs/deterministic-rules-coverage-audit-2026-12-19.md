@@ -7514,3 +7514,14 @@ selected CORS regression tests passed (**72 tests**), Ruff passed, and
 `git diff --check` passed. This extends local alias coverage in these two
 language families only; it does not yet prove cross-file helper returns or
 branch-sensitive alias state.
+
+### Preserve Origin provenance across resolved helper arguments (2025-12-25)
+
+Python and JavaScript/TypeScript native graph passes now carry a distinct
+request-Origin taint class through resolved calls. A route handler can read
+`Origin`, assign it locally, and pass it to a helper that writes the
+credentialed CORS headers; a query parameter passed through the same helper
+stays quiet. The selected CORS regression suite passed (**76 tests**), Ruff
+passed, and `git diff --check` passed. The new flow tracks helper arguments,
+not Origin returned from helper functions, and it does not add branch-sensitive
+alias semantics.
