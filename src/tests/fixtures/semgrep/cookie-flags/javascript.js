@@ -1,5 +1,7 @@
 // ruleid-next-line: cookie-flags-missing-hint
 res.cookie("session", token);
+// ruleid-next-line: cookie-flags-missing-hint
+res.cookie("session", token, { secure: true });
 // ok: cookie-flags-missing-hint
 res.cookie("session", token, { secure: true, httpOnly: true, sameSite: "lax" });
 
