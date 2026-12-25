@@ -1690,6 +1690,10 @@ def test_body_redirect_probe_detects_reflected_external_location_without_followi
     assert finding["cwe"] == ["CWE-601"]
     assert "redirect-probe.invalid" not in json.dumps(result)
     assert result["results"][0]["body_fields_tested"] == ["next", "name", "description"]
+    redirect_probe = next(
+        probe for probe in result["results"][0]["probes"] if probe.get("probe_kind") == "external_redirect"
+    )
+    assert redirect_probe["status_code"] == 302
     assert len(opener.requests) == 5
     assert all(urlsplit(request.full_url).netloc == "example.test" for request in opener.requests)
 
@@ -1713,6 +1717,10 @@ def test_body_redirect_probe_does_not_flag_fixed_external_oauth_location(monkeyp
     )
 
     assert not any(item["rule_id"] == "external-open-redirect" for item in result["findings"])
+    redirect_probe = next(
+        probe for probe in result["results"][0]["probes"] if probe.get("probe_kind") == "external_redirect"
+    )
+    assert redirect_probe["status_code"] == 302
 
 
 @pytest.mark.parametrize("escape_input, expected", [(False, True), (True, False)])

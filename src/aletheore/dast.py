@@ -1307,17 +1307,43 @@ def _inspect_request_body(
             try:
                 redirect_encoded = _encode_probe_body(redirect_body, content_type)
             except (TypeError, ValueError):
-                redirect_encoded = b""
-            if redirect_encoded and len(redirect_encoded) <= MAX_REQUEST_BODY_BYTES:
+                result.setdefault("probes", []).append({
+                    "field": field_label,
+                    "probe_kind": "external_redirect",
+                    "skipped": True,
+                    "reason": "probe request body could not be encoded",
+                })
+                redirect_encoded = None
+            if redirect_encoded is not None and len(redirect_encoded) > MAX_REQUEST_BODY_BYTES:
+                result.setdefault("probes", []).append({
+                    "field": field_label,
+                    "probe_kind": "external_redirect",
+                    "skipped": True,
+                    "reason": "probe request body exceeds the size limit",
+                })
+            elif redirect_encoded:
                 redirect_request = urllib.request.Request(request_url, data=redirect_encoded, headers=headers, method=method)
                 result["request_count"] += 1
+                redirect_started = time.monotonic()
                 try:
                     redirect_status, redirect_headers, _redirect_body, _redirect_truncated = _open(
                         redirect_request, timeout
                     )
-                except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError):
-                    pass
+                except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
+                    result.setdefault("probes", []).append({
+                        "field": field_label,
+                        "probe_kind": "external_redirect",
+                        "error": _transport_error_label(exc),
+                        "latency_ms": round((time.monotonic() - redirect_started) * 1000, 1),
+                    })
                 else:
+                    result.setdefault("probes", []).append({
+                        "field": field_label,
+                        "probe_kind": "external_redirect",
+                        "status_code": redirect_status,
+                        "response_truncated": _redirect_truncated,
+                        "latency_ms": round((time.monotonic() - redirect_started) * 1000, 1),
+                    })
                     location = redirect_headers.get("Location", "").strip()
                     if 300 <= redirect_status < 400 and location:
                         destination = urllib.parse.urljoin(url, location)

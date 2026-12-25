@@ -7474,4 +7474,5 @@ the response is not followed and the probe value is not included in results.
 JSON positive and fixed-destination negative tests cover the behavior.
 Within the existing three-field body budget, redirect-named fields are selected
 before ordinary primitive fields so a late `next` field is not crowded out by
-earlier unrelated values.
+earlier unrelated values. Results include redirect-probe status, truncation,
+latency, and a redacted transport error or static skip reason for each probe.
