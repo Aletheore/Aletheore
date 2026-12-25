@@ -1633,7 +1633,7 @@ def _java_process_builder_shell_flow(
     tainted: set[str],
     class_index: dict[str, list[dict[str, object]]],
 ) -> bool:
-    """Follow a stable local ProcessBuilder initialized with a tainted shell command."""
+    """Follow a local ProcessBuilder command only while its state is unambiguous."""
     if "ProcessBuilder" in class_index or not _java_is_declared_receiver_type(
         function, receiver_name, start_call, {"ProcessBuilder"}, class_index,
     ):
@@ -1660,7 +1660,80 @@ def _java_process_builder_shell_flow(
     built_type = value.child_by_field_name("type")
     if built_type is None or _text(source, built_type).rsplit(".", 1)[-1] != "ProcessBuilder":
         return False
+
+    def in_control_flow(node) -> bool:
+        current = node.parent
+        while current is not None and current is not function.node:
+            if current.type in {
+                "if_statement", "for_statement", "enhanced_for_statement", "while_statement",
+                "do_statement", "switch_expression", "switch_statement", "conditional_expression",
+                "try_statement", "catch_clause", "synchronized_statement", "lambda_expression",
+            }:
+                return True
+            current = current.parent
+        return False
+
+    if in_control_flow(declaration):
+        return False
+
     arguments = _java_arguments(value, source)
+    for statement in function.assignments:
+        if not declaration.start_byte < statement.start_byte < start_call.start_byte:
+            continue
+        if in_control_flow(statement):
+            # A conditional write can change which command reaches start().
+            # Leave that state unresolved until the path-sensitive builder
+            # model can prove it.
+            if statement.type == "assignment_expression":
+                left = statement.child_by_field_name("left")
+                if left is not None and _text(source, left).strip() == receiver_name:
+                    return False
+            if any(
+                node.type == "method_invocation"
+                and _java_call_name(node, source) == "command"
+                and node.child_by_field_name("object") is not None
+                and _text(source, node.child_by_field_name("object")).strip() == receiver_name
+                for node in _walk(statement)
+            ):
+                return False
+        if statement.type == "assignment_expression":
+            left = statement.child_by_field_name("left")
+            right = statement.child_by_field_name("right")
+            if left is not None and _text(source, left).strip() == receiver_name:
+                if (
+                    right is not None
+                    and right.type == "object_creation_expression"
+                    and right.child_by_field_name("type") is not None
+                    and _text(source, right.child_by_field_name("type")).rsplit(".", 1)[-1] == "ProcessBuilder"
+                ):
+                    arguments = _java_arguments(right, source)
+                else:
+                    arguments = []
+        for node in _walk(statement):
+            if node.type != "method_invocation":
+                continue
+            owner = node.child_by_field_name("object")
+            method_name = _java_call_name(node, source).casefold()
+            if method_name == "command" and owner is not None and _text(source, owner).strip() == receiver_name:
+                command_arguments = _java_arguments(node, source)
+                if len(command_arguments) == 1:
+                    command_list = command_arguments[0]
+                    if command_list.type == "method_invocation":
+                        factory = _java_call_name(command_list, source).casefold()
+                        factory_owner = command_list.child_by_field_name("object")
+                        owner_name = _text(source, factory_owner).rsplit(".", 1)[-1] if factory_owner else ""
+                        if (factory == "of" and owner_name == "List") or (
+                            factory == "aslist" and owner_name == "Arrays"
+                        ):
+                            command_arguments = _java_arguments(command_list, source)
+                arguments = command_arguments
+            elif any(
+                _contains_identifier(argument, source, {receiver_name})
+                for argument in _java_arguments(node, source)
+            ):
+                # An unresolved helper can mutate the builder through an alias.
+                return False
+
     if len(arguments) < 3:
         return False
     try:
@@ -1675,21 +1748,6 @@ def _java_process_builder_shell_flow(
     if shell_flag.casefold() not in {"-c", "/c", "-command"}:
         return False
 
-    # Any later reassignment or .command(...) mutation invalidates the original
-    # command summary. Branch-sensitive builder state is deliberately not
-    # guessed here.
-    for statement in function.assignments:
-        if not declaration.start_byte < statement.start_byte < start_call.start_byte:
-            continue
-        if statement.type == "assignment_expression":
-            left = statement.child_by_field_name("left")
-            if left is not None and _text(source, left).strip() == receiver_name:
-                return False
-        for node in _walk(statement):
-            if node.type == "method_invocation" and _java_call_name(node, source) == "command":
-                owner = node.child_by_field_name("object")
-                if owner is not None and _text(source, owner).strip() == receiver_name:
-                    return False
     return any(_contains_identifier(argument, source, tainted) for argument in arguments[2:])
 
 

@@ -7640,12 +7640,15 @@ command-array/ProcessBuilder alias coverage.
 ### Track stable Java ProcessBuilder shell aliases (2025-12-25)
 
 The Java native graph now follows a locally initialized, explicitly typed
-`ProcessBuilder` alias to `.start()` when its constructor uses a recognized
-shell and `-c`/`/c`/`-command`, and a tainted value reaches an argument after
-that shell prefix. A later assignment or `.command(...)` mutation invalidates
-the summary; project-defined `ProcessBuilder` types are excluded. Positive,
-ordinary-executable, overwritten-command, `.command(...)` mutation, and
+`ProcessBuilder` alias to `.start()` when its constructor or a later
+`command(String...)`, `command(List.of(...))`, or
+`command(Arrays.asList(...))` call uses a recognized shell and
+`-c`/`/c`/`-command`, and a tainted value reaches an argument after that shell
+prefix. Later assignments and command-setter calls replace the prior summary;
+branch-dependent updates, unresolved helper mutation, and project-defined
+`ProcessBuilder` types are excluded. Positive, ordinary-executable,
+overwritten-command, branch-update, unresolved-helper-mutation, and
 project-defined-type controls pass. The complete native graph-taint test file
-passed (**1,064 tests**), Ruff passed, and
-`git diff --check` passed. This does not model `command(List)`, field-stored
-builders, mutation in helper calls, or branch-sensitive builder state.
+passed (**1,069 tests**), Ruff passed, the complete graph return-flow suite
+passed (**160 tests**), and `git diff --check` passed. Stored field builders
+and arbitrary local list aliases remain outside this model.
