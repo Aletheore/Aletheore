@@ -395,16 +395,16 @@ def _reachable_import_callers(
 _VCPKG_C_CPP_APIS: dict[str, tuple[re.Pattern[str], re.Pattern[str]]] = {
     # Keep this registry deliberately small: each entry requires both the
     # package's canonical public header and a package-specific API prefix.
-    "fmt": (re.compile(r"fmt/.+\.h(?:pp)?$"), re.compile(r"fmt::[A-Za-z_]")),
-    "zlib": (re.compile(r"(?:^|/)zlib\.h$"), re.compile(r"(?:deflate|inflate|compress|uncompress|gz[A-Za-z0-9_]*|crc32|adler32|zlibVersion|zError)\s*$")),
-    "libcurl": (re.compile(r"curl/curl\.h$"), re.compile(r"curl_(?:easy|multi|share|global|version)[A-Za-z0-9_]*\s*$")),
-    "openssl": (re.compile(r"openssl/.+\.h$"), re.compile(r"(?:SSL|EVP|X509|BIO|PEM|RAND|PKCS|OPENSSL)_[A-Za-z0-9_]*\s*$")),
-    "libxml2": (re.compile(r"libxml/.+\.h$"), re.compile(r"(?:xml|html)[A-Z_a-z][A-Za-z0-9_]*\s*$")),
-    "sqlite3": (re.compile(r"sqlite3\.h$"), re.compile(r"sqlite3_[A-Za-z0-9_]*\s*$")),
-    "c-ares": (re.compile(r"ares\.h$"), re.compile(r"ares_[A-Za-z0-9_]*\s*$")),
-    "libssh2": (re.compile(r"libssh2\.h$"), re.compile(r"libssh2_[A-Za-z0-9_]*\s*$")),
-    "libpng": (re.compile(r"png\.h$"), re.compile(r"png_[A-Za-z0-9_]*\s*$")),
-    "libarchive": (re.compile(r"archive\.h$"), re.compile(r"archive_[A-Za-z0-9_]*\s*$")),
+    "fmt": (re.compile(r"fmt/.+\.h(?:pp)?$"), re.compile(r"^(?:::)?fmt::[A-Za-z_]")),
+    "zlib": (re.compile(r"(?:^|/)zlib\.h$"), re.compile(r"^(?:::)?(?:deflate|inflate|compress|uncompress|gz[A-Za-z0-9_]*|crc32|adler32|zlibVersion|zError)\s*$")),
+    "libcurl": (re.compile(r"curl/curl\.h$"), re.compile(r"^(?:::)?curl_(?:easy|multi|share|global|version)[A-Za-z0-9_]*\s*$")),
+    "openssl": (re.compile(r"openssl/.+\.h$"), re.compile(r"^(?:::)?(?:SSL|EVP|X509|BIO|PEM|RAND|PKCS|OPENSSL)_[A-Za-z0-9_]*\s*$")),
+    "libxml2": (re.compile(r"libxml/.+\.h$"), re.compile(r"^(?:::)?(?:xml|html)[A-Z_a-z][A-Za-z0-9_]*\s*$")),
+    "sqlite3": (re.compile(r"sqlite3\.h$"), re.compile(r"^(?:::)?sqlite3_[A-Za-z0-9_]*\s*$")),
+    "c-ares": (re.compile(r"ares\.h$"), re.compile(r"^(?:::)?ares_[A-Za-z0-9_]*\s*$")),
+    "libssh2": (re.compile(r"libssh2\.h$"), re.compile(r"^(?:::)?libssh2_[A-Za-z0-9_]*\s*$")),
+    "libpng": (re.compile(r"png\.h$"), re.compile(r"^(?:::)?png_[A-Za-z0-9_]*\s*$")),
+    "libarchive": (re.compile(r"archive\.h$"), re.compile(r"^(?:::)?archive_[A-Za-z0-9_]*\s*$")),
 }
 
 
