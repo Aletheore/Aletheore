@@ -7666,6 +7666,83 @@ def test_ruby_native_graph_finds_request_input_written_to_event_stream(tmp_path)
     assert finding["flow_source"] == {"file": "controller.rb", "line": 4}
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('request.headers["Origin"]', '"true"', True, True),
+        ("request.headers['origin']", "true", True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ("params[:origin]", '"true"', True, False),
+        ('request.headers["Origin"]', '"false"', True, False),
+        ('request.headers["Origin"]', '"true"', False, False),
+    ],
+)
+def test_ruby_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    handler = (
+        "class Controller\n  def handler(request)\n    headers = {}\n"
+        f'    headers["Access-Control-Allow-Origin"] = {origin_value}\n'
+        + (f'    headers["Access-Control-Allow-Credentials"] = {credentials}\n' if include_credentials else "")
+        + "    headers\n  end\nend\n"
+    )
+    repo = _ruby_repo(tmp_path, handler, "")
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/cors", "framework": "rails"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "ruby-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_ruby_cors_candidate_requires_credentials_on_same_header_map(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(request)\n    headers = {}\n    other = {}\n"
+        '    headers["Access-Control-Allow-Origin"] = request.headers["Origin"]\n'
+        '    other["Access-Control-Allow-Credentials"] = "true"\n'
+        "    headers\n  end\nend\n",
+        "",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/cors", "framework": "rails"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "ruby-graph-cors-origin-reflection" for item in findings)
+
+
+def test_ruby_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler(request)\n    headers = {}\n"
+        '    headers["Access-Control-Allow-Origin"] = request.headers["Origin"]\n'
+        '    headers["Access-Control-Allow-Credentials"] = "true"\n'
+        "    headers\n  end\nend\n",
+        "",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/cors", "framework": "rails"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "ruby-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "controller.rb"
+    assert path["sink"]["file"] == "controller.rb"
+
+
 def test_ruby_native_graph_does_not_treat_ordinary_collection_append_as_sse(tmp_path):
     repo = _ruby_repo(
         tmp_path,

@@ -7270,6 +7270,19 @@ Semgrep taint-model suites passed (**1,054 tests**), Ruff passed, and
 `git diff --check` passed. This remains a LOW/INFO direct `header()` hint; it
 does not follow aliases/helpers or prove branch dominance.
 
+### Add Ruby route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Ruby graph pass now recognizes direct `request.headers["Origin"]` values
+written into an `Access-Control-Allow-Origin` entry when the same header map
+also enables credentials. Static origins, `params` values, false or missing
+credentials, and a different header map are safe controls. Ruby request
+headers are now included in the shared source model. The candidate maps to
+CLI dataflow as `request-input-to-cors-origin-reflection`. The graph-taint,
+shared model, and Semgrep taint-model suites passed (**1,063 tests**), Ruff
+passed, and `git diff --check` passed. This remains a LOW/INFO direct
+assignment hint; it does not prove the map is returned as a response or follow
+aliases/helpers and branches.
+
 ### Add Swift/Vapor route-local credentialed CORS Origin reflection (2026-12-25)
 
 The Swift graph pass now detects direct `req.headers.first(name: "Origin")`

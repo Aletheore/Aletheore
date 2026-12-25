@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import ast as python_ast
 from dataclasses import replace
 from pathlib import Path
 
@@ -498,6 +499,54 @@ def _ruby_header_log_sinks(function: _Function):
                 yield node, args[0]
 
 
+def _ruby_cors_reflection_sink(function: _Function, assignment) -> bool:
+    """Match direct request Origin reflection and credentials on one header map."""
+    if assignment.type != "assignment":
+        return False
+    target = assignment.child_by_field_name("left")
+    value = assignment.child_by_field_name("right")
+    if target is None or value is None or target.type != "element_reference" or len(target.named_children) < 2:
+        return False
+    receiver = _text(function.source, target.named_children[0]).replace(" ", "").casefold()
+    try:
+        key = python_ast.literal_eval(_text(function.source, target.named_children[1]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(key, str) or key.casefold() != "access-control-allow-origin":
+        return False
+    if not re.search(
+        r"\b(?:request|req)\s*\.\s*headers\s*\[\s*['\"]Origin['\"]\s*\]",
+        _text(function.source, value),
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.assignments:
+        if other == assignment or other.type != "assignment":
+            continue
+        other_target = other.child_by_field_name("left")
+        other_value = other.child_by_field_name("right")
+        if other_target is None or other_value is None or other_target.type != "element_reference" or len(other_target.named_children) < 2:
+            continue
+        if _text(function.source, other_target.named_children[0]).replace(" ", "").casefold() != receiver:
+            continue
+        try:
+            other_key = python_ast.literal_eval(_text(function.source, other_target.named_children[1]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = _text(function.source, other_value).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_key, str)
+            and other_key.casefold() == "access-control-allow-credentials"
+            and (credential_text.casefold() == "true" or credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true")
+        ):
+            return True
+    return False
+
+
 def _ruby_header_log_sanitized(node, source: bytes) -> bool:
     while node.type in {"parenthesized_statements", "argument_list"} and len(node.named_children) == 1:
         node = node.named_children[0]
@@ -871,6 +920,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             for header_log_sink, value in _ruby_header_log_sinks(current):
                 if _ruby_header_log_sanitized(value, current.source):
                     continue
+                cors_flow = _ruby_cors_reflection_sink(current, header_log_sink)
                 header_log_tainted = _ruby_tainted_names_at(
                     current, set(seed_names), header_log_sink.start_byte, fx["general"]
                 )
@@ -885,25 +935,29 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     (source.start_point[0] + 1 for source in direct_sources),
                     default=source_line,
                 )
-                rule_id = "ruby-graph-header-log-injection"
+                rule_id = "ruby-graph-cors-origin-reflection" if cors_flow else "ruby-graph-header-log-injection"
                 identity = (current.path, line, root.path, header_source_line, rule_id)
                 if identity in seen:
                     continue
                 seen.add(identity)
                 findings.append({
                     "tool": "aletheore_graph", "rule_id": rule_id,
-                    "rule_name": "Request input may reach an HTTP header or log sink",
+                    "rule_name": (
+                        "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                        if cors_flow else "Request input may reach an HTTP header or log sink"
+                    ),
                     "severity": "info", "type": "vulnerability", "category": "security",
-                    "cwe": ["CWE-113", "CWE-117"], "confidence": "LOW", "hint": True,
+                    "cwe": ["CWE-942"] if cors_flow else ["CWE-113", "CWE-117"], "confidence": "LOW", "hint": True,
                     "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                     "path": current.path, "line": line,
                     "message": (
-                        "Request-derived Ruby input may reach an HTTP header or logger without a recognized "
+                        "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                        if cors_flow else "Request-derived Ruby input may reach an HTTP header or logger without a recognized "
                         "CR/LF removal check; reject control characters and use structured logging."
                     ),
                     "flow_source": {
-                        "file": current.path if direct_sources else flow_source_file,
-                        "line": header_source_line,
+                        "file": current.path if cors_flow or direct_sources else flow_source_file,
+                        "line": value.start_point[0] + 1 if cors_flow else header_source_line,
                     },
                     "flow_hops": list(hops),
                 })

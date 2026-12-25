@@ -36,6 +36,7 @@ from aletheore.static_analysis.graph_taint_models import (
         ("php", "common", '$_SERVER["HTTP_ORIGIN"]'),
         ("php", "common", "$_SERVER['HTTP_ORIGIN']"),
         ("ruby", "rails", "params[:id]"),
+        ("ruby", "common", 'request.headers["Origin"]'),
         ("rust", "axum", "Query(id): Query<Item>"),
         ("kotlin", "ktor", "call.request.queryParameters"),
         ("swift", "vapor", "req.query"),
