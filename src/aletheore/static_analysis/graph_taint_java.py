@@ -1744,6 +1744,141 @@ def _java_is_url_value(function: _Function, receiver, call) -> bool:
     )
 
 
+def _java_command_array_shell_flow(
+    function: _Function,
+    array_expression,
+    sink_call,
+    tainted: set[str],
+) -> list | None:
+    """Resolve a simple local Java string array used as a shell command."""
+    source = function.source
+
+    def initializer(node):
+        if node is None:
+            return None
+        if node.type == "array_initializer":
+            return node
+        if node.type == "array_creation_expression":
+            return node.child_by_field_name("value")
+        return None
+
+    if array_expression.type == "identifier":
+        array_name = _text(source, array_expression)
+        declarations = []
+        for statement in function.assignments:
+            if statement.type != "local_variable_declaration" or statement.start_byte >= sink_call.start_byte:
+                continue
+            for node in _walk(statement):
+                if node.type != "variable_declarator":
+                    continue
+                name = node.child_by_field_name("name")
+                if name is not None and _text(source, name) == array_name:
+                    declarations.append(node)
+        if len(declarations) != 1:
+            return None
+        array_declaration = declarations[0]
+        array_value = array_declaration.child_by_field_name("value")
+        if array_value is None:
+            return None
+        for statement in function.assignments:
+            if not array_declaration.start_byte < statement.start_byte < sink_call.start_byte:
+                continue
+            if statement.type == "assignment_expression":
+                left = statement.child_by_field_name("left")
+                if left is not None and _text(source, left).strip() == array_name:
+                    return None
+        array_expression = initializer(array_value)
+    else:
+        array_expression = initializer(array_expression)
+    if array_expression is None:
+        return None
+    elements = list(array_expression.named_children)
+    if len(elements) < 3:
+        return None
+    array_position = array_expression.start_byte
+
+    def branch_signature(node) -> tuple[tuple[int, str], ...]:
+        signature = []
+        child = node
+        parent = child.parent
+        while parent is not None and parent is not function.node:
+            if parent.type == "if_statement":
+                consequence = parent.child_by_field_name("consequence")
+                alternative = parent.child_by_field_name("alternative")
+                branch = "then" if consequence is not None and child == consequence else "else" if alternative is not None and child == alternative else "other"
+                signature.append((parent.start_byte, branch))
+            child, parent = parent, parent.parent
+        return tuple(signature)
+
+    def compatible(*signatures: tuple[tuple[int, str], ...]) -> bool:
+        branches: dict[int, str] = {}
+        for signature in signatures:
+            for conditional, branch in signature:
+                prior = branches.get(conditional)
+                if prior is not None and prior != branch:
+                    return False
+                branches[conditional] = branch
+        return True
+
+    def literal_options(node) -> list[tuple[str, tuple[tuple[int, str], ...], int, object]]:
+        if node.type == "string_literal":
+            try:
+                value = python_ast.literal_eval(_text(source, node))
+            except (RecursionError, SyntaxError, ValueError):
+                return []
+            return [(value, branch_signature(node), node.start_byte, node)] if isinstance(value, str) else []
+        if node.type != "identifier":
+            return []
+        name = _text(source, node)
+        writes: list[tuple[object, tuple[tuple[int, str], ...], int]] = []
+        for statement in function.assignments:
+            if statement.start_byte >= array_position:
+                continue
+            for candidate in _walk(statement):
+                if candidate.type == "variable_declarator":
+                    target = candidate.child_by_field_name("name")
+                    value = candidate.child_by_field_name("value")
+                    if target is not None and _text(source, target) == name and value is not None:
+                        writes.append((value, branch_signature(candidate), value.start_byte))
+                elif candidate.type == "assignment_expression":
+                    target = candidate.child_by_field_name("left")
+                    value = candidate.child_by_field_name("right")
+                    if target is not None and target.type == "identifier" and _text(source, target) == name and value is not None:
+                        writes.append((value, branch_signature(candidate), value.start_byte))
+        options = []
+        for value_node, signature, position in writes:
+            if value_node.type != "string_literal":
+                return []
+            try:
+                value = python_ast.literal_eval(_text(source, value_node))
+            except (RecursionError, SyntaxError, ValueError):
+                return []
+            if not isinstance(value, str):
+                return []
+            if any(
+                later_position > position and compatible(signature, later_signature)
+                for _later_value, later_signature, later_position in writes
+            ):
+                continue
+            options.append((value, signature, position, value_node))
+        return options
+
+    shell_options = literal_options(elements[0])
+    flag_options = literal_options(elements[1])
+    for executable, shell_branch, _shell_pos, shell_node in shell_options:
+        if not re.search(r"(?:^|[/\\])(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?$", executable, re.IGNORECASE):
+            continue
+        for flag, flag_branch, _flag_pos, flag_node in flag_options:
+            if flag.casefold() not in {"-c", "/c", "-command"}:
+                continue
+            for argument in elements[2:]:
+                if _contains_identifier(argument, source, tainted) and compatible(
+                    shell_branch, flag_branch, branch_signature(argument),
+                ):
+                    return [shell_node, flag_node, argument]
+    return None
+
+
 def _java_process_builder_shell_flow(
     function: _Function,
     receiver_name: str,
@@ -1792,9 +1927,10 @@ def _java_process_builder_shell_flow(
         return None
 
     if in_control_flow(declaration):
-        return False
+        return None
 
     arguments = _java_arguments(value, source)
+    command_proof_line = None
 
     def list_builder_arguments(list_name: str, command_call) -> list | None:
         """Resolve a local command list only while its mutations are explicit."""
@@ -1907,6 +2043,17 @@ def _java_process_builder_shell_flow(
         resolved = list_builder_arguments(_text(source, arguments[0]), value)
         if resolved is not None:
             arguments = resolved
+        else:
+            resolved_array = _java_command_array_shell_flow(
+                function, arguments[0], value, tainted,
+            )
+            if resolved_array is not None:
+                arguments = resolved_array
+                command_proof_line = value.start_point[0] + 1
+            else:
+                command_proof_line = None
+    else:
+        command_proof_line = None
 
     for statement in function.assignments:
         if not declaration.start_byte < statement.start_byte < start_call.start_byte:
@@ -1947,9 +2094,11 @@ def _java_process_builder_shell_flow(
             method_name = _java_call_name(node, source).casefold()
             if method_name == "command" and owner is not None and _text(source, owner).strip() == receiver_name:
                 command_arguments = _java_arguments(node, source)
+                command_proof_line = None
                 if len(command_arguments) == 1:
                     command_list = command_arguments[0]
                     if command_list.type == "method_invocation":
+                        command_proof_line = None
                         factory = _java_call_name(command_list, source).casefold()
                         factory_owner = command_list.child_by_field_name("object")
                         owner_name = _text(source, factory_owner).rsplit(".", 1)[-1] if factory_owner else ""
@@ -1961,6 +2110,18 @@ def _java_process_builder_shell_flow(
                         resolved = list_builder_arguments(_text(source, command_list), node)
                         if resolved is not None:
                             command_arguments = resolved
+                            command_proof_line = None
+                        else:
+                            resolved_array = _java_command_array_shell_flow(
+                                function, command_list, node, tainted,
+                            )
+                            if resolved_array is not None:
+                                command_arguments = resolved_array
+                                command_proof_line = node.start_point[0] + 1
+                    else:
+                        command_proof_line = None
+                else:
+                    command_proof_line = None
                 arguments = command_arguments
             elif any(
                 _contains_identifier(argument, source, {receiver_name})
@@ -1983,17 +2144,20 @@ def _java_process_builder_shell_flow(
     if shell_flag.casefold() not in {"-c", "/c", "-command"}:
         return None
 
-    return next((
+    tainted_argument = next((
         argument.start_point[0] + 1
         for argument in arguments[2:]
         if _contains_identifier(argument, source, tainted)
     ), None)
+    return command_proof_line or tainted_argument
+
+
 def _java_command_sink(
     function: _Function,
     call,
     tainted: set[str],
     class_index: dict[str, list[dict[str, object]]],
-) -> bool:
+) -> tuple[bool, int | None]:
     """Recognize request-tainted values reaching an explicitly invoked shell."""
     name = _java_call_name(call, function.source).casefold()
     receiver_node = call.child_by_field_name("object")
@@ -2002,11 +2166,12 @@ def _java_command_sink(
         name == "start"
         and receiver_node is not None
         and receiver_node.type == "identifier"
-        and _java_process_builder_shell_flow(
+    ):
+        command_line = _java_process_builder_shell_flow(
             function, _text(function.source, receiver_node), call, tainted, class_index,
         )
-    ):
-        return True
+        if command_line is not None:
+            return True, command_line
     runtime_alias = (
         name == "exec"
         and receiver_node is not None
@@ -2020,15 +2185,17 @@ def _java_command_sink(
         (name == "exec" and ("runtime" in receiver or runtime_alias))
         or (name == "start" and "processbuilder" in receiver)
     ):
-        return False
+        return False, None
+    if name == "exec":
+        command_arguments = _java_arguments(call, function.source)
+        if command_arguments and _java_command_array_shell_flow(function, command_arguments[0], call, tainted) is not None:
+            return True, None
     invocation = _text(function.source, call)
     if not re.search(r"\b(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?\b", invocation, re.IGNORECASE):
-        return False
+        return False, None
     if not re.search(r'"[^\"]*(?:-c|/c|-command)[^\"]*"', invocation, re.IGNORECASE):
-        return False
-    return _contains_identifier(call, function.source, tainted)
-
-
+        return False, None
+    return _contains_identifier(call, function.source, tainted), None
 def _java_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _java_call_name(call, function.source).casefold() != "sendredirect":
         return False
