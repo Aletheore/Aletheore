@@ -750,6 +750,7 @@ def annotate_route_reachable_findings(
                             "java-graph-cross-file-cors-origin-reflection",
                             "kotlin-graph-cors-origin-reflection",
                             "csharp-graph-cors-origin-reflection",
+                            "swift-graph-cors-origin-reflection",
                         }
                         else "request-input-to-header-log-injection"
                         if finding.get("rule_id") in {

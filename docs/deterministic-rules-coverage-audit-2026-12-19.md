@@ -7257,3 +7257,14 @@ dataflow as `request-input-to-cors-origin-reflection`. The graph-taint suite
 passed (**953 tests**), Ruff passed, and `git diff --check` passed. This is a
 LOW/INFO direct-call hint; it does not follow aliases/helpers, prove branch
 dominance, or model CORS middleware.
+
+### Add Swift/Vapor route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Swift graph pass now detects direct `req.headers.first(name: "Origin")`
+values written through `response.headers` when the same response enables
+credentials. Fixed origins, query values, false or absent credentials are
+safe controls. The candidate maps to CLI dataflow as
+`request-input-to-cors-origin-reflection`. The graph-taint suite passed
+(**960 tests**), Ruff passed, and `git diff --check` passed. This is a
+LOW/INFO direct-call hint and does not follow aliases/helpers, prove branch
+dominance, or model CORS middleware.

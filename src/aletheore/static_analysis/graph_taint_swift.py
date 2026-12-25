@@ -217,6 +217,71 @@ def _swift_header_log_sink(function: _Function, call, tainted: set[str]) -> str 
     ) else None
 
 
+def _swift_cors_reflection_sink(function: _Function, call) -> bool:
+    """Match direct Vapor Origin reflection and credentials on one response."""
+    if call.type != "call_expression":
+        return False
+    called = _swift_called_expression(call)
+    qualified = _text(function.source, called)
+    method = _swift_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in qualified else ""
+    if method not in {"add", "replaceoradd"} or not receiver.endswith(".headers"):
+        return False
+
+    def named_arg(args, label: str):
+        for argument in args:
+            if _text(function.source, argument).lstrip().startswith(label + ":"):
+                return _swift_argument_value(argument)
+        return None
+
+    args = _swift_arguments(call)
+    name_node = named_arg(args, "name")
+    value_node = named_arg(args, "value")
+    if name_node is None or value_node is None:
+        return False
+    try:
+        header_name = python_ast.literal_eval(_text(function.source, name_node))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
+        return False
+    if not re.search(
+        r"\b(?:request|req)\s*\.\s*headers\s*\.\s*first\s*\(\s*name\s*:\s*['\"]Origin['\"]\s*\)",
+        _text(function.source, value_node),
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.calls:
+        if other == call or other.type != "call_expression":
+            continue
+        other_called = _swift_called_expression(other)
+        other_qualified = _text(function.source, other_called)
+        other_receiver = other_qualified.rsplit(".", 1)[0].replace(" ", "").casefold() if "." in other_qualified else ""
+        if other_receiver != receiver or _swift_call_name(other, function.source).casefold() not in {"add", "replaceoradd"}:
+            continue
+        other_args = _swift_arguments(other)
+        other_name_node = named_arg(other_args, "name")
+        other_value_node = named_arg(other_args, "value")
+        if other_name_node is None or other_value_node is None:
+            continue
+        try:
+            other_name = python_ast.literal_eval(_text(function.source, other_name_node))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        credential_text = _text(function.source, other_value_node).strip()
+        try:
+            credential_value = python_ast.literal_eval(credential_text)
+        except (RecursionError, SyntaxError, ValueError):
+            credential_value = None
+        if (
+            isinstance(other_name, str)
+            and other_name.casefold() == "access-control-allow-credentials"
+            and (credential_text.casefold() == "true" or credential_value is True or isinstance(credential_value, str) and credential_value.casefold() == "true")
+        ):
+            return True
+    return False
+
+
 def _swift_tainted_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
     names = set(seeds)
     for assignment in fx_steps(function, fx):
@@ -778,24 +843,32 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _swift_cors_reflection_sink(current, sink)
+                    if not cross_file and not cors_flow:
+                        continue
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _swift_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _swift_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _swift_is_command_sink(current, sink, tainted)
+                        sql_flow = cross_file and _swift_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _swift_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _swift_is_command_sink(current, sink, tainted)
                     path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _swift_is_path_sink(current, sink, path_tainted)
+                        path_flow = cross_file and _swift_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
-                        xss_flow = _swift_is_xss_sink(current, sink, html_tainted)
-                    header_log_flow = _swift_header_log_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow:
+                        xss_flow = cross_file and _swift_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _swift_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _swift_argument_value(_swift_arguments(sink)[-1]) if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "swift-graph-cors-origin-reflection" if cors_flow else
                         "swift-graph-cross-file-ssrf" if ssrf_flow else
                         "swift-graph-cross-file-command-injection" if command_flow else
                         "swift-graph-cross-file-path-traversal" if path_flow else
@@ -811,6 +884,8 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -819,11 +894,13 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Swift input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Swift input reaches a shell command through Aletheore's resolved cross-file call graph; avoid system/popen or use fixed command arguments."
                             if command_flow else "Request-derived Swift input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
@@ -831,7 +908,8 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             if xss_flow else "Request-derived Swift input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                             if not header_log_flow else "Request-derived Swift input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):

@@ -9239,6 +9239,70 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_webkit_html(tmp
     assert finding["path"] == "Db.swift"
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('req.headers.first(name: "Origin") ?? ""', '"true"', True, True),
+        ('req.headers.first(name: "origin") ?? ""', '"true"', True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ('req.query["origin"] ?? ""', '"true"', True, False),
+        ('req.headers.first(name: "Origin") ?? ""', '"false"', True, False),
+        ('req.headers.first(name: "Origin") ?? ""', '"true"', False, False),
+    ],
+)
+def test_swift_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    handler = (
+        "import Vapor\n"
+        "struct Controller {\n"
+        "  func handler(_ req: Request) -> Response {\n"
+        "    let response = Response()\n"
+        f'    response.headers.replaceOrAdd(name: "Access-Control-Allow-Origin", value: {origin_value})\n'
+        + (f'    response.headers.replaceOrAdd(name: "Access-Control-Allow-Credentials", value: {credentials})\n' if include_credentials else "")
+        + "    return response\n  }\n}"
+    )
+    repo = _swift_repo(tmp_path, handler, "import Vapor\nstruct Db {}\n")
+
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/cors", "framework": "vapor"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "swift-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_swift_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        "import Vapor\n"
+        "struct Controller {\n"
+        "  func handler(_ req: Request) -> Response {\n"
+        "    let response = Response()\n"
+        '    response.headers.replaceOrAdd(name: "Access-Control-Allow-Origin", value: req.headers.first(name: "Origin") ?? "")\n'
+        '    response.headers.replaceOrAdd(name: "Access-Control-Allow-Credentials", value: "true")\n'
+        "    return response\n  }\n}",
+        "import Vapor\nstruct Db {}\n",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/cors", "framework": "vapor"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["swift"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "swift-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "Controller.swift"
+    assert path["sink"]["file"] == "Controller.swift"
+
+
 def test_swift_graph_taint_parses_empty_tuple_values_without_offset_drift(tmp_path):
     source = b"func validate() { return .success(()); sink() }\n"
     (tmp_path / "Validation.swift").write_bytes(source)
