@@ -847,6 +847,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "python-graph-sensitive-data-in-logs",
                             "javascript-graph-sensitive-data-in-logs",
+                            "go-graph-sensitive-data-in-logs",
                         }
                         else "request-input-to-sql"
                     ),

@@ -1494,7 +1494,7 @@ runtime_models:
     path-sanitizers: [GetFileName]
     header-log-sanitizers: [Replace]
   go:
-    common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
+    common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b', '\b(?:r|req|request)\s*\.\s*Header\s*\.\s*Get\s*\(', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
     echo: ['\b\w+\s*\.\s*(?:QueryParam|Param|FormValue|FormParams|Header)\s*\(']
     fiber: ['\b\w+\s*\.\s*(?:Query|Params|BodyParser)\s*\(']
     gin: ['\b\w+\s*\.\s*(?:Query|GetQuery|DefaultQuery|PostForm|Param|GetHeader)\s*\(']
