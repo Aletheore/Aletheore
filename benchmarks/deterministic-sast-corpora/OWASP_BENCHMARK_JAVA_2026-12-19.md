@@ -810,7 +810,7 @@ The added `weak-crypto-obsolete-algorithms` review hint was replayed separately 
 
 On the 246 scorable CWE-327 cases, the new rule alone scored **130 TP / 0 FP / 0 FN / 116 TN** (100.0% precision, 100.0% recall, 100.0% specificity). It emitted 227 findings across the full scanned Java tree; the other findings fall outside the CWE-327 scoring slice or its scorable cases and are not counted as CWE-327 false positives. The existing `weak-crypto-ecb` rule alone scored **0 TP / 27 FP / 130 FN / 89 TN** on the same slice. Running both rules yielded **130 TP / 27 FP / 0 FN / 89 TN** (82.8% precision, 100.0% recall, 76.7% specificity); all 27 false positives came from the existing ECB hint. This isolates the DES/3DES coverage gain while keeping the remaining ECB noise visible.
 
-One positive and one safe-control fixture are included for each of the 13 supported languages. The full local deterministic marked-line Semgrep catalog gate passed (one test; all fixture markers checked). The OWASP outputs are rule-focused replays, not a new full-catalog score, and remain planted-benchmark development evidence rather than held-out promotion evidence. The rule remains LOW confidence / INFO.
+Two positive API examples (DES-family and RC4) plus one modern AEAD safe control are included in each of the 13 supported languages. The full local deterministic marked-line Semgrep catalog gate passed (one test; all fixture markers checked). The OWASP outputs are rule-focused replays, not a new full-catalog score, and remain planted-benchmark development evidence rather than held-out promotion evidence. The rule remains LOW confidence / INFO.
 
 Reproduction uses the pinned checkout and label file above:
 
