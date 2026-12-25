@@ -8361,3 +8361,22 @@ arguments as well. On the same pinned 1.2 corpus, CWE-328 improved from 28 TP /
 catalog replay completed with zero scan errors, skipped rules, or taint
 fixpoint timeouts. This is a planted-corpus development result; the rule stays
 LOW/INFO pending held-out precision evidence.
+
+
+### Resolve bundled Java weak-hash configuration (2026-12-26)
+
+The remaining 40 CWE-328 misses were not unknowable runtime values: the
+pinned repository includes a classpath `benchmark.properties` file with
+`hashAlg1=MD5`, while the 33 safe cases load `hashAlg2=SHA-256`. Added a
+native scanner that resolves a unique classpath resource, reads Java
+properties, and follows the resolved key through a local `Properties.getProperty`
+assignment into `MessageDigest.getInstance`. The scanner abstains on ambiguous
+resources and unknown mutation paths, and its finding carries both the config
+source and digest sink locations.
+
+The custom scan found 40 vulnerable cases and no safe-case hits. Combined with
+the filtered 514-rule Semgrep replay, CWE-328 scored **129 TP / 0 FP / 0 FN /
+107 TN**. Overall across the ten scored CWEs, the combined result is **1,100
+TP / 55 FP / 232 FN / 1,227 TN**. Seven focused scanner tests and 93 combined
+scanner/orchestrator/cache/deterministic-rule tests passed. This is planted
+benchmark development evidence, not held-out precision evidence.
