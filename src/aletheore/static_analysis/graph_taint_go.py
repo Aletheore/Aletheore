@@ -399,23 +399,91 @@ def _go_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
 
 
 def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
-    qualified = _text(function.source, call.child_by_field_name("function"))
-    if qualified not in {
-        "os.Open", "os.OpenFile", "os.ReadFile", "ioutil.ReadFile", "ioutil.WriteFile",
-        "os.Create", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll",
-        "os.Stat", "os.Lstat", "os.Chmod", "os.Chown",
-        "os.Rename", "os.Link",
-    }:
+    target = call.child_by_field_name("function")
+    if target is None or target.type != "selector_expression":
+        return False
+    receiver = target.child_by_field_name("operand")
+    method = target.child_by_field_name("field")
+    if receiver is None or receiver.type != "identifier" or method is None:
+        return False
+    package_name = _text(function.source, receiver)
+    method_name = _text(function.source, method)
+    if not _go_imported_filesystem_sink(function, package_name, method_name):
         return False
     args = _go_arguments(call)
     if not args:
         return False
-    paths = args[:2] if qualified in {"os.Rename", "os.Link"} else args[:1]
+    paths = args[:2] if method_name in {"Rename", "Link"} else args[1:2] if method_name == "Symlink" else args[:1]
     return any(
         not (path.type == "call_expression" and _go_is_path_sanitizer(path, function.source))
         and (_go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
         for path in paths
     )
+
+
+def _go_imported_filesystem_sink(function: _Function, package_name: str, method_name: str) -> bool:
+    """Resolve filesystem APIs only when their package binding imports the Go standard library."""
+    sinks = {
+        "os": {
+            "Open", "OpenFile", "ReadFile", "WriteFile", "Create", "Mkdir", "MkdirAll",
+            "Remove", "RemoveAll", "Stat", "Lstat", "Chmod", "Chown", "Rename", "Link",
+            "Symlink",
+        },
+        "io/ioutil": {"ReadFile", "WriteFile"},
+    }
+    root = function.node
+    while root.parent is not None:
+        root = root.parent
+    imported_paths = set()
+    for declaration in root.named_children:
+        if declaration.type != "import_declaration":
+            continue
+        for spec in declaration.named_children:
+            if spec.type != "import_spec":
+                continue
+            path_node = spec.child_by_field_name("path")
+            if path_node is None:
+                continue
+            import_path = _text(function.source, path_node).strip('"`')
+            alias_node = spec.child_by_field_name("name")
+            bound_name = (
+                _text(function.source, alias_node)
+                if alias_node is not None
+                else import_path.rsplit("/", 1)[-1]
+            )
+            if bound_name == package_name:
+                imported_paths.add(import_path)
+    if len(imported_paths) != 1 or method_name not in sinks.get(next(iter(imported_paths)), set()):
+        return False
+
+    # A local parameter or declaration can shadow the package binding. Skip
+    # the entire function in that case rather than treating an arbitrary
+    # receiver with an os-like name as a standard-library filesystem API.
+    if package_name in function.parameters:
+        return False
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type == "short_var_declaration":
+            left = node.child_by_field_name("left")
+            if left is not None and any(
+                item.type == "identifier" and _text(function.source, item) == package_name
+                for item in _walk(left)
+            ):
+                return False
+        elif node.type == "var_spec":
+            if any(
+                _text(function.source, item) == package_name
+                for item in node.children_by_field_name("name")
+            ):
+                return False
+        elif node.type == "range_clause":
+            left = node.child_by_field_name("left")
+            if left is not None and any(
+                item.type == "identifier" and _text(function.source, item) == package_name
+                for item in _walk(left)
+            ):
+                return False
+    return True
 
 
 def _go_call_name(call, source: bytes) -> str:
