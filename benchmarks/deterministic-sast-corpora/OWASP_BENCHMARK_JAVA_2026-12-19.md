@@ -914,3 +914,36 @@ Combined normalized JSON SHA-256:
 `6dc7eec38a0cc88cce0f079c4e86117b8e0a6a35339df2c9a7e30115241ab0ee`.
 Combined score SHA-256:
 `d0dd1a5f3276904e303f10888e14670f93567e33f0dea7eea6703259bf226fcb`.
+
+
+### CWE-643 Java XPath precision and graph coverage (2026-12-26)
+
+The full 514-rule Semgrep replay was post-filtered with Aletheore's Java
+constant-branch proof. It removed 13 `java-xpath-injection` hits where the
+request value was assigned only on a branch proven unreachable. The proof
+keeps findings when the request value is selected by the constant condition,
+and is scoped to the XPath `evaluate`/`compile` sinks.
+
+Aletheore's native Java graph pass then analyzed the 35 mapped servlet
+`doPost` handlers labeled CWE-643. It followed request-derived expressions
+through cross-file calls and request-wrapper return values to typed
+`javax.xml.xpath.XPath` sinks. It produced 15 candidates for the 15 vulnerable
+cases and none for the 20 safe cases, with 7,837 call edges and zero skips.
+The combined CWE-643 case-level result is **15 TP / 0 FP / 0 FN / 20 TN**
+(100% precision, recall, and specificity). Across all 10 supported benchmark
+CWEs, the combined result is **1,061 TP / 42 FP / 271 FN / 1,240 TN** (96.2%
+precision, 79.7% recall, 96.7% specificity, and 87.1% F1).
+
+The combined score normalizes the separate native graph candidates into the
+benchmark scorer's result schema; the native graph output is also saved
+separately. These remain planted-benchmark development results and do not
+establish held-out precision on real repositories.
+
+Artifacts are saved outside the repository under `/private/tmp`:
+
+- Native CWE-643 graph output: SHA-256
+  `19a0280d1bbd266e97aa1fbed3cf9aa26b34b0ada4c1a36d0151cadd819369c6`.
+- Combined filtered findings: SHA-256
+  `9ea4ed058afe5f5f06c5db8732eb715a88a19dae10d4bbe03b336589b3ce28a9`.
+- Combined score: SHA-256
+  `5716066e75f012a2e42530d8f1cb98f4846afeb6954fa50d14af6e1b8a57ea03`.
