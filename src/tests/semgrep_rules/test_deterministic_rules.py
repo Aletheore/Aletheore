@@ -2285,17 +2285,20 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         _filter_proven_dead_java_findings,
         _filter_proven_python_path_containment_findings,
     )
-    from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
     from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
     from aletheore.static_analysis.swift_recursion_filter import filter_proven_swift_overload_recursion
     from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 
-    payload["results"].extend(java_graph_xss_findings(scan_fixtures))
     payload["results"] = _filter_proven_dead_java_findings(payload["results"], scan_fixtures)
     payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
     payload["results"] = filter_proven_java_overload_recursion(payload["results"], scan_fixtures)
     payload["results"] = filter_proven_swift_overload_recursion(payload["results"], scan_fixtures)
     payload["results"] = filter_go_ssrf_non_http_get_findings(payload["results"], scan_fixtures)
+    # Keep cross-file proof results after local-only filters: a stronger graph
+    # source-to-sink proof must not be erased by a weaker single-file pass.
+    from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
+
+    payload["results"].extend(java_graph_xss_findings(scan_fixtures))
 
     safe_controls = set()
     for rule_id, fixture_name in CASES:
