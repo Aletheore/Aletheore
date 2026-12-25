@@ -69,6 +69,7 @@ def test_java_external_access_protocols_are_reported_but_empty_values_are_safe(t
         "  void configure(DocumentBuilderFactory factory, String protocols) {\n"
         '    factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "all");\n'
         '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file,http");\n'
+        '    factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "file");\n'
         '    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");\n'
         '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");\n'
         "    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, protocols);\n"
@@ -84,7 +85,7 @@ def test_java_external_access_protocols_are_reported_but_empty_values_are_safe(t
     findings, reason = _analyze(path, path.name)
 
     assert reason is None
-    assert [finding["line"] for finding in findings] == [3, 4, 9]
+    assert [finding["line"] for finding in findings] == [3, 4, 5, 10]
     assert all(finding["rule_id"] == "java-xml-entity-expansion-enabled" for finding in findings)
 
 
@@ -95,6 +96,7 @@ def test_kotlin_external_access_protocols_are_reported_but_empty_values_are_safe
         "  fun configure(factory: DocumentBuilderFactory) {\n"
         '    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "all")\n'
         '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file")\n'
+        '    factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "file")\n'
         '    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")\n'
         '    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")\n'
         '    var allowed = "all"\n'
@@ -109,5 +111,5 @@ def test_kotlin_external_access_protocols_are_reported_but_empty_values_are_safe
     findings, reason = _analyze(path, path.name)
 
     assert reason is None
-    assert [finding["line"] for finding in findings] == [3, 4, 8]
+    assert [finding["line"] for finding in findings] == [3, 4, 5, 9]
     assert all(finding["rule_id"] == "kotlin-xml-entity-expansion-enabled" for finding in findings)
