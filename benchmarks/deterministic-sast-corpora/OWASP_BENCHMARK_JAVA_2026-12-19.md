@@ -825,3 +825,27 @@ python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \\
 ```
 
 Scan JSON SHA-256: `da71706dc7c987b71986007cf5a98e105c5f51856d66a344c53aa1c43698cb56`. Score JSON SHA-256: `d66b2a0b9f44b20d8998efc0e181402414aae0c9748950b903d003d6e6e6e483`. Combined old/new scan SHA-256: `c0bb490889d457782b3027dfdcea261945288fdd07fb9050f58c3a14af3779eb`; combined score SHA-256: `c172898e0ea4759e85e8675d4ea93fa7010457deea2017b39e65da17fbd0cd03`. All three Semgrep runs completed with zero errors, skipped rules, or fixpoint timeouts.
+
+
+## Full-catalog replay after CWE-330 coverage (2026-12-26)
+
+The live 514-rule catalog was materialized with shared taint models and replayed against the pinned OWASP Benchmark Java 1.2 checkout (commit 86d670ff5ef683a73ba81926c7ba69412e77d364) using Semgrep 1.177.0. The scan covered 2,766 Java files; 86 rules were applicable. It produced 3,785 findings with **zero scan errors, skipped rules, or fixpoint timeouts**. The 2,614 scorable cases cover ten CWEs; 126 cases in the corpus are outside the scorer's supported/eligible labels.
+
+Raw case-level totals: **999 TP / 423 FP / 333 FN / 859 TN** (70.3% precision, 75.0% recall, 67.0% specificity, 72.5% F1). Applying the production Java dead-branch proof filter: **999 / 55 / 333 / 1,227** (94.8% precision, 75.0% recall, 95.7% specificity, 83.7% F1).
+
+| CWE | TP | FP | FN | TN | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CWE-22 | 57 | 3 | 76 | 132 | 95.0% | 42.9% |
+| CWE-78 | 46 | 3 | 80 | 122 | 93.9% | 36.5% |
+| CWE-79 | 220 | 9 | 26 | 200 | 96.1% | 89.4% |
+| CWE-89 | 227 | 0 | 45 | 232 | 100.0% | 83.5% |
+| CWE-90 | 23 | 0 | 4 | 32 | 100.0% | 85.2% |
+| CWE-327 | 130 | 27 | 0 | 89 | 82.8% | 100.0% |
+| CWE-328 | 28 | 0 | 101 | 107 | 100.0% | 21.7% |
+| CWE-330 | 218 | 0 | 0 | 275 | 100.0% | 100.0% |
+| CWE-614 | 36 | 0 | 0 | 31 | 100.0% | 100.0% |
+| CWE-643 | 14 | 13 | 1 | 7 | 51.9% | 93.3% |
+
+The Java CWE-330 source-to-sensitive-cookie/session flow rule and bounded weak-random byte encoding companion now cover all 218 vulnerable cases with no safe-case alerts. The 27 CWE-327 safe-case alerts remain attributable to the older AES/ECB hint. Results are development evidence on the planted benchmark, not held-out repository precision or promotion evidence.
+
+Full scan JSON SHA-256: 4de94ca82feed76e3b6d4e51d7bcd7ee07461aa294ce9c9b1a9e78d5b5822ea6. Raw score SHA-256: 56abd7588d63558d0be7b09e3faaab2f0cb44ea9306765ca91ff05c566584116. Production-filtered JSON SHA-256: 87edc45de6ec3494c2237223fa38f65bca891d9ff449e978ec41ffdfb940e. Filtered score SHA-256: 0bf5aa1305a809b341b53652dc668988936b519fd86745325aac2647d4738c0a.
