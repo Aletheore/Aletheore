@@ -22,7 +22,8 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 # them is a manifest directory), plus the two suffix families.
 MANIFEST_FILENAMES = frozenset(
     {
-        "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "package.json", "package-lock.json", "npm-shrinkwrap.json",
+        "pnpm-lock.yaml", "yarn.lock", "bun.lock",
         "deno.json", "deno.jsonc", "deno.lock",
         "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
         "go.mod",

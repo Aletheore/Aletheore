@@ -1453,6 +1453,93 @@ def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     assert _parse_npm_pins(repo) == [("left-pad", "1.3.0", "npm")]
 
 
+def test_parse_npm_pins_reads_npm_shrinkwrap_resolved_tree(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "npm-shrinkwrap.json").write_text(
+        json.dumps({
+            "lockfileVersion": 3,
+            "packages": {
+                "node_modules/left-pad": {"version": "1.3.0"},
+                "node_modules/plugin/node_modules/lodash": {"version": "4.17.21"},
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    assert _parse_npm_pins(tmp_path) == [
+        ("left-pad", "1.3.0", "npm"),
+        ("lodash", "4.17.21", "npm"),
+    ]
+
+
+def test_npm_shrinkwrap_is_discovered_for_nested_sca_collection(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    project = tmp_path / "cli-app"
+    project.mkdir()
+    (project / "npm-shrinkwrap.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "2.4.0"}}}),
+        encoding="utf-8",
+    )
+
+    pins, owners, info = collect_pins(tmp_path)
+
+    pin = ("example", "2.4.0", "npm")
+    assert pins == [pin]
+    assert owners[pin] == ["cli-app"]
+    assert "cli-app" in info["manifest_dirs"]
+
+
+def test_npm_shrinkwrap_takes_precedence_over_package_lock(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "npm-shrinkwrap.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "1.2.0"}}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "9.8.0"}}}),
+        encoding="utf-8",
+    )
+
+    assert _parse_npm_pins(tmp_path) == [("example", "1.2.0", "npm")]
+
+
+def test_declared_npm_12_uses_package_lock_and_ignores_shrinkwrap(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package.json").write_text(
+        json.dumps({"packageManager": "npm@12.0.1", "dependencies": {"example": "^3.0.0"}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "npm-shrinkwrap.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "1.2.0"}}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "3.4.0"}}}),
+        encoding="utf-8",
+    )
+
+    assert _parse_npm_pins(tmp_path) == [("example", "3.4.0", "npm")]
+
+
+def test_declared_npm_12_does_not_treat_shrinkwrap_as_active_lock(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package.json").write_text(
+        json.dumps({"packageManager": "npm@12.0.1", "dependencies": {"example": "^3.0.0"}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "npm-shrinkwrap.json").write_text(
+        json.dumps({"packages": {"node_modules/example": {"version": "1.2.0"}}}),
+        encoding="utf-8",
+    )
+
+    assert _parse_npm_pins(tmp_path) == [("example", "3.0.0", "npm")]
+
+
 def test_deno_lock_npm_packages_are_checked_and_jsr_gap_is_reported(tmp_path, monkeypatch):
     import aletheore.vulnerabilities as vulnerabilities
 

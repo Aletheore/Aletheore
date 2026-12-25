@@ -8238,3 +8238,12 @@ alongside `packages.lock.json` pins in mixed directories, ignores incomplete
 XML entries, and reports the package cap as partial advisory coverage. Parser,
 nested-discovery, mixed-manifest, false-positive-control, and truncation
 regressions were added.
+
+### Add npm shrinkwrap advisory coverage (2026-12-25)
+
+SCA now discovers and parses `npm-shrinkwrap.json` as a resolved npm tree,
+including nested non-hoisted packages. Where both npm lockfiles exist, the
+shrinkwrap tree takes precedence for older npm versions; an explicit
+`packageManager: npm@12...` selects `package-lock.json` because npm 12 no
+longer reads shrinkwrap. Tests cover nested repository discovery, lockfile
+precedence, and the declared npm 12 behavior.

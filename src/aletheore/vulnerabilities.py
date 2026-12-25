@@ -510,15 +510,26 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # is still a real risk. See _parse_npm_direct_pins for the opposite
     # need (dead-code's unused-dependency check).
     package_lock = repo_path / "package-lock.json"
+    shrinkwrap_lock = repo_path / "npm-shrinkwrap.json"
+    # npm-shrinkwrap.json shares the package-lock format and takes precedence
+    # for npm versions that consume it. npm 12 stopped reading shrinkwrap, so
+    # respect an explicit packageManager declaration for that version.
+    npm_v12_or_later = _npm_package_manager_major(repo_path) >= 12
+    npm_lock = (
+        package_lock
+        if npm_v12_or_later
+        else shrinkwrap_lock if shrinkwrap_lock.exists() else package_lock
+    )
+    npm_lock_name = npm_lock.name
     package_truncated = False
-    if package_lock.exists():
+    if npm_lock.exists():
         try:
-            lock_data = _read_package_json(package_lock)
+            lock_data = _read_package_json(npm_lock)
         except RecursionError:
             direct_pins = _parse_npm_direct_pins(repo_path)
             return _DependencyPins(
                 direct_pins,
-                truncation_reason="package-lock.json nesting limit exceeded",
+                truncation_reason=f"{npm_lock_name} nesting limit exceeded",
             )
         except json.JSONDecodeError:
             lock_data = {}
@@ -526,7 +537,7 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             direct_pins = _parse_npm_direct_pins(repo_path)
             return _DependencyPins(
                 direct_pins,
-                truncation_reason="package-lock.json size limit exceeded",
+                truncation_reason=f"{npm_lock_name} size limit exceeded",
             )
         if not isinstance(lock_data, dict):
             lock_data = {}
@@ -557,13 +568,13 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             reason = getattr(pins, "truncation_reason", None)
             if package_truncated:
-                reason = "package-lock.json package count limit exceeded"
+                reason = f"{npm_lock_name} package count limit exceeded"
             return _DependencyPins(pins, truncation_reason=reason)
         if package_truncated:
             direct_pins = _parse_npm_direct_pins(repo_path)
             return _DependencyPins(
                 direct_pins,
-                truncation_reason="package-lock.json package count limit exceeded",
+                truncation_reason=f"{npm_lock_name} package count limit exceeded",
             )
 
     # A pnpm, Yarn, or Bun project has no package-lock.json; its own lockfile
@@ -584,6 +595,24 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                 return pins
 
     return _parse_npm_direct_pins(repo_path)
+
+
+def _npm_package_manager_major(repo_path: Path) -> int:
+    """Read an exact npm major from package.json's packageManager field."""
+    package_json = repo_path / "package.json"
+    if not package_json.is_file():
+        return 0
+    try:
+        data = _read_package_json(package_json)
+    except (json.JSONDecodeError, RecursionError):
+        return 0
+    if not isinstance(data, dict):
+        return 0
+    manager = data.get("packageManager")
+    if not isinstance(manager, str) or not manager.startswith("npm@"):
+        return 0
+    match = re.match(r"^v?(\d+)(?:\.|$)", manager.removeprefix("npm@").split("+", 1)[0])
+    return int(match.group(1)) if match else 0
 
 
 # A resolved registry version. Keys that point elsewhere (file:, link:,
