@@ -8139,6 +8139,78 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.php"
 
 
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [("LIBXML_NOENT", True), ("LIBXML_DTDLOAD", True), ("LIBXML_NONET", False), ("0", False)],
+)
+def test_php_graph_traces_route_xml_to_entity_enabled_simplexml_parser(tmp_path, options, expected):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler() { XmlParser::parse($_POST["xml"]); } }\n',
+        "class XmlParser { public static function parse($xml) { "
+        f"return simplexml_load_string($xml, null, {options}); "
+        "} }\n",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/xml", "framework": "laravel"}],
+    )
+
+    xxe_findings = [item for item in findings if item["cwe"] == ["CWE-611"]]
+    assert bool(xxe_findings) is expected
+    assert skipped == []
+    if expected:
+        assert xxe_findings[0]["rule_id"] == "php-graph-cross-file-xxe"
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+        annotate_route_reachable_findings(
+            evidence, build_module_graph(repo)[0],
+            [{"file": "Controller.php", "handler": "Controller::handler", "path": "/xml", "framework": "laravel"}],
+            repo, build_call_graph(repo, ["php"]),
+        )
+        path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == xxe_findings[0]["rule_id"]]
+        assert path["category"] == "external-input-to-xxe"
+
+
+def test_php_graph_does_not_treat_namespaced_domdocument_facade_as_builtin(tmp_path):
+    (tmp_path / "Controller.php").write_text(
+        "<?php namespace App; class Controller { public function handler() { "
+        'XmlParser::parse($_POST["xml"]); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "XmlParser.php").write_text(
+        "<?php namespace App; class DOMDocument { public function loadXML($xml, $options) {} } "
+        "class XmlParser { public static function parse($xml) { $doc = new DOMDocument(); "
+        "return $doc->loadXML($xml, LIBXML_NOENT); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["php"]),
+        [{"file": "Controller.php", "handler": "App\\Controller::handler", "path": "/xml", "framework": "laravel"}],
+    )
+
+    assert skipped == []
+    assert not any(item["cwe"] == ["CWE-611"] for item in findings)
+
+
+def test_php_graph_traces_route_xml_to_entity_enabled_domdocument(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler() { XmlParser::parse($_POST["xml"]); } }\n',
+        "class XmlParser { public static function parse($xml) { $doc = new \\DOMDocument(); "
+        "return $doc->loadXML($xml, LIBXML_NOENT | LIBXML_NONET); } }\n",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/xml", "framework": "laravel"}],
+    )
+
+    xxe, = [item for item in findings if item["cwe"] == ["CWE-611"]]
+    assert xxe["rule_id"] == "php-graph-cross-file-xxe"
+    assert xxe["path"] == "Db.php"
+    assert skipped == []
 def test_php_graph_taint_tracks_mysqli_sql_argument_and_multi_query_sink(tmp_path):
     repo = _php_repo(
         tmp_path,

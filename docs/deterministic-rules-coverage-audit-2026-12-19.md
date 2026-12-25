@@ -7750,6 +7750,17 @@ graph regression selection passed (**37 tests**). This bounded check does not
 model settings passed from an unrelated configuration method or all XML parser
 APIs.
 
+### Trace PHP route XML into entity-enabled parsers (2026-12-25)
+
+The PHP native graph now follows request-derived XML across resolved calls into
+`simplexml_load_string` and `DOMDocument::loadXML` when `LIBXML_NOENT` or
+`LIBXML_DTDLOAD` is explicitly present. DOMDocument receivers require built-in
+type provenance; `LIBXML_NONET`, no entity flags, and a namespaced project
+facade stay quiet. Findings carry CWE-611 and CLI `external-input-to-xxe`
+dataflow. PHP graph regression selection passed (**43 tests**). This bounded
+check does not resolve flag aliases, global libxml loader state, XMLReader, or
+every DOM/SimpleXML API.
+
 ### Add native C and C++ XML entity setting checks (2026-12-25)
 
 The native XML entity settings scanner now parses C and C++ source for direct

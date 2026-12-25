@@ -742,6 +742,7 @@ def annotate_route_reachable_findings(
                         else "external-input-to-xxe"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-xxe",
+                            "php-graph-cross-file-xxe",
                             "ruby-graph-route-xxe",
                             "ruby-graph-cross-file-xxe",
                             "java-graph-route-xxe",
