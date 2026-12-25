@@ -7422,4 +7422,4 @@ controls pass. The graph-taint, return-flow, and shared-model suites passed
 (**1,265 tests**), Ruff passed, and `git diff --check` passed. This is LOW/INFO
 candidate coverage for the `Filter.construct` API; the graph does not claim
 all LDAP builders, bind APIs, or cross-file helper flows are modeled. The
-sanitizer name was checked against the [net-ldap method documentation](https://www.rubydoc.info/gems/net-ldap/Net%2FLDAP%2FFilter.escape).
+sanitizer name was checked against the [net-ldap method documentation](https://www.rubydoc.info/gems/net-ldap/Net/LDAP/Filter#escape-class_method).
