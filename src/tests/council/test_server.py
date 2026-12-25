@@ -86,6 +86,17 @@ def test_oversized_event_body_rejected_without_storing(env):
     assert huge.status_code == 413
 
 
+def test_oversized_room_creation_body_rejected_before_json_parse(env):
+    client, *_ = env
+    response = client.post(
+        "/v1/rooms/r1",
+        content=b"{" + b" " * 4096,
+        headers=auth("tok-alice"),
+    )
+
+    assert response.status_code == 413
+
+
 def test_malformed_event_is_422(env):
     client, store, *_ = env
     make_room(client)
