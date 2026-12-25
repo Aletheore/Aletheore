@@ -34,6 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
     is_html_sanitizer,
+    is_structured_json_source,
     request_source_text,
 )
 
@@ -253,6 +254,44 @@ def superclass_ancestors(owner, superclasses, exit_overrides, defined_owners, se
 
 def _ruby_is_source(node, source: bytes) -> bool:
     return request_source_text("ruby", _text(source, node))
+
+
+def _ruby_structured_source(node, source: bytes) -> bool:
+    return is_structured_json_source("ruby", _text(source, node))
+
+
+def _ruby_structured_names_at(function: _Function, seeds: set[str], before_byte: int | None = None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        name = _text(function.source, left)
+        if _ruby_flows(fx, right, function.source, names) or _ruby_structured_source(right, function.source):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _ruby_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    if method not in {"find", "find_one", "update_one", "update_many", "replace_one", "delete_one", "delete_many", "aggregate"}:
+        return False
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    # Keep this specific to collection APIs; ActiveRecord's User.find(id) is scalar lookup.
+    if not re.search(r"(?:collection|mongo|\bcoll\b)", receiver):
+        return False
+    args = _ruby_arguments(call)
+    if not args:
+        return False
+    query = args[0]
+    return _ruby_structured_source(query, function.source) or _contains_identifier(query, function.source, structured_names)
 
 
 def _ruby_call_name(call, source: bytes) -> str:
@@ -837,6 +876,7 @@ def _ruby_models() -> dict[str, ClassModel]:
         "general": ClassModel("general", _ruby_tainted_names_at, _ruby_is_source, _contains_identifier_base, lambda node, source: False),
         "html": ClassModel("html", _ruby_html_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_is_html_sanitized),
         "path": ClassModel("path", _ruby_path_tainted_names_at, _ruby_is_source, _contains_identifier_base, _ruby_path_clean),
+        "structured": ClassModel("structured", _ruby_structured_names_at, _ruby_structured_source, _contains_identifier_base, lambda node, source: False),
     }
 
 
@@ -873,15 +913,34 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
         pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), flow.returned_source_hops(root, flow_source_file))
+            (root, frozenset(route_params), frozenset(route_params), frozenset(route_params), frozenset(route_params), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
+            structured_names = _ruby_structured_names_at(current, set(structured_seed_names), fx=fx["structured"])
+            for sink in current.calls:
+                if not _ruby_nosql_sink(current, sink, structured_names):
+                    continue
+                line = sink.start_point[0] + 1
+                identity = (current.path, line, root.path, source_line, "ruby-graph-nosql-injection")
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                findings.append({
+                    "tool": "aletheore_graph", "rule_id": "ruby-graph-nosql-injection",
+                    "rule_name": "Structured request input may reach a MongoDB query",
+                    "severity": "info", "type": "vulnerability", "category": "security",
+                    "cwe": ["CWE-943"], "confidence": "LOW", "hint": True,
+                    "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+                    "path": current.path, "line": line, "column": sink.start_point[1] + 1,
+                    "message": "A structured request document may reach a MongoDB query through Aletheore's route call graph; construct filters from an allowlisted schema and bind scalar values.",
+                    "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                })
             for stream_sink in _ruby_event_stream_writes(current):
                 event_tainted = _ruby_tainted_names_at(
                     current, set(seed_names), stream_sink.start_byte, fx["general"]
@@ -1034,8 +1093,9 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
-                if transferred or html_transferred or path_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                structured_transferred = flow.transfer(current, call, target, structured_names, models["structured"])
+                if transferred or html_transferred or path_transferred or structured_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Ruby graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

@@ -169,10 +169,16 @@ def test_shared_javascript_structured_json_source_model(source):
     assert is_structured_json_source("javascript", source)
 
 
+@pytest.mark.parametrize("source", ["params", "request.request_parameters"])
+def test_shared_ruby_structured_json_source_model(source):
+    assert is_structured_json_source("ruby", source)
+
+
 def test_shared_structured_json_source_model_excludes_scalar_query_values():
     assert not is_structured_json_source("python", 'request.args.get("name")')
     assert not is_structured_json_source("python", 'request.json["name"]')
     assert not is_structured_json_source("javascript", "req.body.name")
+    assert not is_structured_json_source("ruby", "params[:id]")
 
 
 def test_unknown_path_helper_is_not_a_sanitizer():

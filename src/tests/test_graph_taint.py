@@ -7967,6 +7967,62 @@ def test_ruby_graph_taint_keeps_mixed_html_sanitizer_return_tainted(tmp_path):
     assert finding["rule_id"] == "ruby-graph-cross-file-reflected-xss"
 
 
+def test_ruby_graph_tracks_structured_request_document_into_mongo_query(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler\n    Store.search(params)\n  end\nend\n",
+        "class Store\n  def self.search(document)\n    @users_collection.find(document)\n  end\nend\n",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "ruby-graph-nosql-injection"]
+    assert finding["cwe"] == ["CWE-943"]
+    assert finding["path"] == "db.rb"
+    assert finding["flow_source"] == {"file": "controller.rb", "line": 3}
+    assert finding["flow_hops"]
+
+
+def test_ruby_graph_does_not_call_scalar_active_record_lookup_nosql_injection(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler\n    User.find(params[:id])\n  end\nend\n",
+        "",
+    )
+
+    findings, skipped = find_ruby_graph_sql_candidates(
+        repo, build_call_graph(repo, ["ruby"]),
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/users/{id}"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "ruby-graph-nosql-injection" for item in findings)
+
+
+def test_ruby_nosql_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        "class Controller\n  def handler\n    Store.search(params)\n  end\nend\n",
+        "class Store\n  def self.search(document)\n    @users_collection.find(document)\n  end\nend\n",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/users"}],
+        repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "ruby-graph-nosql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
+
+
 def test_ruby_graph_xss_is_integrated_into_route_dataflow(tmp_path):
     repo = _ruby_repo(
         tmp_path,

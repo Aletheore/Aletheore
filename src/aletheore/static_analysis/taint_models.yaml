@@ -1465,6 +1465,7 @@ runtime_models:
     common: ['\bparams\b', '\brequest\s*\.\s*(?:params|query_parameters|request_parameters)\b', '\b(?:request|req)\s*\.\s*(?:GET|POST|headers)\b']
     rails: ['\bparams\b', '\brequest\s*\.\s*(?:query_parameters|request_parameters)\b']
     sinatra: ['\b(?:params|request\s*\.\s*(?:GET|POST))\b']
+    structured-json-sources: ['^\s*params\s*$', '^\s*request\s*\.\s*request_parameters\s*$']
     path-sanitizers: [basename]
     html-sanitizers: [CGI.escapeHTML, ERB::Util.html_escape, Rack::Utils.escape_html]
     header-log-sanitizers: [delete, gsub, tr]
