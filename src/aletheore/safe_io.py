@@ -114,15 +114,11 @@ def read_text_lenient(path: Path, encoding: str = "utf-8", errors: str = "ignore
     return "" if text is None else text
 
 
-def requirements_encoding(path: Path) -> str:
-    """Encoding to read a pip requirements file with: the one its byte order mark names, else UTF-8.
+def decode_requirements(data: bytes) -> str:
+    """Text of a pip requirements file: decoded as its byte order mark says, else UTF-8.
 
     pip reads these files the same way. It matters on Windows, where `pip freeze > requirements.txt`
     in PowerShell 5.1 writes UTF-16: read as UTF-8, "flask==2.0.0" becomes a package called "f".
-    An unreadable file is left for the caller's own read to report."""
-    try:
-        with path.open("rb") as handle:
-            start = handle.read(4)
-    except OSError:
-        return "utf-8"
-    return next((encoding for mark, encoding in _BYTE_ORDER_MARKS if start.startswith(mark)), "utf-8")
+    It takes the bytes, not the path, so the mark and the text come from one read."""
+    encoding = next((encoding for mark, encoding in _BYTE_ORDER_MARKS if data.startswith(mark)), "utf-8")
+    return data.decode(encoding, errors="ignore")
