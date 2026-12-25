@@ -8330,3 +8330,8 @@ passed.
 ### Make regex guard proofs engine-specific (2026-12-26)
 
 Guard-proof regex parsing now accepts only end-anchor spellings supported by the source language and treats final-newline semantics per engine. C#, Java, Kotlin, PHP, Python, Ruby, and Swift `$` anchors are not promoted as strict whole-input checks; Python's strict `\Z` and engines with strict `\z` retain their supported proofs. JavaScript identity escapes `\z` and `\Z` no longer get mistaken for end anchors. C# and Swift safe controls now use their absolute end anchor, while regressions retain unsafe C# `$`/`\Z` and JavaScript identity-escape cases. The graph-guard, graph-taint, and static-analysis orchestrator suites passed (**1,614 tests**); Ruff, `py_compile`, and `git diff --check` passed.
+
+
+### Detect partially configured session cookie flags (2026-12-26)
+
+The cross-language cookie review hint no longer goes quiet when only one recognizable attribute is present. Server cookie writers are flagged when any of Secure, HttpOnly, or SameSite is missing; browser `document.cookie` checks only Secure and SameSite, which JavaScript can set. Added partial-setting positives in Python and JavaScript while retaining fully configured safe controls across the existing supported-language fixtures. The full deterministic marked-line Semgrep replay passed (**1 test**, all catalog fixtures checked); the regex remains a LOW-confidence review hint because framework defaults and cookie purpose are context dependent.
