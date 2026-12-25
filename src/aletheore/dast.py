@@ -1198,7 +1198,17 @@ def _inspect_request_body(
         }
     body = body_spec.get("body")
     content_type = body_spec.get("content_type")
-    body_paths = list(_body_probe_paths(body))[:MAX_DAST_BODY_PROBES] if not no_body else []
+    if no_body:
+        body_paths = []
+    else:
+        all_body_paths = list(_body_probe_paths(body))
+        redirect_paths = [
+            path for path in all_body_paths
+            if path and isinstance(path[-1], str) and path[-1].lower() in _REDIRECT_PARAMETER_NAMES
+        ]
+        redirect_path_set = set(redirect_paths)
+        other_paths = [path for path in all_body_paths if path not in redirect_path_set]
+        body_paths = (redirect_paths + other_paths)[:MAX_DAST_BODY_PROBES]
     result = {
         "endpoint": _public_endpoint(endpoint),
         "url": url,

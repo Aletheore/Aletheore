@@ -1677,14 +1677,20 @@ def test_body_redirect_probe_detects_reflected_external_location_without_followi
         [{"method": "POST", "path": "/login", "source": "openapi"}],
         "http://example.test",
         allow_write_methods=True,
-        request_bodies={"POST /login": {"body": {"next": "/home"}, "content_type": "application/json"}},
+        request_bodies={
+            "POST /login": {
+                "body": {"name": "sample", "description": "sample", "count": 1, "next": "/home"},
+                "content_type": "application/json",
+            }
+        },
     )
 
     finding = next(item for item in result["findings"] if item["rule_id"] == "external-open-redirect")
     assert finding["parameter"] == "next"
     assert finding["cwe"] == ["CWE-601"]
     assert "redirect-probe.invalid" not in json.dumps(result)
-    assert len(opener.requests) == 3
+    assert result["results"][0]["body_fields_tested"] == ["next", "name", "description"]
+    assert len(opener.requests) == 5
     assert all(urlsplit(request.full_url).netloc == "example.test" for request in opener.requests)
 
 

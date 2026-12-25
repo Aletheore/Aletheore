@@ -7472,3 +7472,6 @@ does not match and stays quiet. The check uses the existing maximum of three
 body fields and adds at most one bounded redirect request per matching field;
 the response is not followed and the probe value is not included in results.
 JSON positive and fixed-destination negative tests cover the behavior.
+Within the existing three-field body budget, redirect-named fields are selected
+before ordinary primitive fields so a late `next` field is not crowded out by
+earlier unrelated values.
