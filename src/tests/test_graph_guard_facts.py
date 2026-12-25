@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from aletheore.static_analysis.graph_guard_facts import _javascript_regex_literal
+from aletheore.static_analysis.graph_guard_models import regex_guarantee
 from tests.guard_harness import guard
 
 # per language: skeleton(body) -> source; every piece is a statement/expression string for ``x``
@@ -960,6 +961,46 @@ def test_python_absolute_uppercase_z_anchor_remains_strict():
 def test_perl_compatible_uppercase_z_is_not_assumed_strict(language, code):
     fact = guard(language, code, "f", "run", {"x"})
     assert fact.status != "proven", fact.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("javascript", "numeric"),
+        ("go", "numeric"),
+        ("rust", "numeric"),
+        ("csharp", None),
+        ("java", None),
+        ("kotlin", None),
+        ("php", None),
+        ("python", None),
+        ("ruby", None),
+        ("swift", None),
+    ],
+)
+def test_dollar_end_anchor_guarantee_matches_each_regex_engine(language, expected):
+    assert regex_guarantee("^[0-9]+$", language, full_match=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("language", "anchor", "expected"),
+    [
+        ("csharp", r"\z", "numeric"),
+        ("go", r"\z", "numeric"),
+        ("java", r"\z", "numeric"),
+        ("kotlin", r"\z", "numeric"),
+        ("php", r"\z", "numeric"),
+        ("ruby", r"\z", "numeric"),
+        ("rust", r"\z", "numeric"),
+        ("swift", r"\z", "numeric"),
+        ("python", r"\Z", "numeric"),
+        ("javascript", r"\z", None),
+        ("javascript", r"\Z", None),
+        ("python", r"\z", None),
+    ],
+)
+def test_absolute_end_anchor_is_only_recognized_by_supported_engines(language, anchor, expected):
+    assert regex_guarantee(f"^[0-9]+{anchor}", language, full_match=False) == expected
 
 
 # ---------------------------------------------------------------------------- unknown states
