@@ -8282,3 +8282,13 @@ and quoted-value sanitizers in a dedicated shared model. Ruby shell input and
 Shellwords/string escaping use named shared models. The model-consistency and
 complete deterministic marked-line rule suites passed (18 tests total);
 Ruff, py_compile, and git diff --check passed.
+
+
+### Calibrate PHP deserialization syntax matches (2026-12-26)
+
+The broad `php-unsafe-deserialization` rule matches every `unserialize()` call
+without proving the input is attacker-controlled. It is now LOW-confidence,
+INFO severity, and explicitly marked as a review hint. The separate
+`php-unserialize-user-input` taint rule remains the high-signal request-flow
+check. Added metadata regressions to prevent the syntax hint from being
+reported as a confirmed vulnerability.
