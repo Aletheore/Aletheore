@@ -988,16 +988,16 @@ Semgrep tests passed (**75 tests**); the focused Java graph suite passed
 (**161 tests**). Ruff, `py_compile`, and `git diff --check` passed.
 
 
-### CWE-78 Java ProcessBuilder collection flow follow-up (2026-12-26)
+### CWE-78 Java command collection and array flow follow-up (2026-12-26)
 
-Aletheore's native Java graph resolves a uniquely declared local `List` built with `ArrayList`, `LinkedList`, or `Vector` when explicit `add` calls feed a `ProcessBuilder` constructor or `command(...)` setter. It requires a shell executable, shell flag, and request-derived command argument on a compatible control-flow path. The command argument's source line is passed to the existing Java constant-branch proof, which removes candidates whose only input is proven dead. Unsupported mutations, aliases, and branch-dependent builder state remain unknown.
+Aletheore's native Java graph resolves uniquely declared local command lists and string arrays passed to shell-backed `ProcessBuilder` constructors/setters or `Runtime.exec`. It recognizes literal shell executable/flag pairs, resolves explicit string aliases across compatible branches, and requires a request-derived argument to reach the command vector. For collection and builder-array flows, the actual command argument or builder call line feeds the existing constant-branch proof. Unsupported mutation, array reassignment, helper escape, and incompatible control-flow states remain unknown.
 
-On the pinned OWASP Benchmark Java 1.2 snapshot, all 251 labeled CWE-78 servlet `doPost` endpoints were mapped. The graph analyzed 7,837 call edges, emitted 19 candidates after proof filtering, and reported zero skips. The combined CWE-78 case-level score moved from **46 TP / 3 FP / 80 FN / 122 TN** to **65 TP / 3 FP / 61 FN / 122 TN** (95.6% precision, 51.6% recall, 97.6% specificity). Across the supported ten-CWE cohort, the result moved from **1,182 / 39 / 150 / 1,243** to **1,201 / 39 / 131 / 1,243** (TP / FP / FN / TN; 96.9% precision, 90.2% recall, 97.0% specificity, 93.4% F1). The proof removed two safe-case candidates without dropping vulnerable cases. The 61 remaining CWE-78 misses keep this work open; these planted-benchmark results are not held-out precision or promotion evidence.
+On the pinned OWASP Benchmark Java 1.2 snapshot, all 251 labeled CWE-78 servlet `doPost` endpoints were mapped. The graph analyzed 7,837 call edges, emitted 33 candidates after proof filtering, and reported zero skips. The combined CWE-78 case-level score moved from **46 TP / 3 FP / 80 FN / 122 TN** to **79 TP / 3 FP / 47 FN / 122 TN** (96.3% precision, 62.7% recall, 97.6% specificity). Across the supported ten-CWE cohort, the result moved from **1,182 / 39 / 150 / 1,243** to **1,215 / 39 / 117 / 1,243** (TP / FP / FN / TN; 96.9% precision, 91.2% recall, 97.0% specificity, 94.0% F1). No added safe-case alerts remained after the Java constant-branch proof. The 47 remaining CWE-78 misses keep this work open; these planted-benchmark results are not held-out precision or promotion evidence.
 
 Artifacts are outside the repository under `/private/tmp`:
 
-- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `7575908da0443ea0d489ee958602b61036bfda6d34258d163ea626ce6005197c`.
-- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `4e4245040a2f7f763adcb84d28f6a93713cb65816abd12b9abbb75438253382d`.
-- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `c3f1fbbd8467a211bafcae99cb193e133d2cf58bd82197f31c32e38b27383fcc`.
+- Native graph: `aletheore-owasp-cwe78-native-graph-list-followup.json`, SHA-256 `6430d9e3b76210602ad4be43b14e576e4893be7d846b340f11af41d3f5294755`.
+- Combined findings: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup.json`, SHA-256 `0bc1bd1b1eaf6fe822833d90e42609d66d47e126a3dbade19d9a4ac5696e8cfb`.
+- Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `787109a415650134909ba14a3f2cbbc286826de5819b5d168db08027809e040a`.
 
-Validation: Java graph-taint tests **167 passed**; Ruff and `git diff --check` passed.
+Validation: Java graph-taint tests **170 passed**; Ruff and `git diff --check` passed.
