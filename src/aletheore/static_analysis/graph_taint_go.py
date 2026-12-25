@@ -522,8 +522,44 @@ def _go_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
     ) else None
 
 
-def _go_cors_reflection_sink(function: _Function, call) -> bool:
-    """Match a direct request Origin value and credential flag on one Go writer."""
+_GO_ORIGIN_SOURCE = re.compile(
+    r"\b(?:r|req|request)\s*\.\s*Header\s*(?:\.\s*Get\s*\(\s*['\"]Origin['\"]\s*\)|\[\s*['\"]Origin['\"]\s*\])",
+    re.IGNORECASE,
+)
+
+
+def _go_is_origin_source(node, source: bytes) -> bool:
+    return bool(_GO_ORIGIN_SOURCE.search(_text(source, node)))
+
+
+def _go_origin_names_at(function: _Function, seeds: set[str], before_byte: int | None, fx=None) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if not hasattr(assignment, "child_by_field_name"):
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        targets = list(left.named_children) if left.type == "expression_list" else [left]
+        values = list(right.named_children) if right.type == "expression_list" else [right]
+        for target, value in zip(targets, values):
+            if target.type != "identifier":
+                continue
+            name = _text(function.source, target)
+            flows = _go_is_origin_source(value, function.source) or (
+                fx.flows(value, names) if fx is not None else _contains_identifier_base(value, function.source, names)
+            )
+            if flows:
+                names.add(name)
+            else:
+                names.discard(name)
+    return names
+
+
+def _go_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
+    """Match request Origin aliases and credential flag on one Go writer."""
     if call.type != "call_expression":
         return False
     qualified = _text(function.source, call.child_by_field_name("function"))
@@ -538,6 +574,8 @@ def _go_cors_reflection_sink(function: _Function, call) -> bool:
         r"\b(?:r|req|request)\s*\.\s*Header\s*(?:\.\s*Get\s*\(\s*['\"]Origin['\"]\s*\)|\[\s*['\"]Origin['\"]\s*\])",
         origin_value,
         re.IGNORECASE,
+    ) and not _contains_identifier_base(args[1], function.source, origin_names) and not (
+        origin_fx is not None and origin_fx.flows(args[1], origin_names)
     ):
         return False
     receiver = qualified.rsplit(".Header().Set", 1)[0].casefold()
@@ -974,6 +1012,11 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _go_models()
+    origin_model = ClassModel(
+        "request_origin", _go_origin_names_at, _go_is_origin_source,
+        _contains_identifier_base, lambda _node, _source: False,
+    )
+    models[origin_model.name] = origin_model
     flow = Flow(_GO_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
@@ -997,20 +1040,23 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
             source_line = returned_sources[0].source_line or root.line
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), flow.returned_source_hops(root, flow_source_file))
+        root_origin_names = _go_origin_names_at(root, set(), None, flow.effects(root, origin_model))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
             if cross_file or current.key == root.key:
                 for sink in current.calls:
-                    cors_flow = _go_cors_reflection_sink(current, sink)
+                    cors_flow = _go_cors_reflection_sink(
+                        current, sink, set(origin_names), flow.effects(current, origin_model),
+                    )
                     if not cross_file and not cors_flow:
                         continue
                     tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
@@ -1095,11 +1141,14 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                 tainted = _go_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
                 html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _go_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
+                origin_fx = flow.effects(current, origin_model)
+                origin_tainted = _go_origin_names_at(current, set(origin_names), call.start_byte, origin_fx)
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
-                if transferred or html_transferred or path_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
+                if transferred or html_transferred or path_transferred or origin_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Go graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

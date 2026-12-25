@@ -6493,6 +6493,37 @@ def test_go_cors_candidate_requires_credentials_on_same_response_writer(tmp_path
     assert not any(item["rule_id"] == "go-graph-cors-origin-reflection" for item in findings)
 
 
+@pytest.mark.parametrize(
+    "origin_expression,expected",
+    [
+        ('r.Header.Get("Origin")', True),
+        ('r.URL.Query().Get("origin")', False),
+    ],
+)
+def test_go_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, origin_expression, expected,
+):
+    repo = _go_repo(
+        tmp_path,
+        'import ("net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) {\n'
+        '    origin := db.GetOrigin(r)\n'
+        '    w.Header().Set("Access-Control-Allow-Origin", origin)\n'
+        '    w.Header().Set("Access-Control-Allow-Credentials", "true")\n'
+        '}\n',
+        'import "net/http"\n'
+        'func GetOrigin(r *http.Request) string { return ' + origin_expression + ' }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/cors", "framework": "net_http"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "go-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_go_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     repo = _go_repo(
         tmp_path,

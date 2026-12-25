@@ -7536,3 +7536,13 @@ remain quiet. The full graph-taint, shared-model, and return-flow suites passed
 (**1,290 tests**), Ruff passed, and `git diff --check` passed. This still does
 not prove branch-sensitive Origin alias state or add helper-return models to
 the other supported language scanners.
+
+### Preserve Origin provenance through Go helper returns (2025-12-25)
+
+The Go native graph pass now uses a dedicated Origin taint model in the
+existing return-flow engine. A route handler can receive an Origin value from
+a resolved helper return and write it to a credentialed CORS response; a
+helper returning a query parameter remains quiet. The full graph-taint,
+shared-model, and return-flow suites passed (**1,292 tests**), Ruff passed,
+and `git diff --check` passed. Equivalent helper-return coverage is still
+needed for the other native web-language graph passes.
