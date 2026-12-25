@@ -97,16 +97,20 @@ class SQLiteCodeGraphStore:
 
     def _open_read_only(self, db_path: Path) -> None:
         """Reading never creates, alters or drops anything: a missing, unreadable or other-version index is reported."""
+        conn: sqlite3.Connection | None = None
         try:
             if not db_path.exists():
                 raise CodeGraphUnavailable("no code graph index")
-            self._conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=30, isolation_level=None)
-            row = self._conn.execute("SELECT value FROM code_meta WHERE key='schema_version'").fetchone()
+            conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=30, isolation_level=None)
+            row = conn.execute("SELECT value FROM code_meta WHERE key='schema_version'").fetchone()
         except sqlite3.Error as exc:
+            if conn is not None:
+                conn.close()
             raise CodeGraphUnavailable(f"the code graph index cannot be read ({exc.__class__.__name__})") from exc
         if row is None or row[0] != str(SCHEMA_VERSION):
-            self._conn.close()
+            conn.close()
             raise CodeGraphUnavailable("the code graph index was written by a different version")
+        self._conn = conn
 
     @contextmanager
     def snapshot(self):
