@@ -97,10 +97,11 @@ def _call_name(node: ast.AST) -> str | None:
 def _commonpath_pair(test: ast.AST, candidate: str, scope: ast.AST, line: int) -> tuple[ast.AST, ast.AST] | None:
     """Return (root, checked path) for a positive commonpath == root guard."""
     if isinstance(test, ast.BoolOp):
-        for value in test.values:
-            pair = _commonpath_pair(value, candidate, scope, line)
-            if pair is not None:
-                return pair
+        pairs = [_commonpath_pair(value, candidate, scope, line) for value in test.values]
+        if isinstance(test.op, ast.And):
+            return next((pair for pair in pairs if pair is not None), None)
+        if isinstance(test.op, ast.Or) and pairs and all(pair is not None for pair in pairs):
+            return pairs[0]
         return None
     if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], (ast.Eq, ast.Is)):
         return None
@@ -121,7 +122,10 @@ def _commonpath_pair(test: ast.AST, candidate: str, scope: ast.AST, line: int) -
 
 def _relative_to_guard(test: ast.AST, candidate: str, scope: ast.AST, line: int) -> bool:
     if isinstance(test, ast.BoolOp):
-        return any(_relative_to_guard(value, candidate, scope, line) for value in test.values)
+        proofs = [_relative_to_guard(value, candidate, scope, line) for value in test.values]
+        if isinstance(test.op, ast.And):
+            return any(proofs)
+        return isinstance(test.op, ast.Or) and bool(proofs) and all(proofs)
     if not isinstance(test, ast.Call) or _call_name(test) != "is_relative_to" or len(test.args) != 1:
         return False
     path = test.func.value if isinstance(test.func, ast.Attribute) else None

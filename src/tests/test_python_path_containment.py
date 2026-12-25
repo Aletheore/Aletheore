@@ -38,6 +38,60 @@ def test_is_relative_to_positive_guard_proves_containment(tmp_path):
     )
 
 
+def test_relative_to_or_bypass_does_not_prove_containment(tmp_path):
+    assert not _check(
+        tmp_path,
+        "from pathlib import Path\n"
+        "def download(name, allow):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if candidate.is_relative_to(root) or allow:\n"
+        "        return open(candidate)\n",
+        6,
+    )
+
+
+def test_commonpath_or_bypass_does_not_prove_containment(tmp_path):
+    assert not _check(
+        tmp_path,
+        "import os\n"
+        "from pathlib import Path\n"
+        "def download(name, allow):\n"
+        "    root = Path('/srv/data')\n"
+        "    candidate = (root / name).resolve()\n"
+        "    resolved_root = root.resolve()\n"
+        "    if os.path.commonpath([str(resolved_root), str(candidate)]) == str(resolved_root) or allow:\n"
+        "        return open(candidate)\n",
+        8,
+    )
+
+
+def test_and_guard_with_containment_proves_containment(tmp_path):
+    assert _check(
+        tmp_path,
+        "from pathlib import Path\n"
+        "def download(name, enabled):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if candidate.is_relative_to(root) and enabled:\n"
+        "        return open(candidate)\n",
+        6,
+    )
+
+
+def test_or_guard_requires_every_arm_to_prove_containment(tmp_path):
+    assert _check(
+        tmp_path,
+        "from pathlib import Path\n"
+        "def download(name):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if candidate.is_relative_to(root) or candidate.is_relative_to(root):\n"
+        "        return open(candidate)\n",
+        6,
+    )
+
+
 def test_pathlib_method_sink_uses_the_contained_receiver(tmp_path):
     assert _check(
         tmp_path,
