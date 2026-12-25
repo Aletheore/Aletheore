@@ -7344,10 +7344,13 @@ Ruff passed, and `git diff --check` passed.
 The C# graph pass now reports request-derived text parsed with
 `BsonDocument.Parse` when that raw document reaches `Find` or `FindAsync` on an
 explicitly typed MongoDB collection. The finding carries CWE-943 and maps to
-CLI dataflow as `request-input-to-nosql-injection`. Typed filter-builder input
-and a project-defined `Find` receiver are safe controls. This is a narrow
-route-handler candidate; it does not model every MongoDB operation, parsed
-documents returned across helper boundaries, or held-out precision. The
+CLI dataflow as `request-input-to-nosql-injection`. A direct helper return of
+`BsonDocument.Parse` is followed when the tainted parameter feeds the parsed
+document and that return supplies the collection filter. Typed filter-builder
+input, a helper returning a fixed-key BSON document, stale parses overwritten
+by a typed filter, and a project-defined `Find` receiver are safe controls.
+This remains a narrow route-handler candidate; it does not model every
+MongoDB operation, multi-stage document mutation, or held-out precision. The
 focused C# regressions are part of the full graph-taint suite.
 
 ### Add Ruby route-local dynamic SQL flow (2026-12-25)

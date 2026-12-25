@@ -6,7 +6,7 @@ import ast as python_ast
 import re
 from pathlib import Path
 
-from tree_sitter import Parser
+from tree_sitter import Node, Parser
 
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.safe_io import read_bytes_or_none
@@ -478,7 +478,49 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
-def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
+def _csharp_is_raw_bson_parse(call, source: bytes) -> bool:
+    if _csharp_name(call, source) != "Parse":
+        return False
+    function_node = call.child_by_field_name("function")
+    return function_node is not None and _text(source, function_node).endswith("BsonDocument.Parse")
+
+
+def _csharp_returns_raw_bson(function: _Function, parameters: frozenset[str]) -> bool:
+    """Prove a helper returns a BSON document parsed from one of its parameters."""
+    if not parameters:
+        return False
+    parsed_names = set()
+    direct_return = False
+    for call in function.calls:
+        if not _csharp_is_raw_bson_parse(call, function.source):
+            continue
+        arguments = _csharp_arguments(call)
+        if not any(_contains_identifier(argument, function.source, set(parameters)) for argument in arguments):
+            continue
+        ancestor = call.parent
+        while ancestor is not None and ancestor.type not in {"return_statement", "variable_declarator", "function_declaration", "method_declaration"}:
+            ancestor = ancestor.parent
+        if ancestor is not None and ancestor.type == "return_statement":
+            direct_return = True
+        elif ancestor is not None and ancestor.type == "variable_declarator":
+            name = ancestor.child_by_field_name("name")
+            if name is not None and name.type == "identifier":
+                parsed_names.add(_text(function.source, name))
+    if direct_return:
+        return True
+    if not parsed_names:
+        return False
+    return any(
+        node.type == "return_statement"
+        and any(
+            item.type == "identifier" and _text(function.source, item) in parsed_names
+            for item in _walk(node)
+        )
+        for node in _walk(function.node)
+    )
+
+
+def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None) -> bool:
     """Find raw request-controlled BSON documents executed by MongoDB collections.
 
     Requiring both the MongoDB driver collection type and a tainted
@@ -499,19 +541,60 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
     arguments = _csharp_arguments(call)
     if not arguments or not any(_contains_identifier(argument, function.source, tainted) for argument in arguments):
         return False
-    for candidate in function.calls:
-        if _csharp_name(candidate, function.source) != "Parse":
-            continue
-        qualified = _text(function.source, candidate.child_by_field_name("function"))
-        if not qualified.endswith("BsonDocument.Parse"):
-            continue
-        parse_arguments = _csharp_arguments(candidate)
-        if parse_arguments and any(
-            _csharp_is_source(argument, function.source)
-            or _contains_identifier(argument, function.source, tainted)
-            for argument in parse_arguments
-        ):
-            return True
+    query_names = {
+        _text(function.source, item) for argument in arguments for item in _walk(argument)
+        if item.type == "identifier" and _text(function.source, item) in tainted
+    }
+    for argument in arguments:
+        for candidate in _walk(argument):
+            if _csharp_is_raw_bson_parse(candidate, function.source) and any(
+                _csharp_is_source(value, function.source)
+                or _contains_identifier(value, function.source, tainted)
+                for value in _csharp_arguments(candidate)
+            ):
+                return True
+    returned_bson_calls = {
+        entry.call.start_byte: entry
+        for entry in (fx.entries().values() if fx is not None else ())
+    }
+    reaching_assignments: dict[str, list[Node]] = {}
+    for assignment in function.assignments:
+        if assignment.start_byte >= call.start_byte:
+            break
+        declarations = [node for node in _walk(assignment) if node.type == "variable_declarator"] \
+            if assignment.type == "variable_declaration" else [assignment]
+        for declaration in declarations:
+            left = declaration.child_by_field_name("left") or declaration.child_by_field_name("name")
+            right = declaration.child_by_field_name("right") or declaration.child_by_field_name("value")
+            if right is None and declaration.type == "variable_declarator":
+                right = next((item for item in declaration.named_children if left is None or item != left), None)
+            if left is None or right is None or left.type != "identifier" or _text(function.source, left) not in query_names:
+                continue
+            name = _text(function.source, left)
+            previous = reaching_assignments.get(name, [])
+            if previous and conditional_write_may_skip(declaration, function.node):
+                previous.append(right)
+                reaching_assignments[name] = previous
+            else:
+                reaching_assignments[name] = [right]
+    for right_values in reaching_assignments.values():
+        for right in right_values:
+            calls = [item for item in _walk(right) if item.type == "invocation_expression"]
+            if any(
+                _csharp_is_raw_bson_parse(candidate, function.source)
+                and _csharp_arguments(candidate)
+                and any(
+                    _csharp_is_source(argument, function.source)
+                    or _contains_identifier(argument, function.source, tainted)
+                    for argument in _csharp_arguments(candidate)
+                )
+                for candidate in calls
+            ):
+                return True
+            for candidate in calls:
+                entry = returned_bson_calls.get(candidate.start_byte)
+                if entry is not None and _csharp_returns_raw_bson(entry.target, entry.summary.params):
+                    return True
     return False
 
 
@@ -1244,7 +1327,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         ssrf_flow = cross_file and _csharp_is_ssrf_sink(current, sink, tainted)
                         command_flow = cross_file and _csharp_is_command_sink(current, sink, tainted)
                     nosql_flow = (cross_file or current.key == root.key) and _csharp_is_nosql_sink(
-                        current, sink, tainted,
+                        current, sink, tainted, fx["general"],
                     )
                     path_tainted = _csharp_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):

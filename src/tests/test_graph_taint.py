@@ -5941,6 +5941,11 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
             'Builders<BsonDocument>.Filter.Eq("name", request.Query["name"])', False,
         ),
         (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"]); filter = new BsonDocument("name", request.Query["name"])',
+            False,
+        ),
+        (
             "FakeCollection fake;", "fake",
             'BsonDocument.Parse(request.Query["filter"])', False,
         ),
@@ -5980,6 +5985,90 @@ def test_csharp_graph_tracks_raw_bson_filter_into_mongodb_collection_query(
         assert finding["confidence"] == "LOW" and finding["hint"] is True
         assert result["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
         assert result["dataflow_paths"][0]["sink"] == {"file": "Controller.cs", "line": 8}
+
+
+@pytest.mark.parametrize(
+    ("helper_return", "expected"),
+    [
+        ("BsonDocument.Parse(input)", True),
+        ('new BsonDocument("name", input)', False),
+    ],
+)
+def test_csharp_graph_tracks_raw_bson_query_through_helper_return(tmp_path, helper_return, expected):
+    (tmp_path / "Controller.cs").write_text(
+        "using Microsoft.AspNetCore.Http;\n"
+        "using MongoDB.Bson;\n"
+        "using MongoDB.Driver;\n"
+        "class Controller {\n"
+        "  IMongoCollection<BsonDocument> items;\n"
+        "  public object Handler(HttpRequest request) {\n"
+        "    var filter = Filters.Build(request.Query[\"filter\"]);\n"
+        "    return items.Find(filter).FirstOrDefault();\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Filters.cs").write_text(
+        "using MongoDB.Bson;\n"
+        "class Filters {\n"
+        "  public static BsonDocument Build(string input) {\n"
+        f"    return {helper_return};\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    route = [{
+        "file": "Controller.cs", "handler": "Controller.Handler", "path": "/items",
+        "framework": "aspnet",
+    }]
+
+    annotate_route_reachable_findings(
+        result, [], route, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    candidates = [item for item in result["findings"] if item["rule_id"] == "csharp-graph-nosql-injection"]
+    assert bool(candidates) is expected
+    if expected:
+        finding, = candidates
+        assert finding["path"] == "Controller.cs" and finding["line"] == 8
+        assert finding["cwe"] == ["CWE-943"]
+        assert result["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
+
+
+def test_csharp_graph_keeps_raw_bson_flow_when_safe_overwrite_is_conditional(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "using Microsoft.AspNetCore.Http;\n"
+        "using MongoDB.Bson;\n"
+        "using MongoDB.Driver;\n"
+        "class Controller {\n"
+        "  IMongoCollection<BsonDocument> items;\n"
+        "  public object Handler(HttpRequest request) {\n"
+        '    var filter = BsonDocument.Parse(request.Query["filter"]);\n'
+        '    if (request.Query.ContainsKey("safe")) {\n'
+        '      filter = new BsonDocument("name", request.Query["name"]);\n'
+        "    }\n"
+        "    return items.Find(filter).FirstOrDefault();\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    route = [{
+        "file": "Controller.cs", "handler": "Controller.Handler", "path": "/items",
+        "framework": "aspnet",
+    }]
+
+    annotate_route_reachable_findings(
+        result, [], route, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = [
+        item for item in result["findings"]
+        if item["rule_id"] == "csharp-graph-nosql-injection"
+    ]
+    assert finding["line"] == 11
+    assert result["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
 
 
 @pytest.mark.parametrize(
