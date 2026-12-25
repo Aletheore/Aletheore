@@ -1124,16 +1124,18 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
     if "files" not in receiver or name not in {
         "readallbytes", "readstring", "newinputstream", "newbufferedreader",
         "newoutputstream", "write", "delete", "deleteifexists", "exists",
-        "isregularfile", "isdirectory",
+        "isregularfile", "isdirectory", "move",
     }:
         return False
     arguments = _java_arguments(call, function.source)
     if not arguments:
         return False
-    path = arguments[0]
-    if path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path):
-        return False
-    return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+    paths = arguments[:2] if name == "move" else arguments[:1]
+    return any(
+        not (path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path))
+        and (_java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        for path in paths
+    )
 
 
 def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:

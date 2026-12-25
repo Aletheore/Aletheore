@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128092)
-Total output lines: 7900
+Warning: truncated output (original token count: 128217)
+Total output lines: 7909
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,13 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78092 tokens truncated…pression fluent builder chains are covered.
-The builder's `.uri(...)` setter is not reported as the network sink; the
-finding is attached to the later `send`. Literal fixed URLs, resetting the
-builder to a fresh factory, and replacing a tainted URI with a fixed URI stay
-quiet. The model clears stale taint when a staged builder's URI is overwritten.
-The full graph-taint suite passed **859 tests**; the staged and fluent builder
-cases passed **7 tests**, and Ruff plus `git diff --check` passed. This models
+The work was pushed in commits `f…78217 tokens truncated…s models
 local staged and direct fluent JDK builders; other builder APIs and complex
 aliasing remain open.
 
@@ -2978,3 +2972,12 @@ is fixed, while a `filepath.Base` destination remains quiet. The focused
 regressions passed (**3 tests**); graph and orchestrator suites passed
 (**1,235 tests**). Other multi-path APIs and symlink race behavior remain
 outside this static path model.
+
+### Check both Java `Files.move` paths (2026-12-25)
+
+The Java native route graph now checks both source and destination arguments
+to `java.nio.file.Files.move`. A request-controlled destination produces a
+CWE-22 CLI path finding; a destination constrained by the typed JDK
+`Path.getFileName()` model stays quiet. The focused cases passed (**2 tests**)
+and the graph and orchestrator suites passed (**1,237 tests**). Other
+multi-path `Files` overloads and wrapper-based sanitizer proofs remain open.
