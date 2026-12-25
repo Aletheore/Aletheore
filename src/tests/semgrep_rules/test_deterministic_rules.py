@@ -826,6 +826,8 @@ CASES = [
     ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/cpp.cpp"),
     ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/csharp.cs"),
     ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/swift.swift"),
+    ("java-predictable-security-token", "java-predictable-security-token/java.java"),
+    ("java-predictable-random-bytes-token", "java-predictable-security-token/java.java"),
     ("python-global-home-write", "python-global-home-write.py"),
     ("python-unix-only-api", "python-unix-only-api.py"),
     ("weak-crypto-static-salt", "weak-crypto-static-salt/python.py"),
