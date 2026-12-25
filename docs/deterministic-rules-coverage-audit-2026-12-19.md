@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128547)
-Total output lines: 7935
+Warning: truncated output (original token count: 128675)
+Total output lines: 7944
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,15 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78547 tokens truncated…lection reads quiet while
-preserving taint across null-fallback branches.
-
-The local OWASP Benchmark Java CWE-22 replay covered all 268 expected cases
-(133 vulnerable and 135 safe), using 804 path-traversal routes and 7,837 call
-graph edges. It produced **133 true positives, 0 false positives, 0 false
-negatives, 135 true negatives, and 0 skipped cases**. The focused Java
-constant-branch and graph-taint test files passed **790 tests**. This is
-benchmark-specific evidence for the mapped Java path-traversal cases; it does
+The work was pushed in commits `f…78675 tokens truncated…ses; it does
 not establish precision on arbitrary repositories or cover every Java
 filesystem API and dynamic path transformation.
 
@@ -2983,3 +2975,12 @@ The Rust native route graph now checks both arguments to `std::fs::copy`,
 produce CWE-22 CLI findings; a `Path::file_name()` destination remains quiet.
 Focused regressions passed (**4 tests**); graph and orchestrator suites
 passed (**1,250 tests**).
+
+### Check Kotlin Java NIO copy and move paths (2026-12-25)
+
+The Kotlin native route graph now checks both arguments to `Files.move`, the
+destination to `Files.copy`, and the source to `Files.copy` when it is visibly
+a `Path`. It does not treat the `InputStream` overload as a filesystem path.
+Request-derived paths produce CWE-22 CLI findings; `java.io.File(...).name`
+used as the copy destination remains quiet. Focused regressions passed
+(**5 tests**); graph and orchestrator suites passed (**1,255 tests**).

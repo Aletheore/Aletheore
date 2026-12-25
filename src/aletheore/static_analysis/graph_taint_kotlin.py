@@ -375,10 +375,35 @@ def _kotlin_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     name = _kotlin_call_name(call, function.source)
     if "files." in qualified and name in {
         "readString", "readAllBytes", "newInputStream", "newOutputStream", "write",
-        "delete", "deleteIfExists", "exists", "isRegularFile", "isDirectory",
+        "delete", "deleteIfExists", "exists", "isRegularFile", "isDirectory", "move", "copy",
     }:
         args = _kotlin_arguments(call)
-        return bool(args) and (_kotlin_is_source(args[0], function.source) or _contains_identifier(args[0], function.source, tainted))
+        if not args:
+            return False
+        if name == "move":
+            paths = args[:2]
+        elif name == "copy":
+            paths = args[1:2]
+            source_path = args[0]
+            source_text = re.sub(r"\s+", "", _text(function.source, source_path))
+            source_is_path = bool(re.match(
+                r"(?:java\.nio\.file\.)?(?:Path\.of|Paths\.get)\(", source_text,
+            ))
+            if source_path.type == "identifier":
+                source_name = re.escape(_text(function.source, source_path))
+                source_is_path = source_is_path or bool(re.search(
+                    rf"\b(?:val|var|fun\s+\w+\s*\([^)]*)\s*{source_name}\s*:\s*(?:java\.nio\.file\.)?Path\b",
+                    function.source.decode("utf-8", errors="replace"),
+                ))
+            if source_is_path:
+                paths.insert(0, source_path)
+        else:
+            paths = args[:1]
+        return any(
+            not _kotlin_is_path_sanitizer(path, function.source)
+            and (_kotlin_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+            for path in paths
+        )
     if name in {"readText", "readBytes", "writeText", "writeBytes", "delete", "deleteRecursively", "exists"}:
         return function_node is not None and _contains_identifier(function_node, function.source, tainted)
     return False
