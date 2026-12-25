@@ -195,7 +195,10 @@ def _filename_validation_reaches_storage(
         ):
             continue
         name = re.escape(identifier)
-        if re.search(rf"(?<![\w$]){name}(?![\w$])", storage_call):
+        if re.search(
+            rf"(?:\(|,)\s*(?:[A-Za-z_$][\w$]*\s*:\s*)?{name}\s*(?=,|\))",
+            storage_call,
+        ):
             return True
     return False
 

@@ -223,6 +223,24 @@ def test_upload_filename_sanitizer_alias_overwrite_does_not_count(tmp_path):
     assert "filename" in result["findings"][0]["message"]
 
 
+def test_upload_filename_alias_concatenated_with_raw_name_does_not_count(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def upload_file(request):\n"
+        '    file = request.files["file"]\n'
+        "    if file.content_type not in allowed_types or file.size > MAX_UPLOAD_SIZE: raise ValueError()\n"
+        "    safe_name = secure_filename(file.filename)\n"
+        "    file.save(safe_name + file.filename)\n"
+    )
+
+    result = check_upload_handling(tmp_path, [{
+        "method": "POST", "path": "/upload", "file": "routes.py",
+        "line": 1, "handler": "upload_file",
+    }])
+
+    assert len(result["findings"]) == 1
+    assert "filename" in result["findings"][0]["message"]
+
+
 def test_upload_size_comparison_does_not_claim_type_validation(tmp_path):
     (tmp_path / "routes.py").write_text(
         "def upload_file(request):\n"
