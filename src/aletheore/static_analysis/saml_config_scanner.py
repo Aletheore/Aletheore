@@ -141,9 +141,77 @@ def _jvm_findings(source: bytes, relative: str, language: Language) -> tuple[lis
             name = _text(source, callee).rsplit(".", 1)[-1]
             args = node.child_by_field_name("arguments") or (node.named_children[1] if len(node.named_children) > 1 else None)
         values = args.named_children if args is not None else []
-        if name in _JAVA_SAML_METHODS and values and _text(source, values[-1]).strip() == "false":
+        if name not in _JAVA_SAML_METHODS or not values:
+            continue
+        value = _text(source, values[-1]).strip()
+        aliases = _jvm_boolean_aliases_before(node, source, language)
+        explicitly_disabled = value == "false" or (value.isidentifier() and aliases.get(value) is False)
+        if explicitly_disabled:
             findings.append(_finding(relative, node.start_point.row + 1, "java-saml-signature-validation-disabled"))
     return findings, None
+
+
+def _jvm_boolean_aliases_before(call: Node, source: bytes, language: Language) -> dict[str, bool]:
+    """Resolve local literal booleans without carrying values across uncertain writes."""
+    block = call.parent
+    while block is not None and block.type != "block":
+        block = block.parent
+    if block is None:
+        return {}
+
+    aliases: dict[str, bool] = {}
+
+    def boolean_value(node: Node | None) -> bool | None:
+        text = _text(source, node).strip()
+        return False if text == "false" else True if text == "true" else None
+
+    for statement in block.named_children:
+        if statement.start_byte >= call.start_byte:
+            break
+        if language == _JAVA and statement.type == "local_variable_declaration":
+            for declaration in (item for item in _walk(statement) if item.type == "variable_declarator"):
+                name = declaration.child_by_field_name("name")
+                value = declaration.child_by_field_name("value")
+                if name is not None:
+                    resolved = boolean_value(value)
+                    if resolved is None:
+                        aliases.pop(_text(source, name), None)
+                    else:
+                        aliases[_text(source, name)] = resolved
+        elif language == _KOTLIN and statement.type == "property_declaration":
+            declaration = next((item for item in _walk(statement) if item.type == "variable_declaration"), None)
+            name = declaration.named_children[0] if declaration is not None and declaration.named_children else None
+            value = next((item for item in statement.named_children if item.type != "variable_declaration"), None)
+            if name is not None:
+                resolved = boolean_value(value)
+                if resolved is None:
+                    aliases.pop(_text(source, name), None)
+                else:
+                    aliases[_text(source, name)] = resolved
+
+        assignments = [item for item in _walk(statement) if item.type in {"assignment_expression", "assignment"}]
+        for assignment in assignments:
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+            if left is None or right is None:
+                children = assignment.named_children
+                left = children[0] if children else None
+                right = children[1] if len(children) > 1 else None
+            if left is None or left.type != "identifier":
+                continue
+            name = _text(source, left)
+            # A direct, unconditional literal write has a known value. Writes
+            # nested in branches or other expressions invalidate that proof.
+            direct = (
+                statement.type == "expression_statement"
+                and assignment.parent is statement
+            )
+            resolved = boolean_value(right) if direct else None
+            if resolved is None:
+                aliases.pop(name, None)
+            else:
+                aliases[name] = resolved
+    return aliases
 
 
 def _javascript_findings(source: bytes, relative: str, language: Language) -> tuple[list[dict], str | None]:

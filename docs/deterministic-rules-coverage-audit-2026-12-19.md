@@ -926,3 +926,13 @@ deterministic Semgrep suite.
 - Verification: the real-Semgrep deterministic fixture/catalog suite passed
   (**14 tests**) and `test_semgrep_scanner.py` passed (**83 tests**). Ruff and
   `git diff --check` passed with this worktree's `src` first on `PYTHONPATH`.
+
+### Track local Boolean SAML signature settings in Java and Kotlin (2026-12-26)
+
+The native JVM SAML check now follows same-block variables initialized from a
+literal `false` into `setSignatureRequired` and
+`setWantAssertionsSigned`. Safe `true` aliases remain quiet, and a direct
+unconditional overwrite to `true` invalidates the earlier unsafe value. The
+scanner does not infer conditional assignments or cross-file aliases. Java,
+Kotlin, Python, PHP, Ruby, and JavaScript/TypeScript SAML scanner tests passed
+(**5 passed**); Ruff and `git diff --check` passed.
