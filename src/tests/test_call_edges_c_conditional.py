@@ -32,3 +32,34 @@ def test_a_parenthesised_function_name_is_still_a_call_to_it(tmp_path):
 def test_a_call_through_a_parenthesised_parameter_is_not_an_edge(tmp_path):
     files = {"a.c": "int helper(void){return 1;}\nint f(int (*helper)(void)){return (helper)();}\n"}
     assert _edges(tmp_path, files) == set()
+
+
+def test_a_parenthesised_name_skips_the_macro_of_that_name(tmp_path):
+    files = {"a.c": "int helper(int x){return x;}\nint other(int x){return x;}\n#define helper(x) other(x)\n"
+                    "int f(void){return (helper)(1);}\n"}
+    assert _edges(tmp_path, files) == {("f", "a.c", 1, "resolved")}
+
+
+def test_a_parenthesised_file_scope_pointer_is_not_another_files_function(tmp_path):
+    files = {"a.c": "static int real(void){return 1;}\nstatic int (*helper)(void) = real;\n"
+                    "int f(void){return (helper)();}\n",
+             "b.c": "int helper(void){return 2;}\n"}
+    assert _edges(tmp_path, files) == set()
+
+
+def test_a_definition_under_if_0_is_never_the_target(tmp_path):
+    files = {"a.c": "#if 0\nint helper(void){return 1;}\n#endif\nint f(void){return helper();}\n"}
+    assert _edges(tmp_path, files) == set()
+
+
+def test_elifdef_is_an_alternative_branch(tmp_path):
+    files = {"a.c": "#ifndef FEATURE\n#define FEATURE\nint helper(void){return 1;}\n#elifdef OTHER\n"
+                    "int helper(void){return 2;}\n#endif\nint f(void){return helper();}\n"}
+    assert _edges(tmp_path, files) == set()
+
+
+def test_a_guard_on_an_already_defined_macro_is_not_a_guard(tmp_path):
+    files = {"a.c": "#define FEATURE 1\n#ifndef FEATURE\n#define FEATURE 0\nstatic int helper(void){return 1;}\n#endif\n"
+                    "int f(void){return helper();}\n",
+             "b.c": "int helper(void){return 2;}\n"}
+    assert not any(e[3] == "resolved" for e in _edges(tmp_path, files))

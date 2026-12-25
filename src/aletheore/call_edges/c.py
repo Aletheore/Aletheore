@@ -40,6 +40,7 @@ class _File:
     root: Node
     includes: list[str] = field(default_factory=list)
     defs: list[_Def] = field(default_factory=list)
+    objects: set[str] = field(default_factory=set)   # file-scope variables, function pointers included
     orig: bytes = b""          # the file as written (decorations blanked) when the parsed reading blanked more
 
 
@@ -93,9 +94,16 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     if val is not None and _t(src, nm) not in macro_bodies:
                         pnames = {_t(src, p) for p in (prm.named_children if prm is not None else [])}
                         macro_bodies[_t(src, nm)] = (pnames, _t(src, val))
-            elif n.type in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "linkage_specification", "declaration_list"):
+            elif n.type in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
+                            "linkage_specification", "declaration_list"):
                 inside = cond or (n.type.startswith("preproc") and not _is_include_guard(src, n))
-                stack.extend((c, inside) for c in n.children)
+                children = n.children
+                test = n.child_by_field_name("condition")
+                if test is not None and _t(src, test).strip() == "0":   # `#if 0`: only the other branches compile
+                    children = [c for c in children if c.type in ("preproc_else", "preproc_elif", "preproc_elifdef")]
+                stack.extend((c, inside) for c in children)
+            elif n.type == "declaration":
+                f.objects.update(_object_names(src, n))
             elif n.type == "function_definition":
                 nm = _declarator_name(src, n.child_by_field_name("declarator"))
                 if nm is not None:
@@ -181,13 +189,17 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 if fn is None:
                     continue
                 graph.call_sites += 1
-                if fn.type == "parenthesized_expression" and len(fn.named_children) == 1:
+                parenthesised = fn.type == "parenthesized_expression" and len(fn.named_children) == 1
+                if parenthesised:
                     fn = fn.named_children[0]   # `(name)(x)`, written to stop a macro of that name expanding
                 if fn.type != "identifier":
                     graph.unresolved += 1
                     continue
                 name = _t(f.src, fn)
-                if name in macros and name not in locals_ and name in macro_bodies:
+                if parenthesised and any(name in files[r].objects for r in includes_of(f.rel) | {f.rel}):
+                    graph.unresolved += 1  # `(ptr)(x)` through a file-scope function pointer
+                    continue
+                if not parenthesised and name in macros and name not in locals_ and name in macro_bodies:
                     # The call is a macro: the functions its body calls are what runs here.
                     hit = False
                     for callee in _macro_callees(name, macro_bodies, 0, set()):
@@ -198,7 +210,7 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     if not hit:
                         graph.unresolved += 1
                     continue
-                if name in locals_ or name in macros:
+                if name in locals_ or (name in macros and not parenthesised):
                     graph.unresolved += 1
                     continue
                 cands = by_name.get(name, [])
@@ -232,11 +244,35 @@ def _is_include_guard(src: bytes, n: Node) -> bool:
     name = n.child_by_field_name("name")
     if n.type != "preproc_ifdef" or name is None or not n.children or n.children[0].type != "#ifndef":
         return False
-    if any(c.type in ("preproc_else", "preproc_elif") for c in n.children):
+    if any(c.type in ("preproc_else", "preproc_elif", "preproc_elifdef") for c in n.children):
         return False
+    before = src[:n.start_byte].decode(errors="ignore")
+    if _re.search(r"^[ \t]*#[ \t]*define[ \t]+" + _re.escape(_t(src, name)) + r"\b", before, _re.M):
+        return False   # already defined here, so the block is disabled, not guarded
     first = next((c for c in n.named_children if c != name and c.type != "comment"), None)
     defined = first.child_by_field_name("name") if first is not None and first.type == "preproc_def" else None
     return defined is not None and _t(src, defined) == _t(src, name)
+
+
+def _object_names(src: bytes, decl: Node) -> set[str]:
+    """Variables a file-scope declaration introduces. A prototype is not one; a function pointer is."""
+    names: set[str] = set()
+    for d in decl.children_by_field_name("declarator"):
+        inner, is_object = d, True
+        if d.type == "init_declarator":
+            inner = d.child_by_field_name("declarator")
+        else:
+            node = d
+            while node is not None and node.type == "pointer_declarator":
+                node = node.child_by_field_name("declarator")
+            if node is not None and node.type == "function_declarator":
+                target = node.child_by_field_name("declarator")
+                is_object = (target is not None and target.type == "parenthesized_declarator"
+                             and any(c.type == "pointer_declarator" for c in target.named_children))
+        nm = _declarator_name(src, inner) if is_object else None
+        if nm is not None:
+            names.add(_t(src, nm))
+    return names
 
 
 _CALL_IN_BODY = _re.compile(r"\b([A-Za-z_]\w*)\s*\(")
