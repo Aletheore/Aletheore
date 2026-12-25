@@ -1377,6 +1377,32 @@ models:
       - pattern-either:
           - pattern: $VALUE.toInt()
           - pattern: $VALUE.toLong()
+  php.sql_string_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: intval(...)
+          - pattern: floatval(...)
+          - pattern: mysqli_real_escape_string($CONN, $VALUE)
+          - pattern: $CONN->real_escape_string($VALUE)
+          - pattern: $CONN->escape_string($VALUE)
+          - pattern: $PDO->quote($VALUE)
+  ruby.shell_execution_input:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: request
+          - pattern: cookies
+  ruby.shell_string_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Shellwords.escape(...)
+          - pattern: ::Shellwords.escape(...)
+          - pattern: Shellwords.shellescape(...)
+          - pattern: ::Shellwords.shellescape(...)
+          - pattern: $VALUE.shellescape
 runtime_models:
   python:
     common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
