@@ -23,11 +23,16 @@ rules:
         - "**/*.tsx"
         - "**/*.go"
         - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
         - "**/*.rb"
         - "**/*.php"
     patterns:
-      - pattern-regex: >-
-          (?is)(?:\b(?:jwt|JWT)\.encode\s*\(\s*\{(?![^{}]*(?:["']exp["']\s*:|\bexp\s*(?:=>|:)))[^{}]*\}\s*(?:,|\))|\b(?:jwt|jsonwebtoken)\.sign\s*\(\s*\{(?![^{}]*(?:\bexp\s*:|["']exp["']\s*:))[^{}]*\}\s*,(?![^;\r\n]*\bexpiresIn\s*:)[^;\r\n]*\)|\bJWT::encode\s*\(\s*\[(?![^\[\]]*["']exp["']\s*=>)[^\[\]]*\]\s*,|\b(?:jwt\.)?NewWithClaims\s*\([^,]+,\s*(?:jwt\.)?(?:MapClaims|RegisteredClaims|StandardClaims)\s*\{(?![^{}]*(?:["']?exp["']?\s*:|ExpiresAt\s*:))[^{}]*\}|\bjsonwebtoken::encode\s*\(\s*&?\w+\s*,\s*&?\w*Claims\s*\{(?![^{}]*\bexp\s*:)[^{}]*\})
+      - pattern-either:
+          - pattern-regex: >-
+              (?is)(?:\b(?:jwt|JWT)\.encode\s*\(\s*\{(?![^{}]*(?:["']exp["']\s*:|\bexp\s*(?:=>|:)))[^{}]*\}\s*(?:,|\))|\b(?:jwt|jsonwebtoken)\.sign\s*\(\s*\{(?![^{}]*(?:\bexp\s*:|["']exp["']\s*:))[^{}]*\}\s*,(?![^;\r\n]*\bexpiresIn\s*:)[^;\r\n]*\)|\bJWT::encode\s*\(\s*\[(?![^\[\]]*["']exp["']\s*=>)[^\[\]]*\]\s*,|\b(?:jwt\.)?NewWithClaims\s*\([^,]+,\s*(?:jwt\.)?(?:MapClaims|RegisteredClaims|StandardClaims)\s*\{(?![^{}]*(?:["']?exp["']?\s*:|ExpiresAt\s*:))[^{}]*\}|\bjsonwebtoken::encode\s*\(\s*&?\w+\s*,\s*&?\w*Claims\s*\{(?![^{}]*\bexp\s*:)[^{}]*\})
+          - pattern-regex: >-
+              (?is)\bJwts\.builder\s*\(\s*\)(?:(?!;|\.expiration\s*\(|\.setExpiration\s*\(|\.claim\s*\(\s*(?:["']exp["']|Claims\.EXPIRATION)).)*?\.compact\s*\(\s*\)
       - pattern-not-regex: >-
           (?ms)(?:/\*.*?\*/|^[ \t]*(?://|#|\*|\*/)[^\r\n]*)
   - id: jwt-verification-disabled
