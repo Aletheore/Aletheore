@@ -7305,3 +7305,18 @@ The candidate maps to CLI dataflow as
 suites passed (**1,065 tests**), Ruff passed, and `git diff --check` passed.
 This remains a LOW/INFO direct-call hint; it does not follow aliases/helpers,
 prove branch dominance, or model middleware configuration.
+
+### Add Ruby route-to-Mongo structured-query flow (2026-12-25)
+
+The Ruby native graph pass now tracks structured Rails request parameters into
+Mongo collection query methods, including across resolved project calls. The
+shared Ruby source model recognizes whole `params` and
+`request.request_parameters` documents, plus explicitly query-shaped nested
+keys such as `params[:filter]` and `params["query"]`. Scalar keys such as
+`params[:id]` remain unmodeled as document sources. Collection receiver checks
+keep scalar ActiveRecord lookups such as `User.find(params[:id])` quiet. The
+candidate maps to CLI dataflow as `request-input-to-nosql-injection` and is
+still LOW/INFO; this is deterministic graph-flow coverage, not held-out
+precision evidence or proof that every Mongo API and wrapper is modeled. The
+graph-taint, return-flow, and shared-model suites passed (**1,234 tests**),
+Ruff passed, and `git diff --check` passed.
