@@ -258,3 +258,20 @@ def test_calls_matching_a_symbol_suffix_is_case_sensitive_and_literal(tmp_path):
         assert names("p?") == []
     finally:
         st.close()
+
+
+def test_read_only_open_closes_connection_when_code_meta_is_missing(tmp_path: Path):
+    from aletheore.code_graph.store import CodeGraphUnavailable
+
+    db = default_code_graph_path(tmp_path)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE unrelated (id INTEGER)")
+    con.close()
+
+    with pytest.raises(CodeGraphUnavailable):
+        SQLiteCodeGraphStore(db, read_only=True)
+
+    # Leaking the connection handle inside _open_read_only prevents deleting the file on Windows.
+    db.unlink()
+    assert not db.exists()
