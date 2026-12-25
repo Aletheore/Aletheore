@@ -110,6 +110,8 @@ def _weak_directives(policy: str, *, allow_frame_ancestors: bool = True) -> list
         checks.append(("default-src", "script-src"))
     if allow_frame_ancestors and any("frame-ancestors" in directives for directives in policies):
         checks.append(("frame-ancestors", "frame-ancestors"))
+    if any("base-uri" in directives for directives in policies):
+        checks.append(("base-uri", "base-uri"))
 
     weak: list[str] = []
     for name, effective_name in checks:
@@ -148,7 +150,7 @@ def _finding(relative: str, line: int, directives: list[str]) -> dict:
     return {
         "tool": "aletheore_csp_policy",
         "rule_id": "csp-weak-policy",
-        "rule_name": "Content Security Policy has a broad script or framing source",
+        "rule_name": "Content Security Policy has a broad security-sensitive source",
         "severity": "warning",
         "type": "security",
         "category": "security",
@@ -160,8 +162,8 @@ def _finding(relative: str, line: int, directives: list[str]) -> dict:
         "evidence_type": "parsed_security_policy",
         "weak_directives": directives,
         "message": (
-            "This Content-Security-Policy directive allows a weak script or framing source "
-            f"({', '.join(directives)}). Restrict script sources and disable unsafe inline or eval behavior."
+            "This Content-Security-Policy directive allows a broad or unsafe source "
+            f"({', '.join(directives)}). Restrict script, framing, and base URL sources."
         ),
     }
 

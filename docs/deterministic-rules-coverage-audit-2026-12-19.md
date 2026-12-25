@@ -7710,3 +7710,17 @@ the checks do not prove general containment, symlink safety, or path-sensitive
 guard dominance. The complete strict Ruff configuration still reports
 pre-existing findings in these large modules and was not represented as
 passing here.
+
+### Detect explicitly broad CSP base-uri sources (2026-12-25)
+
+The static native CSP parser, generic Semgrep rule, and bounded DAST response
+checks now report explicit `base-uri *`, `base-uri http:`, and
+`base-uri https:` policies. The DAST check accounts for multiple enforced
+policies and stays quiet when any explicit `base-uri` policy restricts the
+effective base to `'self'`. Static CSP parsing gets the same policy
+intersection behavior. Positive, safe, and intersecting-policy controls pass
+with the CSP and DAST suites (**155 passed**); the Semgrep fixture replay
+passed in the same focused selection (**18 passed**). This only detects
+explicitly broad base-uri sources; it does not claim that a missing
+`base-uri` directive is exploitable or that an application is free of
+base-tag injection.

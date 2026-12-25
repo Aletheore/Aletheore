@@ -30,6 +30,21 @@ def test_native_csp_parser_matches_html_policy_fixtures_without_safe_case_hits(t
     assert result["tools_skipped"] == []
 
 
+def test_native_csp_parser_reports_broad_base_uri_and_accepts_self(tmp_path):
+    page = tmp_path / "page.html"
+    page.write_text(
+        '<meta http-equiv="Content-Security-Policy" content="base-uri *">\n'
+        '<meta http-equiv="Content-Security-Policy" content="base-uri \'self\'">\n',
+        encoding="utf-8",
+    )
+
+    result = check_csp_policies(tmp_path)
+
+    assert [(item["line"], item["weak_directives"]) for item in result["findings"]] == [
+        (1, ["base-uri"]),
+    ]
+
+
 def test_meta_csp_ignores_unsupported_frame_ancestors_but_keeps_script_checks(tmp_path):
     page = tmp_path / "page.html"
     page.write_text(
@@ -131,6 +146,13 @@ def test_csp_parser_intersects_comma_separated_enforced_policies():
 def test_csp_parser_intersects_header_fallback_policies():
     assert _weak_directives("script-src https:, default-src 'self'") == []
     assert _weak_directives("default-src https:, script-src-elem 'self'") == ["default-src"]
+
+
+def test_csp_parser_detects_broad_base_uri_but_respects_restrictive_policy_intersection():
+    assert _weak_directives("base-uri *") == ["base-uri"]
+    assert _weak_directives("base-uri https:") == ["base-uri"]
+    assert _weak_directives("base-uri * , base-uri 'self'") == []
+    assert _weak_directives("base-uri 'self'") == []
 
 
 def test_native_csp_finding_is_used_as_semgrep_corroboration():

@@ -70,6 +70,7 @@ _DAST_RULE_CWES = {
     "authorization-boundary-violation": ["CWE-862"],
     "cors-reflected-origin-credentials": ["CWE-942"],
     "external-open-redirect": ["CWE-601"],
+    "weak-base-uri-csp": ["CWE-693"],
 }
 
 
@@ -526,6 +527,28 @@ def _weak_script_csp(policies: list[str]) -> list[str]:
     return [issue for issue in order if issue in risks]
 
 
+def _weak_base_uri_csp(policies: list[str]) -> bool:
+    """Return whether every enforcing base-uri directive permits broad bases.
+
+    Policies without ``base-uri`` add no restriction, so only explicit
+    directives participate in the intersection. A single restrictive policy
+    is enough to constrain the effective base URL.
+    """
+    base_sources: list[list[str]] = []
+    for policy in policies:
+        directives: dict[str, list[str]] = {}
+        for item in policy.split(";"):
+            parts = item.strip().split()
+            if parts:
+                directives.setdefault(parts[0].casefold(), [part.casefold() for part in parts[1:]])
+        if "base-uri" in directives:
+            base_sources.append(directives["base-uri"])
+    return bool(base_sources) and all(
+        any(source in {"*", "http:", "https:"} for source in sources)
+        for sources in base_sources
+    )
+
+
 def _has_frame_protection(headers) -> bool:
     """Return whether a response has an effective clickjacking restriction."""
     xfo_values = [value.strip().upper() for value in headers.get_all("X-Frame-Options", []) or []]
@@ -947,6 +970,12 @@ def _inspect(endpoint: dict, base_url: str, timeout: float, request_headers: dic
                 "weak-script-csp", "minor",
                 f"Content-Security-Policy permits risky script behavior: {', '.join(weak_csp)}.",
                 endpoint, ", ".join(weak_csp),
+            ))
+        if _weak_base_uri_csp(csp_policies):
+            findings.append(_finding(
+                "weak-base-uri-csp", "minor",
+                "Content-Security-Policy permits arbitrary or scheme-wide base URLs.",
+                endpoint, "base-uri permits wildcard or HTTP(S) scheme sources",
             ))
     if is_html and "x-content-type-options" not in lower_headers:
         findings.append(_finding("missing-nosniff", "minor", "Response does not set X-Content-Type-Options.", endpoint, "header absent"))

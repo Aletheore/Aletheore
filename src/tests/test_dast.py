@@ -250,6 +250,28 @@ def test_dast_flags_unsafe_script_csp_but_accepts_nonce_policy(monkeypatch):
     assert not any(finding["rule_id"] == "weak-script-csp" for finding in multiple_policies["findings"])
 
 
+@pytest.mark.parametrize(
+    "policies,weak",
+    [
+        (["base-uri *"], True),
+        (["base-uri https:"], True),
+        (["base-uri 'self'"], False),
+        (["base-uri *", "base-uri 'self'"], False),
+        (["script-src 'self'; base-uri *", "default-src 'self'"], True),
+    ],
+)
+def test_dast_reports_only_effectively_broad_base_uri_csp(monkeypatch, policies, weak):
+    import aletheore.dast as dast
+
+    monkeypatch.setattr(dast, "_NO_REDIRECT_OPENER", _PolicyOpener(policies))
+    result = run_dast([{"method": "GET", "path": "/page"}], "http://example.test")
+    findings = [finding for finding in result["findings"] if finding["rule_id"] == "weak-base-uri-csp"]
+
+    assert bool(findings) is weak
+    if weak:
+        assert findings[0]["cwe"] == ["CWE-693"]
+
+
 def test_dast_checks_host_and_secure_cookie_prefix_constraints(monkeypatch):
     import aletheore.dast as dast
 
