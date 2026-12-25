@@ -9,6 +9,7 @@ evidence can list it (`repository.unreadable_files`) instead of hiding it.
 
 from __future__ import annotations
 
+import codecs
 import mmap
 import os
 import threading
@@ -153,3 +154,17 @@ def read_text_lenient(
     Pass ``max_bytes`` to enforce a byte budget during the read."""
     text = read_text_or_none(path, encoding=encoding, errors=errors, max_bytes=max_bytes)
     return "" if text is None else text
+
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def decode_requirements(data: bytes) -> str:
+    """Decode a pip requirements file by its byte order mark, else as UTF-8."""
+    encoding = next((encoding for mark, encoding in _BYTE_ORDER_MARKS if data.startswith(mark)), "utf-8")
+    return data.decode(encoding, errors="ignore")
