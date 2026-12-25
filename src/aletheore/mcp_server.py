@@ -1135,18 +1135,17 @@ def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         existing layer-boundary violations already touching a module in
         that blast radius.
 
-        Pass `symbol` (a function/class name defined in target) to also get
-        confirmed_callers: which of the direct dependents actually CALL
-        that symbol, verified against their real file content - not just
-        "imports the file", which says nothing about which of possibly
-        many exported names is actually used.
+        Pass `symbol` (a function name defined in target) to also get
+        symbol_callers: the functions that reach it through resolved calls, up
+        to 3 deep and in any file, each with its call site and confidence.
+        It says when it cannot answer; an empty list is not proof that nothing
+        calls the symbol. confirmed_callers is the older, narrower check: which
+        direct dependents have `symbol(` in their text.
 
         layer_violations are EXISTING violations already on record, not a
-        prediction of what a signature change to `symbol` would newly
-        break - this repo has no per-call-site type/signature data to
-        simulate that against.
+        prediction of what a change to `symbol` would newly break.
         """
-        evidence = read_evidence(repo_path)
+        evidence = read_evidence(repo_path, calls=symbol is not None)
         try:
             return _toon_result(find_blast_radius(evidence, repo_path, target, symbol))
         except ModuleNotFoundInEvidenceError as exc:
