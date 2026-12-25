@@ -478,6 +478,105 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
 
 
+def _csharp_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match tainted XML passed to XmlReader with explicitly unsafe settings."""
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    if _csharp_name(call, function.source) != "Create":
+        return False
+    normalized = qualified.replace(" ", "").casefold()
+    if normalized not in {"system.xml.xmlreader.create", "global::system.xml.xmlreader.create"}:
+        source_text = function.source.decode("utf-8", errors="replace")
+        if normalized != "xmlreader.create" or not re.search(r"(?m)^\s*using\s+System\.Xml\s*;", source_text):
+            return False
+        if re.search(r"\b(?:class|struct|record)\s+XmlReader\b", source_text):
+            return False
+    arguments = _csharp_arguments(call)
+    if len(arguments) < 2:
+        return False
+    xml_input = arguments[0].named_children[-1] if arguments[0].type == "argument" and arguments[0].named_children else arguments[0]
+    if not (_csharp_is_source(xml_input, function.source) or _contains_identifier(xml_input, function.source, tainted)):
+        return False
+    settings_arg = arguments[1].named_children[-1] if arguments[1].type == "argument" and arguments[1].named_children else arguments[1]
+    settings_name = _text(function.source, settings_arg) if settings_arg.type == "identifier" else None
+    if settings_arg.type == "object_creation_expression":
+        settings_type = _text(function.source, settings_arg.child_by_field_name("type")).replace(" ", "")
+        if settings_type not in {"System.Xml.XmlReaderSettings", "global::System.Xml.XmlReaderSettings"}:
+            source_text = function.source.decode("utf-8", errors="replace")
+            if settings_type != "XmlReaderSettings" or not re.search(r"(?m)^\s*using\s+System\.Xml\s*;", source_text):
+                return False
+            if re.search(r"\b(?:class|struct|record)\s+XmlReaderSettings\b", source_text):
+                return False
+    if settings_name is not None:
+        declared_type = _csharp_declared_types(function).get(settings_name, "")
+        if declared_type not in {"System.Xml.XmlReaderSettings", "global::System.Xml.XmlReaderSettings"}:
+            source_text = function.source.decode("utf-8", errors="replace")
+            if declared_type != "XmlReaderSettings" or not re.search(r"(?m)^\s*using\s+System\.Xml\s*;", source_text):
+                return False
+            if re.search(r"\b(?:class|struct|record)\s+XmlReaderSettings\b", source_text):
+                return False
+
+    assignments: list[tuple[int, str, object]] = []
+    if settings_arg.type == "object_creation_expression":
+        initializer = settings_arg.child_by_field_name("initializer")
+        if initializer is not None:
+            assignments.extend(
+                (item.start_byte, _text(function.source, item.child_by_field_name("left")), item.child_by_field_name("right"))
+                for item in initializer.named_children if item.type == "assignment_expression"
+            )
+    for statement in function.assignments:
+        if statement.start_byte >= call.start_byte:
+            break
+        if statement.type == "variable_declaration" and settings_name is not None:
+            for declarator in (item for item in _walk(statement) if item.type == "variable_declarator"):
+                name = declarator.child_by_field_name("name")
+                value = next((item for item in declarator.named_children if item.type == "object_creation_expression"), None)
+                if name is None or _text(function.source, name) != settings_name:
+                    continue
+                assignments.append((statement.start_byte, "__reset__", None))
+                if value is None:
+                    continue
+                initializer = value.child_by_field_name("initializer")
+                if initializer is not None:
+                    assignments.extend(
+                        (statement.start_byte, _text(function.source, nested.child_by_field_name("left")), nested.child_by_field_name("right"))
+                        for nested in initializer.named_children if nested.type == "assignment_expression"
+                    )
+        nodes = (
+            [item for item in _walk(statement) if item.type == "assignment_expression"]
+            if statement.type == "variable_declaration" else [statement]
+        )
+        for item in nodes:
+            left, right = item.child_by_field_name("left"), item.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            left_text = _text(function.source, left)
+            if settings_name is not None and left_text.startswith(settings_name + "."):
+                assignments.append((item.start_byte, left_text.rsplit(".", 1)[-1], right))
+            elif settings_name is not None and left_text == settings_name:
+                assignments.append((item.start_byte, "__reset__", None))
+                if right.type == "object_creation_expression":
+                    initializer = right.child_by_field_name("initializer")
+                    if initializer is not None:
+                        assignments.extend(
+                            (item.start_byte, _text(function.source, nested.child_by_field_name("left")), nested.child_by_field_name("right"))
+                            for nested in initializer.named_children if nested.type == "assignment_expression"
+                        )
+
+    states: dict[str, bool] = {}
+    for _offset, property_name, value in sorted(assignments, key=lambda item: item[0]):
+        if property_name == "__reset__":
+            states.clear()
+            continue
+        if value is None:
+            continue
+        text = _text(function.source, value).strip()
+        if property_name == "DtdProcessing":
+            states[property_name] = text.rsplit(".", 1)[-1] == "Parse"
+        elif property_name == "XmlResolver":
+            states[property_name] = text != "null" and "XmlUrlResolver" in text
+    return states.get("DtdProcessing", False) and states.get("XmlResolver", False)
+
+
 def _csharp_is_sql_command_receiver(
     function: _Function, receiver: str, before_byte: int, seen: frozenset[str] = frozenset(),
 ) -> bool:
@@ -1114,8 +1213,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _csharp_is_xss_sink(current, sink, html_tainted)
+                    xxe_flow = cross_file and _csharp_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _csharp_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_args = _csharp_arguments(sink) if cors_flow else []
@@ -1130,6 +1230,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "csharp-graph-cross-file-command-injection" if command_flow else
                         ("csharp-graph-cross-file-path-traversal" if cross_file else "csharp-graph-route-path-traversal") if path_flow else
                         "csharp-graph-cross-file-reflected-xss" if xss_flow else
+                        "csharp-graph-cross-file-xxe" if xxe_flow else
                         "csharp-graph-cross-file-header-log-injection" if header_log_flow else
                         "csharp-graph-cross-file-sql-injection"
                     )
@@ -1147,11 +1248,12 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through the native C# graph"
                             if path_flow else "Request input may reach raw HTML output through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach an XML reader with external entities enabled through a resolved cross-file call path"
+                            if xxe_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1162,7 +1264,8 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
                             if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's native C# call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived C# input reaches raw HTML output through Aletheore's resolved cross-file call graph; preserve Razor encoding or encode for HTML before writing."
-                            if xss_flow else "Request-derived C# input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
+                            if xss_flow else "Request-derived C# XML reaches XmlReader with DTD parsing and an external resolver explicitly enabled; prohibit DTD processing or set XmlResolver to null."
+                            if xxe_flow else "Request-derived C# input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
                             if header_log_flow == "header" else "Request-derived C# input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
                             if header_log_flow else "Request-derived C# input reaches dynamic SQL through Aletheore's resolved cross-file call graph; use query parameters."
                         ),

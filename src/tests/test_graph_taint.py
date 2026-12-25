@@ -6799,6 +6799,101 @@ def test_csharp_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
 
 
+def test_csharp_graph_traces_route_xml_to_entity_enabled_xml_reader_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller { public object Handler([FromQuery] string xml) { return XmlParser.Parse(xml); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "XmlParser.cs").write_text(
+        "class XmlParser { public static object Parse(string xml) { "
+        "var settings = new System.Xml.XmlReaderSettings { "
+        "DtdProcessing = System.Xml.DtdProcessing.Parse, "
+        "XmlResolver = new System.Xml.XmlUrlResolver() }; "
+        "return System.Xml.XmlReader.Create(xml, settings); } }\n",
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/xml", "framework": "aspnet"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-611"]]
+    assert finding["rule_id"] == "csharp-graph-cross-file-xxe"
+    assert "XML reader" in finding["rule_name"]
+    assert finding["path"] == "XmlParser.cs"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "external-input-to-xxe"
+
+
+def test_csharp_graph_keeps_prohibited_dtd_or_null_resolver_safe(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller { public object Handler([FromQuery] string xml) { "
+        "var settings = new System.Xml.XmlReaderSettings { "
+        "DtdProcessing = System.Xml.DtdProcessing.Parse, "
+        "XmlResolver = new System.Xml.XmlUrlResolver() }; "
+        "settings.XmlResolver = null; "
+        "return System.Xml.XmlReader.Create(xml, settings); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/xml", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-611"] for finding in findings)
+
+
+def test_csharp_graph_does_not_reuse_xxe_settings_after_reassignment(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller { public object Handler([FromQuery] string xml) { "
+        "var settings = new System.Xml.XmlReaderSettings { "
+        "DtdProcessing = System.Xml.DtdProcessing.Parse, "
+        "XmlResolver = new System.Xml.XmlUrlResolver() }; "
+        "settings = new System.Xml.XmlReaderSettings(); "
+        "return System.Xml.XmlReader.Create(xml, settings); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/xml", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-611"] for finding in findings)
+
+
+def test_csharp_graph_does_not_trust_project_defined_xml_reader_facades(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller { public object Handler([FromQuery] string xml) { return XmlParser.Parse(xml); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "XmlParser.cs").write_text(
+        "class XmlReaderSettings { public object DtdProcessing; public object XmlResolver; } "
+        "class XmlReader { public static object Create(string xml, XmlReaderSettings settings) { return xml; } } "
+        "class XmlParser { public static object Parse(string xml) { "
+        "var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse, "
+        "XmlResolver = new XmlUrlResolver() }; return XmlReader.Create(xml, settings); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/xml", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-611"] for finding in findings)
+
+
 def test_csharp_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',

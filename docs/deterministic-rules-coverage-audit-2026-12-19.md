@@ -7738,6 +7738,18 @@ selection passed (**155 tests**). This remains a bounded
 candidate model: it does not model all SAX/JAXP provider defaults, reflection,
 or parser configuration stored and returned across unrelated methods.
 
+### Trace C# route XML into explicitly unsafe XmlReader settings (2026-12-25)
+
+The C# native graph now follows route-derived XML through resolved calls into
+`XmlReader.Create` when a typed `XmlReaderSettings` instance has both
+`DtdProcessing.Parse` and a non-null `XmlUrlResolver`. It handles object
+initializers and later settings writes, so a null resolver or prohibited DTD
+mode stays quiet. Findings carry CWE-611 and CLI `external-input-to-xxe`
+dataflow. The cross-file positive, safe-control, facade-exclusion, and C#
+graph regression selection passed (**37 tests**). This bounded check does not
+model settings passed from an unrelated configuration method or all XML parser
+APIs.
+
 ### Add native C and C++ XML entity setting checks (2026-12-25)
 
 The native XML entity settings scanner now parses C and C++ source for direct
