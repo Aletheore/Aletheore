@@ -2811,9 +2811,15 @@ def test_javascript_route_local_path_flow_and_basename_control(tmp_path):
         "fs.rmSync(req.query.name, { recursive: true });",
         'fs.renameSync("/srv/old", req.query.name);',
         "fs.mkdir(req.query.name);",
+        'fs.copyFileSync(req.query.source, "/srv/backup");',
+        'fs.copyFileSync("/srv/source", req.query.destination);',
+        'fs.copyFile("/srv/source", req.query.destination, () => {});',
+        'fs.cpSync(req.query.source, "/srv/backup", { recursive: true });',
+        'fs.promises.cp("/srv/source", req.query.destination, { recursive: true });',
+        'fs.promises.copyFile(req.query.source, "/srv/backup");',
     ],
 )
-def test_javascript_route_local_path_flow_covers_remove_create_and_rename(tmp_path, operation):
+def test_javascript_route_local_path_flow_covers_mutations_and_multi_path_copy(tmp_path, operation):
     repo = _js_repo(
         tmp_path, ".js", "const fs = require('fs');\n"
         f"function handler(req) {{ {operation} }}\n", "",
@@ -2834,6 +2840,21 @@ def test_javascript_route_local_path_flow_keeps_renamed_basename_control_quiet(t
     repo = _js_repo(
         tmp_path, ".js", "const fs = require('fs'); const path = require('path');\n"
         'function handler(req) { fs.renameSync("/srv/old", path.basename(req.query.name)); }\n', "",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
+def test_javascript_route_local_copy_keeps_basename_destination_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js", "const fs = require('fs'); const path = require('path');\\n"
+        'function handler(req) { fs.copyFileSync("/srv/source", path.basename(req.query.name)); }\\n', "",
     )
 
     findings, skipped = find_javascript_graph_sql_candidates(
