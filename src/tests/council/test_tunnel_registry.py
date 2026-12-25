@@ -176,6 +176,12 @@ def test_requests_must_be_signed_fresh_and_not_replayed(web):
     assert web.http.post("/v1/heartbeat", headers=tampered).status_code == 401  # a signature for one path is not good for another
 
 
+def test_registry_rejects_oversized_body_before_signature_verification(web):
+    response = web.http.post("/v1/claim", content=b"x" * (64 * 1024 + 1))
+
+    assert response.status_code == 413
+
+
 def test_claims_are_rate_limited_per_device(web):
     a = web.client("a")
     codes = []
