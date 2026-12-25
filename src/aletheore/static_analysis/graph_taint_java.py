@@ -1,4 +1,4 @@
-"""Bounded Aletheore-native Java cross-file SQL candidates."""
+"""Bounded Aletheore-native Java cross-file security taint candidates."""
 
 from __future__ import annotations
 
@@ -1169,6 +1169,84 @@ def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return False
 
 
+def _java_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request XML parsed by a builder whose factory enables entities."""
+    if _java_call_name(call, function.source) != "parse":
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments or not (
+        _java_is_source(arguments[0], function.source)
+        or _contains_identifier(arguments[0], function.source, tainted)
+    ):
+        return False
+    receiver = call.child_by_field_name("object")
+    if receiver is None or receiver.type != "identifier":
+        return False
+    parser_name = _text(function.source, receiver)
+    declared_types = _java_declared_types(function)
+    parser_type = declared_types.get(parser_name, "").rsplit(".", 1)[-1]
+    if parser_type not in {"DocumentBuilder", "SAXParser", "XMLReader"}:
+        return False
+    factory_name: str | None = None
+    for statement in function.assignments:
+        if statement.start_byte >= call.start_byte:
+            break
+        declarators = (
+            [node for node in _walk(statement) if node.type == "variable_declarator"]
+            if statement.type == "local_variable_declaration"
+            else [statement] if statement.type == "assignment_expression" else []
+        )
+        for declarator in declarators:
+            left = declarator.child_by_field_name("left") if declarator.type == "assignment_expression" else declarator.child_by_field_name("name")
+            right = declarator.child_by_field_name("right") if declarator.type == "assignment_expression" else declarator.child_by_field_name("value")
+            if left is None or right is None or left.type != "identifier" or _text(function.source, left) != parser_name:
+                continue
+            if right.type == "method_invocation" and _java_call_name(right, function.source) in {"newDocumentBuilder", "newSAXParser"}:
+                factory = right.child_by_field_name("object")
+                candidate_factory = _text(function.source, factory) if factory is not None and factory.type == "identifier" else None
+                factory_type = declared_types.get(candidate_factory or "", "").rsplit(".", 1)[-1]
+                expected_factory = "DocumentBuilderFactory" if parser_type == "DocumentBuilder" else "SAXParserFactory"
+                factory_name = candidate_factory if factory_type == expected_factory else None
+            else:
+                factory_name = None
+
+    configured_receivers = {parser_name}
+    if factory_name:
+        configured_receivers.add(factory_name)
+    enabled_settings: dict[tuple[str, str], bool] = {}
+    for config in function.calls:
+        if config.start_byte >= call.start_byte or _java_call_name(config, function.source) not in {
+            "setFeature", "setProperty", "setAttribute", "setXIncludeAware",
+        }:
+            continue
+        config_receiver = config.child_by_field_name("object")
+        if config_receiver is None or _text(function.source, config_receiver) not in configured_receivers:
+            continue
+        values = _java_arguments(config, function.source)
+        method = _java_call_name(config, function.source)
+        config_receiver_name = _text(function.source, config_receiver)
+        if method == "setXIncludeAware" and values:
+            enabled_settings[(config_receiver_name, "xinclude")] = _text(function.source, values[-1]).strip().casefold() == "true"
+            continue
+        if method == "setFeature" and len(values) >= 2:
+            feature = _text(function.source, values[0]).casefold()
+            enabled = _text(function.source, values[-1]).strip().casefold()
+            if any(
+                token in feature for token in (
+                    "external-general-entities", "external-parameter-entities",
+                    "load-external-dtd", "isupportingexternalentities", "supportdtd",
+                )
+            ):
+                enabled_settings[(config_receiver_name, feature)] = enabled == "true"
+        if method in {"setProperty", "setAttribute"} and len(values) >= 2:
+            key = _text(function.source, values[0]).casefold()
+            value = _text(function.source, values[-1]).strip()
+            if "access_external_dtd" in key or "accessexternaldtd" in key or "access_external_schema" in key:
+                if value[:1] in {'"', "'"} and value[-1:] == value[:1]:
+                    enabled_settings[(config_receiver_name, key)] = len(value) > 2
+    return any(enabled_settings.values())
+
+
 def _java_edge_call(function: _Function, edge: CallEdge):
     possible = []
     for call in function.calls:
@@ -2276,6 +2354,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         command_flow = _java_command_sink(current, sink, names, class_index)
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
                         template_flow = _java_template_sink(current, sink, names)
+                        xxe_flow = _java_is_xxe_sink(current, sink, names)
                         jndi_flow = _java_jndi_sink(current, sink, names)
                         nosql_flow = _java_nosql_sink(current, sink, names)
                         redos_flow = _java_redos_sink(current, sink, names)
@@ -2288,7 +2367,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
                     header_log_flow = _java_header_log_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not xxe_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _java_arguments(sink, current.source)[-1] if cors_flow else None
@@ -2313,6 +2392,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         flow_prefix + "reflected-xss" if xss_flow else
                         flow_prefix + "open-redirect" if redirect_flow else
                         flow_prefix + "template-injection" if template_flow else
+                        flow_prefix + "xxe" if xxe_flow else
                         flow_prefix + "jndi-injection" if jndi_flow else
                         flow_prefix + "ldap-injection" if ldap_flow else
                         flow_prefix + "redos" if redos_flow else
@@ -2336,7 +2416,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request input may reach a raw servlet response writer through Aletheore's resolved route call graph"
                             if xss_flow else "Request input may reach an HTTP redirect destination through Aletheore's resolved route call graph"
                             if redirect_flow else "Request input may reach dynamic template source through Aletheore's resolved route call graph"
-                            if template_flow else "Request input may reach a JNDI lookup name through Aletheore's resolved route call graph"
+                            if template_flow else "Request input may reach a Java XML parser with external entities enabled through Aletheore's resolved call graph"
+                            if xxe_flow else "Request input may reach a JNDI lookup name through Aletheore's resolved route call graph"
                             if jndi_flow else "Request input may reach an LDAP search filter through Aletheore's resolved route call graph"
                             if ldap_flow else "Request input may reach a regular expression with nested or overlapping quantifiers through Aletheore's resolved route call graph"
                             if redos_flow else "Request input may reach a request-controlled MongoDB document query through Aletheore's resolved route call graph"
@@ -2344,7 +2425,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -2357,7 +2438,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved route call graph; HTML-encode values before writing into an HTML response."
                             if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved route call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved route call graph; keep template source static and pass untrusted values as context data."
-                            if template_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved route call graph; resolve only server-owned names or allowlisted identifiers."
+                            if template_flow else "Request-derived Java XML reaches a parser with external entity processing explicitly enabled; disable DTD and external entity features for untrusted input."
+                            if xxe_flow else "Request-derived Java input reaches a JNDI lookup name through Aletheore's resolved route call graph; resolve only server-owned names or allowlisted identifiers."
                             if jndi_flow else "Request-derived Java input reaches an LDAP search filter through Aletheore's resolved route call graph; escape assertion values and keep filter structure server-controlled."
                             if ldap_flow else "Request-derived Java input is tested by a regex with nested or overlapping quantifiers; simplify the pattern or use a linear-time regex engine."
                             if redos_flow else "Request-derived Java input is parsed into a MongoDB query document and reaches a database operation through Aletheore's resolved route call graph; build the filter with server-owned operators and validated scalar fields."

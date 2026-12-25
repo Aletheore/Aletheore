@@ -744,6 +744,8 @@ def annotate_route_reachable_findings(
                             "python-graph-cross-file-xxe",
                             "ruby-graph-route-xxe",
                             "ruby-graph-cross-file-xxe",
+                            "java-graph-route-xxe",
+                            "java-graph-cross-file-xxe",
                         }
                         else "request-input-to-redos"
                         if finding.get("rule_id") in {

@@ -7725,6 +7725,19 @@ explicitly broad base-uri sources; it does not claim that a missing
 `base-uri` directive is exploitable or that an application is free of
 base-tag injection.
 
+### Follow Java request-to-XXE flows through Aletheore's call graph (2026-12-25)
+
+The Java native graph now traces request-derived XML into `DocumentBuilder`
+parsing when the same factory or parser instance has an earlier explicit
+external-entity, external-DTD, or XInclude enablement. It follows the local
+factory-to-builder assignment, respects later disabling writes, emits CWE-611,
+and maps route and cross-file findings into CLI `external-input-to-xxe`
+dataflow. A cross-file route positive, disabled-entity overwrite control, and
+project-defined parser facade control passed; the Java graph regression
+selection passed (**155 tests**). This remains a bounded
+candidate model: it does not model all SAX/JAXP provider defaults, reflection,
+or parser configuration stored and returned across unrelated methods.
+
 ### Add native C and C++ XML entity setting checks (2026-12-25)
 
 The native XML entity settings scanner now parses C and C++ source for direct

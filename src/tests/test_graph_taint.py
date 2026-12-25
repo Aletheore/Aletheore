@@ -4077,6 +4077,88 @@ def test_java_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow(t
     assert path["category"] == "request-input-to-jndi-injection"
 
 
+def test_java_graph_tracks_request_xml_to_entity_enabled_document_builder_and_cli_flow(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller { void handler(HttpServletRequest request) throws Exception { "
+        'XmlParser.parseXml(request.getParameter("xml")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "XmlParser.java").write_text(
+        "class XmlParser { static Object parseXml(String xml) throws Exception { "
+        "DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance(); "
+        'factory.setFeature("http://xml.org/sax/features/external-general-entities", true); '
+        "DocumentBuilder builder = factory.newDocumentBuilder(); "
+        "return builder.parse(new InputSource(new StringReader(xml))); } }\n",
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.java", "handler": "Controller.handler", "path": "/xml"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["java"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-611"]]
+    assert finding["rule_id"] == "java-graph-cross-file-xxe"
+    assert "XML parser" in finding["rule_name"]
+    assert "external entity processing" in finding["message"]
+    assert finding["path"] == "XmlParser.java"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "external-input-to-xxe"
+
+
+def test_java_graph_keeps_disabled_external_entities_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller { void handler(HttpServletRequest request) throws Exception { "
+        'String xml = request.getParameter("xml"); '
+        "DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance(); "
+        'factory.setFeature("http://xml.org/sax/features/external-general-entities", true); '
+        'factory.setFeature("http://xml.org/sax/features/external-general-entities", false); '
+        "DocumentBuilder builder = factory.newDocumentBuilder(); "
+        "builder.parse(new InputSource(new StringReader(xml))); } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/xml"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-611"] for finding in findings)
+
+
+def test_java_graph_does_not_treat_project_xml_facade_as_a_jaxp_parser(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        "class Controller { void handler(HttpServletRequest request) { "
+        'FakeFactory factory = new FakeFactory(); '
+        'factory.setFeature("external-general-entities", true); '
+        'FakeBuilder builder = factory.newDocumentBuilder(); '
+        'builder.parse(request.getParameter("xml")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "FakeFactory.java").write_text(
+        "class FakeFactory { void setFeature(String name, boolean enabled) {} "
+        "FakeBuilder newDocumentBuilder() { return new FakeBuilder(); } }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "FakeBuilder.java").write_text(
+        "class FakeBuilder { Object parse(String value) { return value; } }\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path,
+        build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/xml"}],
+    )
+
+    assert skipped == []
+    assert not any(finding["cwe"] == ["CWE-611"] for finding in findings)
+
+
 def test_java_graph_follows_route_input_to_cross_file_ldap_filter(tmp_path):
     (tmp_path / "Handler.java").write_text(
         "class Handler { SearchService service; void handle(HttpServletRequest request) { "
