@@ -155,6 +155,7 @@ def read_text_lenient(
     text = read_text_or_none(path, encoding=encoding, errors=errors, max_bytes=max_bytes)
     return "" if text is None else text
 
+
 _BYTE_ORDER_MARKS = (
     (codecs.BOM_UTF8, "utf-8-sig"),
     (codecs.BOM_UTF32_LE, "utf-32"),
