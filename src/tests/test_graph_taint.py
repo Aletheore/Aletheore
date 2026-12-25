@@ -506,6 +506,47 @@ def test_python_graph_taint_follows_route_input_to_cross_file_file_open(tmp_path
     assert finding["path"] == "db.py" and finding["line"] == 2
 
 
+def test_python_graph_reports_route_local_request_path_to_file_open_in_cli_dataflow(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'def handler(request):\n    return open(request.args.get("path")).read()\n',
+        encoding="utf-8",
+    )
+    endpoint = {"file": "app.py", "handler": "handler", "path": "/files/<path:path>"}
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [endpoint], tmp_path, build_call_graph(tmp_path, ["python"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    assert finding["rule_id"] == "python-graph-route-path-traversal"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-path-traversal"
+    assert path["source"]["file"] == "app.py" and path["sink"]["file"] == "app.py"
+
+
+def test_python_graph_keeps_route_local_resolved_commonpath_guard_quiet(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def handler(request):\n'
+        '    root = os.path.realpath("/srv/items")\n'
+        '    candidate = os.path.realpath(request.args.get("path"))\n'
+        '    if os.path.commonpath([root, candidate]) == root:\n'
+        '        return open(candidate).read()\n',
+        encoding="utf-8",
+    )
+    endpoint = {"file": "app.py", "handler": "handler", "path": "/files/<path:path>"}
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [endpoint], tmp_path, build_call_graph(tmp_path, ["python"]),
+    )
+
+    assert not any(item.get("cwe") == ["CWE-22"] for item in evidence["findings"])
+
+
 def test_python_graph_taint_keeps_safe_join_path_quiet(tmp_path):
     repo = _repo(
         tmp_path,

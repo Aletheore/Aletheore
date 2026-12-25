@@ -7848,3 +7848,14 @@ existing `request-input-to-open-redirect` CLI category. Fixed destinations in
 the new language controls stay quiet. This closes direct handler-flow coverage
 for S4's six modeled languages; allow-list proof, framework-specific redirect
 wrappers, and held-out precision remain separate work.
+
+### Report Python route-local path traversal in CLI dataflow (2026-12-25)
+
+The Python graph no longer drops a request-to-file flow solely because the
+source and sink are in the same route handler. Direct request-controlled file
+opens now produce the route-path finding and the existing
+`request-input-to-path-traversal` CLI category. A route-local canonical
+`realpath` plus `commonpath` containment guard remains quiet. Existing
+cross-file sanitizer controls for `safe_join`, `relative_to`, and `commonpath`
+remain in the graph suite; complex aliasing and symlink races still require
+additional modeling.
