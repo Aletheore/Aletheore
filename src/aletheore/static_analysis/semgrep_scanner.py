@@ -1429,6 +1429,9 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     from aletheore.static_analysis.swift_recursion_filter import filter_proven_swift_overload_recursion
 
     payload["results"] = filter_proven_swift_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.kotlin_recursion_filter import filter_proven_kotlin_overload_recursion
+
+    payload["results"] = filter_proven_kotlin_overload_recursion(payload.get("results") or [], repo_path)
     from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 
     payload["results"] = filter_go_ssrf_non_http_get_findings(payload.get("results") or [], repo_path)

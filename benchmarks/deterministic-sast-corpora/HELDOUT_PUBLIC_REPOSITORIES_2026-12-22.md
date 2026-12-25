@@ -275,3 +275,18 @@ does not justify a severity change. The marked-line deterministic rule fixture
 gate passed against the existing unpinned-reference and full-SHA controls
 (`1 passed, 12 deselected`). The rule message and fix text now say "GitHub
 Action" because the same policy also covers first-party `actions/*` refs.
+
+### Follow-up — Kotlin recursion overload proof replay (2026-12-25)
+
+Ran the local recursion catalog with Semgrep 1.177.0 on the pinned KotlinPoet
+revision `181ca64ce263098505d2014d6cd6967e74231082`. The rule returned 29
+candidates and two partial-parse warnings, with no timeout. Aletheore's Kotlin
+call graph now removes a candidate only when every same-name call in the
+flagged function resolves exactly to another declaration. The replay removed
+seven overload-only candidates and retained 22. Missing, inferred, ambiguous,
+and parse-error evidence stays visible. KotlinPoet is now consumed for this
+rule; the 22 remaining candidates have no manual dispositions, so this is not
+a precision estimate or a promotion result. The focused Kotlin recursion and
+call-edge tests plus the Semgrep scanner suite passed (105 tests) with the
+local CA bundle and writable Semgrep settings paths; Ruff, compilation, and
+whitespace checks passed.
