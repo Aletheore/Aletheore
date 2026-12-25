@@ -36,6 +36,6 @@ rules:
         - "**/*.swift"
     patterns:
       - pattern-regex: >-
-          (?i)(?:hashlib\.(?:md5|sha1)|createHash\s*\(\s*["'](?:md5|sha1)["']|(?:md5|sha1)\.(?:New|Sum)|(?:Md5|Sha1)::new|MessageDigest\.getInstance\s*\(\s*["'](?:MD5|SHA-1)|Digest::(?:MD5|SHA1)|\b(?:md5|sha1)\s*\(|EVP_(?:md5|sha1)\s*\(|\b(?:MD5|SHA1)\.Create\s*\(|Insecure\.(?:MD5|SHA1))
+          (?i)(?:hashlib\.(?:md5|sha1)|createHash\s*\(\s*["'](?:md5|sha1)["']|(?:md5|sha1)\.(?:New|Sum)|(?:Md5|Sha1)::new|MessageDigest\.getInstance\s*\(\s*["'](?:MD5|SHA-?1)|Digest::(?:MD5|SHA1)|\b(?:md5|sha1)\s*\(|EVP_(?:md5|sha1)\s*\(|\b(?:MD5|SHA1)\.Create\s*\(|Insecure\.(?:MD5|SHA1))
       - pattern-not-regex: >-
           (?ms)(?:/\*.*?\*/|^[ \t]*(?://|#|\*|\*/)[^\r\n]*)
