@@ -113,3 +113,22 @@ def test_kotlin_external_access_protocols_are_reported_but_empty_values_are_safe
     assert reason is None
     assert [finding["line"] for finding in findings] == [3, 4, 5, 9]
     assert all(finding["rule_id"] == "kotlin-xml-entity-expansion-enabled" for finding in findings)
+
+
+def test_ruby_unsafe_nokogiri_options_require_parser_use_and_track_local_overwrites(tmp_path):
+    path = tmp_path / "parser.rb"
+    path.write_text(
+        "options = Nokogiri::XML::ParseOptions::NOENT\n"
+        "doc = Nokogiri::XML(xml, nil, nil, options)\n"
+        "options = Nokogiri::XML::ParseOptions::NOENT\n"
+        "options = Nokogiri::XML::ParseOptions::STRICT\n"
+        "safe = Nokogiri::XML(xml, nil, nil, options)\n"
+        "unused = Nokogiri::XML::ParseOptions::DTDLOAD\n"
+        "safe = Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::STRICT)\n",
+        encoding="utf-8",
+    )
+
+    findings, reason = _analyze(path, path.name)
+
+    assert reason is None
+    assert [finding["line"] for finding in findings] == [2]

@@ -7590,3 +7590,17 @@ check dominates the credentialed response header write. A branch-only check
 stays `unguarded`. The end-to-end positive and bypass-branch tests passed, as
 did the complete graph-taint, shared-model, return-flow, and guard-facts suites
 (**1,585 tests**); Ruff and `git diff --check` passed.
+
+### Require Ruby XXE options to reach a Nokogiri parser (2025-12-25)
+
+The Ruby XML-entity scanner previously flagged `Nokogiri::XML::ParseOptions`
+constants even when code only assigned the option or never passed it to a
+parser. It now checks supported Nokogiri XML, document, fragment, and reader
+calls; simple same-scope aliases are tracked in source order, and a later safe
+overwrite clears the unsafe alias. The Semgrep rule now also requires a
+recognized parser call, keeping direct unsafe calls covered while unused
+constants and safe parser options stay quiet. Native XML scanner tests passed
+(**5 tests**), the all-rule marked-line Semgrep replay passed (**1 test**),
+Ruff passed, and `git diff --check` passed. Alias tracking is intentionally
+local and conservative; conditional assignments and cross-function aliases
+are not proven.

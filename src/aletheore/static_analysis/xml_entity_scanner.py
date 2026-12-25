@@ -290,12 +290,66 @@ def _ruby_findings(source: bytes, relative: str) -> tuple[list[dict], str | None
     if tree.root_node.has_error:
         return [], "Ruby source did not parse cleanly"
     findings = []
+
+    def unsafe_options(node: Node | None) -> bool:
+        return any(
+            item.type == "scope_resolution"
+            and _text(source, item).startswith("Nokogiri::XML::ParseOptions::")
+            and _text(source, item).rsplit("::", 1)[-1] in _RUBY_OPTIONS
+            for item in _walk(node)
+        ) if node is not None else False
+
+    def option_aliases_before(call: Node) -> set[str]:
+        scope = call.parent
+        while scope is not None and scope.type not in {"program", "body_statement"}:
+            scope = scope.parent
+        if scope is None:
+            return set()
+        aliases: set[str] = set()
+        conditional = {"if", "unless", "conditional", "case", "while", "until", "for", "do_block", "begin"}
+        for item in _walk(scope):
+            if item == scope or item.start_byte >= call.start_byte or item.type not in {"assignment", "operator_assignment"}:
+                continue
+            left, right = item.child_by_field_name("left"), item.child_by_field_name("right")
+            if left is None or right is None or left.type != "identifier":
+                continue
+            name = _text(source, left)
+            parent = item.parent
+            conditional_write = False
+            while parent is not None and parent != scope:
+                if parent.type in conditional:
+                    conditional_write = True
+                    break
+                parent = parent.parent
+            if conditional_write:
+                aliases.discard(name)
+            elif unsafe_options(right):
+                aliases.add(name)
+            elif right.type == "identifier" and _text(source, right) in aliases:
+                aliases.add(name)
+            else:
+                aliases.discard(name)
+        return aliases
+
     for node in _walk(tree.root_node):
-        if node.type != "scope_resolution":
+        if node.type != "call":
             continue
-        value = _text(source, node)
-        tail = value.rsplit("::", 1)[-1]
-        if value.startswith("Nokogiri::XML::ParseOptions::") and tail in _RUBY_OPTIONS:
+        receiver = _text(source, node.child_by_field_name("receiver"))
+        method = _text(source, node.child_by_field_name("method"))
+        parser_call = (
+            receiver == "Nokogiri" and method == "XML"
+            or receiver == "Nokogiri::XML" and method == "parse"
+            or receiver in {"Nokogiri::XML::Document", "Nokogiri::XML::DocumentFragment"} and method == "parse"
+            or receiver == "Nokogiri::XML::Reader" and method in {"from_memory", "from_io"}
+        )
+        arguments = node.child_by_field_name("arguments")
+        if not parser_call or arguments is None:
+            continue
+        aliases = option_aliases_before(node)
+        if unsafe_options(arguments) or any(
+            item.type == "identifier" and _text(source, item) in aliases
+            for item in _walk(arguments)
+        ):
             findings.append(_finding(relative, node.start_point.row + 1, "ruby"))
     return findings, None
 
