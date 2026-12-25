@@ -8498,11 +8498,12 @@ deterministic Semgrep suite.
   “transaction” inside an ordinary Python `with` block suppressed a
   check-then-update candidate even though the context manager provided no
   synchronization.
-- The scanner now recognizes Python guards from identifiers in the parsed
-  context-manager clause and ignores comments. Language constructs with
-  explicit `synchronized`, `lock`, or `critical_section` semantics retain
-  their direct suppression behavior. The regression failed before the fix
-  and passes after it.
-- Security-race scanner suite: **34 passed**. Ruff and `git diff --check`
+- The scanner now recognizes Python guards from the parsed context-manager
+  expression itself, ignoring comments and lock-like names passed only as
+  arguments to unrelated managers. Language constructs with explicit
+  `synchronized`, `lock`, or `critical_section` semantics retain their direct
+  suppression behavior. Both regressions failed before the fixes and pass
+  after them.
+- Security-race scanner suite: **35 passed**. Ruff and `git diff --check`
   passed. This remains a LOW-confidence race hint; a context manager named
   like a lock is not proof of runtime atomicity.

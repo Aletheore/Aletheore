@@ -81,11 +81,19 @@ def _is_guarded(node, function_body, source: bytes) -> bool:
         if parent.type == "with_statement":
             clause = next((child for child in parent.named_children if child.type == "with_clause"), None)
             if clause is not None:
-                context_names = {
-                    _text(source, item).casefold()
-                    for item in _walk(clause)
-                    if item.type in {"identifier", "attribute", "field_identifier"}
-                }
+                context_names = set()
+                for item in clause.named_children:
+                    value = item.child_by_field_name("value") or item
+                    expression = (
+                        value.child_by_field_name("function")
+                        if value.type == "call" else value
+                    )
+                    if expression is not None:
+                        context_names.update(
+                            _text(source, name).casefold()
+                            for name in _walk(expression)
+                            if name.type in {"identifier", "attribute", "field_identifier"}
+                        )
                 if any(
                     name in {"lock", "mutex", "synchronized", "transaction", "atomic", "critical"}
                     or name.endswith(("_lock", "_mutex"))

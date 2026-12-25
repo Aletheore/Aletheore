@@ -196,3 +196,21 @@ def test_comment_claiming_lock_does_not_suppress_unprotected_python_race(tmp_pat
     }])
 
     assert len(result["findings"]) == 1
+
+
+def test_lock_argument_to_unrelated_context_manager_does_not_prove_atomicity(tmp_path):
+    relative = "routes.py"
+    (tmp_path / relative).write_text(
+        "def update(account, amount, lock):\n"
+        "    with ordinary_context(lock):\n"
+        "        if account.balance >= amount:\n"
+        "            account.balance -= amount\n",
+        encoding="utf-8",
+    )
+
+    result = check_security_race_hints(tmp_path, [{
+        "method": "POST", "path": "/accounts/debit", "file": relative,
+        "line": 1, "handler": "update",
+    }])
+
+    assert len(result["findings"]) == 1
