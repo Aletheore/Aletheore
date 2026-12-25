@@ -985,16 +985,21 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         sql_flow = _ruby_is_sql_sink(current, sink, tainted)
                         command_flow = _ruby_is_command_sink(current, sink, tainted)
                         ssrf_flow = _ruby_is_ssrf_sink(current, sink, tainted)
-                    if not sql_flow and not command_flow and not ssrf_flow:
+                        redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
+                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow:
                         continue
                     line = sink.start_point[0] + 1
-                    for flow_kind, active in (("sql", sql_flow), ("command", command_flow), ("ssrf", ssrf_flow)):
+                    for flow_kind, active in (
+                        ("sql", sql_flow), ("command", command_flow), ("ssrf", ssrf_flow),
+                        ("redirect", redirect_flow),
+                    ):
                         if not active:
                             continue
                         rule_id = {
                             "sql": "ruby-graph-route-sql-injection",
                             "command": "ruby-graph-route-command-injection",
                             "ssrf": "ruby-graph-route-ssrf",
+                            "redirect": "ruby-graph-route-open-redirect",
                         }[flow_kind]
                         identity = (current.path, line, root.path, source_line, rule_id)
                         if identity in seen:
@@ -1006,9 +1011,13 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 "Request input may reach dynamic SQL in a route handler"
                                 if flow_kind == "sql" else "Request input may reach shell execution in a route handler"
                                 if flow_kind == "command" else "Request input may reach an outbound URL in a route handler"
+                                if flow_kind == "ssrf" else "Request input may reach a redirect target in a route handler"
                             ),
                             "severity": "info", "type": "vulnerability", "category": "security",
-                            "cwe": ["CWE-89" if flow_kind == "sql" else "CWE-78" if flow_kind == "command" else "CWE-918"],
+                            "cwe": [
+                                "CWE-89" if flow_kind == "sql" else "CWE-78" if flow_kind == "command"
+                                else "CWE-918" if flow_kind == "ssrf" else "CWE-601"
+                            ],
                             "confidence": "LOW", "hint": True,
                             "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
                             "path": current.path, "line": line, "column": sink.start_point[1] + 1,
@@ -1016,6 +1025,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 "Request-derived Ruby input may be concatenated into SQL in this route handler; use a prepared statement with bound parameters."
                                 if flow_kind == "sql" else "Request-derived Ruby input may be concatenated into a shell command in this route handler; pass a fixed executable and validated arguments separately."
                                 if flow_kind == "command" else "Request-derived Ruby input may reach an outbound URL in this route handler; validate its scheme and host against an explicit allowlist."
+                                if flow_kind == "ssrf" else "Request-derived Ruby input may reach a redirect target in this route handler; allow only local paths or explicitly approved origins."
                             ),
                             "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                         })

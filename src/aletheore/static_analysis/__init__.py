@@ -716,6 +716,7 @@ def annotate_route_reachable_findings(
                             "php-graph-cross-file-open-redirect",
                             "java-graph-cross-file-open-redirect",
                             "ruby-graph-cross-file-open-redirect",
+                            "ruby-graph-route-open-redirect",
                         }
                         else "request-input-to-template-injection"
                         if finding.get("rule_id") in {

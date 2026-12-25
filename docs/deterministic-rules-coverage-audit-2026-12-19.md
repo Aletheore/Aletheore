@@ -7355,3 +7355,14 @@ existing cross-file SSRF tests. The graph-taint, return-flow, and shared-model
 suites passed (**1,244 tests**), Ruff passed, and `git diff --check` passed.
 This remains LOW/INFO candidate coverage; redirect behavior, DNS resolution,
 and every Ruby HTTP client API are not modeled here.
+
+### Add Ruby route-local open-redirect flow (2026-12-25)
+
+The Ruby native graph pass now checks direct Rails `redirect_to` calls in route
+handlers. A request-derived target yields a CWE-601 candidate; a fixed local
+path stays quiet. The route-local finding maps to CLI dataflow as
+`request-input-to-open-redirect`, and positive and safe-control tests pass.
+The graph-taint, return-flow, and shared-model suites passed (**1,247 tests**),
+Ruff passed, and `git diff --check` passed. This remains LOW/INFO candidate
+coverage and does not model every redirect helper or prove runtime destination
+validation.
