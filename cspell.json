@@ -627,6 +627,7 @@
     "recvmsg",
     "iovec",
     "msghdr",
-    "JAXP"
+    "JAXP",
+    "simplexml"
   ]
 }
