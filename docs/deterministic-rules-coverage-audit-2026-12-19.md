@@ -7181,3 +7181,18 @@ function still reports. The SAML scanner and static-analysis orchestrator
 suites passed (**75 tests**), Ruff passed, and `git diff --check` passed. This
 remains a bounded syntax-level configuration hint rather than control-flow
 proof.
+
+### Detect direct credentialed CORS Origin reflection in JavaScript and TypeScript (2026-12-25)
+
+The Aletheore graph pass now emits a LOW/INFO candidate when a route handler
+reflects a direct request Origin expression into `Access-Control-Allow-Origin`
+and enables `Access-Control-Allow-Credentials` on the same response object.
+Fixed origins, unrelated request fields, false credentials, absent credentials,
+and credentials set on a different response object are controls. The candidate
+is included in CLI dataflow output under
+`request-input-to-cors-origin-reflection`. The graph-taint suite passed
+(**913 tests**), Ruff passed, and `git diff --check` passed. This is a narrow
+JavaScript/TypeScript handler check: it does not yet follow Origin aliases or
+cross-file helper calls, prove branch dominance, model framework CORS APIs, or
+cover other supported languages. DAST remains the runtime check for reflected
+origins and browser-visible behavior.

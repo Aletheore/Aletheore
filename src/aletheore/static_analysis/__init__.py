@@ -741,6 +741,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "java-graph-cross-file-nosql-injection"
                         else "request-input-to-jndi-injection"
                         if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
+                        else "request-input-to-cors-origin-reflection"
+                        if finding.get("rule_id") == "javascript-graph-cors-origin-reflection"
                         else "request-input-to-header-log-injection"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-header-log-injection",

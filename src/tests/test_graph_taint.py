@@ -1319,6 +1319,87 @@ def test_javascript_native_header_log_flow_maps_to_cli_dataflow(tmp_path):
     assert path["sink"]["file"] == "db.js"
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ("req.headers.origin", '"true"', True, True),
+        ("req.headers.origin", "true", True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ("req.headers.origin", '"false"', True, False),
+        ("req.query.origin", '"true"', True, False),
+        ("req.headers.origin", '"true"', False, False),
+    ],
+)
+def test_javascript_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    response_setup = (
+        f'res.setHeader("Access-Control-Allow-Origin", {origin_value});\n'
+        + (f'res.setHeader("Access-Control-Allow-Credentials", {credentials});\n' if include_credentials else "")
+    )
+    repo = _js_repo(
+        tmp_path, ".js",
+        "function handler(req, res) {\n" + response_setup + "}\n",
+        "module.exports = {};\n",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/cors", "framework": "express"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "javascript-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["path"] == "app.js"
+        assert cors[0]["request_input_flow"] is True
+
+
+def test_javascript_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'function handler(req, res) {\n'
+        '  res.setHeader("Access-Control-Allow-Origin", req.headers.origin);\n'
+        '  res.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        '}\n',
+        "module.exports = {};\n",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(repo)[0],
+        [{"file": "app.js", "handler": "handler", "path": "/cors", "framework": "express"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "javascript-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "app.js"
+    assert path["sink"] == {"file": "app.js", "line": 2}
+
+
+def test_javascript_cors_candidate_requires_credentials_on_same_response(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'function handler(req, res, response) {\n'
+        '  res.setHeader("Access-Control-Allow-Origin", req.headers.origin);\n'
+        '  response.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        '}\n',
+        "module.exports = {};\n",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/cors", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "javascript-graph-cors-origin-reflection" for item in findings)
+
+
 
 
 def test_javascript_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):

@@ -356,6 +356,66 @@ def _js_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
     ) else None
 
 
+def _js_cors_reflection_sink(function: _Function, call) -> bool:
+    """Recognize request Origin reflected into ACAO alongside credentials.
+
+    Keep this deliberately narrow: a tainted value must reach the specific
+    Access-Control-Allow-Origin header, and the same function must enable
+    credentials. Generic response-header writes stay in the header injection
+    check and do not become CORS findings.
+    """
+    if call.type != "call_expression":
+        return False
+    method, receiver_node = _js_call_parts(call, function.source)
+    receiver = _text(function.source, receiver_node).replace(" ", "").casefold()
+    method = method.casefold()
+    args = _js_arguments(call, function.source)
+    if method not in _JS_HEADER_METHODS or len(args) < 2:
+        return False
+    if not (receiver.endswith(".headers") or receiver in {"res", "response", "reply", "c", "ctx", "context"}):
+        return False
+    try:
+        header_name = python_ast.literal_eval(_text(function.source, args[0]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(header_name, str) or header_name.casefold() != "access-control-allow-origin":
+        return False
+    origin_expression = _text(function.source, args[-1])
+    if not re.search(
+        r"\b(?:req|request|ctx|context|c|event)\s*(?:\.\s*(?:headers\s*\.\s*origin|header\s*\(\s*['\"]origin['\"]\s*\)|get\s*\(\s*['\"]origin['\"]\s*\))|\[\s*['\"]origin['\"]\s*\])",
+        origin_expression,
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.calls:
+        if other == call:
+            continue
+        other_method, other_receiver = _js_call_parts(other, function.source)
+        other_receiver_text = _text(function.source, other_receiver).replace(" ", "").casefold()
+        other_args = _js_arguments(other, function.source)
+        if other_method.casefold() not in _JS_HEADER_METHODS or len(other_args) < 2:
+            continue
+        if other_receiver_text != receiver:
+            continue
+        if not (other_receiver_text.endswith(".headers") or other_receiver_text in {"res", "response", "reply", "c", "ctx", "context"}):
+            continue
+        try:
+            other_name = python_ast.literal_eval(_text(function.source, other_args[0]))
+        except (RecursionError, SyntaxError, ValueError):
+            continue
+        if not isinstance(other_name, str) or other_name.casefold() != "access-control-allow-credentials":
+            continue
+        credential_value = other_args[-1]
+        if credential_value.type == "true":
+            return True
+        try:
+            if str(python_ast.literal_eval(_text(function.source, credential_value))).casefold() == "true":
+                return True
+        except (RecursionError, SyntaxError, ValueError):
+            pass
+    return False
+
+
 def _js_regex_pattern_text(function: _Function, node, before_byte: int) -> str | None:
     """Resolve only literal JavaScript regexes and local literal RegExp constructors."""
     if node is None:
@@ -1060,7 +1120,8 @@ def find_javascript_graph_sql_candidates(
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])
                     prototype_flow = is_call and _js_prototype_pollution_sink(current, sink, tainted)
-                    if not cross_file and not prototype_flow:
+                    cors_flow = is_call and _js_cors_reflection_sink(current, sink)
+                    if not cross_file and not prototype_flow and not cors_flow:
                         continue
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
@@ -1081,12 +1142,16 @@ def find_javascript_graph_sql_candidates(
                     )
                     with use_fx(fx["structured"]):
                         nosql_flow = cross_file and is_call and _js_nosql_sink(current, sink, structured_names)
-                    if not prototype_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not nosql_flow and not header_log_flow:
+                    if not prototype_flow and not cors_flow and not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not redos_flow and not nosql_flow and not header_log_flow:
                         continue
                     sink_line = sink.start_point[0] + 1
+                    cors_value = _js_arguments(sink, current.source)[-1] if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
                         "javascript-graph-prototype-pollution"
-                        if prototype_flow else "javascript-graph-cross-file-ssrf"
+                        if prototype_flow else "javascript-graph-cors-origin-reflection"
+                        if cors_flow else "javascript-graph-cross-file-ssrf"
                         if ssrf_flow else "javascript-graph-cross-file-command-injection"
                         if command_flow else "javascript-graph-cross-file-path-traversal"
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
@@ -1097,7 +1162,7 @@ def find_javascript_graph_sql_candidates(
                         if nosql_flow else "javascript-graph-cross-file-header-log-injection"
                         if header_log_flow else "javascript-graph-cross-file-sql-injection"
                     )
-                    identity = (current.path, sink_line, root.path, source_line, rule_id)
+                    identity = (current.path, sink_line, candidate_source_file, candidate_source_line, rule_id)
                     if identity in seen:
                         continue
                     seen.add(identity)
@@ -1107,6 +1172,8 @@ def find_javascript_graph_sql_candidates(
                         "rule_name": (
                             "Request or browser input may reach lodash's dynamic path setter through Aletheore's flow graph"
                             if prototype_flow else
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -1119,12 +1186,13 @@ def find_javascript_graph_sql_candidates(
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-1321" if prototype_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
+                        "cwe": ["CWE-1321" if prototype_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"], "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate", "request_input_flow": root.key in route_root_keys,
                         "path": current.path, "line": sink_line, "column": sink.start_point[1] + 1,
                         "message": (
                             "Request or browser input reaches lodash's dynamic path setter through Aletheore's flow graph; reject prototype-related path components and use a safe setter."
-                            if prototype_flow else "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
+                            if prototype_flow else "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else "Request-derived JavaScript/TypeScript input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived JavaScript/TypeScript input reaches shell execution through Aletheore's resolved cross-file call graph; use execFile with an argument array and no shell."
                             if command_flow else "Request-derived JavaScript/TypeScript input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived JavaScript/TypeScript input reaches an HTML response through Aletheore's resolved cross-file call graph; escape for HTML or sanitize markup with a maintained context-aware sanitizer."
@@ -1136,7 +1204,8 @@ def find_javascript_graph_sql_candidates(
                             if header_log_flow == "header" else "Request-derived JavaScript/TypeScript input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."
                             if header_log_flow else "Request-derived JavaScript/TypeScript input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as parameters."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(path),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(path),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
