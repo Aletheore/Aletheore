@@ -100,7 +100,7 @@ def test_real_python_graph_path_candidate_merges_at_matching_semgrep_sink(tmp_pa
 
     semgrep = {
         "tool": "semgrep", "rule_id": "path-traversal-python-hint", "path": "db.py", "line": 3,
-        "category": "security", "cwe": ["CWE-22"], "confidence": "MEDIUM",
+        "column": graph["column"], "category": "security", "cwe": ["CWE-22"], "confidence": "MEDIUM",
     }
     finding, = _deduplicate_graph_candidates([semgrep, graph])
 
@@ -192,6 +192,50 @@ def test_cross_engine_dedup_keeps_distinct_same_line_sink_columns():
     }
 
     findings = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert len(findings) == 2
+    assert [item["column"] for item in findings] == [12, 48]
+
+
+def test_cross_engine_dedup_keeps_column_evidence_separate_from_unknown_column():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-java", "path": "app.java", "line": 18,
+        "column": 12, "category": "security", "cwe": ["CWE-89"],
+    }
+    graph = {
+        "tool": "aletheore_graph", "rule_id": "java-graph-cross-file-sql-injection",
+        "path": "app.java", "line": 18, "category": "security", "cwe": ["CWE-89"],
+        "evidence_type": "internal_graph_taint_candidate",
+    }
+
+    findings = _deduplicate_graph_candidates([semgrep, graph])
+
+    assert len(findings) == 2
+    assert findings[0]["column"] == 12
+    assert "column" not in findings[1]
+
+
+def test_same_semgrep_rule_keeps_distinct_same_line_sinks():
+    first = {
+        "tool": "semgrep", "rule_id": "sql-injection-java", "path": "app.java", "line": 18,
+        "column": 12, "category": "security", "cwe": ["CWE-89"],
+    }
+    second = {**first, "column": 48}
+
+    findings = _deduplicate_graph_candidates([first, second])
+
+    assert len(findings) == 2
+    assert [item["column"] for item in findings] == [12, 48]
+
+
+def test_native_same_rule_keeps_distinct_same_line_sinks():
+    first = {
+        "tool": "aletheore_saml", "rule_id": "java-saml-signature-validation-disabled",
+        "path": "SamlConfig.java", "line": 18, "column": 12, "category": "security",
+    }
+    second = {**first, "column": 48}
+
+    findings = static_analysis_module._deduplicate_native_rule_candidates([first, second])
 
     assert len(findings) == 2
     assert [item["column"] for item in findings] == [12, 48]
