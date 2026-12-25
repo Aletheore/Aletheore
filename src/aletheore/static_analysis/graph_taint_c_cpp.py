@@ -1176,7 +1176,11 @@ def _tainted_names(
                 destination = _decl_identifier(args[1])
                 if destination is not None:
                     destination_name = _text(function["source"], destination)
-                    names.discard(destination_name)
+                    # Escaping produces a safe *value*, not safe SQL text. Keep
+                    # it tainted until a format builder proves it is inserted
+                    # inside a quoted SQL literal. Passing the escaped bytes as
+                    # the complete query still lets an attacker supply SQL.
+                    names.add(destination_name)
                     proofs.add(destination_name)
             continue
         if builder not in _SQL_STRING_BUILDERS:
@@ -1184,11 +1188,32 @@ def _tainted_names(
         args = _arguments(item)
         if len(args) < 2:
             continue
-        value_args = args[1:] if _call_name(item, function["source"]) in {"strcat", "strncat"} else args[2:]
+        if builder in {"strcat", "strncat"}:
+            value_args = args[1:]
+        elif builder == "snprintf":
+            value_args = args[3:]
+        elif builder in {"sprintf", "vsprintf", "vsnprintf"}:
+            value_args = args[2:]
+        else:
+            value_args = args[2:]
         destination = _decl_identifier(args[0])
         if destination is not None:
             destination_name = _text(function["source"], destination)
-            if any(_is_external_source(_text(function["source"], arg)) or _contains(arg, function["source"], names) for arg in value_args):
+            escaped_values = [arg for arg in value_args if _contains_base(arg, function["source"], proofs)]
+            format_index = 2 if builder == "snprintf" else 1
+            quoted_sql_value = builder in {"sprintf", "snprintf"} and _sql_format_quotes_arguments(
+                args[format_index] if len(args) > format_index else None,
+                function["source"],
+                function["node"],
+                value_args,
+                escaped_values,
+            )
+            if quoted_sql_value and escaped_values and all(
+                _contains_base(arg, function["source"], proofs) for arg in value_args
+            ):
+                names.discard(destination_name)
+                proofs.add(destination_name)
+            elif any(_is_external_source(_text(function["source"], arg)) or _contains(arg, function["source"], names) for arg in value_args):
                 names.add(destination_name)
                 proofs.discard(destination_name)
             elif any(_contains_base(arg, function["source"], proofs) for arg in value_args):
@@ -1198,6 +1223,74 @@ def _tainted_names(
                 names.discard(destination_name)
                 proofs.discard(destination_name)
     return names
+
+
+def _sql_format_quotes_arguments(format_node, source: bytes, function_node, value_args: list, escaped_values: list) -> bool:
+    """Prove each escaped value occupies a single-quoted %s SQL literal.
+
+    C escaping alone does not make arbitrary SQL text safe. Resolve only a
+    direct string literal or an immutable local initialized from one, then
+    account for printf positional consumption and escaped percent signs.
+    Unknown formats stay tainted.
+    """
+    if format_node is None or not escaped_values:
+        return False
+    format_text = _text(source, format_node)
+    if format_node.type != "string_literal":
+        name = _text(source, format_node)
+        body = function_node.child_by_field_name("body")
+        if body is None:
+            return False
+        body_text = _text(source, body)
+        declaration = re.search(
+            rf"\b(?:(?:const\s+char|char\s+const)\s*|char\s*)\*\s*{re.escape(name)}\s*=\s*(\"(?:\\.|[^\"\\])*\")\s*;",
+            body_text,
+        )
+        if declaration is None:
+            return False
+        assignment_pattern = re.compile(rf"(?:\+\+|--)\s*{re.escape(name)}\b|\b{re.escape(name)}\s*(?:=(?!=)|\+\+|--)")
+        assignments = list(assignment_pattern.finditer(body_text))
+        if len(assignments) != 1 or not declaration.start() <= assignments[0].start() < declaration.end():
+            return False
+        format_text = declaration.group(1)
+    if len(format_text) < 2 or format_text[0] != '"' or format_text[-1] != '"':
+        return False
+    fmt = format_text[1:-1]
+    # Decode the only escapes relevant to SQL quote-boundary proof. An
+    # escaped C quote is data in the SQL string, not a delimiter in the
+    # source-level format pattern.
+    tokens: list[tuple[int, int]] = []
+    cursor = 0
+    arg_index = 0
+    while cursor < len(fmt):
+        if fmt[cursor] != "%":
+            cursor += 1
+            continue
+        if cursor + 1 < len(fmt) and fmt[cursor + 1] == "%":
+            cursor += 2
+            continue
+        match = re.match(r"%[-+#0 ']*\d*(?:\.\d*)?(?:hh|ll|h|l|z|j|t|L)?([diuoxXfFeEgGaAcspn%])", fmt[cursor:])
+        if match is None:
+            return False
+        specifier = match.group(1)
+        end = cursor + match.end()
+        if specifier != "%":
+            tokens.append((arg_index, cursor))
+            arg_index += 1
+        cursor = end
+    if arg_index != len(value_args):
+        return False
+    for value in escaped_values:
+        try:
+            index = next(i for i, candidate in enumerate(value_args) if candidate.id == value.id)
+        except StopIteration:
+            return False
+        if index >= len(tokens):
+            return False
+        _, offset = tokens[index]
+        if offset == 0 or offset + 2 >= len(fmt) or fmt[offset - 1] != "'" or fmt[offset + 2] != "'":
+            return False
+    return True
 
 
 def proven_c_cpp_sql_sinks(repo_path: Path, only_paths: set[str] | None = None) -> set[tuple[str, int]]:
@@ -1276,7 +1369,7 @@ def proven_c_cpp_sql_sinks(repo_path: Path, only_paths: set[str] | None = None) 
                     destination_name = _text(function["source"], destination)
                     if not _contains_base(argument, function["source"], {destination_name}):
                         continue
-                    input_index = 1 if builder in {"strcat", "strncat"} else 2
+                    input_index = 1 if builder in {"strcat", "strncat"} else 3 if builder == "snprintf" else 2
                     if input_index >= len(builder_args):
                         continue
                     prior_safe: set[str] = set()
@@ -1285,8 +1378,17 @@ def proven_c_cpp_sql_sinks(repo_path: Path, only_paths: set[str] | None = None) 
                         proven_safe=prior_safe,
                     )
                     inputs = builder_args[input_index:]
-                    if any(_contains_base(value, function["source"], prior_safe) for value in inputs) and not any(
-                        _contains_base(value, function["source"], prior_tainted) for value in inputs
+                    format_index = 2 if builder == "snprintf" else 1
+                    escaped_inputs = [value for value in inputs if _contains_base(value, function["source"], prior_safe)]
+                    escaped_in_quoted_sql = builder in {"sprintf", "snprintf"} and _sql_format_quotes_arguments(
+                        builder_args[format_index] if len(builder_args) > format_index else None,
+                        function["source"], function["node"], inputs, escaped_inputs,
+                    ) and bool(escaped_inputs) and all(
+                        _contains_base(value, function["source"], prior_safe) for value in inputs
+                    )
+                    if escaped_in_quoted_sql or (
+                        any(_contains_base(value, function["source"], prior_safe) for value in inputs)
+                        and not any(_contains_base(value, function["source"], prior_tainted) for value in inputs)
                     ):
                         proven.add((function["path"], builder_call.start_point[0] + 1))
     return proven

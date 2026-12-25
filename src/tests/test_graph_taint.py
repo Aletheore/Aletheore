@@ -14977,7 +14977,7 @@ def test_c_cpp_graph_sql_builder_overwrite_stops_taint(tmp_path):
     (".c", "c", "#include <stdlib.h>"),
     (".cpp", "cpp", "#include <cstdlib>"),
 ])
-def test_c_cpp_graph_sql_mysql_escaped_output_is_quiet(tmp_path, suffix, language, include):
+def test_c_cpp_graph_sql_mysql_escaped_value_is_not_safe_as_complete_query(tmp_path, suffix, language, include):
     getenv = "getenv" if language == "c" else "std::getenv"
     repo = _c_repo(
         tmp_path, suffix,
@@ -14987,7 +14987,53 @@ def test_c_cpp_graph_sql_mysql_escaped_output_is_quiet(tmp_path, suffix, languag
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
+    assert any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+@pytest.mark.parametrize("suffix,language,include", [
+    (".c", "c", "#include <stdlib.h>"),
+    (".cpp", "cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_sql_mysql_escaped_value_in_quoted_literal_is_quiet(tmp_path, suffix, language, include):
+    getenv = "getenv" if language == "c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\nvoid run_query(const char *); int main() {{ run_query({getenv}("FILTER")); return 0; }}\n',
+        '#include <mysql/mysql.h>\n#include <string.h>\n'
+        'void run_query(const char *value) { char escaped[512]; '
+        'unsigned long length = mysql_real_escape_string(connection, escaped, value, strlen(value)); '
+        "escaped[length] = '\\0'; char query[1024]; "
+        "const char *format = \"SELECT * FROM users WHERE name = '%s'\"; "
+        'snprintf(query, sizeof(query), format, escaped); mysql_query(connection, query); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
     assert not any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
+    assert skipped == []
+
+
+@pytest.mark.parametrize("suffix,language,include", [
+    (".c", "c", "#include <stdlib.h>"),
+    (".cpp", "cpp", "#include <cstdlib>"),
+])
+def test_c_cpp_graph_sql_mysql_escape_does_not_trust_mutable_query_format(tmp_path, suffix, language, include):
+    getenv = "getenv" if language == "c" else "std::getenv"
+    repo = _c_repo(
+        tmp_path, suffix,
+        f'{include}\n#include <string.h>\n'
+        f'void main() {{ const char *value = {getenv}("FILTER"); char escaped[512]; '
+        'mysql_real_escape_string(connection, escaped, value, strlen(value)); '
+        'char *format = "SELECT \'%s\'"; if (value[0]) format = "SELECT %s"; '
+        'char query[1024]; snprintf(query, sizeof(query), format, escaped); '
+        'mysql_query(connection, query); }\n',
+        "",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert any(finding["rule_id"] == "c-cpp-graph-cross-file-sql-injection" for finding in findings)
     assert skipped == []
 
 
@@ -15028,6 +15074,8 @@ int main(int argc, char **argv) {
     mysql_real_escape_string(connection, escaped, id, strlen(id));
     snprintf(sql, sizeof sql, "SELECT %s", escaped);
     mysql_query(connection, sql);
+    snprintf(sql, sizeof sql, "SELECT '%s'", escaped);
+    mysql_query(connection, sql);
     mysql_query(connection, argv[1]);
     const char *maybe_id = argv[2];
     if (argc > 2) { if (!validate_id(maybe_id)) return 1; }
@@ -15042,20 +15090,22 @@ int main(int argc, char **argv) {
     filename = f"main{suffix}"
     rule_id = "sql-injection-c-hint" if suffix == ".c" else "sql-injection-cpp-hint"
 
-    assert {(filename, 9), (filename, 10), (filename, 13), (filename, 14)} <= proven
-    assert not any(path == filename and line == 15 for path, line in proven)
-    assert (filename, 18) not in proven
+    assert {(filename, 9), (filename, 10), (filename, 15), (filename, 16)} <= proven
+    assert not any(path == filename and line in {13, 14, 17} for path, line in proven)
+    assert (filename, 21) not in proven
     retained = filter_proven_c_cpp_sql_findings(
         [
             {"check_id": f"custom.rules.{rule_id}", "path": filename, "start": {"line": 9}},
+            {"rule_id": rule_id, "path": filename, "start": {"line": 13}},
             {"rule_id": rule_id, "path": filename, "start": {"line": 15}},
-            {"rule_id": rule_id, "path": filename, "start": {"line": 18}},
+            {"rule_id": rule_id, "path": filename, "start": {"line": 17}},
+            {"rule_id": rule_id, "path": filename, "start": {"line": 21}},
             {"rule_id": "sql-injection-c-hint", "path": "outside.c", "start": {"line": 9}},
         ],
         repo,
     )
     assert [(item["path"], item["start"]["line"]) for item in retained] == [
-        (filename, 15), (filename, 18), ("outside.c", 9),
+        (filename, 13), (filename, 17), (filename, 21), ("outside.c", 9),
     ]
 
 

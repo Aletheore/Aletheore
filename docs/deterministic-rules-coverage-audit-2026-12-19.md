@@ -936,3 +936,25 @@ unconditional overwrite to `true` invalidates the earlier unsafe value. The
 scanner does not infer conditional assignments or cross-file aliases. Java,
 Kotlin, Python, PHP, Ruby, and JavaScript/TypeScript SAML scanner tests passed
 (**5 passed**); Ruff and `git diff --check` passed.
+### C/C++ SQL escaped-value context proof (2026-12-26)
+
+- `mysql_real_escape_string` now preserves taint on the escaped output until a
+  `sprintf`/`snprintf` format proves the value occupies a single-quoted SQL
+  literal. An escaped buffer passed as the complete query remains a finding.
+  The proof resolves direct format literals and local string-literal variables
+  with no reassignment; unrecognized or mutable format expressions stay tainted.
+- The pinned CASTLE C250 v1.3 CWE-89 slice was freshly replayed at upstream
+  commit `0f1105172d7b7d1daec336f1803f3a2aec7bac5b`. Native graph results were
+  **6 TP, 0 FP, 0 FN, 4 TN**. Semgrep 1.177.0 alone returned **5 TP, 2 FP,
+  1 FN, 2 TN**; applying the production sink-proof filter returned **5 TP,
+  0 FP, 1 FN, 4 TN**. Their union returned **6 TP, 0 FP, 0 FN, 4 TN**. No
+  Semgrep errors or graph skips occurred. The safe controls are the custom
+  digit validator (`89-8`) and the MySQL escaped value inserted as a quoted
+  literal (`89-9`). The escaped value used as an unquoted `%s` remains unsafe.
+- Full `test_graph_taint.py` and `test_graph_taint_return_flow.py` passed
+  (**1,451 tests**); Ruff and `git diff --check` passed. Reproduction details
+  and input/rule/output hashes are in
+  `benchmarks/deterministic-sast-corpora/CASTLE_CWE89_2026-12-21.md`.
+- This is development evidence on the inspected microbenchmark. It does not
+  establish held-out or broad C/C++ repository precision and does not justify
+  confidence promotion.
