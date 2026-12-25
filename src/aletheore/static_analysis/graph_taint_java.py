@@ -1626,6 +1626,73 @@ def _java_is_url_value(function: _Function, receiver, call) -> bool:
     )
 
 
+def _java_process_builder_shell_flow(
+    function: _Function,
+    receiver_name: str,
+    start_call,
+    tainted: set[str],
+    class_index: dict[str, list[dict[str, object]]],
+) -> bool:
+    """Follow a stable local ProcessBuilder initialized with a tainted shell command."""
+    if "ProcessBuilder" in class_index or not _java_is_declared_receiver_type(
+        function, receiver_name, start_call, {"ProcessBuilder"}, class_index,
+    ):
+        return False
+
+    source = function.source
+    declarations = []
+    for statement in function.assignments:
+        if statement.type != "local_variable_declaration" or statement.start_byte >= start_call.start_byte:
+            continue
+        for declaration in _walk(statement):
+            if declaration.type != "variable_declarator":
+                continue
+            name = declaration.child_by_field_name("name")
+            if name is not None and _text(source, name) == receiver_name:
+                declarations.append(declaration)
+    if len(declarations) != 1:
+        return False
+
+    declaration = declarations[0]
+    value = declaration.child_by_field_name("value")
+    if value is None or value.type != "object_creation_expression":
+        return False
+    built_type = value.child_by_field_name("type")
+    if built_type is None or _text(source, built_type).rsplit(".", 1)[-1] != "ProcessBuilder":
+        return False
+    arguments = _java_arguments(value, source)
+    if len(arguments) < 3:
+        return False
+    try:
+        executable = python_ast.literal_eval(_text(source, arguments[0]))
+        shell_flag = python_ast.literal_eval(_text(source, arguments[1]))
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    if not isinstance(executable, str) or not isinstance(shell_flag, str):
+        return False
+    if not re.search(r"(?:^|[/\\])(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?$", executable, re.IGNORECASE):
+        return False
+    if shell_flag.casefold() not in {"-c", "/c", "-command"}:
+        return False
+
+    # Any later reassignment or .command(...) mutation invalidates the original
+    # command summary. Branch-sensitive builder state is deliberately not
+    # guessed here.
+    for statement in function.assignments:
+        if not declaration.start_byte < statement.start_byte < start_call.start_byte:
+            continue
+        if statement.type == "assignment_expression":
+            left = statement.child_by_field_name("left")
+            if left is not None and _text(source, left).strip() == receiver_name:
+                return False
+        for node in _walk(statement):
+            if node.type == "method_invocation" and _java_call_name(node, source) == "command":
+                owner = node.child_by_field_name("object")
+                if owner is not None and _text(source, owner).strip() == receiver_name:
+                    return False
+    return any(_contains_identifier(argument, source, tainted) for argument in arguments[2:])
+
+
 def _java_command_sink(
     function: _Function,
     call,
@@ -1636,6 +1703,15 @@ def _java_command_sink(
     name = _java_call_name(call, function.source).casefold()
     receiver_node = call.child_by_field_name("object")
     receiver = _text(function.source, receiver_node).casefold()
+    if (
+        name == "start"
+        and receiver_node is not None
+        and receiver_node.type == "identifier"
+        and _java_process_builder_shell_flow(
+            function, _text(function.source, receiver_node), call, tainted, class_index,
+        )
+    ):
+        return True
     runtime_alias = (
         name == "exec"
         and receiver_node is not None

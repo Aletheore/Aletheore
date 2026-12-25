@@ -7636,3 +7636,16 @@ controls. The complete native graph-taint file passed (**1,061 tests**), Ruff
 passed, and `git diff --check` passed. This improves Aletheore-native Java
 coverage; it does not claim a change to the Semgrep benchmark score or broad
 command-array/ProcessBuilder alias coverage.
+
+### Track stable Java ProcessBuilder shell aliases (2025-12-25)
+
+The Java native graph now follows a locally initialized, explicitly typed
+`ProcessBuilder` alias to `.start()` when its constructor uses a recognized
+shell and `-c`/`/c`/`-command`, and a tainted value reaches an argument after
+that shell prefix. A later assignment or `.command(...)` mutation invalidates
+the summary; project-defined `ProcessBuilder` types are excluded. Positive,
+ordinary-executable, overwritten-command, `.command(...)` mutation, and
+project-defined-type controls pass. The complete native graph-taint test file
+passed (**1,064 tests**), Ruff passed, and
+`git diff --check` passed. This does not model `command(List)`, field-stored
+builders, mutation in helper calls, or branch-sensitive builder state.

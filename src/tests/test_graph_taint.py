@@ -5161,6 +5161,76 @@ def test_java_graph_taint_does_not_mistake_project_runtime_type_for_jdk(tmp_path
     assert skipped == []
 
 
+def test_java_graph_taint_follows_tainted_shell_through_process_builder_alias(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { ProcessBuilder builder = '
+        'new ProcessBuilder("sh", "-c", value); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["rule_id"] == "java-graph-cross-file-command-injection"]
+    assert finding["path"] == "Db.java"
+    assert skipped == []
+
+
+def test_java_graph_taint_keeps_safe_or_overwritten_process_builder_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void safe(String value) { ProcessBuilder builder = '
+        'new ProcessBuilder("tool", value); builder.start(); } '
+        'static void overwritten(String value) { ProcessBuilder builder = '
+        'new ProcessBuilder("sh", "-c", value); builder = new ProcessBuilder("tool", value); '
+        'builder.start(); } static void mutated(String value) { ProcessBuilder builder = '
+        'new ProcessBuilder("sh", "-c", value); builder.command("tool", value); builder.start(); } '
+        'static void run(String value) { safe(value); overwritten(value); mutated(value); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["rule_id"] == "java-graph-cross-file-command-injection" for item in findings)
+    assert skipped == []
+
+
+def test_java_graph_taint_does_not_treat_project_process_builder_as_jdk(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "ProcessBuilder.java").write_text(
+        'class ProcessBuilder { ProcessBuilder(String... args) {} void start() {} }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { ProcessBuilder builder = '
+        'new ProcessBuilder("sh", "-c", value); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["rule_id"] == "java-graph-cross-file-command-injection" for item in findings)
+    assert skipped == []
+
+
 def test_java_native_graph_command_flow_is_mapped_to_cli_dataflow(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String command) { Db.run(command); } }\n', encoding="utf-8"
