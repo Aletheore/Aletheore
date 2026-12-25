@@ -1519,7 +1519,7 @@ def test_internal_graph_taint_is_integrated_into_route_annotation_and_dataflow(t
     semgrep = {
         "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
         "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
-        "path": "db.py", "line": 2, "message": "SQL input reaches execute",
+        "path": "db.py", "line": 2, "column": 5, "message": "SQL input reaches execute",
         "confidence": "LOW", "hint": True,
     }
     evidence = {"findings": [semgrep], "dataflow_paths": [], "tools_skipped": []}
