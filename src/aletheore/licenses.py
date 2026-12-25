@@ -666,8 +666,11 @@ _LICENSE_FETCHERS = {
 
 def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
     name, version, ecosystem = pin
+    fetcher = _LICENSE_FETCHERS.get(ecosystem)
+    if fetcher is None:
+        return None
     try:
-        return _LICENSE_FETCHERS[ecosystem](name, version, timeout)
+        return fetcher(name, version, timeout)
     except (
         urllib.error.URLError,
         TimeoutError,

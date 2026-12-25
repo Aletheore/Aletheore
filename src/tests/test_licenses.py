@@ -1338,3 +1338,23 @@ def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path)
         result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
     fetch.assert_not_called()
     assert result["checked"] is True
+
+
+def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerror(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pubspec.lock").write_text(
+        "packages:\n"
+        "  http:\n"
+        "    dependency: \"direct main\"\n"
+        "    description:\n"
+        "      name: http\n"
+        "      url: \"https://pub.dev\"\n"
+        "    source: hosted\n"
+        "    version: \"1.2.0\"\n"
+    )
+    result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    assert result["checked"] is True
+    assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
+        ("Pub", "http", None, "unknown")
+    ]
