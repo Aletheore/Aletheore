@@ -773,6 +773,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "java-graph-cross-file-nosql-injection"
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "ruby-graph-nosql-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") == "csharp-graph-nosql-injection"
                         else "request-input-to-sql"
                         if finding.get("rule_id") == "ruby-graph-route-sql-injection"
                         else "request-input-to-jndi-injection"

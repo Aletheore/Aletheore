@@ -1,4 +1,4 @@
-"""Bounded Aletheore-native C# cross-file SQL candidates."""
+"""Bounded Aletheore-native C# request-to-sink graph candidates."""
 
 from __future__ import annotations
 
@@ -476,6 +476,43 @@ def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     if not (_csharp_is_source(query, function.source) or _contains_identifier(query, function.source, tainted)):
         return False
     return any(node.type in {"string_literal", "interpolated_string_expression", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(query))
+
+
+def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Find raw request-controlled BSON documents executed by MongoDB collections.
+
+    Requiring both the MongoDB driver collection type and a tainted
+    ``BsonDocument.Parse`` call keeps ordinary ``Find`` methods and values
+    supplied through the driver's typed filter builders quiet.
+    """
+    if _csharp_name(call, function.source) not in {"Find", "FindAsync"}:
+        return False
+    source = function.source.decode("utf-8", errors="replace")
+    member = call.child_by_field_name("function")
+    receiver = member.child_by_field_name("expression") if member is not None else None
+    if receiver is None:
+        return False
+    receiver_name = _text(function.source, receiver).rsplit(".", 1)[-1]
+    collection_type = rf"\b(?:IMongoCollection|MongoCollection)\s*<[^;{{}}]*>\s+{re.escape(receiver_name)}\b"
+    if not re.search(r"(?m)^\s*using\s+MongoDB\.Driver\s*;", source) or not re.search(collection_type, source):
+        return False
+    arguments = _csharp_arguments(call)
+    if not arguments or not any(_contains_identifier(argument, function.source, tainted) for argument in arguments):
+        return False
+    for candidate in function.calls:
+        if _csharp_name(candidate, function.source) != "Parse":
+            continue
+        qualified = _text(function.source, candidate.child_by_field_name("function"))
+        if not qualified.endswith("BsonDocument.Parse"):
+            continue
+        parse_arguments = _csharp_arguments(candidate)
+        if parse_arguments and any(
+            _csharp_is_source(argument, function.source)
+            or _contains_identifier(argument, function.source, tainted)
+            for argument in parse_arguments
+        ):
+            return True
+    return False
 
 
 def _csharp_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -1206,6 +1243,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         sql_flow = cross_file and _csharp_is_sql_sink(current, sink, tainted)
                         ssrf_flow = cross_file and _csharp_is_ssrf_sink(current, sink, tainted)
                         command_flow = cross_file and _csharp_is_command_sink(current, sink, tainted)
+                    nosql_flow = (cross_file or current.key == root.key) and _csharp_is_nosql_sink(
+                        current, sink, tainted,
+                    )
                     path_tainted = _csharp_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = (cross_file or current.key == root.key) and _csharp_is_path_sink(
@@ -1215,7 +1255,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         xss_flow = cross_file and _csharp_is_xss_sink(current, sink, html_tainted)
                     xxe_flow = cross_file and _csharp_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _csharp_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_args = _csharp_arguments(sink) if cors_flow else []
@@ -1226,6 +1266,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
                         "csharp-graph-cors-origin-reflection" if cors_flow else
+                        "csharp-graph-nosql-injection" if nosql_flow else
                         "csharp-graph-cross-file-ssrf" if ssrf_flow else
                         "csharp-graph-cross-file-command-injection" if command_flow else
                         ("csharp-graph-cross-file-path-traversal" if cross_file else "csharp-graph-route-path-traversal") if path_flow else
@@ -1244,6 +1285,8 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "rule_name": (
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
+                            "Request-controlled JSON may reach a MongoDB query as a raw BSON filter"
+                            if nosql_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through the native C# graph"
@@ -1253,13 +1296,15 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-943" if nosql_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
                             "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else
+                            "Request-derived text is parsed as a raw BSON document and reaches a MongoDB collection query; use typed filters and bind values."
+                            if nosql_flow else
                             "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
                             if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's native C# call graph; constrain it to an approved base directory."

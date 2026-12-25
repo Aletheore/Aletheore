@@ -5930,6 +5930,59 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("collection_declaration", "collection_receiver", "filter_expression", "expected"),
+    [
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'Builders<BsonDocument>.Filter.Eq("name", request.Query["name"])', False,
+        ),
+        (
+            "FakeCollection fake;", "fake",
+            'BsonDocument.Parse(request.Query["filter"])', False,
+        ),
+    ],
+)
+def test_csharp_graph_tracks_raw_bson_filter_into_mongodb_collection_query(
+    tmp_path, collection_declaration, collection_receiver, filter_expression, expected,
+):
+    (tmp_path / "Controller.cs").write_text(
+        "using Microsoft.AspNetCore.Http;\n"
+        "using MongoDB.Bson;\n"
+        "using MongoDB.Driver;\n"
+        "class Controller {\n"
+        f"  {collection_declaration}\n"
+        "  public object Handler(HttpRequest request) {\n"
+        f"    var filter = {filter_expression};\n"
+        f"    return {collection_receiver}.Find(filter).FirstOrDefault();\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    route = [{
+        "file": "Controller.cs", "handler": "Controller.Handler", "path": "/items",
+        "framework": "aspnet",
+    }]
+
+    annotate_route_reachable_findings(
+        result, [], route, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    candidates = [item for item in result["findings"] if item["rule_id"] == "csharp-graph-nosql-injection"]
+    assert bool(candidates) is expected
+    if expected:
+        finding, = candidates
+        assert finding["cwe"] == ["CWE-943"]
+        assert finding["confidence"] == "LOW" and finding["hint"] is True
+        assert result["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
+        assert result["dataflow_paths"][0]["sink"] == {"file": "Controller.cs", "line": 8}
+
+
+@pytest.mark.parametrize(
     ("sink", "expected"),
     [
         ('logger.LogInformation("value {Value}", value)', "log"),

@@ -7339,6 +7339,17 @@ precision evidence or proof that every Mongo API and wrapper is modeled. The
 graph-taint, return-flow, and shared-model suites passed (**1,234 tests**),
 Ruff passed, and `git diff --check` passed.
 
+### Detect raw BSON query injection in C# route handlers
+
+The C# graph pass now reports request-derived text parsed with
+`BsonDocument.Parse` when that raw document reaches `Find` or `FindAsync` on an
+explicitly typed MongoDB collection. The finding carries CWE-943 and maps to
+CLI dataflow as `request-input-to-nosql-injection`. Typed filter-builder input
+and a project-defined `Find` receiver are safe controls. This is a narrow
+route-handler candidate; it does not model every MongoDB operation, parsed
+documents returned across helper boundaries, or held-out precision. The
+focused C# regressions are part of the full graph-taint suite.
+
 ### Add Ruby route-local dynamic SQL flow (2026-12-25)
 
 The Ruby native graph pass now checks SQL sinks in the route handler itself,
