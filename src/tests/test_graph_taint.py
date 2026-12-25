@@ -6627,6 +6627,244 @@ def test_java_graph_taint_follows_process_builder_array_with_branch_aliases(tmp_
     finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
     assert finding["rule_id"] == "java-graph-cross-file-command-injection"
     assert skipped == []
+def test_java_graph_taint_follows_local_list_builder_into_shell_command(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'if (System.getProperty("os.name").contains("Windows")) { args.add("cmd.exe"); args.add("/c"); } '
+        'else { args.add("sh"); args.add("-c"); } args.add("echo " + value); '
+        'ProcessBuilder builder = new ProcessBuilder(); builder.command(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert finding["path"] == "Db.java"
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_local_list_into_process_builder_constructor(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'args.add("sh"); args.add("-c"); args.add("echo " + value); '
+        'ProcessBuilder builder = new ProcessBuilder(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert skipped == []
+
+
+def test_java_graph_taint_keeps_local_list_non_shell_command_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'args.add("safe-tool"); args.add("--input"); args.add(value); '
+        'ProcessBuilder builder = new ProcessBuilder(); builder.command(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["cwe"] == ["CWE-78"] for item in findings)
+    assert skipped == []
+
+
+def test_java_graph_taint_does_not_join_shell_and_input_from_exclusive_branches(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) { List<String> args = new ArrayList<>(); '
+        'if (value == null) { args.add("sh"); args.add("-c"); } '
+        'else { args.add("echo " + value); } ProcessBuilder builder = new ProcessBuilder(); '
+        'builder.command(args); builder.start(); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["cwe"] == ["CWE-78"] for item in findings)
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    ("condition", "expected_finding"),
+    [
+        ("(7 * 18) + 106 > 200", False),
+        ("(7 * 42) - 106 > 200", True),
+    ],
+)
+def test_java_graph_taint_uses_constant_branch_proof_for_shell_list_values(
+    tmp_path, condition, expected_finding,
+):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) {\n'
+        'String command = ' + f'{condition} ? "fixed" : value;\n'
+        'List<String> args = new ArrayList<>();\n'
+        'args.add("sh"); args.add("-c"); args.add("echo " + command);\n'
+        'ProcessBuilder builder = new ProcessBuilder(args); builder.start();\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert any(item["cwe"] == ["CWE-78"] for item in findings) is expected_finding
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_runtime_exec_shell_array_with_branch_aliases(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) throws Exception {\n'
+        'String executable = ""; String shellFlag = "";\n'
+        'if (System.getProperty("os.name").contains("Windows")) { executable = "cmd.exe"; shellFlag = "/c"; }\n'
+        'else { executable = "sh"; shellFlag = "-c"; }\n'
+        'String[] command = {executable, shellFlag, "echo " + value};\n'
+        'Runtime.getRuntime().exec(command);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert skipped == []
+
+
+def test_java_graph_taint_keeps_runtime_exec_non_shell_array_quiet(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) throws Exception {\n'
+        'String[] command = {"safe-tool", "--input", value};\n'
+        'Runtime.getRuntime().exec(command);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert not any(item["cwe"] == ["CWE-78"] for item in findings)
+    assert skipped == []
+
+
+def test_java_graph_taint_follows_process_builder_array_with_branch_aliases(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) {\n'
+        'String executable = ""; String shellFlag = "";\n'
+        'if (System.getProperty("os.name").contains("Windows")) { executable = "cmd.exe"; shellFlag = "/c"; }\n'
+        'else { executable = "sh"; shellFlag = "-c"; }\n'
+        'String[] command = {executable, shellFlag, "echo " + value};\n'
+        'ProcessBuilder builder = new ProcessBuilder(command); builder.start();\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    finding, = [item for item in findings if item["cwe"] == ["CWE-78"]]
+    assert finding["rule_id"] == "java-graph-cross-file-command-injection"
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    ("script_name", "script", "expected_finding"),
+    [
+        ("runner.sh", "#!/bin/sh\neval \"$FOO\"\n", True),
+        ("runner.sh", "#!/bin/sh\necho \"$FOO\"\n", False),
+        ("runner.bat", "@echo off\n%FOO%\n", True),
+        ("runner.bat", "@echo off\necho %FOO%\n", False),
+    ],
+)
+def test_java_graph_taint_follows_env_input_into_interpreting_local_script(
+    tmp_path, script_name, script, expected_finding,
+):
+    resources = tmp_path / "src" / "main" / "resources"
+    resources.mkdir(parents=True)
+    (resources / script_name).write_text(script, encoding="utf-8")
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(HttpServletRequest request) { Db.run(request.getHeader("cmd")); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.java").write_text(
+        'class Db { static void run(String value) throws Exception {\n'
+        'String script = ScriptLocator.script();\n'
+        'String[] command = {script}; String[] environment = {value};\n'
+        'Runtime.getRuntime().exec(command, environment);\n'
+        '} }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "ScriptLocator.java").write_text(
+        'class ScriptLocator { static String script() {\n'
+        f'String path = null; path = getFileFromClasspath("{script_name}").getAbsolutePath();\n'
+        'return path;\n'
+        '} static java.io.File getFileFromClasspath(String name) { return new java.io.File(name); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/run"}],
+    )
+
+    assert any(item["cwe"] == ["CWE-78"] for item in findings) is expected_finding
+    assert skipped == []
 def test_java_graph_taint_keeps_safe_or_overwritten_process_builder_quiet(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(HttpServletRequest request) { Db.run(request.getParameter("cmd")); } }\n',
