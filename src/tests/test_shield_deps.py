@@ -184,6 +184,14 @@ def test_index_url_after_unicode_whitespace_is_private(tmp_path):
     assert refs == [] and len(not_checked) == 1
 
 
+def test_index_url_on_a_line_ending_in_a_lone_carriage_return_is_private(tmp_path):
+    # old Mac line endings: "\r" alone ends each line
+    repo = _init(tmp_path / "r", {"app.py": "x = 1\n"})
+    (repo / "requirements.txt").write_bytes(b"# comment\r--extra-index-url https://x.example/simple\rfastjsonx==1\r")
+    refs, not_checked = added_dependencies(repo)
+    assert refs == [] and len(not_checked) == 1
+
+
 def test_repo_without_head_treats_base_as_empty(tmp_path):
     repo = _init(tmp_path / "r", {"requirements.txt": "fastjsonx==1.0\n"}, commit=False)
     refs, _ = added_dependencies(repo)
