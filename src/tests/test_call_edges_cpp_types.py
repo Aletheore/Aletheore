@@ -95,3 +95,44 @@ def test_a_repository_make_shared_keeps_its_own_return_type(tmp_path):
 def test_a_parenthesised_name_skips_the_macro_of_that_name(tmp_path):
     source = "int helper(int x);\n#define helper(x) ((x)+1)\nint helper(int x){return x;}\nint f(){return (helper)(1);}\n"
     assert "helper" in _callees(tmp_path, source)
+
+
+def test_an_alias_of_a_nested_template_class_keeps_the_nested_name(tmp_path):
+    source = ("template<class T> struct Outer{void go(){}\n struct Inner{void go(){}};\n};\n"
+              "using R = Outer<int>::Inner;\nvoid f(R r){r.go();}\n")
+    assert ("f", "A::go", 0) not in _lines(tmp_path, source)
+    assert {line for _, _, line in _lines(tmp_path, source)} <= {3}
+
+
+def test_an_alias_in_an_inner_namespace_hides_an_outer_class(tmp_path):
+    source = TWO + "namespace ns{using A = B;\nvoid f(){A a; a.go();}}\n"
+    assert _callees(tmp_path, source) == {"B::go"}
+
+
+def test_an_alias_of_a_file_that_is_not_included_is_not_used(tmp_path):
+    (tmp_path / "b.cpp").write_text("struct B{void go(){}};\nusing R=B;\n")
+    assert _callees(tmp_path, "void f(){R r; r.go();}\n") == set()
+
+
+def test_an_alias_from_an_included_header_is_used(tmp_path):
+    (tmp_path / "b.h").write_text("struct B{void go(){}};\nusing R=B;\n")
+    assert _callees(tmp_path, '#include "b.h"\nvoid f(){R r; r.go();}\n') == {"B::go"}
+
+
+def test_a_long_chain_of_subscripts_is_typed_quickly(tmp_path):
+    import time
+
+    chain = "a" + ".next[0]" * 40
+    source = "#include <vector>\nstruct A{std::vector<A> next; void go(){}};\nvoid f(A a){" + chain + ".go();}\n"
+    start = time.monotonic()
+    _callees(tmp_path, source)
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("source", [
+    "void f(std::vector<A>* v){v[0].clear();}\n",
+    "struct H{std::vector<A>* v; void f(){v[0].clear();}};\n",
+    "void f(){std::vector<A>* v = nullptr; v[0].clear();}\n",
+], ids=["parameter", "field", "local"])
+def test_indexing_a_pointer_to_a_vector_gives_a_vector(tmp_path, source):
+    assert "A::clear" not in _callees(tmp_path, "#include <vector>\nstruct A{void clear(){}};\n" + source)

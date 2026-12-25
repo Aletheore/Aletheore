@@ -81,6 +81,28 @@ class _File:
     usings: dict[str, list[str]] = field(default_factory=dict)   # ns fqn -> namespaces made visible there
 
 
+def _drop_template_arguments(name: str) -> str:
+    """`Outer<int>::Inner` -> `Outer::Inner`."""
+    out, depth = [], 0
+    for ch in name:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
+def _is_pointer(d: Node | None) -> bool:
+    """`*v`, `**v`, `*v[3]`: what is indexed or iterated is then not the container named in the type."""
+    while d is not None:
+        if d.type == "pointer_declarator":
+            return True
+        d = d.child_by_field_name("declarator") if d.type != "reference_declarator" else (d.named_children[-1] if d.named_children else None)
+    return False
+
+
 def _strip_decl(d: Node | None):
     """declarator -> (identifier-ish name node, fn declarator or None)."""
     fdecl = None
@@ -164,6 +186,8 @@ class _Ctx:
         self.deferring = True
         self.deferred: list = []
         self.macros: set[str] = set()
+        self._included: dict[str, set] = {}
+        self._prefixes: set | None = None
         self.macro_bodies: dict[str, tuple[set[str], str]] = {}
         self.aliases: dict[str, dict[str, tuple[str, str]]] = {}   # alias fqn -> file -> (namespace, class it stands for)
 
@@ -240,7 +264,7 @@ class _Ctx:
             return
         alias = _t(f.src, name)
         key = f"{ns}::{alias}" if ns else alias
-        self.aliases.setdefault(key, {})[f.rel] = (ns, _t(f.src, target).replace(" ", "").split("<")[0])
+        self.aliases.setdefault(key, {})[f.rel] = (ns, _drop_template_arguments(_t(f.src, target).replace(" ", "")))
 
     def index_member(self, f: _File, m: Node, c: _Cls, ns: str) -> None:
         src = f.src
@@ -315,6 +339,30 @@ class _Ctx:
         fqn = f"{ns}::{name}" if ns else name
         fn = _Fn(name, f.rel, name_n.start_point[0] + 1, req, tot, var, is_def, None, ns, False, node.child_by_field_name("type"), f, _sig(src, fdecl))
         self.free.setdefault(fqn, []).append(fn)
+
+    def included_by(self, f: _File) -> set:
+        """The files `f` reaches through quote includes, matched by path suffix."""
+        if f.rel not in self._included:
+            by_rel = {x.rel: x for x in self.files}
+            seen: set = set()
+            todo = [f]
+            while todo:
+                for m in _INCLUDE.finditer(todo.pop().src):
+                    inc = m.group(1).decode(errors="ignore").lstrip("./")
+                    for rel, other in by_rel.items():
+                        if rel not in seen and (rel == inc or rel.endswith("/" + inc)):
+                            seen.add(rel)
+                            todo.append(other)
+            self._included[f.rel] = seen
+        return self._included[f.rel]
+
+    def is_namespace(self, prefix: str) -> bool:
+        if self._prefixes is None:   # built once, on the first alias-qualified call, after indexing
+            self._prefixes = set()
+            for key in (*self.free, *self.classes):
+                parts = key.split("::")
+                self._prefixes.update("::".join(parts[:i]) for i in range(1, len(parts)))
+        return prefix in self._prefixes
 
     def ns_candidates(self, ns: str, name: str) -> list[str]:
         parts = ns.split("::") if ns else []
@@ -453,21 +501,19 @@ class _Walker:
         for cand in self.ctx.ns_candidates(ns, name):
             if cand in self.ctx.classes:
                 return cand
+            if depth < 4 and cand in self.ctx.aliases:
+                by_file = self.ctx.aliases[cand]
+                seen = [by_file[r] for r in by_file if r == self.f.rel] or \
+                    [by_file[r] for r in by_file if r in self.ctx.included_by(self.f)]
+                if seen:   # declared where this file can see it: it hides anything further out
+                    if len(set(seen)) != 1:
+                        return None
+                    target_ns, target = seen[0]
+                    return self.lookup_class(target, target_ns, None, depth + 1)
         for u in self.f.usings.get(ns, []) + self.f.usings.get("", []):
             cand = f"{u}::{name}"
             if cand in self.ctx.classes:
                 return cand
-        if depth < 4:
-            for cand in self.ctx.ns_candidates(ns, name):
-                if cand in self.ctx.aliases:
-                    by_file = self.ctx.aliases[cand]
-                    found = by_file.get(self.f.rel)
-                    if found is None:
-                        if len(set(by_file.values())) != 1:
-                            return None  # other files disagree about what the name stands for
-                        found = next(iter(by_file.values()))
-                    target_ns, target = found
-                    return self.lookup_class(target, target_ns, None, depth + 1)
         return None
 
     # ---------- walk ----------
@@ -581,7 +627,8 @@ class _Walker:
                 if pn is not None and pn.type == "identifier":
                     name = _t(self.src, pn)
                     env.vars[name] = self.resolve_class(p.child_by_field_name("type"), ns, cls)
-                    env.vars["[]" + name] = self.elem_class(p.child_by_field_name("type"), ns, cls)
+                    env.vars["[]" + name] = None if _is_pointer(p.child_by_field_name("declarator")) \
+                        else self.elem_class(p.child_by_field_name("type"), ns, cls)
 
     def visit(self, n: Node, env: _Scope, caller: str, ns: str, cls: _Cls | None) -> None:
         t = n.type
@@ -610,7 +657,9 @@ class _Walker:
                         ty = self.type_of(val, env, ns, cls) if val is not None else None
                     else:
                         ty = self.resolve_class(ty_node, ns, cls)
-                    env.vars["[]" + _t(src, pn)] = None if is_auto else self.elem_class(ty_node, ns, cls)
+                    declared = d.child_by_field_name("declarator") if d.type == "init_declarator" else d
+                    env.vars["[]" + _t(src, pn)] = None if is_auto or _is_pointer(declared) \
+                        else self.elem_class(ty_node, ns, cls)
                     env.vars[_t(src, pn)] = ty
                     if is_auto and val is not None and val.type == "lambda_expression":
                         env.vars["()" + _t(src, pn)] = (pn.start_point[0] + 1, pn.start_point[1])
@@ -629,7 +678,7 @@ class _Walker:
         for c in n.children:
             self.visit(c, env, caller, ns, cls)
 
-    def range_elem(self, e: Node | None, env: _Scope, ns: str, cls: _Cls | None) -> str | None:
+    def range_elem(self, e: Node | None, env: _Scope, ns: str, cls: _Cls | None, depth: int = 0) -> str | None:
         if e is None:
             return None
         if e.type == "identifier":
@@ -639,13 +688,17 @@ class _Walker:
             if cls is not None:
                 fld = cls.fields.get(_t(self.src, e))
                 if fld is not None:
+                    if _is_pointer(fld[2].child_by_field_name("declarator")):
+                        return None
                     return _Walker(self.ctx, fld[1]).elem_class(fld[0], cls.ns, cls)
         if e.type == "field_expression":
-            recv = self.type_of(e.child_by_field_name("argument"), env, ns, cls, 1)
+            recv = self.type_of(e.child_by_field_name("argument"), env, ns, cls, depth + 1)
             fld_n = e.child_by_field_name("field")
             c = self.ctx.classes.get(recv) if recv else None
             if c is not None and fld_n is not None and _t(self.src, fld_n) in c.fields:
-                node, f = c.fields[_t(self.src, fld_n)][:2]
+                node, f, member = c.fields[_t(self.src, fld_n)][:3]
+                if _is_pointer(member.child_by_field_name("declarator")):
+                    return None
                 return _Walker(self.ctx, f).elem_class(node, c.ns, c)
         return None
 
@@ -678,9 +731,11 @@ class _Walker:
             return self.field_type(recv, _t(src, fld))
         if t == "subscript_expression":
             container = e.child_by_field_name("argument")
+            if container is None or container.type not in ("identifier", "field_expression"):
+                return None
             if self.type_of(container, env, ns, cls, depth + 1) is not None:
                 return None  # a class of this repository: its own operator[] decides, not the template argument
-            return self.range_elem(container, env, ns, cls)
+            return self.range_elem(container, env, ns, cls, depth)
         if t == "call_expression":
             made = self.named_type_argument(e.child_by_field_name("function"), ns, cls)
             if made:
@@ -734,8 +789,7 @@ class _Walker:
             target, ns = targets[-1], declared
             first = target.lstrip(":").partition("::")[0]
             if target.startswith("::") or not self.visible("alias", ns, first)[1]:
-                known = next((c for c in self.ctx.ns_candidates(ns, target)
-                              if any(k.startswith(c + "::") for k in (*self.ctx.free, *self.ctx.classes))),
+                known = next((c for c in self.ctx.ns_candidates(ns, target) if self.ctx.is_namespace(c)),
                              target.lstrip(":"))
                 return "::" + known + sep + tail
             scope_txt = target + sep + tail
