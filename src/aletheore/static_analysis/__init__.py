@@ -39,6 +39,7 @@ from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
+from aletheore.static_analysis.saml_config_scanner import check_saml_security_settings
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
 from aletheore.static_analysis.subprocess_encoding_scanner import check_subprocess_encoding
@@ -100,6 +101,7 @@ _SCANNERS = (
     ("unbounded_reads", check_unbounded_python_reads),
     ("unbounded_caches", check_unbounded_caches),
     ("xml_entity_settings", check_xml_entity_settings),
+    ("saml_security_settings", check_saml_security_settings),
     ("regex_compile_loops", check_regex_compiled_in_loops),
     ("linear_membership", check_linear_membership),
     ("relative_paths", check_relative_path_normalization),
@@ -413,6 +415,7 @@ def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
         "aletheore_swallowed_exception",
         "aletheore_unbounded_cache",
         "aletheore_xml_entity",
+        "aletheore_saml",
         "aletheore_csp_policy",
     }
     merged: list[dict] = []
