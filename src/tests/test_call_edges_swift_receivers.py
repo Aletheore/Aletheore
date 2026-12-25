@@ -74,3 +74,18 @@ def test_an_alias_target_is_read_at_the_top_level(tmp_path):
     assert "A.go" in _callees(tmp_path, body)
     edges = build_call_graph(tmp_path, ["swift"]).edges
     assert [e.callee_line for e in edges if e.callee == "A.go"] == [2]   # the top-level A, not Outer.A
+
+
+def test_a_nested_alias_hides_the_top_level_one(tmp_path):
+    body = C + "typealias R = A\nclass Outer {\n typealias R = C\n func f(r: R) {\n r.go()\n }\n}"
+    assert "A.go" not in _callees(tmp_path, body)
+
+
+def test_an_implicit_property_is_not_read_as_a_type(tmp_path):
+    body = C + "struct Holder {\n var A: [Int]\n func f() {\n A.shared.go()\n }\n}"
+    assert "A.go" not in _callees(tmp_path, body)
+
+
+def test_a_slice_is_not_one_element(tmp_path):
+    body = "extension ArraySlice {\n func go() {}\n}\nfunc f(l: [A]) {\n l[0..<1].go()\n}"
+    assert "A.go" not in _callees(tmp_path, body)

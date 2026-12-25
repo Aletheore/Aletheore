@@ -57,6 +57,7 @@ class _Type:
     props: dict[str, tuple] = field(default_factory=dict)   # name -> (type node|None, init node|None, file)
     nested: dict[str, str] = field(default_factory=dict)
     cases: set = field(default_factory=set)
+    aliased: set = field(default_factory=set)   # names this type redeclares with `typealias`
     ambiguous: bool = False
     has_extension_base: bool = False
 
@@ -257,6 +258,8 @@ class _Ctx:
                     ty.props[_t(src, bound)] = (tn, val, f)
             elif t in ("class_declaration", "protocol_declaration"):
                 self.index(f, _One(m), ty)
+            elif t == "typealias_declaration":
+                ty.aliased.update(_t(src, c) for c in m.named_children if c.type == "type_identifier")
             elif t == "enum_entry":
                 last = None
                 for c in m.children:
@@ -399,7 +402,7 @@ class _Walker:
         if name in self.ctx.types and not self.ctx.types[name].ambiguous:
             return name
         targets = self.ctx.aliases.get(name)
-        if targets and len(targets) == 1 and name not in self.ctx.types:
+        if targets and len(targets) == 1 and name not in self.ctx.types and not any(name in t.aliased for t in chain):
             target = next(iter(targets))
             if target not in self.ctx.aliases:
                 return self.resolve(target, [])   # a top-level alias names a top-level type
@@ -882,13 +885,16 @@ class _Walker:
             rt = self.type_of(tgt, env, depth + 1)
             if rt is None and _t(src, sname) in _RETURNS_ELEMENT:
                 return self.elem_of(tgt, env, depth + 1)
-            if rt is None and tgt.type == "simple_identifier" and not env.lookup(_t(src, tgt))[0]:
+            if rt is None and tgt.type == "simple_identifier" and not env.lookup(_t(src, tgt))[0] \
+                    and not any(_t(src, tgt) in ty.props for ty in self.chain):
                 rt = self.resolve(_t(src, tgt))  # `A.shared`
             return self.prop_type(rt, _t(src, sname)) if rt else None
         if t == "call_expression":
             c0 = e.children[0] if e.children else None
             suffix = next((c for c in e.children if c.type == "call_suffix"), None)
             if c0 is not None and suffix is not None and src[suffix.start_byte:suffix.start_byte + 1] == b"[":
+                if b".." in src[suffix.start_byte:suffix.end_byte]:
+                    return None   # a range gives a slice, not an element
                 if c0.type == "simple_identifier":
                     found, value = env.collection("[:]", _t(src, c0))
                     if found:
