@@ -8247,3 +8247,16 @@ shrinkwrap tree takes precedence for older npm versions; an explicit
 `packageManager: npm@12...` selects `package-lock.json` because npm 12 no
 longer reads shrinkwrap. Tests cover nested repository discovery, lockfile
 precedence, and the declared npm 12 behavior.
+
+
+### Resolve Python sink aliases against compiler scope (2026-12-25)
+
+Python graph-taint sink alias resolution now uses Python's symbol table to
+recognize function-local names declared by assignments, loop targets,
+context-manager aliases, and local imports throughout the function. This
+prevents an imported HTTP or command sink alias from being treated as active
+when Python binds the same name locally, while attribute and subscript writes
+do not falsely shadow that imported callable. If Python's compiler rejects
+source accepted by tree-sitter, the existing bounded assignment fallback is
+retained. The graph-taint suite passed (1,214 tests); Ruff, py_compile, and
+git diff --check passed.
