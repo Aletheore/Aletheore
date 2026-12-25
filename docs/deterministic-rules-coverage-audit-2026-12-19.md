@@ -8227,3 +8227,12 @@ repository-discovery, and truncation regressions passed (**3 tests**). The
 full vulnerability suite passed (**144 tests**) and the SCA reachability
 suite passed (**118 tests**); Ruff, `py_compile`, and `git diff --check`
 passed.
+
+### Add legacy NuGet packages.config coverage (2026-12-25)
+
+NuGet SCA now reads exact package versions from legacy `packages.config`
+files, including namespaced XML and nested project directories. It deduplicates
+repeated entries, keeps `packages.config` pins alongside `packages.lock.json`
+pins in mixed directories, ignores incomplete XML entries, and reports the
+package cap as partial advisory coverage. Parser, nested-discovery, mixed
+manifest, and truncation regressions were added.

@@ -1293,6 +1293,34 @@ def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
     return versions
 
 
+def _parse_packages_config_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read exact package versions from a legacy NuGet ``packages.config``."""
+    config = repo_path / "packages.config"
+    if not config.is_file() or config.is_symlink():
+        return _DependencyPins()
+    try:
+        root = ElementTree.fromstring(_read_manifest_text(config))
+    except (ElementTree.ParseError, RecursionError):
+        return _DependencyPins()
+
+    pins = _DependencyPins()
+    seen: set[tuple[str, str, str]] = set()
+    for package in _xml_descendants(root, "package"):
+        name = package.attrib.get("id")
+        version = package.attrib.get("version")
+        if not name or not version:
+            continue
+        pin = (name, version, "NuGet")
+        if pin in seen:
+            continue
+        if len(pins) >= _MAX_LOCKFILE_PACKAGES:
+            pins.truncation_reason = "packages.config package count limit exceeded"
+            break
+        seen.add(pin)
+        pins.append(pin)
+    return pins
+
+
 def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     lock_file = repo_path / "packages.lock.json"
     if lock_file.exists():
@@ -1306,8 +1334,16 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                 resolved = details.get("resolved")
                 if resolved:
                     pins.append((name, resolved, "NuGet"))
-        if pins:
-            return pins
+    else:
+        pins = []
+
+    # packages.lock.json resolves PackageReference projects, while
+    # packages.config is the corresponding exact-version source for older
+    # projects. They can coexist in a monorepo directory, so retain both.
+    config_pins = _parse_packages_config_pins(repo_path)
+    pins.extend(pin for pin in config_pins if pin not in pins)
+    if pins:
+        return _DependencyPins(pins, truncation_reason=config_pins.truncation_reason)
 
     central_versions = _parse_directory_package_versions(repo_path)
     pins = []

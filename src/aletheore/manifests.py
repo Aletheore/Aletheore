@@ -34,7 +34,7 @@ MANIFEST_FILENAMES = frozenset(
         "gradle.lockfile",
         "Package.swift", "Package.resolved",
         "pubspec.yaml", "pubspec.lock",
-        "Directory.Packages.props", "packages.lock.json",
+        "Directory.Packages.props", "packages.lock.json", "packages.config",
         "mix.exs", "mix.lock", "paket.lock", "Podfile", "Podfile.lock",
         "vcpkg.json", "vcpkg-lock.json", "conanfile.txt", "conanfile.py", "conan.lock",
     }
