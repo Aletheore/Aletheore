@@ -411,6 +411,40 @@ def _php_header_log_sink(function: _Function, call, tainted: set[str]) -> str | 
     ) else None
 
 
+def _php_cors_reflection_sink(function: _Function, call) -> bool:
+    """Match direct HTTP_ORIGIN reflection through PHP's global header API."""
+    if _php_call_name(call, function.source).casefold() != "header":
+        return False
+    args = _php_arguments(call)
+    if not args:
+        return False
+    origin_header = _text(function.source, args[0])
+    if not re.match(
+        r"^\s*['\"]Access-Control-Allow-Origin\s*:\s*['\"]\s*\.\s*",
+        origin_header,
+        re.IGNORECASE,
+    ) or not re.search(
+        r"\$_SERVER\s*\[\s*['\"]HTTP_ORIGIN['\"]\s*\]",
+        origin_header,
+        re.IGNORECASE,
+    ):
+        return False
+    for other in function.calls:
+        if other == call or _php_call_name(other, function.source).casefold() != "header":
+            continue
+        other_args = _php_arguments(other)
+        if not other_args:
+            continue
+        credential_header = _text(function.source, other_args[0])
+        if re.fullmatch(
+            r"\s*['\"]Access-Control-Allow-Credentials\s*:\s*true['\"]\s*",
+            credential_header,
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
 # -- return-value and alias flow adapter ---------------------------------------
 
 _PHP_SCOPE_BOUNDARIES = {
@@ -698,25 +732,33 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _php_cors_reflection_sink(current, sink)
+                    if not cross_file and not cors_flow:
+                        continue
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _php_is_sql_sink(current, sink, tainted)
-                        ssrf_flow = _php_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _php_is_command_sink(current, sink, tainted)
-                        redirect_flow = _php_is_open_redirect_sink(current, sink, tainted)
+                        sql_flow = cross_file and _php_is_sql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _php_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _php_is_command_sink(current, sink, tainted)
+                        redirect_flow = cross_file and _php_is_open_redirect_sink(current, sink, tainted)
                     path_tainted = _php_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _php_is_path_sink(current, sink, path_tainted)
+                        path_flow = cross_file and _php_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
-                        xss_flow = _php_is_xss_sink(current, sink, html_tainted)
-                    header_log_flow = _php_header_log_sink(current, sink, tainted)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow:
+                        xss_flow = cross_file and _php_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _php_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _php_arguments(sink)[0] if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "php-graph-cors-origin-reflection" if cors_flow else
                         "php-graph-cross-file-ssrf" if ssrf_flow else
                         "php-graph-cross-file-command-injection" if command_flow else
                         "php-graph-cross-file-path-traversal" if path_flow else
@@ -733,6 +775,8 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -742,11 +786,13 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived PHP input reaches an outbound URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived PHP input reaches shell execution through Aletheore's resolved cross-file call graph; use escapeshellarg or avoid shell execution."
                             if command_flow else "Request-derived PHP input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
@@ -755,7 +801,8 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                             if redirect_flow else "Request-derived PHP input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                             if not header_log_flow else "Request-derived PHP input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):

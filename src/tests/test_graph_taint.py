@@ -7083,6 +7083,64 @@ def test_php_graph_taint_keeps_clean_methods_when_sibling_contains_nul(tmp_path)
     }]
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('$_SERVER["HTTP_ORIGIN"]', '"Access-Control-Allow-Credentials: true"', True, True),
+        ("$_SERVER['HTTP_ORIGIN']", '"Access-Control-Allow-Credentials: true"', True, True),
+        ('"https://trusted.example"', '"Access-Control-Allow-Credentials: true"', True, False),
+        ('$_GET["origin"]', '"Access-Control-Allow-Credentials: true"', True, False),
+        ('$_SERVER["HTTP_ORIGIN"]', '"Access-Control-Allow-Credentials: false"', True, False),
+        ('$_SERVER["HTTP_ORIGIN"]', '"Access-Control-Allow-Credentials: true"', False, False),
+    ],
+)
+def test_php_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    handler = (
+        "function handler() {\n"
+        f'    header("Access-Control-Allow-Origin: " . {origin_value});\n'
+        + (f"    header({credentials});\n" if include_credentials else "")
+        + "}\n"
+    )
+    repo = _php_repo(tmp_path, handler, "function unused() {}\n")
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "handler", "path": "/cors", "framework": "laravel"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "php-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_php_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        "function handler() {\n"
+        '    header("Access-Control-Allow-Origin: " . $_SERVER["HTTP_ORIGIN"]);\n'
+        '    header("Access-Control-Allow-Credentials: true");\n'
+        "}\n",
+        "function unused() {}\n",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "handler", "path": "/cors", "framework": "laravel"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["php"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "php-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "Controller.php"
+    assert path["sink"]["file"] == "Controller.php"
+
+
 def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     repo = _php_repo(
         tmp_path,

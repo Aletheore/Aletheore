@@ -751,6 +751,7 @@ def annotate_route_reachable_findings(
                             "kotlin-graph-cors-origin-reflection",
                             "csharp-graph-cors-origin-reflection",
                             "swift-graph-cors-origin-reflection",
+                            "php-graph-cors-origin-reflection",
                         }
                         else "request-input-to-header-log-injection"
                         if finding.get("rule_id") in {

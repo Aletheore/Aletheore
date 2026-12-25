@@ -7258,6 +7258,18 @@ passed (**953 tests**), Ruff passed, and `git diff --check` passed. This is a
 LOW/INFO direct-call hint; it does not follow aliases/helpers, prove branch
 dominance, or model CORS middleware.
 
+### Add PHP route-local credentialed CORS Origin reflection (2026-12-25)
+
+The PHP graph pass now recognizes a direct `$_SERVER['HTTP_ORIGIN']` value
+concatenated into `Access-Control-Allow-Origin` when the same handler emits a
+literal `Access-Control-Allow-Credentials: true` header. `HTTP_ORIGIN` is now
+also a shared PHP taint source. Static origins, query inputs, false or missing
+credentials are safe controls. The candidate maps to CLI dataflow under
+`request-input-to-cors-origin-reflection`. The graph-taint, shared model, and
+Semgrep taint-model suites passed (**1,054 tests**), Ruff passed, and
+`git diff --check` passed. This remains a LOW/INFO direct `header()` hint; it
+does not follow aliases/helpers or prove branch dominance.
+
 ### Add Swift/Vapor route-local credentialed CORS Origin reflection (2026-12-25)
 
 The Swift graph pass now detects direct `req.headers.first(name: "Origin")`

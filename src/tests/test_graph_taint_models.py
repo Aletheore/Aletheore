@@ -33,6 +33,8 @@ from aletheore.static_analysis.graph_taint_models import (
         ("go", "gin", "c.Query(\"id\")"),
         ("go", "net_http", "r.URL.Query()"),
         ("php", "common", "$_GET['id']"),
+        ("php", "common", '$_SERVER["HTTP_ORIGIN"]'),
+        ("php", "common", "$_SERVER['HTTP_ORIGIN']"),
         ("ruby", "rails", "params[:id]"),
         ("rust", "axum", "Query(id): Query<Item>"),
         ("kotlin", "ktor", "call.request.queryParameters"),
