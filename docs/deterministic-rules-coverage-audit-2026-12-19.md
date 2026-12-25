@@ -7344,3 +7344,14 @@ escaped-input controls pass. The graph-taint, return-flow, and shared-model
 suites passed (**1,241 tests**), Ruff passed, and `git diff --check` passed.
 The findings remain LOW/INFO candidates; this does not establish held-out
 precision or model every Ruby process API.
+
+### Add Ruby route-local SSRF flow (2026-12-25)
+
+The Ruby native graph pass now checks direct route-handler calls to its
+modeled outbound URL sinks. `URI.open(params[:url])` yields a CWE-918 candidate,
+while a fixed URL stays quiet. The route-local finding maps to CLI dataflow as
+`request-input-to-ssrf`. Positive and fixed-URL controls pass alongside the
+existing cross-file SSRF tests. The graph-taint, return-flow, and shared-model
+suites passed (**1,244 tests**), Ruff passed, and `git diff --check` passed.
+This remains LOW/INFO candidate coverage; redirect behavior, DNS resolution,
+and every Ruby HTTP client API are not modeled here.

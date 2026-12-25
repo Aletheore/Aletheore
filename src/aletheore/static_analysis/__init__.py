@@ -658,6 +658,7 @@ def annotate_route_reachable_findings(
                             "csharp-graph-cross-file-ssrf",
                             "php-graph-cross-file-ssrf",
                             "ruby-graph-cross-file-ssrf",
+                            "ruby-graph-route-ssrf",
                             "rust-graph-cross-file-ssrf",
                             "kotlin-graph-cross-file-ssrf",
                             "swift-graph-cross-file-ssrf",
