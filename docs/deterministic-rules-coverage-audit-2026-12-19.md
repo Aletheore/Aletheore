@@ -6041,14 +6041,21 @@ suites pass (**109 and 8 tests**, respectively), with Ruff F checks and
 - Revalidated on the current integration tree against cJSON commit
   `6d9f2443ab071f86e5d9b43025a40929ec41c46c`: the direct C/C++ graph helper
   returned 25 candidates with zero graph-pass skips; same-sink deduplication
-  reduced these to 16. The full static-analysis, module-graph, and route
-  annotation pipeline emitted 13 C/C++ graph findings, all marked
-  `test_code=true` (10 buffer-operation, one path-traversal, one log-injection,
-  and one format-string candidate). It reported 188 skips across the other
-  full-scan checks, so only the C/C++ graph pass was skip-free. This is a
+  reduced these to 16. Three are separate out-of-bounds reads on the same
+  source line; they now carry graph-tool/evidence metadata and exact columns so
+  deduplication preserves the distinct array accesses. The full static-analysis,
+  module-graph, and route annotation pipeline emitted 16 C/C++ graph findings,
+  all marked `test_code=true` (three out-of-bounds reads, 10 buffer-operation,
+  one path-traversal, one log-injection, and one format-string candidate). It
+  reported 188 skips across the other full-scan checks, so only the C/C++ graph
+  pass was skip-free. This is a
   current-tree test-origin replay, not held-out production precision evidence;
   marking a test-origin path does not prove the corresponding production sink
   safe for other callers.
+- Added a regression proving that same-line C/C++ out-of-bounds reads retain
+  distinct columns, graph provenance, bounds evidence, and test-code hint
+  treatment. The graph-taint and static-analysis orchestrator suites pass
+  (**1,199 tests**).
 - This specifically addresses test-origin flow noise. It does not prove that
   the production sink is safe for production callers.
 

@@ -1858,17 +1858,24 @@ def _c_out_of_bounds_read_findings(function: dict, local_definitions: dict) -> l
         deduplicated.add(identity)
         line = access.start_point[0] + 1
         findings.append({
+            "tool": "aletheore_graph",
             "rule_id": "c-cpp-graph-out-of-bounds-read",
             "title": "Out-of-bounds array read",
             "message": f"Read from `{array_name}[{index_text}]` can exceed the known {capacity}-element array bounds (example index {offending_index}).",
             "path": function["path"],
             "line": line,
+            "column": access.start_point[1] + 1,
             "severity": "warning",
             "confidence": "HIGH",
             "type": "vulnerability",
             "category": "security",
             "cwe": ["CWE-125"],
-            "evidence_type": "constant_array_bound_proof",
+            "evidence_type": "internal_graph_memory_candidate",
+            "proof": {
+                "array_capacity": capacity,
+                "example_index": offending_index,
+                "expression": f"{array_name}[{index_text}]",
+            },
         })
     return findings
 

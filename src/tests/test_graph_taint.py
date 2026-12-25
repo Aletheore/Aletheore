@@ -13988,6 +13988,38 @@ def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"
 
 
+def test_c_cpp_graph_out_of_bounds_reads_keep_distinct_same_line_sinks(tmp_path):
+    repo = tmp_path / "repo"
+    source = repo / "tests" / "print_number.c"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "void helper(void) {}\n"
+        "void inspect(void) {\n"
+        "  unsigned char new_buffer[26];\n"
+        "  unsigned int i = 0;\n"
+        "  for (i = 0; i < sizeof(new_buffer); i++) {\n"
+        "    if (i > 3 && (new_buffer[i-3] == 'e' && new_buffer[i-2] == '-' && new_buffer[i] == '0')) {}\n"
+        "  }\n"
+        "  helper();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    findings = [
+        item for item in result["findings"]
+        if item.get("rule_id") == "c-cpp-graph-out-of-bounds-read"
+    ]
+    assert len(findings) == 2
+    assert {item["tool"] for item in findings} == {"aletheore_graph"}
+    assert len({item["column"] for item in findings}) == 2
+    assert all(item["evidence_type"] == "internal_graph_memory_candidate" for item in findings)
+    assert all(item["proof"]["array_capacity"] == 26 for item in findings)
+    assert all(item["test_code"] is True and item["hint"] is True for item in findings)
+
+
 @pytest.mark.parametrize("reader", [
     'read(0, input, sizeof input);',
     'recv(0, input, sizeof input, 0);',
