@@ -1372,3 +1372,28 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         f"unexpected findings: {sorted(actual - expected)}"
     )
     assert expected
+
+def test_jwt_expiry_comment_proof_covers_kotlin_and_csharp(tmp_path):
+    from aletheore.static_analysis.jwt_expiry_scanner import check_jwt_expiry_comments
+
+    (tmp_path / "Tokens.kt").write_text(
+        'val missing = Jwts.builder().claim("sub", /* .expiration(example) */ user) '
+        '.signWith(key).compact()\\n'
+        'val safe = Jwts.builder().expiration(expiry /* .claim("exp", value) */) '
+        '.signWith(key).compact()\\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Tokens.cs").write_text(
+        "var missing = new JwtSecurityToken(claims: claims, signingCredentials: "
+        "/* expires: example */ credentials);\\n"
+        "var safe = new JwtSecurityToken(claims: claims, expires: expiry "
+        "/* expires: null */, signingCredentials: credentials);\\n",
+        encoding="utf-8",
+    )
+
+    result = check_jwt_expiry_comments(tmp_path)
+
+    assert [(item["path"], item["line"]) for item in result["findings"]] == [
+        ("Tokens.cs", 1),
+        ("Tokens.kt", 1),
+    ]

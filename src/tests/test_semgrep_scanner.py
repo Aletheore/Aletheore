@@ -303,6 +303,20 @@ def test_check_semgrep_adds_ast_proof_when_comments_hide_jwt_expiry(monkeypatch,
         '.signWith(key).compact();\n',
         encoding="utf-8",
     )
+    (tmp_path / "Tokens.kt").write_text(
+        'val missing = Jwts.builder().claim("sub", /* .expiration(example) */ user) '
+        '.signWith(key).compact()\n'
+        'val safe = Jwts.builder().expiration(expiry /* .claim("exp", value) */) '
+        '.signWith(key).compact()\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Tokens.cs").write_text(
+        "var missing = new JwtSecurityToken(claims: claims, signingCredentials: "
+        "/* expires: example */ credentials);\n"
+        "var safe = new JwtSecurityToken(claims: claims, expires: expiry "
+        "/* expires: null */, signingCredentials: credentials);\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(semgrep_scanner.shutil, "which", lambda _name: "/usr/bin/semgrep")
     monkeypatch.setattr(semgrep_scanner, "_semgrep_disabled", lambda: False)
 
@@ -313,7 +327,7 @@ def test_check_semgrep_adds_ast_proof_when_comments_hide_jwt_expiry(monkeypatch,
         (item["path"], item["line"])
         for item in result["findings"]
         if item["rule_id"] == "jwt-inline-claims-missing-expiry-hint"
-    ] == [("Tokens.java", 1), ("app.ts", 1)]
+    ] == [("Tokens.cs", 1), ("Tokens.java", 1), ("Tokens.kt", 1), ("app.ts", 1)]
 
 
 def test_check_semgrep_collapses_overlapping_registry_and_custom_sink_hits(tmp_path):

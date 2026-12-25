@@ -7,6 +7,8 @@ from collections.abc import Iterable
 
 import tree_sitter_java
 import tree_sitter_javascript
+import tree_sitter_kotlin
+import tree_sitter_c_sharp
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
@@ -17,9 +19,13 @@ _JS = Language(tree_sitter_javascript.language())
 _TS = Language(tree_sitter_typescript.language_typescript())
 _TSX = Language(tree_sitter_typescript.language_tsx())
 _JAVA = Language(tree_sitter_java.language())
+_KOTLIN = Language(tree_sitter_kotlin.language())
+_CSHARP = Language(tree_sitter_c_sharp.language())
 _JS_EXTENSIONS = {".js": _JS, ".jsx": _JS, ".mjs": _JS, ".cjs": _JS,
                   ".ts": _TS, ".mts": _TS, ".cts": _TS, ".tsx": _TSX}
 _JAVA_EXTENSIONS = {".java": _JAVA}
+_KOTLIN_EXTENSIONS = {".kt": _KOTLIN, ".kts": _KOTLIN}
+_CSHARP_EXTENSIONS = {".cs": _CSHARP}
 _RULE_ID = "jwt-inline-claims-missing-expiry-hint"
 _MESSAGE = (
     "This JWT signing call uses claims without a visible expiration. Review whether "
@@ -112,6 +118,72 @@ def _java_jjwt_missing_expiry(source: bytes, relative: str, tree: Node) -> list[
     return found
 
 
+def _kotlin_jjwt_missing_expiry(source: bytes, relative: str, tree: Node) -> list[dict]:
+    found = []
+    for node in _walk(tree):
+        if node.type != "call_expression":
+            continue
+        callee = next((child for child in node.named_children if child.type == "navigation_expression"), None)
+        arguments = next((child for child in node.named_children if child.type == "value_arguments"), None)
+        if callee is None or arguments is None or not _has_comment(node):
+            continue
+        callee_parts = callee.named_children
+        if not callee_parts:
+            continue
+        method = _text(source, callee_parts[-1])
+        if method != "compact":
+            continue
+        chain = [part for part in _walk(node) if part.type == "call_expression"]
+        if not any(
+            (parts := next((child for child in part.named_children if child.type == "navigation_expression"), None))
+            is not None
+            and len(parts.named_children) >= 2
+            and _text(source, parts.named_children[-2]) == "Jwts"
+            and _text(source, parts.named_children[-1]) == "builder"
+            for part in chain
+        ):
+            continue
+        has_expiry = False
+        for part in chain:
+            parts = next((child for child in part.named_children if child.type == "navigation_expression"), None)
+            call_args = next((child for child in part.named_children if child.type == "value_arguments"), None)
+            if parts is None or not parts.named_children:
+                continue
+            name = _text(source, parts.named_children[-1])
+            values = [child for child in call_args.named_children if "comment" not in child.type] if call_args else []
+            if name in {"expiration", "setExpiration"}:
+                has_expiry = True
+                break
+            if name == "claim" and values and _text(source, values[0]).strip("\"'") in {"exp", "Claims.EXPIRATION"}:
+                has_expiry = True
+                break
+        if not has_expiry:
+            found.append(_finding(relative, node.start_point.row + 1))
+    return found
+
+
+def _csharp_missing_expiry(source: bytes, relative: str, tree: Node) -> list[dict]:
+    found = []
+    for node in _walk(tree):
+        if node.type != "object_creation_expression":
+            continue
+        type_node = node.child_by_field_name("type")
+        arguments = node.child_by_field_name("arguments")
+        if type_node is None or _text(source, type_node).rsplit(".", 1)[-1] != "JwtSecurityToken":
+            continue
+        if arguments is None or not _has_comment(node):
+            continue
+        has_expiry = any(
+            item.type == "argument"
+            and item.child_by_field_name("name") is not None
+            and _text(source, item.child_by_field_name("name")) == "expires"
+            for item in arguments.named_children
+        )
+        if not has_expiry:
+            found.append(_finding(relative, node.start_point.row + 1))
+    return found
+
+
 def _finding(relative: str, line: int) -> dict:
     return {
         "tool": "semgrep",
@@ -132,21 +204,31 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
     source = read_bytes_or_none(path)
     if source is None:
         return [], "source file could not be read"
-    language = _JS_EXTENSIONS.get(path.suffix.lower()) or _JAVA_EXTENSIONS.get(path.suffix.lower())
+    suffix = path.suffix.lower()
+    language = (
+        _JS_EXTENSIONS.get(suffix)
+        or _JAVA_EXTENSIONS.get(suffix)
+        or _KOTLIN_EXTENSIONS.get(suffix)
+        or _CSHARP_EXTENSIONS.get(suffix)
+    )
     if language is None:
         return [], None
     try:
         tree = Parser(language).parse(source)
     except (ValueError, RecursionError) as exc:
         return [], f"source parse failed ({type(exc).__name__})"
-    if path.suffix.lower() in _JAVA_EXTENSIONS:
+    if suffix in _JAVA_EXTENSIONS:
         return _java_jjwt_missing_expiry(source, relative, tree.root_node), None
+    if suffix in _KOTLIN_EXTENSIONS:
+        return _kotlin_jjwt_missing_expiry(source, relative, tree.root_node), None
+    if suffix in _CSHARP_EXTENSIONS:
+        return _csharp_missing_expiry(source, relative, tree.root_node), None
     return _javascript_missing_expiry(source, relative, tree.root_node), None
 
 
 def check_jwt_expiry_comments(repo_path: Path, scanned_paths: Iterable[str] | None = None) -> dict:
     repo = Path(repo_path).resolve()
-    extensions = set(_JS_EXTENSIONS) | set(_JAVA_EXTENSIONS)
+    extensions = set(_JS_EXTENSIONS) | set(_JAVA_EXTENSIONS) | set(_KOTLIN_EXTENSIONS) | set(_CSHARP_EXTENSIONS)
     candidates = []
     if scanned_paths is None:
         candidates = [path for path in repo.rglob("*") if path.is_file() and not path.is_symlink()]

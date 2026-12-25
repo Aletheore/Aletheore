@@ -913,13 +913,16 @@ deterministic Semgrep suite.
   mentioned only in a TypeScript block comment and a `.expiration(...)` call
   mentioned only in a Java block comment both suppressed the generic regex.
 - Added a Tree-sitter supplement to the Semgrep result pipeline. For actual
-  JavaScript/TypeScript `jwt.sign` calls and Java JJWT `compact()` chains that
-  contain comments, it checks parsed object keys and parsed builder calls so
-  comment text cannot count as an expiry. Existing comment-only examples remain
-  quiet, while real expiry plus an unrelated comment is a safe control.
-- The deterministic fixture suite now exercises both cases. This supplement is
-  limited to JavaScript/TypeScript and Java; Kotlin and .NET comment-obscured
-  expiry still need equivalent AST coverage.
+  JavaScript/TypeScript `jwt.sign` calls, Java and Kotlin JJWT `compact()`
+  chains, and .NET `JwtSecurityToken` constructors that contain comments, it
+  checks parsed object keys, builder calls, or named constructor arguments so
+  comment text cannot count as an expiry. Comment-only examples stay quiet,
+  while real expiry plus an unrelated comment is a safe control in each
+  covered syntax.
+- Added adversarial Kotlin and C# fixtures where comments contain fake
+  `.expiration(...)` and `expires:` syntax inside real signing calls, plus safe
+  controls with real expiry. The deterministic fixture suite now exercises
+  these alongside JavaScript/TypeScript and Java.
 - Verification: the real-Semgrep deterministic fixture/catalog suite passed
   (**14 tests**) and `test_semgrep_scanner.py` passed (**83 tests**). Ruff and
   `git diff --check` passed with this worktree's `src` first on `PYTHONPATH`.
