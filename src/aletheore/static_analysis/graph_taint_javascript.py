@@ -762,15 +762,21 @@ def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> boo
         "readfile", "readfilesync", "writefile", "writefilesync", "appendfile",
         "appendfilesync", "unlink", "unlinksync", "readdir", "readdirsync",
         "createreadstream", "createwritestream", "stat", "statsync", "access", "accesssync",
+        "rm", "rmsync", "mkdir", "mkdirsync", "rmdir", "rmdirsync",
+        "rename", "renamesync",
     }:
         return False
     if not any(prefix in qualified for prefix in ("fs.", "filesystem.", "file.", "readfile", "writefile")):
         return False
     positional, keywords = _call_arguments(call, function.source)
-    path = positional[0] if positional else keywords.get("path")
-    return path is not None and not (
-        path.type == "call_expression" and _js_is_path_sanitizer(path, function.source)
-    ) and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+    paths = positional[:2] if name in {"rename", "renamesync"} else positional[:1]
+    if not paths and (path := keywords.get("path")) is not None:
+        paths.append(path)
+    return any(
+        not (path.type == "call_expression" and _js_is_path_sanitizer(path, function.source))
+        and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        for path in paths
+    )
 
 
 def _js_open_redirect_sink(function: _Function, node, tainted: set[str]) -> bool:

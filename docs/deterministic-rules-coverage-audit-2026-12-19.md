@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 127811)
-Total output lines: 7880
+Warning: truncated output (original token count: 127975)
+Total output lines: 7891
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,17 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…77811 tokens truncated…ence now recognizes `HttpClients.createDefault()`,
-`createSystem()`, and `createMinimal()` for the supported Apache 4 and 5
-factory namespaces. Simple-name calls require the matching import; a fake
-`FakeHttpClients` factory remains quiet.
-
-Java interface dispatch now follows a call to an abstract interface method
-only when the receiver has a `final` local or field initialized directly with
-one repository implementation whose method matches the interface parameter
-shape. Unbound receivers and same-named local shadows stay quiet. A three-file
-route-to-wrapper-to-HTTP-client regression confirms the finding maps to CLI
-dataflow category `request-input-to-ssrf`; ambiguous implementation controls
+The work was pushed in commits `f…77975 tokens truncated…o-ssrf`; ambiguous implementation controls
 stay quiet. The cross-language graph-taint file passed **852 tests**, including
 these interface controls and Ruff.
 
@@ -2976,3 +2966,14 @@ orchestrator selection passed (**1,228 tests**); focused sink and containment
 regressions passed (**11 tests**). This does not model every filesystem API,
 multiple path arguments such as rename destinations, symlink races, or
 cross-function exception semantics.
+
+### Expand JavaScript graph path sinks to removal and rename APIs (2026-12-25)
+
+The native JavaScript/TypeScript route graph now recognizes `fs.rm`,
+`fs.mkdir`, `fs.rmdir`, and `fs.rename` variants as path sinks. Rename checks
+both source and destination arguments, so request-controlled destinations are
+not missed when the source is fixed. Route-local request paths produce CWE-22
+CLI dataflow findings; a `path.basename` rename destination remains quiet.
+The dedicated route tests passed (**5 tests**); graph and orchestrator suites
+passed (**1,232 tests**). Other filesystem libraries and cross-function path
+sanitizers remain outside this sink model.
