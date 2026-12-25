@@ -29,6 +29,7 @@ def test_native_xml_entity_scanner_matches_all_supported_rule_fixtures():
     fixture_names = (
         "python-xml-external-entities-enabled.py",
         "java-xml-entity-expansion-enabled.java",
+        "kotlin-xml-entity-expansion-enabled.kt",
         "csharp-xml-entity-expansion-enabled.cs",
         "php-xml-entity-expansion-enabled.php",
         "ruby-xml-entity-expansion-enabled.rb",

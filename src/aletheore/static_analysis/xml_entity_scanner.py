@@ -8,6 +8,7 @@ from pathlib import Path
 import tree_sitter_c_sharp
 import tree_sitter_java
 import tree_sitter_javascript
+import tree_sitter_kotlin
 import tree_sitter_php
 import tree_sitter_ruby
 import tree_sitter_swift
@@ -19,6 +20,7 @@ from aletheore.scanner.graph import _iter_source_files
 from aletheore.static_analysis.native_file_cache import cached_findings
 
 _JAVA = Language(tree_sitter_java.language())
+_KOTLIN = Language(tree_sitter_kotlin.language())
 _CSHARP = Language(tree_sitter_c_sharp.language())
 _PHP = Language(tree_sitter_php.language_php())
 _RUBY = Language(tree_sitter_ruby.language())
@@ -40,12 +42,13 @@ _RUBY_OPTIONS = {"NOENT", "DTDLOAD", "DTDATTR", "DTDVALID"}
 
 
 def _finding(relative: str, line: int, language: str) -> dict:
-    high = language in {"python", "java", "php", "javascript", "typescript", "swift"}
+    high = language in {"python", "java", "kotlin", "php", "javascript", "typescript", "swift"}
     return {
         "tool": "aletheore_xml_entity",
         "rule_id": {
             "python": "python-xml-external-entities-enabled",
             "java": "java-xml-entity-expansion-enabled",
+            "kotlin": "kotlin-xml-entity-expansion-enabled",
             "csharp": "csharp-xml-entity-expansion-enabled",
             "php": "php-xml-entity-expansion-enabled",
             "ruby": "ruby-xml-entity-expansion-enabled",
@@ -128,6 +131,34 @@ def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None
             enabled = _text(source, values[-1]).strip()
             if enabled == "true" and any(feature in key for feature in _JAVA_FEATURES):
                 findings.append(_finding(relative, node.start_point.row + 1, "java"))
+    return findings, None
+
+
+def _kotlin_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    """Find explicitly enabled external XML entities in Kotlin/JVM code."""
+    tree = Parser(_KOTLIN).parse(source)
+    if tree.root_node.has_error:
+        return [], "Kotlin source did not parse cleanly"
+    findings = []
+    for node in _walk(tree.root_node):
+        if node.type != "call_expression":
+            continue
+        callee = node.child_by_field_name("function") or (
+            node.named_children[0] if node.named_children else None
+        )
+        arguments = node.child_by_field_name("arguments") or (
+            node.named_children[1] if len(node.named_children) > 1 else None
+        )
+        if callee is None or arguments is None:
+            continue
+        method = _text(source, callee).rsplit(".", 1)[-1]
+        values = arguments.named_children
+        if method not in {"setFeature", "setProperty"} or len(values) < 2:
+            continue
+        key = _text(source, values[0]).strip()
+        enabled = _text(source, values[-1]).strip()
+        if enabled == "true" and any(feature in key for feature in _JAVA_FEATURES):
+            findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
     return findings, None
 
 
@@ -236,6 +267,8 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         return _python_findings(source.decode("utf-8", errors="replace"), relative)
     if suffix == ".java":
         return _java_findings(source, relative)
+    if suffix == ".kt":
+        return _kotlin_findings(source, relative)
     if suffix == ".cs":
         return _csharp_findings(source, relative)
     if suffix == ".php":
@@ -254,7 +287,7 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
 def check_xml_entity_settings(repo_path: Path) -> dict:
     """Find explicit unsafe XML parser settings across supported ecosystems."""
     repo = Path(repo_path).resolve()
-    suffixes = _JS_EXTENSIONS | {".py", ".java", ".cs", ".php", ".rb", ".swift"}
+    suffixes = _JS_EXTENSIONS | {".py", ".java", ".kt", ".cs", ".php", ".rb", ".swift"}
     jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
             if path.suffix.lower() in suffixes]
     return cached_findings(
