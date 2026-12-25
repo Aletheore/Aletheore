@@ -163,6 +163,7 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
         Path(__file__).parents[1] / "repo_config.py",
         Path(__file__).parents[1] / "file_cache.py",
         Path(__file__).with_name("taint_models.py"),
+        Path(__file__).with_name("java_crypto_config.py"),
         _TAINT_MODELS_PATH,
         *_CUSTOM_RULES_DIR.glob("*.yaml"),
     ]
@@ -636,6 +637,41 @@ def _filter_proven_python_path_containment_findings(results: list[dict], repo_pa
         # The matching taint finding is fully contained, so the ordinary review
         # hint would be redundant. Other Python sinks on the same line remain
         # separate Semgrep results and are checked independently.
+    return filtered
+
+
+def _filter_proven_java_crypto_config_findings(results: list[dict], repo_path: Path) -> list[dict]:
+    """Drop ECB fallback hints only when a unique local Java properties override proves a safe mode."""
+    from aletheore.static_analysis.java_crypto_config import finding_uses_proven_safe_java_crypto_override
+
+    root = repo_path.resolve()
+    filtered: list[dict] = []
+    removed = 0
+    for item in results:
+        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != "weak-crypto-ecb":
+            filtered.append(item)
+            continue
+        raw_path = item.get("path")
+        line = (item.get("start") or {}).get("line")
+        if not isinstance(raw_path, str) or not isinstance(line, int) or line < 1:
+            filtered.append(item)
+            continue
+        relative = _relative_path(raw_path, root)
+        candidate = Path(relative)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate = candidate.resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            filtered.append(item)
+            continue
+        if candidate.suffix.lower() != ".java" or not finding_uses_proven_safe_java_crypto_override(candidate, line, root):
+            filtered.append(item)
+            continue
+        removed += 1
+    if removed:
+        logger.debug("suppressed %s Java ECB fallback finding(s) with a unique safe properties override", removed)
     return filtered
 
 
@@ -1411,6 +1447,25 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["results"].extend(test_payload.get("results") or [])
             payload["errors"].extend(test_payload.get("errors") or [])
 
+    payload["results"] = _filter_proven_dead_java_findings(payload.get("results") or [], repo_path)
+    payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
+    payload["results"] = _filter_proven_java_crypto_config_findings(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
+
+    payload["results"] = filter_proven_java_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.swift_recursion_filter import filter_proven_swift_overload_recursion
+
+    payload["results"] = filter_proven_swift_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.kotlin_recursion_filter import filter_proven_kotlin_overload_recursion
+
+    payload["results"] = filter_proven_kotlin_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
+
+    payload["results"] = filter_go_ssrf_non_http_get_findings(payload.get("results") or [], repo_path)
+
+    # Graph findings carry a cross-file source-to-sink proof. Apply local
+    # dead-input filtering to Semgrep's candidates first, then add graph hits
+    # so the weaker single-file proof cannot discard the stronger graph result.
     if "java-xss-taint" in custom_rule_ids and _repo_has_java_files(repo_path):
         try:
             from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
@@ -1430,21 +1485,6 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             )
         except Exception:  # noqa: BLE001 - graph enrichment cannot fail the Semgrep scan
             logger.debug("Java call-graph XSS enrichment skipped", exc_info=True)
-
-    payload["results"] = _filter_proven_dead_java_findings(payload.get("results") or [], repo_path)
-    payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
-    from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
-
-    payload["results"] = filter_proven_java_overload_recursion(payload.get("results") or [], repo_path)
-    from aletheore.static_analysis.swift_recursion_filter import filter_proven_swift_overload_recursion
-
-    payload["results"] = filter_proven_swift_overload_recursion(payload.get("results") or [], repo_path)
-    from aletheore.static_analysis.kotlin_recursion_filter import filter_proven_kotlin_overload_recursion
-
-    payload["results"] = filter_proven_kotlin_overload_recursion(payload.get("results") or [], repo_path)
-    from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
-
-    payload["results"] = filter_go_ssrf_non_http_get_findings(payload.get("results") or [], repo_path)
 
     findings = []
     inline_test_spans_by_path: dict[str, list[tuple[int, int]]] = {}
