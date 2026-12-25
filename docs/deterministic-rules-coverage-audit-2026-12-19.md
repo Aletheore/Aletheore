@@ -7476,3 +7476,14 @@ Within the existing three-field body budget, redirect-named fields are selected
 before ordinary primitive fields so a late `next` field is not crowded out by
 earlier unrelated values. Results include redirect-probe status, truncation,
 latency, and a redacted transport error or static skip reason for each probe.
+
+### Restore Kotlin StAX Semgrep XXE coverage (2026-12-25)
+
+The all-rule Semgrep fixture matrix exposed that the Kotlin XML rule recognized
+DOM parser entity settings but omitted StAX `IS_SUPPORTING_EXTERNAL_ENTITIES`
+and `SUPPORT_DTD` properties already covered by the native XML settings
+scanner. The rule now includes the JAXP constants and their literal property
+URIs. The matrix's positive StAX calls at fixture lines 12 and 13 are restored;
+the paired false controls remain in the same Kotlin fixture. The complete
+Semgrep fixture matrix passed (**13 tests**), the native XML scanner suite
+passed (**4 tests**), Ruff passed, and `git diff --check` passed.
