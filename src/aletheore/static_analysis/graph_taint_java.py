@@ -1762,141 +1762,6 @@ def _java_command_array_shell_flow(
             return node.child_by_field_name("value")
         return None
 
-    if array_expression.type == "identifier":
-        array_name = _text(source, array_expression)
-        declarations = []
-        for statement in function.assignments:
-            if statement.type != "local_variable_declaration" or statement.start_byte >= sink_call.start_byte:
-                continue
-            for node in _walk(statement):
-                if node.type != "variable_declarator":
-                    continue
-                name = node.child_by_field_name("name")
-                if name is not None and _text(source, name) == array_name:
-                    declarations.append(node)
-        if len(declarations) != 1:
-            return None
-        array_declaration = declarations[0]
-        array_value = array_declaration.child_by_field_name("value")
-        if array_value is None:
-            return None
-        for statement in function.assignments:
-            if not array_declaration.start_byte < statement.start_byte < sink_call.start_byte:
-                continue
-            if statement.type == "assignment_expression":
-                left = statement.child_by_field_name("left")
-                if left is not None and _text(source, left).strip() == array_name:
-                    return None
-        array_expression = initializer(array_value)
-    else:
-        array_expression = initializer(array_expression)
-    if array_expression is None:
-        return None
-    elements = list(array_expression.named_children)
-    if len(elements) < 3:
-        return None
-    array_position = array_expression.start_byte
-
-    def branch_signature(node) -> tuple[tuple[int, str], ...]:
-        signature = []
-        child = node
-        parent = child.parent
-        while parent is not None and parent is not function.node:
-            if parent.type == "if_statement":
-                consequence = parent.child_by_field_name("consequence")
-                alternative = parent.child_by_field_name("alternative")
-                branch = "then" if consequence is not None and child == consequence else "else" if alternative is not None and child == alternative else "other"
-                signature.append((parent.start_byte, branch))
-            child, parent = parent, parent.parent
-        return tuple(signature)
-
-    def compatible(*signatures: tuple[tuple[int, str], ...]) -> bool:
-        branches: dict[int, str] = {}
-        for signature in signatures:
-            for conditional, branch in signature:
-                prior = branches.get(conditional)
-                if prior is not None and prior != branch:
-                    return False
-                branches[conditional] = branch
-        return True
-
-    def literal_options(node) -> list[tuple[str, tuple[tuple[int, str], ...], int, object]]:
-        if node.type == "string_literal":
-            try:
-                value = python_ast.literal_eval(_text(source, node))
-            except (RecursionError, SyntaxError, ValueError):
-                return []
-            return [(value, branch_signature(node), node.start_byte, node)] if isinstance(value, str) else []
-        if node.type != "identifier":
-            return []
-        name = _text(source, node)
-        writes: list[tuple[object, tuple[tuple[int, str], ...], int]] = []
-        for statement in function.assignments:
-            if statement.start_byte >= array_position:
-                continue
-            for candidate in _walk(statement):
-                if candidate.type == "variable_declarator":
-                    target = candidate.child_by_field_name("name")
-                    value = candidate.child_by_field_name("value")
-                    if target is not None and _text(source, target) == name and value is not None:
-                        writes.append((value, branch_signature(candidate), value.start_byte))
-                elif candidate.type == "assignment_expression":
-                    target = candidate.child_by_field_name("left")
-                    value = candidate.child_by_field_name("right")
-                    if target is not None and target.type == "identifier" and _text(source, target) == name and value is not None:
-                        writes.append((value, branch_signature(candidate), value.start_byte))
-        options = []
-        for value_node, signature, position in writes:
-            if value_node.type != "string_literal":
-                return []
-            try:
-                value = python_ast.literal_eval(_text(source, value_node))
-            except (RecursionError, SyntaxError, ValueError):
-                return []
-            if not isinstance(value, str):
-                return []
-            if any(
-                later_position > position and compatible(signature, later_signature)
-                for _later_value, later_signature, later_position in writes
-            ):
-                continue
-            options.append((value, signature, position, value_node))
-        return options
-
-    shell_options = literal_options(elements[0])
-    flag_options = literal_options(elements[1])
-    for executable, shell_branch, _shell_pos, shell_node in shell_options:
-        if not re.search(r"(?:^|[/\\])(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?$", executable, re.IGNORECASE):
-            continue
-        for flag, flag_branch, _flag_pos, flag_node in flag_options:
-            if flag.casefold() not in {"-c", "/c", "-command"}:
-                continue
-            for argument in elements[2:]:
-                if _contains_identifier(argument, source, tainted) and compatible(
-                    shell_branch, flag_branch, branch_signature(argument),
-                ):
-                    return [shell_node, flag_node, argument]
-    return None
-
-
-def _java_command_array_shell_flow(
-    function: _Function,
-    array_expression,
-    sink_call,
-    tainted: set[str],
-) -> list | None:
-    """Resolve a simple local Java string array used as a shell command."""
-    source = function.source
-
-    def initializer(node):
-        if node is None:
-            return None
-        if node.type == "array_initializer":
-            return node
-        if node.type == "array_creation_expression":
-            return node.child_by_field_name("value")
-        return None
-
     pending_variants = []
     if array_expression.type == "identifier":
         array_name = _text(source, array_expression)
@@ -2030,6 +1895,162 @@ def _java_command_array_shell_flow(
                     ):
                         return [shell_node, flag_node, argument]
     return None
+
+
+def _java_local_array_elements(function: _Function, expression, sink_call) -> list | None:
+    """Read a uniquely initialized local array without following later writes."""
+    source = function.source
+    if expression.type == "identifier":
+        name = _text(source, expression)
+        declarations = []
+        for statement in function.assignments:
+            if statement.type != "local_variable_declaration" or statement.start_byte >= sink_call.start_byte:
+                continue
+            for node in _walk(statement):
+                if node.type != "variable_declarator":
+                    continue
+                target = node.child_by_field_name("name")
+                if target is not None and _text(source, target) == name:
+                    declarations.append(node)
+        if len(declarations) != 1:
+            return None
+        declaration = declarations[0]
+        value = declaration.child_by_field_name("value")
+        if value is None:
+            return None
+        if any(
+            statement.type == "assignment_expression"
+            and statement.start_byte > declaration.start_byte
+            and statement.start_byte < sink_call.start_byte
+            and statement.child_by_field_name("left") is not None
+            and _text(source, statement.child_by_field_name("left")).strip() == name
+            for statement in function.assignments
+        ):
+            return None
+        expression = value
+    if expression.type == "array_creation_expression":
+        expression = expression.child_by_field_name("value")
+    if expression is None or expression.type != "array_initializer":
+        return None
+    return list(expression.named_children)
+
+
+def _java_script_resources_returned_by(helper: _Function) -> set[str]:
+    """Resolve classpath script names returned through a local String alias."""
+    source = helper.source
+    returned_names = set()
+    for node in _walk(helper.node):
+        if node.type != "return_statement" or not node.named_children:
+            continue
+        returned_names.update(
+            child.text.decode("utf-8", errors="replace")
+            for child in _walk(node.named_children[0])
+            if child.type == "identifier"
+        )
+    resources = set()
+    for statement in helper.assignments:
+        if statement.type == "local_variable_declaration":
+            candidates = [n for n in _walk(statement) if n.type == "variable_declarator"]
+        elif statement.type == "assignment_expression":
+            candidates = [statement]
+        else:
+            continue
+        for candidate in candidates:
+            if candidate.type == "variable_declarator":
+                target = candidate.child_by_field_name("name")
+                value = candidate.child_by_field_name("value")
+            else:
+                target = candidate.child_by_field_name("left")
+                value = candidate.child_by_field_name("right")
+            if target is None or _text(source, target) not in returned_names or value is None:
+                continue
+            for call in _walk(value):
+                if call.type != "method_invocation" or _java_call_name(call, source) != "getFileFromClasspath":
+                    continue
+                args = _java_arguments(call, source)
+                if not args or args[0].type != "string_literal":
+                    continue
+                try:
+                    resource = python_ast.literal_eval(_text(source, args[0]))
+                except (RecursionError, SyntaxError, ValueError):
+                    continue
+                if isinstance(resource, str) and resource and Path(resource).name == resource:
+                    resources.add(resource)
+    return resources
+
+
+def _java_environment_script_command_flow(
+    function: _Function,
+    call,
+    tainted: set[str],
+    repo_path: Path,
+    unique_functions: dict[tuple[str, str], _Function],
+    outgoing_edges: list[CallEdge],
+) -> bool:
+    """Prove tainted exec environment reaches an interpreted local script."""
+    args = _java_arguments(call, function.source)
+    if len(args) < 2:
+        return False
+    command_elements = _java_local_array_elements(function, args[0], call)
+    environment_elements = _java_local_array_elements(function, args[1], call)
+    if not command_elements or len(command_elements) != 1 or not environment_elements:
+        return False
+    if not any(_contains_identifier(item, function.source, tainted) for item in environment_elements):
+        return False
+    command_value = command_elements[0]
+    if command_value.type != "identifier":
+        return False
+    command_name = _text(function.source, command_value)
+    assignments = []
+    for statement in function.assignments:
+        if statement.start_byte >= call.start_byte or statement.type != "local_variable_declaration":
+            continue
+        assignments.extend(
+            node for node in _walk(statement)
+            if node.type == "variable_declarator"
+            and node.child_by_field_name("name") is not None
+            and _text(function.source, node.child_by_field_name("name")) == command_name
+        )
+    if len(assignments) != 1:
+        return False
+    command_initializer = assignments[0].child_by_field_name("value")
+    if command_initializer is None or command_initializer.type != "method_invocation":
+        return False
+    target_helpers = []
+    for edge in outgoing_edges:
+        edge_call = _java_edge_call(function, edge)
+        if edge_call is None or edge_call.start_byte != command_initializer.start_byte:
+            continue
+        helper = unique_functions.get((edge.callee_file, edge.callee))
+        if helper is not None:
+            target_helpers.append(helper)
+    if len(target_helpers) != 1:
+        return False
+    resource_names = _java_script_resources_returned_by(target_helpers[0])
+    if not resource_names:
+        return False
+
+    scripts = []
+    for resource in sorted(resource_names):
+        for relative in (
+            Path("src/main/resources") / resource,
+            Path("src/test/resources") / resource,
+            Path("resources") / resource,
+        ):
+            script = repo_path / relative
+            contents = read_bytes_or_none(script, max_bytes=128 * 1024)
+            if contents is not None:
+                scripts.append((script.suffix.casefold(), contents.decode("utf-8", errors="replace")))
+    for suffix, script in scripts:
+        if suffix in {".sh", ".bash", ".zsh"} and re.search(
+            r"(?im)^\s*eval\b[^\r\n]*\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[^\r\n]*$", script,
+        ):
+            return True
+        if suffix in {".bat", ".cmd"} and re.search(
+            r"(?im)^\s*(?:call\s+)?%[A-Za-z_][A-Za-z0-9_]*%\s*(?:[&|].*)?$", script,
+        ):
+            return True
+    return False
 
 
 def _java_process_builder_shell_flow(
@@ -2310,6 +2331,9 @@ def _java_command_sink(
     call,
     tainted: set[str],
     class_index: dict[str, list[dict[str, object]]],
+    repo_path: Path,
+    unique_functions: dict[tuple[str, str], _Function],
+    outgoing_edges: list[CallEdge],
 ) -> tuple[bool, int | None]:
     """Recognize request-tainted values reaching an explicitly invoked shell."""
     name = _java_call_name(call, function.source).casefold()
@@ -2342,6 +2366,10 @@ def _java_command_sink(
     if name == "exec":
         command_arguments = _java_arguments(call, function.source)
         if command_arguments and _java_command_array_shell_flow(function, command_arguments[0], call, tainted) is not None:
+            return True, None
+        if _java_environment_script_command_flow(
+            function, call, tainted, repo_path, unique_functions, outgoing_edges,
+        ):
             return True, None
     invocation = _text(function.source, call)
     if not re.search(r"\b(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?\b", invocation, re.IGNORECASE):
@@ -2831,7 +2859,10 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         sql_flow = _java_is_sql_sink(current, sink, names)
                         xpath_flow = _java_xpath_sink(current, sink, names, class_index)
                         ssrf_flow = _java_ssrf_sink(current, sink, names, class_index)
-                        command_flow = _java_command_sink(current, sink, names, class_index)
+                        command_flow, command_input_line = _java_command_sink(
+                            current, sink, names, class_index, repo_path, unique,
+                            outgoing.get(current.key, []),
+                        )
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
                         template_flow = _java_template_sink(current, sink, names)
                         xxe_flow = _java_is_xxe_sink(current, sink, names)
@@ -2859,9 +2890,15 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     # not only SQL, so dead input paths do not become XSS,
                     # LDAP, command, or path candidates either.
                     if finding_uses_only_proven_dead_java_input(
-                        repo_path / current.path, line,
+                        repo_path / current.path, command_input_line or line,
                         set(names | html_names | path_names),
-                        sink_method_names={"evaluate", "compile"} if xpath_flow else None,
+                        sink_method_names=(
+                            {"add"} if command_input_line is not None and re.search(
+                                rb"\.\s*add\s*\(",
+                                current.source.splitlines()[command_input_line - 1],
+                            ) else
+                            {"evaluate", "compile"} if xpath_flow else None
+                        ),
                     ):
                         continue
                     flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
