@@ -1795,6 +1795,119 @@ def _java_process_builder_shell_flow(
         return False
 
     arguments = _java_arguments(value, source)
+
+    def list_builder_arguments(list_name: str, command_call) -> list | None:
+        """Resolve a local command list only while its mutations are explicit."""
+        declarations = []
+        for statement in function.assignments:
+            if statement.type != "local_variable_declaration" or statement.start_byte >= command_call.start_byte:
+                continue
+            for candidate in _walk(statement):
+                if candidate.type != "variable_declarator":
+                    continue
+                name = candidate.child_by_field_name("name")
+                if name is not None and _text(source, name) == list_name:
+                    declarations.append(candidate)
+        if len(declarations) != 1:
+            return None
+        declaration = declarations[0]
+        declaration_statement = declaration.parent
+        if declaration_statement is None or declaration_statement.type != "local_variable_declaration":
+            return None
+        type_node = declaration_statement.child_by_field_name("type")
+        initializer = declaration.child_by_field_name("value")
+        if type_node is None or initializer is None or initializer.type != "object_creation_expression":
+            return None
+        declared_name = _text(source, type_node).split("<", 1)[0].rsplit(".", 1)[-1]
+        constructed = initializer.child_by_field_name("type")
+        constructed_name = (
+            _text(source, constructed).split("<", 1)[0].rsplit(".", 1)[-1]
+            if constructed else ""
+        )
+        safe_list_types = {"List", "ArrayList", "LinkedList", "Vector"}
+        if declared_name not in safe_list_types or constructed_name not in safe_list_types - {"List"}:
+            return None
+        if declaration.start_byte >= command_call.start_byte:
+            return None
+
+        items = []
+
+        def branch_signature(node) -> tuple[tuple[int, str], ...]:
+            signature = []
+            child = node
+            parent = child.parent
+            while parent is not None and parent is not function.node:
+                if parent.type == "if_statement":
+                    consequence = parent.child_by_field_name("consequence")
+                    alternative = parent.child_by_field_name("alternative")
+                    branch = "then" if consequence is not None and child == consequence else "else" if alternative is not None and child == alternative else "other"
+                    signature.append((parent.start_byte, branch))
+                child, parent = parent, parent.parent
+            return tuple(signature)
+
+        for statement in function.assignments:
+            if not declaration.start_byte < statement.start_byte < start_call.start_byte:
+                continue
+            if statement.type == "assignment_expression":
+                left = statement.child_by_field_name("left")
+                if left is not None and _text(source, left).strip() == list_name:
+                    return None
+            for candidate in _walk(statement):
+                if candidate.type != "method_invocation":
+                    continue
+                if candidate.start_byte == command_call.start_byte:
+                    continue
+                owner = candidate.child_by_field_name("object")
+                if owner is None or owner.type != "identifier" or _text(source, owner) != list_name:
+                    if any(_contains_identifier(arg, source, {list_name}) for arg in _java_arguments(candidate, source)):
+                        return None
+                    continue
+                method = _java_call_name(candidate, source).casefold()
+                call_args = _java_arguments(candidate, source)
+                if method != "add" or len(call_args) != 1:
+                    return None
+                items.append((call_args[0], branch_signature(candidate)))
+
+        def compatible(*signatures: tuple[tuple[int, str], ...]) -> bool:
+            branches: dict[int, str] = {}
+            for signature in signatures:
+                for conditional, branch in signature:
+                    prior = branches.get(conditional)
+                    if prior is not None and prior != branch:
+                        return False
+                    branches[conditional] = branch
+            return True
+
+        for shell_index, (shell_node, shell_branch) in enumerate(items):
+            try:
+                executable = python_ast.literal_eval(_text(source, shell_node))
+            except (RecursionError, SyntaxError, ValueError):
+                continue
+            if not isinstance(executable, str) or not re.search(
+                r"(?:^|[/\\])(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?$", executable, re.IGNORECASE,
+            ):
+                continue
+            for flag_index in range(shell_index + 1, len(items)):
+                flag_node, flag_branch = items[flag_index]
+                try:
+                    flag = python_ast.literal_eval(_text(source, flag_node))
+                except (RecursionError, SyntaxError, ValueError):
+                    continue
+                if not isinstance(flag, str) or flag.casefold() not in {"-c", "/c", "-command"}:
+                    continue
+                for tainted_index in range(flag_index + 1, len(items)):
+                    tainted_node, tainted_branch = items[tainted_index]
+                    if _contains_identifier(tainted_node, source, tainted) and compatible(
+                        shell_branch, flag_branch, tainted_branch,
+                    ):
+                        return [shell_node, flag_node, tainted_node]
+        return None
+
+    if len(arguments) == 1 and arguments[0].type == "identifier":
+        resolved = list_builder_arguments(_text(source, arguments[0]), value)
+        if resolved is not None:
+            arguments = resolved
+
     for statement in function.assignments:
         if not declaration.start_byte < statement.start_byte < start_call.start_byte:
             continue
@@ -1844,6 +1957,10 @@ def _java_process_builder_shell_flow(
                             factory == "aslist" and owner_name == "Arrays"
                         ):
                             command_arguments = _java_arguments(command_list, source)
+                    elif command_list.type == "identifier":
+                        resolved = list_builder_arguments(_text(source, command_list), node)
+                        if resolved is not None:
+                            command_arguments = resolved
                 arguments = command_arguments
             elif any(
                 _contains_identifier(argument, source, {receiver_name})
@@ -1867,8 +1984,6 @@ def _java_process_builder_shell_flow(
         return False
 
     return any(_contains_identifier(argument, source, tainted) for argument in arguments[2:])
-
-
 def _java_command_sink(
     function: _Function,
     call,
