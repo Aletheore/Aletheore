@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128675)
-Total output lines: 7944
+Warning: truncated output (original token count: 128797)
+Total output lines: 7953
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,16 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78675 tokens truncated…ses; it does
-not establish precision on arbitrary repositories or cover every Java
-filesystem API and dynamic path transformation.
-
-### Keep TypeScript and TSX scanner grammars separate (2026-12-24)
-
-The duplicate-code, lock-order, and parser-cap scanners cached parsers by the
-shared language label `typescript`. Once a `.ts` file selected the TypeScript
-grammar, later `.tsx` files reused it instead of the TSX grammar. The cache is
-now keyed by source extension in all three scanners. A regression puts `.ts`
+The work was pushed in commits `f…78797 tokens truncated…regression puts `.ts`
 before `.tsx` and verifies each scanner parses the TSX file without a grammar
 skip. Their combined regression suites passed **130 tests**; Ruff and
 `git diff --check` passed.
@@ -2984,3 +2975,12 @@ a `Path`. It does not treat the `InputStream` overload as a filesystem path.
 Request-derived paths produce CWE-22 CLI findings; `java.io.File(...).name`
 used as the copy destination remains quiet. Focused regressions passed
 (**5 tests**); graph and orchestrator suites passed (**1,255 tests**).
+
+### Check Ruby File and FileUtils multi-path operations (2026-12-25)
+
+The Ruby native route graph now checks both arguments to `File.rename`,
+`File.link`, `File.symlink`, and `FileUtils.cp`, `cp_r`, and `mv`; `FileUtils.mkdir_p`
+checks its destination. Request-controlled source or destination paths
+produce CWE-22 findings, while `File.basename` on a move destination stays
+quiet. Focused regressions passed (**8 tests**); full graph and orchestrator
+validation passed (**1,263 tests**).

@@ -597,17 +597,27 @@ def _ruby_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
 def _ruby_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     method = _ruby_call_name(call, function.source).casefold()
     receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    args = _ruby_arguments(call)
+    if receiver in {"fileutils", "::fileutils"} and method in {"cp", "cp_r", "mv", "mkdir_p"}:
+        paths = args[:2] if method in {"cp", "cp_r", "mv"} else args[:1]
+        return any(
+            not (path.type == "call" and _ruby_is_path_sanitizer(path, function.source))
+            and (_ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+            for path in paths
+        )
     if method not in {"read", "binread", "open", "write", "binwrite", "delete", "unlink", "chmod", "chown"}:
-        return False
+        if method not in {"rename", "link", "symlink"}:
+            return False
     if receiver not in {"file", "::file", "pathname"}:
         return False
-    args = _ruby_arguments(call)
     if not args:
         return False
-    path = args[0]
-    if path.type == "call" and _ruby_is_path_sanitizer(path, function.source):
-        return False
-    return _ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+    paths = args[:2] if method in {"rename", "link", "symlink"} else args[:1]
+    return any(
+        not (path.type == "call" and _ruby_is_path_sanitizer(path, function.source))
+        and (_ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        for path in paths
+    )
 
 
 def _ruby_event_stream_writes(function: _Function):
