@@ -8349,3 +8349,15 @@ The cross-language cookie review hint no longer goes quiet when only one recogni
 - Added two low-confidence INFO CWE-330 checks for weak Java PRNG output reaching sensitive cookies/session attributes, including the Random.nextBytes to Base64 security-value case. Safe SecureRandom and nonsensitive uses remain quiet. The full deterministic marked-line catalog gate passed after both additions.
 - Full live 514-rule Semgrep catalog replay: 2,766 Java files, 86 applicable rules, 3,785 findings, zero scan errors/skips/timeouts. Raw results: **999 TP / 423 FP / 333 FN / 859 TN** (70.3% precision, 75.0% recall). After the production Java dead-branch filter: **999 / 55 / 333 / 1,227** (94.8% precision, 75.0% recall).
 - CWE-330 now scores **218 TP / 0 FP / 0 FN / 275 TN**. CWE-327 remains **130 / 27 / 0 / 89**, with the safe-case alerts from the older ECB hint. Full per-CWE results and checksums are recorded in the benchmark report. This is planted-benchmark development evidence, not held-out promotion evidence.
+
+
+### Java SHA-1 provider spelling gap (2026-12-26)
+
+The pinned OWASP Benchmark replay exposed a concrete CWE-328 gap: Java permits
+`SHA1` as an algorithm name, while the existing hash hint only matched
+`SHA-1`. Added the alias to the existing weak-hash rule, covering provider
+arguments as well. On the same pinned 1.2 corpus, CWE-328 improved from 28 TP /
+0 FP / 101 FN / 107 TN to 89 TP / 0 FP / 40 FN / 107 TN. The full 514-rule
+catalog replay completed with zero scan errors, skipped rules, or taint
+fixpoint timeouts. This is a planted-corpus development result; the rule stays
+LOW/INFO pending held-out precision evidence.
