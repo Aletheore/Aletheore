@@ -22,6 +22,55 @@ def test_swift_argument_labels_accept_missing_value_arguments():
     assert _swift_argument_labels(None, b"") == set()
 
 
+@pytest.mark.parametrize(
+    ("filename", "source", "package"),
+    [
+        ("app.cpp", '#include <fmt/format.h>\nvoid handler() { fmt::format("{}", 7); }\n', "fmt"),
+        ("app.c", "#include <zlib.h>\nvoid handler() { zlibVersion(); }\n", "zlib"),
+    ],
+)
+def test_vcpkg_direct_cpp_package_api_call_is_route_reachable(tmp_path, filename, source, package):
+    (tmp_path / filename).write_text(source, encoding="utf-8")
+    result = {"findings": [{"ecosystem": "vcpkg", "package": package, "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": filename, "handler": "handler", "path": "/run"}]
+    )
+
+    finding = result["findings"][0]
+    assert finding["reachability"]["status"] == "package_call_reachable"
+    assert finding["reachability"]["calls"] == [{"path": filename, "line": 2}]
+    assert finding["advisory_id"] == "GHSA-test"
+
+
+def test_vcpkg_direct_cpp_package_call_outside_route_stays_unresolved(tmp_path):
+    (tmp_path / "app.cpp").write_text(
+        '#include <fmt/format.h>\nvoid handler() {}\nvoid dead() { fmt::format("{}", 7); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="app.cpp", caller="handler", line=2,
+        callee_file="app.cpp", callee="safe_helper", confidence="resolved", callee_line=4,
+    )})
+    result = {"findings": [{"ecosystem": "vcpkg", "package": "fmt", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.cpp", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "package_call_unresolved"
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
+def test_vcpkg_unknown_package_mapping_stays_unknown(tmp_path):
+    result = {"findings": [{"ecosystem": "vcpkg", "package": "custom-port", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
 def _finding():
     return {
         "ecosystem": "Go",
