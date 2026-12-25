@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from aletheore.call_edges.store import stored_edges
-from aletheore.safe_io import read_text_lenient
+from aletheore.safe_io import decode_requirements, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.scanner.graph import _infer_swift_targets
@@ -1640,7 +1640,8 @@ def _is_compiled_requirements(directory: Path) -> bool:
     """A requirements.txt written by pip-compile / uv pins the whole resolved tree, so most
     of its lines are transitive packages that no source file imports by design."""
     try:
-        text = (directory / "requirements.txt").read_text(encoding="utf-8", errors="ignore")
+        requirements = directory / "requirements.txt"
+        text = decode_requirements(requirements.read_bytes())
     except OSError:
         return False
     return any(marker in text for marker in _COMPILED_REQUIREMENTS_MARKERS)
