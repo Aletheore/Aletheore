@@ -13,6 +13,7 @@ from aletheore.static_analysis.bearer_scanner import check_bearer
 from aletheore.static_analysis.cli_docs_scanner import check_cli_docs
 from aletheore.static_analysis.crlf_regex_scanner import check_crlf_sensitive_regexes
 from aletheore.static_analysis.csp_policy_scanner import check_csp_policies
+from aletheore.static_analysis.configured_weak_hash_scanner import check_configured_weak_hashes
 from aletheore.static_analysis.dependency_lockfile_scanner import check_dependency_lockfiles
 from aletheore.static_analysis.dependency_lifecycle_scanner import check_dependency_lifecycle
 from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
@@ -109,6 +110,7 @@ _SCANNERS = (
     ("subprocess_encoding", check_subprocess_encoding),
     ("network_timeouts", check_network_timeouts),
     ("csp_policies", check_csp_policies),
+    ("configured_weak_hashes", check_configured_weak_hashes),
     ("swallowed_exceptions", check_swallowed_exceptions),
     ("mutable_defaults", check_mutable_defaults),
     ("mutate_during_iteration", check_mutate_during_iteration),
