@@ -112,6 +112,9 @@ rules:
           - pattern: $REQUEST.json()
           - pattern: $REQUEST.arrayBuffer()
           - pattern: $REQUEST.formData()
+      - metavariable-regex:
+          metavariable: $REQUEST
+          regex: (?i)^(?:request|req|http_request)$
       - pattern-not: $REQUEST.stream.read($LIMIT)
       - pattern-not: $REQUEST.input_stream.read($LIMIT)
       - pattern-not: $REQUEST.body.read($LIMIT)
