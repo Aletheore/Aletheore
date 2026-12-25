@@ -37,6 +37,11 @@ from aletheore.static_analysis.graph_taint_models import (
 _SWIFT_FUNCTIONS = {"function_declaration", "init_declaration"}
 _SWIFT_SQL_SINKS = {"execute", "query", "executeQuery", "executeUpdate", "prepare", "executeUpdate"}
 _SWIFT_HTTP_SINKS = {"data", "download", "upload", "bytes"}
+_SWIFT_SENSITIVE_VALUE = re.compile(
+    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
+    re.IGNORECASE,
+)
+_SWIFT_SENSITIVE_BODY = re.compile(r"\b(?:httpBody|content(?:\.decode)?|body)\b", re.IGNORECASE)
 
 
 def _swift_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -163,6 +168,47 @@ def _swift_is_source(node, source: bytes) -> bool:
     return request_source_text("swift", _text(source, node))
 
 
+def _swift_sensitive_request_source(node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _swift_is_source(node, source) and bool(
+        _SWIFT_SENSITIVE_VALUE.search(text) or _SWIFT_SENSITIVE_BODY.search(text)
+    )
+
+
+def _swift_sensitive_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    """Track sensitive request fields and full Vapor/Foundation request bodies."""
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("target")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value") or assignment.child_by_field_name("result")
+        if assignment.type == "assignment" and _swift_compound(assignment, function.source):
+            if right is not None and _swift_flows(fx, right, function.source, names):
+                inner = left.named_children[0] if left is not None and left.type == "directly_assignable_expression" and left.named_children else left
+                if inner is not None and inner.type == "simple_identifier":
+                    names.add(_text(function.source, inner))
+            continue
+        if left is None or right is None:
+            continue
+        name = _taint_binding_name(left, function.source)
+        if name is None:
+            continue
+        name = _text(function.source, left)
+        if _swift_flows(fx, right, function.source, names) and (
+            _swift_sensitive_request_source(right, function.source)
+            or _swift_contains_base(right, function.source, names)
+        ):
+            names.add(name)
+        elif not _swift_compound(assignment, function.source):
+            names.discard(name)
+    return names
+
+
 def _swift_contains_base(node, source: bytes, names: set[str]) -> bool:
     return any(item.type in {"simple_identifier", "identifier", "self_expression"} and _text(source, item) in names for item in _walk(node))
 
@@ -245,6 +291,26 @@ def _swift_header_log_sink(function: _Function, call, tainted: set[str]) -> str 
         and _swift_flows(None, _swift_argument_value(value), function.source, tainted)
         for value in values
     ) else None
+
+
+def _swift_sensitive_log_sink(function: _Function, call, names: set[str]) -> bool:
+    called = _swift_called_expression(call)
+    if called is None:
+        return False
+    qualified = _text(function.source, called)
+    method = _swift_call_name(call, function.source).casefold()
+    receiver = qualified.rsplit(".", 1)[0].casefold() if "." in qualified else ""
+    if method not in {"trace", "debug", "info", "notice", "warning", "error", "critical", "log"} or not re.search(
+        r"(?:^|\.)(?:logger|logging|log)$", receiver,
+    ):
+        return False
+    args = _swift_arguments(call)
+    values = args[1:] if method == "log" and len(args) > 1 else args
+    return any(
+        _swift_sensitive_request_source(_swift_argument_value(value), function.source)
+        or _swift_contains(_swift_argument_value(value), function.source, names)
+        for value in values
+    )
 
 
 _SWIFT_ORIGIN_SOURCE = re.compile(
@@ -877,6 +943,10 @@ def _swift_is_path_sanitizer(node, source: bytes) -> bool:
 def _swift_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _swift_tainted_names_at, _swift_is_source, _swift_contains_base, lambda node, source: False),
+        "sensitive": ClassModel(
+            "sensitive", _swift_sensitive_names_at, _swift_sensitive_request_source,
+            _swift_contains_base, lambda _node, _source: False,
+        ),
         "html": ClassModel("html", _swift_html_tainted_names_at, _swift_is_source, _swift_contains_base, _swift_is_html_sanitized),
         "path": ClassModel("path", _swift_path_tainted_names_at, _swift_is_source, _swift_contains_base, _swift_path_clean),
     }
@@ -910,8 +980,15 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "navigation_expression", "simple_identifier"} and _swift_is_source(node, root.source)] if body is not None else []
+        sensitive_sources = [
+            node for node in _walk(body)
+            if node.type in {"call_expression", "navigation_expression", "simple_identifier"}
+            and _swift_sensitive_request_source(node, root.source)
+        ] if body is not None else []
         route_params = _route_parameter_names(root, route_endpoints)
         annotated = set()
+        sensitive_parameter_names: set[str] = set()
+        sensitive_parameter_lines: list[int] = []
         source_text = root.source.decode("utf-8", errors="replace")
         frameworks = [
             framework for framework, module in (("vapor", "Vapor"), ("kitura", "Kitura"))
@@ -925,11 +1002,18 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                 for framework in frameworks
             ):
                 annotated.add(_text(root.source, name))
-        seeds = route_params | annotated
+            if name is not None and _swift_sensitive_request_source(parameter, root.source):
+                sensitive_parameter_names.add(_text(root.source, name))
+                sensitive_parameter_lines.append(parameter.start_point[0] + 1)
+        seeds = route_params | annotated | sensitive_parameter_names
         returned_sources = flow.returned_sources(root)
         if not sources and not seeds and not returned_sources:
             continue
         source_line = min((node.start_point[0] + 1 for node in sources), default=root.line)
+        sensitive_source_line = min(
+            [node.start_point[0] + 1 for node in sensitive_sources] + sensitive_parameter_lines,
+            default=root.line,
+        )
         flow_source_file = root.path
         if not sources and not seeds and returned_sources:
             flow_source_file = returned_sources[0].source_file or root.path
@@ -937,13 +1021,13 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
         root_origin_names = _swift_tainted_names_at(
             root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), flow.returned_source_hops(root, flow_source_file))
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), frozenset(sensitive_parameter_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, origin_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -954,6 +1038,9 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         current, sink, set(origin_names), fx["request_origin"],
                     )
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    sensitive_names = _swift_sensitive_names_at(
+                        current, set(sensitive_seed_names), sink.start_byte, fx["sensitive"],
+                    )
                     html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _swift_is_sql_sink(current, sink, tainted)
@@ -973,13 +1060,19 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         xss_flow = cross_file and _swift_is_xss_sink(current, sink, html_tainted)
                     xxe_flow = cross_file and _swift_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _swift_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not redirect_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
+                    with use_fx(fx["sensitive"]):
+                        sensitive_log_flow = _swift_sensitive_log_sink(current, sink, sensitive_names)
+                    if not sql_flow and not ssrf_flow and not command_flow and not redirect_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _swift_argument_value(_swift_arguments(sink)[-1]) if cors_flow else None
                     candidate_source_file = current.path if cors_flow else flow_source_file
                     candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
+                    if sensitive_log_flow:
+                        candidate_source_file = root.path
+                        candidate_source_line = sensitive_source_line
                     rule_id = (
+                        "swift-graph-sensitive-data-in-logs" if sensitive_log_flow else
                         "swift-graph-cors-origin-reflection" if cors_flow else
                         "swift-graph-cross-file-ssrf" if ssrf_flow else
                         ("swift-graph-cross-file-command-injection" if cross_file else "swift-graph-route-command-injection") if command_flow else
@@ -994,10 +1087,15 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     if identity in seen:
                         continue
                     seen.add(identity)
-                    guard = guard_annotation("swift", flow, root, hops, current, sink, set(tainted | html_tainted | path_tainted), rule_id)
+                    guard = guard_annotation(
+                        "swift", flow, root, hops, current, sink,
+                        set(tainted | sensitive_names | html_tainted | path_tainted), rule_id,
+                    )
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Sensitive request data may reach a Swift logger through Aletheore's resolved call graph"
+                            if sensitive_log_flow else
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
@@ -1010,11 +1108,13 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                             if header_log_flow else "Request input may reach dynamic SQL through Aletheore's native Swift graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-601" if redirect_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-601" if redirect_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Sensitive request data reaches a Swift logger through Aletheore's resolved call graph; redact credentials and avoid logging request bodies."
+                            if sensitive_log_flow else
                             "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else
                             "Request-derived Swift input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
@@ -1038,18 +1138,24 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                 if call is None:
                     continue
                 tainted = _swift_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                sensitive_names = _swift_sensitive_names_at(
+                    current, set(sensitive_seed_names), call.start_byte, fx["sensitive"],
+                )
                 html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
                 path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 origin_tainted = _swift_tainted_names_at(
                     current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
                 )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
+                sensitive_transferred = flow.transfer(
+                    current, call, target, sensitive_names, models["sensitive"],
+                )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or path_transferred or origin_transferred:
+                if transferred or html_transferred or path_transferred or origin_transferred or sensitive_transferred:
                     pending.append((
-                        target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred),
+                        target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred),
                         (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee}),
                     ))
         if len(states_seen) >= _MAX_FLOW_STATES:
