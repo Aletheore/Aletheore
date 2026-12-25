@@ -488,6 +488,62 @@ sdks:
     assert collect_pins(tmp_path)[0] == expected
 
 
+def test_parse_vcpkg_lock_pins_preserves_port_revision_and_deduplicates(tmp_path):
+    from aletheore.vulnerabilities import _parse_vcpkg_pins, collect_pins
+
+    (tmp_path / "vcpkg-lock.json").write_text(
+        json.dumps({
+            "version": 1,
+            "dependencies": [
+                {"name": "fmt", "version": "11.0.2#3"},
+                {"name": "zlib", "version": "1.3.1", "port-version": 2},
+                {"name": "fmt", "version": "11.0.2#3"},
+                {"name": "Bad_Name", "version": "1.0.0"},
+                {"name": "missing-version"},
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    expected = [("fmt", "11.0.2#3", "vcpkg"), ("zlib", "1.3.1#2", "vcpkg")]
+    assert _parse_vcpkg_pins(tmp_path) == expected
+    assert collect_pins(tmp_path)[0] == expected
+
+
+def test_vcpkg_pin_limit_is_reported_as_partial_advisory_coverage(tmp_path, monkeypatch):
+    from aletheore import vulnerabilities
+
+    (tmp_path / "vcpkg-lock.json").write_text(
+        json.dumps({"version": 1, "dependencies": [
+            {"name": "fmt", "version": "11.0.2"},
+            {"name": "zlib", "version": "1.3.1"},
+        ]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(vulnerabilities, "_MAX_LOCKFILE_PACKAGES", 1)
+
+    pins, _manifests, info = vulnerabilities.collect_pins(tmp_path)
+    fields = vulnerabilities._pin_info_fields(info)
+
+    assert pins == [("fmt", "11.0.2", "vcpkg")]
+    assert "vcpkg-lock.json package count limit exceeded" in fields["note"]
+
+
+def test_vcpkg_osv_batch_query_uses_purl_port_version_qualifier():
+    from aletheore.vulnerabilities import _query_batch
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", return_value=_mock_response({"results": []})) as mock_urlopen:
+        assert _query_batch([("fmt", "11.0.2#3", "vcpkg")], timeout=5) == []
+
+    request = mock_urlopen.call_args.args[0]
+    assert json.loads(request.data) == {
+        "queries": [{
+            "package": {"purl": "pkg:vcpkg/fmt?port_version=3"},
+            "version": "11.0.2",
+        }],
+    }
+
+
 @pytest.mark.parametrize("content", ["", "packages:\n  collection: [unterminated\n"])
 def test_parse_pubspec_lock_pins_returns_nothing_for_malformed_yaml(tmp_path, content):
     from aletheore.vulnerabilities import _parse_pubspec_lock_pins

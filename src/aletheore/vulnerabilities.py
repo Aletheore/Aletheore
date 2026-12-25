@@ -861,6 +861,57 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_vcpkg_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read exact vcpkg package pins from the generated manifest lockfile.
+
+    vcpkg lock entries identify the upstream version and may include a
+    packaging-only ``#port-version`` suffix. Keep that suffix in our pin key;
+    the OSV request converts it to the vcpkg PURL qualifier.
+    """
+    lock_file = repo_path / "vcpkg-lock.json"
+    if not lock_file.exists() or lock_file.is_symlink():
+        return []
+    try:
+        document = json.loads(_read_manifest_text(lock_file))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return []
+    dependencies = document.get("dependencies") if isinstance(document, dict) else None
+    if not isinstance(dependencies, list):
+        return []
+
+    pins = _DependencyPins()
+    seen: set[tuple[str, str, str]] = set()
+    for index, dependency in enumerate(dependencies):
+        if index >= _MAX_LOCKFILE_PACKAGES:
+            pins.truncation_reason = "vcpkg-lock.json package count limit exceeded"
+            break
+        if not isinstance(dependency, dict):
+            continue
+        name = dependency.get("name")
+        version = dependency.get("version")
+        if (
+            not isinstance(name, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)
+            or not isinstance(version, str)
+            or not version.strip()
+        ):
+            continue
+        version = version.strip()
+        port_version = dependency.get("port-version")
+        if "#" in version:
+            upstream, suffix = version.rsplit("#", 1)
+            if not upstream or not suffix.isdigit():
+                continue
+            version = f"{upstream}#{int(suffix)}"
+        elif isinstance(port_version, int) and not isinstance(port_version, bool) and port_version >= 0:
+            version = f"{version}#{port_version}"
+        pin = (name, version, "vcpkg")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _maven_text(element: ElementTree.Element | None) -> str | None:
     if element is None or element.text is None:
         return None
@@ -1591,7 +1642,7 @@ def _pin_parsers():
         _parse_python_pins, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
-        _parse_podfile_lock_pins,
+        _parse_podfile_lock_pins, _parse_vcpkg_pins,
     )
 
 
@@ -1625,7 +1676,17 @@ def _pin_info_fields(info: dict) -> dict:
 def directory_pins(directory: Path) -> list[tuple[str, str, str]]:
     """The pins every parser finds in one manifest directory, in parser order (duplicates kept, as collect_pins
     sees them). Raises OSError when a manifest there cannot be read."""
-    return [pin for parser in _pin_parsers() for pin in parser(directory)]
+    pins = _DependencyPins()
+    reasons: set[str] = set()
+    for parser in _pin_parsers():
+        parsed = parser(directory)
+        pins.extend(parsed)
+        reason = getattr(parsed, "truncation_reason", None)
+        if reason:
+            reasons.add(reason)
+    if reasons:
+        pins.truncation_reason = "; ".join(sorted(reasons))
+    return pins
 
 
 def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tuple[str, str, str], list[str]], dict]:
@@ -1657,6 +1718,9 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
                 raise
             unreadable.append(rel_dir)
             continue
+        truncation_reason = getattr(dir_pins, "truncation_reason", None)
+        if truncation_reason:
+            dependency_tree_truncation_reasons.add(f"{rel_dir}: {truncation_reason}")
         for pin in dir_pins:
             owners = manifests_by_pin.setdefault(pin, [])
             if not owners:
@@ -1724,13 +1788,24 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
 
 
 def _query_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
-    queries = [
-        {
-            "package": {"name": name, "ecosystem": ecosystem},
-            **({} if version == "*" else {"version": version}),
-        }
-        for name, version, ecosystem in pins
-    ]
+    queries = []
+    for name, version, ecosystem in pins:
+        if ecosystem.casefold() == "vcpkg":
+            upstream_version, separator, port_version = version.rpartition("#")
+            if separator and port_version.isdigit():
+                version = upstream_version
+                purl = f"pkg:vcpkg/{name}?port_version={int(port_version)}"
+            else:
+                purl = f"pkg:vcpkg/{name}"
+            queries.append({
+                "package": {"purl": purl},
+                **({} if version == "*" else {"version": version}),
+            })
+        else:
+            queries.append({
+                "package": {"name": name, "ecosystem": ecosystem},
+                **({} if version == "*" else {"version": version}),
+            })
     body = json.dumps({"queries": queries}).encode("utf-8")
     request = urllib.request.Request(
         OSV_BATCH_URL, data=body, headers={"Content-Type": "application/json"}, method="POST"
