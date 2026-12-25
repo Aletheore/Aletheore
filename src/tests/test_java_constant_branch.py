@@ -892,3 +892,81 @@ def test_safe_list_alias_assigned_only_in_a_branch_keeps_finding(tmp_path):
     )
 
     assert not finding_uses_only_proven_dead_java_input(path, 12)
+
+
+def test_xpath_filter_drops_request_input_from_proven_constant_dead_branch(tmp_path):
+    path = tmp_path / "XPathDeadBranch.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class XPathDeadBranch {\n"
+        "  void run(HttpServletRequest request, javax.xml.xpath.XPath xpath, org.w3c.dom.Document doc) throws Exception {\n"
+        '    String input = request.getParameter("id");\n'
+        "    int value = 86; String expression;\n"
+        '    if ((7 * 42) - value > 200) expression = "/safe"; else expression = input;\n'
+        "    xpath.evaluate(expression, doc);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xpath-injection",
+        "path": str(path),
+        "start": {"line": 7, "col": 5},
+    }
+
+    assert finding_uses_only_proven_dead_java_input(path, 7, sink_method_names={"evaluate", "compile"})
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_xpath_filter_keeps_request_input_from_live_constant_branch(tmp_path):
+    path = tmp_path / "XPathLiveBranch.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class XPathLiveBranch {\n"
+        "  void run(HttpServletRequest request, javax.xml.xpath.XPath xpath, org.w3c.dom.Document doc) throws Exception {\n"
+        '    String input = request.getParameter("id");\n'
+        "    int value = 86; String expression;\n"
+        '    if ((7 * 42) - value > 200) expression = input; else expression = "/safe";\n'
+        "    xpath.evaluate(expression, doc);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xpath-injection",
+        "path": str(path),
+        "start": {"line": 7, "col": 5},
+    }
+
+    assert not finding_uses_only_proven_dead_java_input(path, 7, sink_method_names={"evaluate", "compile"})
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
+def test_xpath_filter_drops_constant_return_from_unique_same_file_helper(tmp_path):
+    path = tmp_path / "XPathHelper.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class XPathHelper {\n"
+        "  class Helper {\n"
+        "    String choose(String input) {\n"
+        "      int value = 86; String expression;\n"
+        '      if ((7 * 42) - value > 200) expression = "/safe"; else expression = input;\n'
+        "      return expression;\n"
+        "    }\n"
+        "  }\n"
+        "  void run(HttpServletRequest request, javax.xml.xpath.XPath xpath, org.w3c.dom.Document doc) throws Exception {\n"
+        '    String input = request.getParameter("id");\n'
+        "    String expression = new Helper().choose(input);\n"
+        "    xpath.evaluate(expression, doc);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-xpath-injection",
+        "path": str(path),
+        "start": {"line": 13, "col": 5},
+    }
+
+    assert finding_uses_only_proven_dead_java_input(path, 13, sink_method_names={"evaluate", "compile"})
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
