@@ -1099,6 +1099,23 @@ def test_parse_pip_pins_keeps_unpinned_and_non_exact_requirements_txt_dependenci
     assert not any(name.startswith("-") for name, _, _ in pins)
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_parse_pip_pins_reads_bom_encoded_requirements(tmp_path, encoding):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    text = "fastapi==0.100.0\r\nrequests>=2.0\r\n"
+    if encoding in {"utf-16-le", "utf-16-be"}:
+        text = "\ufeff" + text
+    (repo / "requirements.txt").write_bytes(text.encode(encoding))
+
+    pins = _parse_pip_pins(repo)
+
+    assert ("fastapi", "0.100.0", "PyPI") in pins
+    assert ("requests", "2.0", "PyPI") in pins
+
+
 def test_parse_pep508_dependency_keeps_unpinned_marker_qualified_dependency():
     # Regression: an unpinned dependency that also carries an environment
     # marker (e.g. `typing_extensions; python_version < "3.10"` - an
