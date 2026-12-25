@@ -7136,3 +7136,37 @@ File byte counts, checked languages, parse skips, the 5,000-file cap, and the
 reuse and content-change invalidation. The parser-cap, test-assertion, and
 static-analysis orchestrator suites passed (**121 tests**), Ruff passed, and
 `git diff --check` passed.
+
+### Add native Kotlin XML entity configuration coverage (2026-12-25)
+
+The native XML settings scanner now parses Kotlin and detects explicitly
+enabled SAX external entities, StAX external entities/DTD support, and
+`setXIncludeAware(true)`. The Kotlin fixture includes false-valued safe
+controls, and the native scanner is registered in the default static-analysis
+orchestration. The XML scanner and orchestrator suites passed (**72 tests**);
+the follow-up XInclude fixture passed the focused scanner test, Ruff, and
+`git diff --check`. This verifies direct parser-setting shapes only; it does
+not establish general XXE coverage or held-out precision.
+
+### Run SAML configuration checks through native parsers (2026-12-25)
+
+Added native checks for the existing SAML hints across Python, PHP, Ruby,
+Java/Kotlin, and JavaScript/TypeScript. The scanner keeps the Semgrep rule IDs
+for deduplication and is part of the default CLI static-analysis scanner list.
+Positive and safe-control fixtures cover each language group. Python and PHP
+configuration aliases are invalidated after reassignment so a later safe value
+does not inherit a stale unsafe state. The SAML scanner and static-analysis
+orchestrator suites passed (**74 tests**), Ruff passed, and `git diff --check`
+passed. These remain configuration hints; the fixture suite is not held-out
+precision evidence and the alias analysis does not prove branch-sensitive
+configuration state.
+
+### Recheck high-traffic language and SCA reachability coverage (2026-12-25)
+
+The supported-language test confirms SQL injection, command injection, SSRF,
+path traversal, NoSQL injection, and XSS fixtures across all currently
+supported source languages. The SCA reachability suite also passed (**119
+tests**) for the current ecosystem adapters. These results validate existing
+coverage and regressions; they do not establish vulnerable-symbol reachability
+for ecosystems whose advisory data has no affected-symbol model, nor held-out
+precision.
