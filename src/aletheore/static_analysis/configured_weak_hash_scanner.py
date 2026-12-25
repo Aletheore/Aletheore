@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path, PurePosixPath
 
 import tree_sitter_java
@@ -15,10 +14,10 @@ from aletheore.static_analysis.native_file_cache import cached_findings
 _JAVA = Language(tree_sitter_java.language())
 _MAX_SOURCE_BYTES = 2 * 1024 * 1024
 _MAX_PROPERTY_BYTES = 1024 * 1024
+_MAX_TOTAL_PROPERTY_BYTES = 32 * 1024 * 1024
 _MAX_JAVA_FILES = 10_000
 _MAX_PROPERTY_FILES = 1_000
 _WEAK_DIGESTS = frozenset({"md2", "md4", "md5", "sha", "sha0", "sha-0", "sha1", "sha-1"})
-_RESOURCE_LITERAL = re.compile(r"\bgetResourceAsStream\s*\(\s*\"([^\"\r\n]*)\"\s*\)")
 _CONTROL_TYPES = frozenset({
     "if_statement", "switch_expression", "switch_statement", "while_statement", "do_statement",
     "for_statement", "enhanced_for_statement", "catch_clause", "ternary_expression",
@@ -365,15 +364,21 @@ def check_configured_weak_hashes(repo_path: Path) -> dict:
         raw_resources[relative] = (path, relative)
     resources: dict[str, dict[str, tuple[str, int]]] = {}
     skipped: list[str] = []
+    dependency_files: list[str] = []
+    total_property_bytes = 0
     for relative, (path, _name) in raw_resources.items():
         data = read_bytes_or_none(path, max_bytes=_MAX_PROPERTY_BYTES)
         if data is None:
             skipped.append(f"{relative}: properties resource could not be read or exceeded the size limit")
             continue
+        if total_property_bytes + len(data) > _MAX_TOTAL_PROPERTY_BYTES:
+            skipped.append(f"{relative}: properties scan reached the {_MAX_TOTAL_PROPERTY_BYTES}-byte total limit")
+            continue
+        total_property_bytes += len(data)
         resources[relative] = _parse_properties(data)
+        dependency_files.append(str(path))
 
     jobs = [(path, path.relative_to(repo).as_posix()) for path in java_files]
-    dependency_files = tuple(str(path) for path, _relative in raw_resources.values())
 
     def analyze(path: Path, relative: str):
         return _analyze(path, relative, resources)
@@ -385,7 +390,7 @@ def check_configured_weak_hashes(repo_path: Path) -> dict:
         jobs=jobs,
         analyze=analyze,
         failure_label="configured weak-hash",
-        dependency_files=dependency_files,
+        dependency_files=tuple(dependency_files),
     )
     result["tools_skipped"].extend(skipped)
     return result
