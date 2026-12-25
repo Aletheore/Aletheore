@@ -758,15 +758,19 @@ def _js_path_tainted_names_at(function: _Function, seeds: set[str], before_byte:
 def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
     qualified = _text(function.source, call.child_by_field_name("function")).casefold()
     name = qualified.rsplit(".", 1)[-1]
-    if name not in {
+    filesystem_sinks = {
         "readfile", "readfilesync", "writefile", "writefilesync", "appendfile",
         "appendfilesync", "unlink", "unlinksync", "readdir", "readdirsync",
         "createreadstream", "createwritestream", "stat", "statsync", "access", "accesssync",
         "rm", "rmsync", "mkdir", "mkdirsync", "rmdir", "rmdirsync",
         "rename", "renamesync", "copyfile", "copyfilesync", "cp", "cpsync",
-    }:
+    }
+    module_qualified = any(
+        prefix in qualified for prefix in ("fs.", "filesystem.", "file.", "readfile", "writefile")
+    )
+    if module_qualified and name not in filesystem_sinks:
         return False
-    if not any(prefix in qualified for prefix in ("fs.", "filesystem.", "file.", "readfile", "writefile")):
+    if not module_qualified and not _js_imported_filesystem_binding(function, call, filesystem_sinks):
         return False
     positional, keywords = _call_arguments(call, function.source)
     multi_path_operations = {
@@ -780,6 +784,83 @@ def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> boo
         and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
         for path in paths
     )
+
+
+def _js_imported_filesystem_binding(
+    function: _Function, call, filesystem_sinks: set[str],
+) -> bool:
+    """Resolve explicitly imported ``fs`` functions without trusting name lookalikes."""
+    callee = call.child_by_field_name("function")
+    if callee is None or callee.type != "identifier":
+        return False
+    local_name = _text(function.source, callee)
+    root = function.node
+    while root.parent is not None:
+        root = root.parent
+    imports: set[str] = set()
+    fs_modules = {"fs", "node:fs", "fs/promises", "node:fs/promises"}
+
+    for statement in root.named_children:
+        if statement.type == "import_statement":
+            source_node = statement.child_by_field_name("source")
+            source_name = _text(function.source, source_node).strip("\\\"'") if source_node else ""
+            if source_name not in fs_modules:
+                continue
+            for node in _walk(statement):
+                if node.type != "import_specifier":
+                    continue
+                imported = node.child_by_field_name("name")
+                alias = node.child_by_field_name("alias")
+                if imported is not None and (alias is not None and _text(function.source, alias) == local_name
+                                             or alias is None and _text(function.source, imported) == local_name):
+                    imports.add(_text(function.source, imported).casefold())
+        elif statement.type in {"lexical_declaration", "variable_declaration"}:
+            for declarator in statement.named_children:
+                if declarator.type != "variable_declarator":
+                    continue
+                pattern = declarator.child_by_field_name("name")
+                initializer = declarator.child_by_field_name("value")
+                if pattern is None or pattern.type != "object_pattern" or initializer is None:
+                    continue
+                if initializer.type != "call_expression":
+                    continue
+                required = initializer.child_by_field_name("function")
+                arguments = initializer.child_by_field_name("arguments")
+                if required is None or _text(function.source, required) != "require" or arguments is None:
+                    continue
+                values = arguments.named_children
+                if len(values) != 1 or _text(function.source, values[0]).strip("\\\"'") not in fs_modules:
+                    continue
+                for item in pattern.named_children:
+                    if item.type == "pair_pattern":
+                        imported = item.child_by_field_name("key")
+                        alias = item.child_by_field_name("value")
+                    elif item.type == "shorthand_property_identifier_pattern":
+                        imported = alias = item
+                    else:
+                        continue
+                    if alias is not None and _text(function.source, alias) == local_name:
+                        imports.add(_text(function.source, imported).casefold())
+
+    if len(imports) != 1 or next(iter(imports)) not in filesystem_sinks:
+        return False
+
+    # A parameter, local declaration, or reassignment can shadow/rebind the
+    # module import. Suppress the alias for the whole function in that case;
+    # this conservative boundary avoids attributing project callables to fs.
+    if local_name in _js_parameters(function.node, function.source):
+        return False
+    body = function.node.child_by_field_name("body")
+    for node in _walk_js_scope(body) if body is not None else ():
+        if node.type in {"variable_declarator", "function_declaration", "class_declaration"}:
+            binding = node.child_by_field_name("name")
+            if binding is not None and local_name in _js_pattern_bindings(binding, function.source):
+                return False
+        if node.type == "assignment_expression":
+            left = node.child_by_field_name("left")
+            if left is not None and left.type == "identifier" and _text(function.source, left) == local_name:
+                return False
+    return True
 
 
 def _js_open_redirect_sink(function: _Function, node, tainted: set[str]) -> bool:
