@@ -721,6 +721,8 @@ def annotate_route_reachable_findings(
                         else "request-input-to-xpath-injection"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-xpath-injection",
+                            "java-graph-route-xpath-injection",
+                            "java-graph-cross-file-xpath-injection",
                             "ruby-graph-route-xpath-injection",
                             "ruby-graph-cross-file-xpath-injection",
                         }
