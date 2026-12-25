@@ -2991,6 +2991,9 @@ def test_native_graph_reports_route_local_open_redirects_and_keeps_fixed_destina
         if should_find:
             finding, = redirect_findings
             assert finding["rule_id"] == expected_rule
+            assert finding["confidence"] == "MEDIUM"
+            assert finding["hint"] is False
+            assert finding["route_taint_candidate"] is True
             path, = evidence["dataflow_paths"]
             assert path["category"] == "request-input-to-open-redirect"
             assert path["source"]["file"] == file_name
@@ -3018,8 +3021,10 @@ def test_native_graph_reports_route_local_open_redirects_and_keeps_fixed_destina
         ),
         (
             "php", "Controller.php", "Controller::handler",
-            '<?php\nclass Controller { public function handler() { self::go($_GET["next"]); } '
-            'public static function go($destination) { header("Location: " . $destination); } }\n',
+            '<?php\nclass Controller {\n'
+            '  public function handler() { self::go($_GET["next"]); }\n'
+            '  public static function go($destination) { header("Location: " . $destination); }\n'
+            '}\n',
         ),
     ],
 )
@@ -3039,6 +3044,9 @@ def test_native_graph_follows_route_input_through_same_file_redirect_helper(
 
     finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-601"]]
     assert finding["rule_id"] == f"{language}-graph-route-open-redirect"
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["hint"] is False
+    assert finding["route_taint_candidate"] is True
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-open-redirect"
     assert path["source"]["file"] == file_name and path["sink"]["file"] == file_name

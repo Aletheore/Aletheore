@@ -7848,7 +7848,10 @@ was already present. Findings use the existing
 `request-input-to-open-redirect` CLI category. Fixed destinations in the new
 language controls stay quiet. This closes route and same-file-helper flow
 coverage for S4's six modeled languages; allow-list proof, framework-specific
-redirect wrappers, and held-out precision remain separate work.
+redirect wrappers, and held-out precision remain separate work. The integration
+regressions also assert that unique route-reachable flows are promoted to
+MEDIUM and removed from the hint tier; they are not promoted to HIGH without
+confirmed-flow evidence.
 
 ### Report Python route-local path traversal in CLI dataflow (2026-12-25)
 
