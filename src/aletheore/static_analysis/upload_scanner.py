@@ -45,8 +45,25 @@ _STORE_SIGNAL = {
     "swift": re.compile(r"FileManager\.default\.|FileHandle\b|\.write\s*\(", re.I),
 }
 _VALIDATION_SIGNALS = {
-    "type": re.compile(r"content.?type|mime.?type|allowed.?types?|file.?extension|extension.?allow|is_allowed_type", re.I),
-    "size": re.compile(r"(?:file|upload|content).{0,24}(?:size|length)|(?:size|length).{0,24}(?:file|upload)|max.?bytes|MAX_\w*SIZE|size_limit", re.I),
+    "type": re.compile(
+        r"\b(?:if|unless|guard)\b(?=[^\r\n;{}]{0,256}(?:content.?type|mime.?type|"
+        r"file.?extension|\bfile\s*(?:\.|->)\s*type|\$_FILES\s*\[))"
+        r"[^\r\n;{}]{0,256}(?:"
+        r"\b(?:allowed|valid|supported|permitted)\w*\s*(?:\.\s*(?:contains|includes|include)\??\s*\(|\s*\[)"
+        r"|\b(?:in_array|allowed_?type|is_allowed_type)\s*\("
+        r"|(?:content.?type|mime.?type|file.?extension)\s*(?:not\s+in|in|===?|!==?)\s*(?:"
+        r"allowed|valid|supported|['\"]))",
+        re.I,
+    ),
+    "size": re.compile(
+        r"\b(?:if|unless|guard)\b[^\r\n;{}]{0,256}(?:"
+        r"(?:(?:\.|\b)(?:size|length|count)\b(?:[\"']?\s*\])?|\bgetSize\s*\(\)|"
+        r"\b(?:file|upload|content)[\w]*_(?:size|length)\b)\s*(?:>=|<=|>|<)\s*[\w.]+"
+        r"|[\w.]+\s*(?:>=|<=|>|<)\s*(?:(?:\.|\b)(?:size|length|count)\b|"
+        r"\bgetSize\s*\(\)|(?:\b(?:size|length|count)\b(?:[\"']?\s*\])?)|"
+        r"\b(?:file|upload|content)[\w]*_(?:size|length)\b))",
+        re.I,
+    ),
     "filename": re.compile(r"secure_filename|basename|filepath\.Base|\.getFileName\b|Path\.GetFileName|(?:Paths|Path)\.get\([^()\n]{0,256}\)\.fileName\b|lastPathComponent|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
 }
 _UPLOAD_ROUTE = re.compile(r"upload|file|attachment|import", re.I)

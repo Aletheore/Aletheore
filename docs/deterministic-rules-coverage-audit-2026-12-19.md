@@ -7652,3 +7652,15 @@ project-defined-type controls pass. The complete native graph-taint test file
 passed (**1,069 tests**), Ruff passed, the complete graph return-flow suite
 passed (**160 tests**), and `git diff --check` passed. Stored field builders
 and arbitrary local list aliases remain outside this model.
+
+### Require guarded upload type and size checks before storage (2025-12-25)
+
+The mapped-upload review no longer treats reading `content_type` or `file_size`
+as validation. Type evidence must occur in a guarded allowlist or explicit
+type comparison; size evidence must occur in a guarded size/length comparison
+before the first storage call. The Rust safe fixture now includes an actual
+guard instead of merely reading metadata. Unsafe and safe controls still span
+all 13 supported languages. The upload scanner suite passed (**10 tests**),
+the mapped-evidence integration test passed (**1 test**), Ruff passed, and
+`git diff --check` passed. The checks remain lexical hints and do not prove
+that an allowlist or bound is appropriate.
