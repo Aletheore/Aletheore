@@ -157,6 +157,25 @@ def test_requirements_index_url_line_is_private(tmp_path):
     assert refs == [] and len(not_checked) == 1
 
 
+def test_utf16_requirements_files_are_read_by_their_byte_order_mark(tmp_path):
+    # `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes UTF-16 with a byte order mark.
+    repo = _init(tmp_path / "r", {"app.py": "x = 1\n"})
+    (repo / "requirements.txt").write_bytes("zzqdeclared==1.0\r\n".encode("utf-16"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "utf-16 requirements")
+    _write(repo, "app.py", "import zzqdeclared\n")
+    assert added_dependencies(repo) == ([], [])  # declared in the UTF-16 file, so not a new import
+
+    # the base side comes from a git blob: an unchanged UTF-16 pin is not new
+    (repo / "requirements.txt").write_bytes("zzqdeclared==1.0\r\nfastjsonx==1.0\r\n".encode("utf-16"))
+    assert added_dependencies(repo)[0] == [DepRef("PyPI", "fastjsonx", "manifest", "requirements.txt")]
+
+    (repo / "requirements.txt").write_bytes(
+        "--extra-index-url https://x.example/simple\r\nzzqdeclared==1.0\r\nb==2\r\n".encode("utf-16"))
+    refs, not_checked = added_dependencies(repo)
+    assert refs == [] and len(not_checked) == 1  # the private index is seen
+
+
 def test_repo_without_head_treats_base_as_empty(tmp_path):
     repo = _init(tmp_path / "r", {"requirements.txt": "fastjsonx==1.0\n"}, commit=False)
     refs, _ = added_dependencies(repo)

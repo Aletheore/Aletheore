@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aletheore.manifests import EXTRA_SKIPPED_DIRS, MANIFEST_FILENAMES, MANIFEST_SUFFIXES
+from aletheore.safe_io import requirements_encoding
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.shield import changes as _changes
 from aletheore.shield import imports
@@ -116,7 +117,9 @@ def _read(repo: Path, rel: str) -> str | None:
         path = repo / rel
         if not path.is_file() or path.stat().st_size > _MAX_SOURCE_BYTES:
             return None
-        return path.read_text(encoding="utf-8", errors="replace")
+        # The only .txt files Shield reads are pip requirements files, which may be UTF-16 (PowerShell's pip freeze).
+        encoding = requirements_encoding(path) if rel.endswith(".txt") else "utf-8"
+        return path.read_text(encoding=encoding, errors="replace")
     except OSError:
         return None
 
