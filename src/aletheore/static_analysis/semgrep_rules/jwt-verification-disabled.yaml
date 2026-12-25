@@ -21,8 +21,12 @@ rules:
         - "**/*.jsx"
         - "**/*.ts"
         - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.rb"
+        - "**/*.php"
     pattern-regex: >-
-      (?is)(?:\b(?:jwt|JWT)\.encode\s*\(\s*\{(?![^{}]*["']exp["']\s*:)[^{}]*\}\s*(?:,|\))|\b(?:jwt|jsonwebtoken)\.sign\s*\(\s*\{(?![^{}]*(?:\bexp\s*:|["']exp["']\s*:))[^{}]*\}\s*,(?![^;\r\n]*\bexpiresIn\s*:)[^;\r\n]*\))
+      (?is)(?:\b(?:jwt|JWT)\.encode\s*\(\s*\{(?![^{}]*(?:["']exp["']\s*:|\bexp\s*(?:=>|:)))[^{}]*\}\s*(?:,|\))|\b(?:jwt|jsonwebtoken)\.sign\s*\(\s*\{(?![^{}]*(?:\bexp\s*:|["']exp["']\s*:))[^{}]*\}\s*,(?![^;\r\n]*\bexpiresIn\s*:)[^;\r\n]*\)|\bJWT::encode\s*\(\s*\[(?![^\[\]]*["']exp["']\s*=>)[^\[\]]*\]\s*,|\b(?:jwt\.)?NewWithClaims\s*\([^,]+,\s*(?:jwt\.)?(?:MapClaims|RegisteredClaims|StandardClaims)\s*\{(?![^{}]*(?:["']?exp["']?\s*:|ExpiresAt\s*:))[^{}]*\}|\bjsonwebtoken::encode\s*\(\s*&?\w+\s*,\s*&?\w*Claims\s*\{(?![^{}]*\bexp\s*:)[^{}]*\})
   - id: jwt-verification-disabled
     languages: [generic]
     severity: INFO
