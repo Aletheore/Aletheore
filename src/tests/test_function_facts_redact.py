@@ -144,3 +144,20 @@ def test_the_cheap_prechecks_let_every_credential_through():
     for pattern, _group in redact._SHAPES:
         if "PRIVATE KEY" not in pattern.pattern:
             assert parser.parse(pattern.pattern, pattern.flags).getwidth()[0] >= 15 and " " not in pattern.pattern and r"\s" not in pattern.pattern
+
+
+@pytest.mark.parametrize(
+    "text,secret",
+    [
+        ('password ||= "hunter2"', "hunter2"),
+        ('password ??= "hunter2"', "hunter2"),
+        ('password &&= "hunter2"', "hunter2"),
+        ('password += "hunter2"', "hunter2"),
+        ('PWD OR "s3cr3t"', "s3cr3t"),
+        ('pwd\tor "s3cr3t"', "s3cr3t"),
+    ],
+)
+def test_compound_assignments_and_case_or_whitespace_or_are_redacted(text, secret):
+    redacted = redact_text(text)
+    assert secret not in redacted
+    assert REDACTED in redacted

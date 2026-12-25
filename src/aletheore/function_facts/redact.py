@@ -28,7 +28,7 @@ _QUOTED = r"""(?P<q>["'`])(?P<val>(?:\\.|(?!(?P=q))[^\\])+)(?P=q)"""
 _NAMED = re.compile(
     rf"""(?ix) (?:
         {_WORD} (?![a-z0-9_-]) ["'`]? \]? (?:\[\w*\])? \s*
-            (?: (?::\s*[\w.\[\]<>?|&]{{1,40}}\s*)? (?:=>|[=!]==?|:=|=) | : | \|\| | \?\? | \?: | \bor\b ) \s* [bfru&]{{0,2}}
+            (?: (?::\s*[\w.\[\]<>?|&]{{1,40}}\s*)? (?:=>|[=!]==?|:=|\|\|=|&&=|\?\?=|\+=|=) | : | \|\| | \?\? | \?: | \bor\b ) \s* [bfru&]{{0,2}}
       | (?:env|environ\.get|fetch) \( \s* ["'][\w.-]{{0,60}}?{_WORD}["'] \s* , \s*
       | \b(?:set|with)_?\w{{0,20}}?{_WORD} \( \s*
     ) {_QUOTED}""",
@@ -71,6 +71,7 @@ _SHAPES = [(p, g) for name, p, g in SECRET_PATTERNS if name != "generic_credenti
 _PRIVATE_KEY = re.compile(r"""-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=\s\\.:,-]|["'][\s+.\\]*["'])*""")
 # Too short for a token, and with nothing in it that could stand between a name and a value.
 _HARMLESS = re.compile(r"""[\w\s.,'"`$>\[\]!+/*@%&;-]{0,15}""")
+_HARMLESS_OR = re.compile(r"(?i)\bor\b")
 _ANY_SHAPE = re.compile("|".join(f"(?:{p.pattern})" for p, _g in _SHAPES))
 # How each shape starts. Looking for these is much faster; with a shape that is not listed here, every text is matched in full.
 _STARTS_WITH = {
@@ -257,7 +258,7 @@ def _redact_short(text: str) -> str:
 
 
 def _redact(text: str) -> str:
-    if _HARMLESS.fullmatch(text) and " or " not in text:
+    if _HARMLESS.fullmatch(text) and _HARMLESS_OR.search(text) is None:
         return text             # most of what a fact holds
     if "PRIVATE KEY" in text:
         text = _PRIVATE_KEY.sub(REDACTED, text)
