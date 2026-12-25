@@ -2806,6 +2806,52 @@ def test_javascript_route_local_path_flow_and_basename_control(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("import_statement", "call_name"),
+    [
+        ('import { readFileSync as load } from "node:fs";\\n', "load"),
+        ('const { readFileSync: load } = require("fs");\\n', "load"),
+    ],
+)
+def test_javascript_route_local_path_flow_resolves_imported_fs_aliases(
+    tmp_path, import_statement, call_name,
+):
+    repo = _js_repo(
+        tmp_path,
+        ".js",
+        import_statement + f"function handler(req) {{ {call_name}(req.query.name); }}\\n",
+        "",
+    )
+    endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]), endpoints,
+    )
+
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["rule_id"] == "javascript-graph-route-path-traversal"
+    assert skipped == []
+
+
+def test_javascript_graph_does_not_treat_shadowed_imported_fs_alias_as_sink(tmp_path):
+    repo = _js_repo(
+        tmp_path,
+        ".js",
+        'import { readFileSync as load } from "fs";\\n'
+        "function handler(req) { { const load = value => value; load(req.query.name); } }\\n",
+        "",
+    )
+    endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]), endpoints,
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
     "operation",
     [
         "fs.rmSync(req.query.name, { recursive: true });",
