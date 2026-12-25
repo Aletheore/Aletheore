@@ -6178,6 +6178,87 @@ def test_go_graph_taint_follows_request_input_to_cross_file_header_or_logger(tmp
             assert path["category"] == "request-input-to-header-log-injection"
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('r.Header.Get("Origin")', '"true"', True, True),
+        ('r.Header["Origin"]', '"true"', True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ('r.URL.Query().Get("origin")', '"true"', True, False),
+        ('r.Header.Get("Origin")', '"false"', True, False),
+        ('r.Header.Get("Origin")', '"true"', False, False),
+    ],
+)
+def test_go_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    handler = (
+        'import "net/http"\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) {\n'
+        f'    w.Header().Set("Access-Control-Allow-Origin", {origin_value})\n'
+        + (f'    w.Header().Set("Access-Control-Allow-Credentials", {credentials})\n' if include_credentials else "")
+        + '}\n'
+    )
+    repo = _go_repo(tmp_path, handler, "func Unused() {}\n")
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/cors"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "go-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_source"] == {"file": "api.go", "line": 4}
+        assert cors[0]["flow_hops"] == []
+
+
+def test_go_cors_candidate_requires_credentials_on_same_response_writer(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "net/http"\n'
+        'func Handler(w http.ResponseWriter, r *http.Request, other http.ResponseWriter) {\n'
+        '    w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))\n'
+        '    other.Header().Set("Access-Control-Allow-Credentials", "true")\n'
+        '}\n',
+        "func Unused() {}\n",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/cors"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "go-graph-cors-origin-reflection" for item in findings)
+
+
+def test_go_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "net/http"\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) {\n'
+        '    w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))\n'
+        '    w.Header().Set("Access-Control-Allow-Credentials", "true")\n'
+        '}\n',
+        "func Unused() {}\n",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        result, [], [{"file": "api.go", "handler": "Handler", "path": "/cors"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "go-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"] == {"file": "api.go", "line": 4}
+    assert path["sink"] == {"file": "api.go", "line": 4}
+
+
 
 
 def test_go_graph_taint_does_not_treat_slog_context_as_logged_content(tmp_path):

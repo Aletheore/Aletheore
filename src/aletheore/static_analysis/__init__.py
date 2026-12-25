@@ -745,6 +745,7 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "javascript-graph-cors-origin-reflection",
                             "python-graph-cors-origin-reflection",
+                            "go-graph-cors-origin-reflection",
                         }
                         else "request-input-to-header-log-injection"
                         if finding.get("rule_id") in {

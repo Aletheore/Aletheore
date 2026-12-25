@@ -7212,3 +7212,15 @@ branch dominance, establish that a generic `response` binding is returned to a
 client, model framework CORS middleware, or cover the other supported
 languages. DAST remains the runtime check for reflected origins and
 browser-visible behavior.
+
+### Add Go route-local credentialed CORS Origin reflection (2026-12-25)
+
+The Go graph pass now detects `http.ResponseWriter` calls that copy a direct
+`r.Header.Get("Origin")` or `r.Header["Origin"]` value into
+`Access-Control-Allow-Origin` and enable credentials on the same writer.
+Static origins, URL query values, false or missing credentials, and another
+writer are safe controls. The result is mapped to CLI dataflow under
+`request-input-to-cors-origin-reflection`. The graph-taint suite passed
+(**929 tests**), Ruff passed, and `git diff --check` passed. This remains a
+LOW/INFO direct-call hint: helper returns, aliases, branch dominance,
+framework middleware, and the other supported languages still need coverage.

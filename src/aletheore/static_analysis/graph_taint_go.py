@@ -522,6 +522,43 @@ def _go_header_log_sink(function: _Function, call, tainted: set[str]) -> str | N
     ) else None
 
 
+def _go_cors_reflection_sink(function: _Function, call) -> bool:
+    """Match a direct request Origin value and credential flag on one Go writer."""
+    if call.type != "call_expression":
+        return False
+    qualified = _text(function.source, call.child_by_field_name("function"))
+    args = _go_arguments(call)
+    if not re.search(r"\.Header\(\)\.Set$", qualified) or len(args) != 2:
+        return False
+    header_name = _go_string_literal(args[0], function.source)
+    origin_value = _text(function.source, args[1])
+    if header_name is None or header_name.casefold() != "access-control-allow-origin":
+        return False
+    if not re.search(
+        r"\b(?:r|req|request)\s*\.\s*Header\s*(?:\.\s*Get\s*\(\s*['\"]Origin['\"]\s*\)|\[\s*['\"]Origin['\"]\s*\])",
+        origin_value,
+        re.IGNORECASE,
+    ):
+        return False
+    receiver = qualified.rsplit(".Header().Set", 1)[0].casefold()
+    for other in function.calls:
+        if other == call:
+            continue
+        other_function = _text(function.source, other.child_by_field_name("function"))
+        other_args = _go_arguments(other)
+        if (
+            not other_function.casefold().endswith(".header().set")
+            or other_function.rsplit(".Header().Set", 1)[0].casefold() != receiver
+            or len(other_args) != 2
+            or _go_string_literal(other_args[0], function.source) is None
+            or _go_string_literal(other_args[0], function.source).casefold() != "access-control-allow-credentials"
+        ):
+            continue
+        if _text(function.source, other_args[1]).strip().casefold() in {'"true"', '`true`', "true"}:
+            return True
+    return False
+
+
 
 
 def _go_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -970,26 +1007,34 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
             if state in states_seen:
                 continue
             states_seen.add(state)
-            if flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops):
+            cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
+            if cross_file or current.key == root.key:
                 for sink in current.calls:
+                    cors_flow = _go_cors_reflection_sink(current, sink)
+                    if not cross_file and not cors_flow:
+                        continue
                     tainted = _go_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _go_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
-                        sql_flow = _go_is_sql_sink(current, sink, tainted)
-                        nosql_flow = _go_is_nosql_sink(current, sink, tainted)
-                        ssrf_flow = _go_is_ssrf_sink(current, sink, tainted)
-                        command_flow = _go_is_command_sink(current, sink, tainted)
-                        redirect_flow = _go_is_open_redirect_sink(current, sink, tainted)
+                        sql_flow = cross_file and _go_is_sql_sink(current, sink, tainted)
+                        nosql_flow = cross_file and _go_is_nosql_sink(current, sink, tainted)
+                        ssrf_flow = cross_file and _go_is_ssrf_sink(current, sink, tainted)
+                        command_flow = cross_file and _go_is_command_sink(current, sink, tainted)
+                        redirect_flow = cross_file and _go_is_open_redirect_sink(current, sink, tainted)
                     path_tainted = _go_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = _go_is_path_sink(current, sink, path_tainted)
+                        path_flow = cross_file and _go_is_path_sink(current, sink, path_tainted)
                     with use_fx(fx["html"]):
-                        xss_flow = _go_is_xss_sink(current, sink, html_tainted)
-                    header_log_flow = _go_header_log_sink(current, sink, tainted)
-                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow:
+                        xss_flow = cross_file and _go_is_xss_sink(current, sink, html_tainted)
+                    header_log_flow = _go_header_log_sink(current, sink, tainted) if cross_file else None
+                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
+                    cors_value = _go_arguments(sink)[1] if cors_flow else None
+                    candidate_source_file = current.path if cors_flow else flow_source_file
+                    candidate_source_line = cors_value.start_point[0] + 1 if cors_value is not None else source_line
                     rule_id = (
+                        "go-graph-cors-origin-reflection" if cors_flow else
                         "go-graph-cross-file-ssrf" if ssrf_flow else
                         "go-graph-cross-file-command-injection" if command_flow else
                         "go-graph-cross-file-path-traversal" if path_flow else
@@ -1007,6 +1052,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
+                            if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -1017,11 +1064,13 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if nosql_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
                         "message": (
+                            "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
+                            if cors_flow else
                             "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Go input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
@@ -1032,7 +1081,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if header_log_flow else "Request-derived Go input reaches a MongoDB filter or update document through Aletheore's resolved call graph; construct filters with server-owned operators and validated scalar values."
                             if nosql_flow else "Request-derived Go input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as query parameters."
                         ),
-                        "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
+                        "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
+                        "flow_hops": [] if cors_flow else list(hops),
                     })
                     findings[-1]["guard"] = guard
             for edge in outgoing.get(current.key, ()):
