@@ -2062,6 +2062,9 @@ def test_security_rules_have_safe_controls_for_every_fixture_language():
         "terraform-state-or-tfvars-file",
         "unbounded-image-decode",
         "python-global-home-write",
+        # A syntax-only unserialize match cannot establish attacker control;
+        # the dedicated taint rule proves request-to-sink flow.
+        "php-unsafe-deserialization",
     }
     positive_languages = {}
     safe_languages = {}
@@ -2184,6 +2187,22 @@ def test_rules_without_flow_proof_are_classified_as_review_hints():
         for rule in rules
         if rule["id"] in hint_ids
     )
+
+
+def test_php_unserialize_syntax_match_is_a_low_confidence_hint():
+    rules = {
+        rule["id"]: rule
+        for path in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(path.read_text(encoding="utf-8")).get("rules", [])
+    }
+    syntax_rule = rules["php-unsafe-deserialization"]
+    assert syntax_rule["severity"] == "INFO"
+    assert syntax_rule["metadata"]["confidence"] == "LOW"
+    assert syntax_rule["metadata"]["hint"] is True
+
+    flow_rule = rules["php-unserialize-user-input"]
+    assert flow_rule["mode"] == "taint"
+    assert flow_rule["severity"] == "ERROR"
 
 
 @pytest.mark.skipif(shutil.which("semgrep") is None, reason="optional Semgrep binary is not installed")
