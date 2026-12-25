@@ -1169,6 +1169,26 @@ def fx_steps(function, fx: CallEffects | None):
     return function.assignments if fx is None else fx.steps()
 
 
+_CONDITIONAL_WRITE_NODES = frozenset({
+    "if_statement", "if_expression", "if", "unless", "elif_clause", "else_clause", "elsif",
+    "else_if_clause", "switch_statement", "switch_expression", "switch_case", "case_clause", "case",
+    "match_statement", "match_expression", "when_expression", "conditional_expression", "ternary_expression",
+    "for_statement", "for_in_statement", "enhanced_for_statement", "foreach_statement", "while_statement",
+    "while_expression", "loop_expression", "try_statement", "catch_clause", "except_clause", "rescue",
+    "rescue_modifier", "finally_clause", "select_statement",
+})
+
+
+def conditional_write_may_skip(node: Node, function_node: Node) -> bool:
+    """Whether a write can be skipped on another path reaching its function sink."""
+    parent = node.parent
+    while parent is not None and parent != function_node:
+        if parent.type in _CONDITIONAL_WRITE_NODES:
+            return True
+        parent = parent.parent
+    return False
+
+
 def fx_event(step, names: set[str], fx: CallEffects | None) -> bool:
     """True when ``step`` was an alias event applied to ``names`` (caller should ``continue``)."""
     return fx is not None and fx.apply(step, names)

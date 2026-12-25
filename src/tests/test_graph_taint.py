@@ -6732,6 +6732,38 @@ def test_go_native_graph_detects_only_credentialed_cors_origin_reflection(
         assert cors[0]["flow_hops"] == []
 
 
+@pytest.mark.parametrize(
+    ("initial", "branch", "expected"),
+    [
+        ('r.Header.Get("Origin")', '        origin = "https://trusted.example"\n', True),
+        ('"https://trusted.example"', '        origin = r.Header.Get("Origin")\n', True),
+    ],
+)
+def test_go_cors_reflection_preserves_origin_alias_across_conditional_writes(
+    tmp_path, initial, branch, expected,
+):
+    source = (
+        'import "net/http"\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) {\n'
+        f'    origin := {initial}\n'
+        '    if condition {\n'
+        + branch
+        + '    }\n'
+        + '    w.Header().Set("Access-Control-Allow-Origin", origin)\n'
+        + '    w.Header().Set("Access-Control-Allow-Credentials", "true")\n'
+        + '}\n'
+    )
+    repo = _go_repo(tmp_path, source, "func Unused() {}\n")
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/cors"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "go-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_go_cors_candidate_requires_credentials_on_same_response_writer(tmp_path):
     repo = _go_repo(
         tmp_path,

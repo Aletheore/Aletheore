@@ -31,7 +31,8 @@ from aletheore.static_analysis.graph_taint import (
 )
 from aletheore.static_analysis.graph_guard_facts import attach_inferred, guard_annotation
 from aletheore.static_analysis.graph_taint_flow import (
-    Binding, ClassModel, Flow, LanguageAdapter, fx_contains, fx_event, fx_steps, make_base_of, make_path_of, use_fx,
+    Binding, ClassModel, Flow, LanguageAdapter, conditional_write_may_skip, fx_contains, fx_event, fx_steps,
+    make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
@@ -551,7 +552,7 @@ def _go_origin_names_at(function: _Function, seeds: set[str], before_byte: int |
             flows = _go_is_origin_source(value, function.source) or (
                 fx.flows(value, names) if fx is not None else _contains_identifier_base(value, function.source, names)
             )
-            if flows:
+            if flows or name in names and conditional_write_may_skip(assignment, function.node):
                 names.add(name)
             else:
                 names.discard(name)

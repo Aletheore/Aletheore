@@ -7667,13 +7667,14 @@ that an allowlist or bound is appropriate.
 
 ### Preserve request-Origin aliases across conditional writes (2026-12-25)
 
-The native Python and JavaScript/TypeScript CORS graph passes now retain
+The native Python, JavaScript/TypeScript, and Go CORS graph passes now retain
 request-Origin provenance when a local alias is reassigned inside conditional
 control flow. A conditional fixed-origin overwrite no longer hides the request
 value on paths where that branch does not run; a conditional request-Origin
 assignment is likewise treated as a possible source. Unconditional fixed
-overwrites and query-parameter controls remain quiet. The focused CORS alias
-regressions passed (**10 tests**), Ruff passed, and `git diff --check` passed.
-This is a conservative may-flow for Python and JavaScript/TypeScript; the
-equivalent conditional-alias treatment remains to be audited in the other
-supported native graph passes.
+overwrites and query-parameter controls remain quiet. The Go-specific
+conditional-alias regressions passed (**6 tests**), the full native CORS test
+selection passed (**115 tests**), Ruff passed, and `git diff --check` passed.
+This is a conservative may-flow. Equivalent conditional-alias treatment still
+needs to be audited in the other supported native graph passes; this entry does
+not claim cross-language parity.
