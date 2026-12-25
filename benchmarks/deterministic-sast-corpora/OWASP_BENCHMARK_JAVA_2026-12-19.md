@@ -802,3 +802,26 @@ This remains development evidence from the planted OWASP corpus, not held-out
 real-repository precision evidence or promotion evidence. The null-fallback,
 constant-dead-branch, unknown-branch merge, and tainted-collection behavior
 also have focused positive and safe-control fixtures.
+
+
+## Obsolete cipher rule replay (2026-12-26)
+
+The added `weak-crypto-obsolete-algorithms` review hint was replayed separately against the pinned OWASP Benchmark Java 1.2 source tree (commit `86d670ff5ef683a73ba81926c7ba69412e77d364`) with Semgrep 1.177.0, `--max-target-bytes 0`, a 10-second per-rule timeout, and a three-timeout failure threshold. The expected-results file SHA-256 is `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`.
+
+On the 246 scorable CWE-327 cases, the new rule alone scored **130 TP / 0 FP / 0 FN / 116 TN** (100.0% precision, 100.0% recall, 100.0% specificity). It emitted 227 findings across the full scanned Java tree; the other findings fall outside the CWE-327 scoring slice or its scorable cases and are not counted as CWE-327 false positives. The existing `weak-crypto-ecb` rule alone scored **0 TP / 27 FP / 130 FN / 89 TN** on the same slice. Running both rules yielded **130 TP / 27 FP / 0 FN / 89 TN** (82.8% precision, 100.0% recall, 76.7% specificity); all 27 false positives came from the existing ECB hint. This isolates the DES/3DES coverage gain while keeping the remaining ECB noise visible.
+
+One positive and one safe-control fixture are included for each of the 13 supported languages. The full local deterministic marked-line Semgrep catalog gate passed (one test; all fixture markers checked). The OWASP outputs are rule-focused replays, not a new full-catalog score, and remain planted-benchmark development evidence rather than held-out promotion evidence. The rule remains LOW confidence / INFO.
+
+Reproduction uses the pinned checkout and label file above:
+
+```sh
+semgrep scan --config src/aletheore/static_analysis/semgrep_rules/weak-crypto-obsolete-algorithms.yaml \\
+  --metrics=off --disable-version-check --max-target-bytes 0 --jobs 4 \\
+  --timeout 10 --timeout-threshold 3 --json --output weak-crypto.json \\
+  /path/to/BenchmarkJava/src/main/java
+python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \\
+  weak-crypto.json /path/to/BenchmarkJava/expectedresults-1.2.csv \\
+  --rules-dir src/aletheore/static_analysis/semgrep_rules
+```
+
+Scan JSON SHA-256: `7be507740e4150b9ce9389a8acf6dd04f1e73693386a496be2774cd698232068`. Score JSON SHA-256: `d66b2a0b9f44b20d8998efc0e181402414aae0c9748950b903d003d6e6e6e483`. Combined old/new scan SHA-256: `dd575c80419e9ccf5c329469f1ee64dac9f19d179cf1b17030055250c2c22052`; combined score SHA-256: `c172898e0ea4759e85e8675d4ea93fa7010457deea2017b39e65da17fbd0cd03`. All three Semgrep runs completed with zero errors, skipped rules, or fixpoint timeouts.
