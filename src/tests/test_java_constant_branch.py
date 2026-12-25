@@ -735,7 +735,7 @@ def test_java_xss_filter_follows_html_encoding_inside_same_file_helper(tmp_path)
     finding = {
         "check_id": "local.java-xss-taint",
         "path": str(path),
-        "start": {"line": 6, "col": 1},
+        "start": {"line": 7, "col": 1},
     }
     assert _filter_proven_dead_java_findings([finding], tmp_path) == []
 
@@ -760,6 +760,122 @@ def test_java_xss_filter_keeps_same_file_helper_that_returns_raw_input(tmp_path)
         "start": {"line": 6, "col": 1},
     }
     assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
+@pytest.mark.parametrize(
+    "collection_setup,lookup,expected_safe",
+    [
+        (
+            'java.util.HashMap<String, String> values = new java.util.HashMap<>(); '
+            'values.put("safe", "constant"); values.put("tainted", input);',
+            'String output = values.get("safe");',
+            True,
+        ),
+        (
+            'java.util.HashMap<String, String> values = new java.util.HashMap<>(); '
+            'values.put("safe", "constant"); values.put("tainted", input);',
+            'String output = values.get("tainted");',
+            False,
+        ),
+        (
+            'java.util.ArrayList<String> values = new java.util.ArrayList<>(); '
+            'values.add("safe"); values.add(input);',
+            'String output = values.get(0);',
+            True,
+        ),
+        (
+            'java.util.ArrayList<String> values = new java.util.ArrayList<>(); '
+            'values.add("safe"); values.add(input);',
+            'String output = values.get(1);',
+            False,
+        ),
+    ],
+)
+def test_java_xss_filter_uses_exact_collection_output_at_writer_sink(
+    tmp_path, collection_setup, lookup, expected_safe,
+):
+    path = tmp_path / "CollectionXss.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class CollectionXss { void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        f"  {collection_setup}\n"
+        f"  {lookup}\n"
+        "  response.getWriter().write(output, 0, output.length());\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 6, "col": 1},
+    }
+    filtered = _filter_proven_dead_java_findings([finding], tmp_path)
+    assert (filtered == []) is expected_safe
+
+
+@pytest.mark.parametrize("assignment,expected_safe", [
+    ('output = transform("constant");', True),
+    ('output = transform(input);', False),
+])
+def test_java_xss_filter_distinguishes_constant_and_tainted_call_arguments(
+    tmp_path, assignment, expected_safe,
+):
+    path = tmp_path / "CallXss.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class CallXss { String transform(String value) { return value; }\n"
+        "void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        '  String output = "initial";\n'
+        f"  {assignment}\n"
+        "  response.getWriter().print(output);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 7, "col": 1},
+    }
+    filtered = _filter_proven_dead_java_findings([finding], tmp_path)
+    assert (filtered == []) is expected_safe
+
+
+@pytest.mark.parametrize(
+    "writer_body,expected_safe",
+    [
+        ('response.getWriter().print("constant");', True),
+        ('response.getWriter().print(input);', False),
+        (
+            'response.getWriter().print("constant"); '
+            'response.getWriter().println(input);',
+            False,
+        ),
+    ],
+)
+def test_java_xss_filter_source_location_checks_every_writer_sink(
+    tmp_path, writer_body, expected_safe,
+):
+    path = tmp_path / "SourceLocationXss.java"
+    path.write_text(
+        "import javax.servlet.http.HttpServletRequest;\n"
+        "class SourceLocationXss { void run(HttpServletRequest request, javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        '  String input = request.getParameter("q");\n'
+        f"  {writer_body}\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+
+    finding = {
+        "check_id": "local.java-xss-taint",
+        "path": str(path),
+        "start": {"line": 3, "col": 3},
+    }
+    filtered = _filter_proven_dead_java_findings([finding], tmp_path)
+    assert (filtered == []) is expected_safe
 
 
 @pytest.mark.parametrize(
