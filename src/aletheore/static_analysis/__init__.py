@@ -293,14 +293,18 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                     previous = merged[previous_index]
                     previous_column = previous.get("column")
                     finding_column = finding.get("column")
+                    previous_has_column = type(previous_column) is int and previous_column > 0
+                    finding_has_column = type(finding_column) is int and finding_column > 0
                     if (
-                        type(previous_column) is int and previous_column > 0
-                        and type(finding_column) is int and finding_column > 0
-                        and previous_column != finding_column
+                        previous_has_column or finding_has_column
+                    ) and (
+                        not previous_has_column or not finding_has_column
+                        or previous_column != finding_column
                     ):
-                        # Multiple sinks can occupy one source line. When both
-                        # producers preserve a sink column, keep those sites
-                        # independent even when their CWE and line are equal.
+                        # A line can contain multiple sinks. Merge only when
+                        # both producers identify the same column, or when
+                        # neither provides column evidence. A partial or
+                        # conflicting location must not erase a distinct site.
                         continue
                     # Merge duplicate rule IDs only within the same rule engine; retain other cross-engine and
                     # same-engine graph candidates as separate rows.
@@ -421,7 +425,7 @@ def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
         "aletheore_csp_policy",
     }
     merged: list[dict] = []
-    index: dict[tuple[str, int, str, str], int] = {}
+    index: dict[tuple[str, int, int | None, str, str], int] = {}
 
     def corroborate(primary: dict, secondary: dict) -> None:
         evidence = primary.setdefault("corroborating_evidence", [])
@@ -444,7 +448,9 @@ def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
         if not isinstance(path, str) or not path or type(line) is not int or line < 1 or not isinstance(rule_id, str):
             merged.append(finding)
             continue
-        identity = (path, line, rule_id, str(category))
+        column = finding.get("column")
+        column_key = column if type(column) is int and column > 0 else None
+        identity = (path, line, column_key, rule_id, str(category))
         previous_index = index.get(identity)
         if previous_index is None:
             index[identity] = len(merged)
