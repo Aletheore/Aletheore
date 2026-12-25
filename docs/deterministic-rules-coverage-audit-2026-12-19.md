@@ -8325,3 +8325,8 @@ to rename/link calls. A project package imported under the name `os` and a
 local variable shadowing an imported alias stay quiet. Graph and orchestrator
 suites passed (**1,307 tests**); Ruff, `py_compile`, and `git diff --check`
 passed.
+
+
+### Make regex guard proofs engine-specific (2026-12-26)
+
+Guard-proof regex parsing now accepts only end-anchor spellings supported by the source language and treats final-newline semantics per engine. C#, Java, Kotlin, PHP, Python, Ruby, and Swift `$` anchors are not promoted as strict whole-input checks; Python's strict `\\Z` and engines with strict `\\z` retain their supported proofs. JavaScript identity escapes `\\z` and `\\Z` no longer get mistaken for end anchors. C# and Swift safe controls now use their absolute end anchor, while regressions retain unsafe C# `$`/`\\Z` and JavaScript identity-escape cases. The graph-guard, graph-taint, and static-analysis orchestrator suites passed (**1,592 tests**); Ruff, `py_compile`, and `git diff --check` passed.
