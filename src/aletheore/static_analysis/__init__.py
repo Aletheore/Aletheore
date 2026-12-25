@@ -709,7 +709,11 @@ def annotate_route_reachable_findings(
                         else "request-input-to-xss"
                         if finding.get("rule_id") == "javascript-graph-cross-file-reflected-xss"
                         else "request-input-to-xpath-injection"
-                        if finding.get("rule_id") == "python-graph-cross-file-xpath-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-xpath-injection",
+                            "ruby-graph-route-xpath-injection",
+                            "ruby-graph-cross-file-xpath-injection",
+                        }
                         else "request-input-to-open-redirect"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-open-redirect",

@@ -7425,3 +7425,16 @@ shared-model suites passed (**1,268 tests**), Ruff passed, and
 `Filter.construct` API; the graph does not claim all LDAP builders or bind
 APIs are modeled. The sanitizer name was checked against the
 [net-ldap method documentation](https://www.rubydoc.info/gems/net-ldap/Net/LDAP/Filter#escape-class_method).
+
+### Add Ruby route and cross-file XPath-injection flow (2026-12-25)
+
+The Ruby native graph pass now checks request-derived expressions passed to
+receiver calls named `xpath` or `at_xpath`, both in route handlers and across
+resolved project calls. A tainted first argument produces a CWE-643 candidate;
+a fixed XPath expression with the request value passed through Nokogiri's
+variable-binding arguments stays quiet. Findings map to CLI dataflow as
+`request-input-to-xpath-injection`. Route-local, cross-file, and safe-binding
+tests pass. The graph-taint, return-flow, and shared-model suites passed
+(**1,272 tests**), Ruff passed, and `git diff --check` passed. This remains
+LOW/INFO candidate coverage: the model is method-name based and does not
+understand every XPath library or binding convention.
