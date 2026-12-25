@@ -107,6 +107,21 @@ def test_vcpkg_indirect_cpp_api_reference_stays_unknown(tmp_path):
     assert result["findings"][0]["advisory_id"] == "GHSA-test"
 
 
+def test_vcpkg_c_api_prefix_does_not_match_an_unrelated_local_name(tmp_path):
+    (tmp_path / "app.c").write_text(
+        "#include <zlib.h>\nvoid handler() { not_inflate(); }\n", encoding="utf-8"
+    )
+    result = {"findings": [{"ecosystem": "vcpkg", "package": "zlib", "advisory_id": "GHSA-test"}]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.c", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+    assert "route handler" in result["findings"][0]["reachability"]["basis"]
+    assert result["findings"][0]["advisory_id"] == "GHSA-test"
+
+
 def _finding():
     return {
         "ecosystem": "Go",
