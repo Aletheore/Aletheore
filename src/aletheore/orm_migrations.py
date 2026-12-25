@@ -221,10 +221,13 @@ def _py_text(node: Node, source: bytes) -> str:
 def _py_string_text(node: Node, source: bytes) -> str | None:
     if node.type != "string":
         return None
-    content = next((c for c in node.children if c.type == "string_content"), None)
-    if content is None:
-        return ""
-    return source[content.start_byte : content.end_byte].decode(errors="replace")
+    if any(c.type == "interpolation" for c in node.children):
+        return None
+    return "".join(
+        source[c.start_byte : c.end_byte].decode(errors="replace")
+        for c in node.children
+        if c.type == "string_content"
+    )
 
 
 def _py_call_name(call: Node, source: bytes) -> str | None:
@@ -1369,8 +1372,13 @@ def _rb_symbol_text(node: Node, source: bytes) -> str | None:
     if node.type == "simple_symbol":
         return _rb_text(node, source).lstrip(":")
     if node.type == "string":
-        content = next((c for c in node.children if c.type == "string_content"), None)
-        return source[content.start_byte : content.end_byte].decode(errors="replace") if content else ""
+        if any(c.type == "interpolation" for c in node.children):
+            return None
+        return "".join(
+            source[c.start_byte : c.end_byte].decode(errors="replace")
+            for c in node.children
+            if c.type == "string_content"
+        )
     return None
 
 
