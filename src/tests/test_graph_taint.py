@@ -9656,6 +9656,35 @@ def test_rust_native_graph_detects_only_credentialed_cors_origin_reflection(
 
 
 @pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('req.headers().get("Origin").unwrap().to_str().unwrap().to_string()', '  origin = "https://trusted.example".to_string();\n'),
+        ('"https://trusted.example".to_string()', '  origin = req.headers().get("Origin").unwrap().to_str().unwrap().to_string();\n'),
+    ],
+)
+def test_rust_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    handler = (
+        "use axum::http::{HeaderName, HeaderValue};\n"
+        "pub fn handler(req: Request) -> Response {\n"
+        " let mut response = Response::new();\n"
+        f" let mut origin = {initial};\n"
+        " if condition {\n"
+        + branch
+        + " }\n"
+        + ' response.headers_mut().insert(HeaderName::from_static("Access-Control-Allow-Origin"), HeaderValue::from_str(&origin).unwrap());\n'
+        + ' response.headers_mut().insert(HeaderName::from_static("Access-Control-Allow-Credentials"), HeaderValue::from_static("true"));\n'
+        + " response\n}\n"
+    )
+    repo = _rust_repo(tmp_path, handler, "")
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/cors", "framework": "axum"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "rust-graph-cors-origin-reflection" for item in findings)
+
+
+@pytest.mark.parametrize(
     "returned_expression,expected",
     [
         ('req.headers().get("Origin").unwrap().to_str().unwrap().to_string()', True),
@@ -10934,6 +10963,37 @@ def test_swift_native_graph_detects_only_credentialed_cors_origin_reflection(
     if expected:
         assert cors[0]["cwe"] == ["CWE-942"]
         assert cors[0]["flow_hops"] == []
+
+
+@pytest.mark.parametrize(
+    ("initial", "branch"),
+    [
+        ('req.headers.first(name: "Origin") ?? ""', '      origin = "https://trusted.example"\n'),
+        ('"https://trusted.example"', '      origin = req.headers.first(name: "Origin") ?? ""\n'),
+    ],
+)
+def test_swift_cors_reflection_preserves_origin_alias_across_conditional_writes(tmp_path, initial, branch):
+    repo = _swift_repo(
+        tmp_path,
+        "import Vapor\n"
+        "struct Controller {\n"
+        "  func handler(_ req: Request) -> Response {\n"
+        f"    var origin = {initial}\n"
+        "    if condition {\n"
+        + branch
+        + "    }\n"
+        + "    let response = Response()\n"
+        + '    response.headers.replaceOrAdd(name: "Access-Control-Allow-Origin", value: origin)\n'
+        + '    response.headers.replaceOrAdd(name: "Access-Control-Allow-Credentials", value: "true")\n'
+        + "    return response\n  }\n}",
+        "import Vapor\nstruct Db {}\n",
+    )
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/cors", "framework": "vapor"}],
+    )
+    assert skipped == []
+    assert any(item["rule_id"] == "swift-graph-cors-origin-reflection" for item in findings)
 
 
 @pytest.mark.parametrize(
