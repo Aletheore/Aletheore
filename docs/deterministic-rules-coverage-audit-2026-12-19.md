@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128331)
-Total output lines: 7918
+Warning: truncated output (original token count: 128448)
+Total output lines: 7927
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,17 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78331 tokens truncated…rHTML`, and
-`insertAdjacentHTML` sinks through resolved calls. Both raw `window.name` and
-`DOMPurify.sanitize(window.name)` are tested, and the sanitized control stays
-quiet. The graph-taint and taint-model suites passed **870 tests**; Ruff and
-`git diff --check` passed. This remains
-a browser-input hint and does not claim that every browser state source or DOM
-sink is modeled.
-
-### Java graph path traversal and File API sinks (2026-12-24)
-
-The Java graph scanner now treats path arguments to `FileInputStream`,
+The work was pushed in commits `f…78448 tokens truncated…w treats path arguments to `FileInputStream`,
 `FileOutputStream`, `FileReader`, `FileWriter`, `RandomAccessFile`, `ZipFile`,
 and `JarFile` as filesystem sinks. It also follows tainted `File` receivers
 through metadata and mutation methods such as `exists`, `isDirectory`,
@@ -2981,3 +2971,12 @@ source when the argument is visibly a `Path` or `File`. It leaves the
 paths on either path argument, and keeps a `Path.getFileName()` destination
 quiet. Focused cases passed (**4 tests**); graph and orchestrator suites
 passed (**1,241 tests**).
+
+### Check both C# copy and move paths (2026-12-25)
+
+The C# native route graph now inspects both path arguments to `File.Copy`,
+`File.Move`, and `Directory.Move`. Request-controlled source or destination
+paths map to CWE-22 CLI findings; a destination constrained by
+`System.IO.Path.GetFileName` stays quiet. Focused cases passed (**5 tests**),
+and graph plus orchestrator suites passed (**1,246 tests**). Other overloads
+and wrapper-based sanitizer proofs remain open.

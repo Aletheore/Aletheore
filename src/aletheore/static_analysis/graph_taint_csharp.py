@@ -425,6 +425,7 @@ def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
         "readalltext", "readallbytes", "readalllines", "readlines", "writealltext",
         "writeallbytes", "writealllines", "appendalltext", "appendalllines", "delete",
         "exists", "getfiles", "getdirectories", "getcreationtime", "getlastwritetime",
+        "copy", "move",
     }:
         return False
     if not (qualified.startswith("file.") or qualified.startswith("directory.") or ".file." in qualified or ".directory." in qualified):
@@ -432,10 +433,12 @@ def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     args = _csharp_arguments(call)
     if not args:
         return False
-    path = args[0]
-    if path.type == "invocation_expression" and _csharp_is_path_sanitizer(path, function.source):
-        return False
-    return _csharp_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+    paths = args[:2] if name in {"copy", "move"} else args[:1]
+    return any(
+        not (path.type == "invocation_expression" and _csharp_is_path_sanitizer(path, function.source))
+        and (_csharp_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        for path in paths
+    )
 
 
 def _csharp_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
