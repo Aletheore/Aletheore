@@ -102,6 +102,12 @@ def _is_full_read(tool_input: dict[str, Any]) -> bool:
     return "offset" not in tool_input and "limit" not in tool_input
 
 
+def _resolve_target(cwd: str, file_path: str) -> tuple[Path, str]:
+    raw = Path(file_path)
+    target = raw if raw.is_absolute() else Path(cwd) / raw
+    return target, os.path.realpath(target)
+
+
 def _pre_read_decision(payload: dict[str, Any], *, record_meter_event: bool = False) -> dict[str, Any] | None:
     """Build the hook decision; meter only when called from the enabled hook entry point."""
     tool_input = payload.get("tool_input")
@@ -116,12 +122,15 @@ def _pre_read_decision(payload: dict[str, Any], *, record_meter_event: bool = Fa
     state_path = _state_path(Path(cwd), session_id)
     if state_path is None:
         return None
+    target, state_key = _resolve_target(cwd, file_path)
     state = _load_state(state_path)
-    record = state.get(file_path)
+    record = state.get(state_key)
+    if not isinstance(record, dict):
+        record = state.get(file_path)
     if not isinstance(record, dict):
         return None
 
-    digest = _file_digest(Path(file_path))
+    digest = _file_digest(target)
     if digest is None:
         return None
     current_hash, current_size = digest
@@ -181,13 +190,14 @@ def record_read(payload: dict[str, Any]) -> None:
     state_path = _state_path(Path(cwd), session_id)
     if state_path is None:
         return
-    digest = _file_digest(Path(file_path))
+    target, state_key = _resolve_target(cwd, file_path)
+    digest = _file_digest(target)
     if digest is None:
         return
     current_hash, current_size = digest
 
     state = _load_state(state_path)
-    state[file_path] = {"sha256": current_hash, "size": current_size}
+    state[state_key] = {"sha256": current_hash, "size": current_size}
     _save_state(state_path, state)
 
 
