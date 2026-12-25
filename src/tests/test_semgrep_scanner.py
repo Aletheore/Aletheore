@@ -10,6 +10,7 @@ import pytest
 from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 from aletheore.static_analysis.semgrep_scanner import (
     _CUSTOM_RULES_DIR,
+    _filter_proven_java_crypto_config_findings,
     _filter_proven_python_path_containment_findings,
     _relative_path,
     check_semgrep,
@@ -365,6 +366,40 @@ def test_python_path_filter_removes_only_resolved_containment_sink(tmp_path):
     filtered = _filter_proven_python_path_containment_findings(results, tmp_path)
 
     assert [item["start"]["line"] for item in filtered] == [unsafe_line]
+
+
+def test_java_ecb_fallback_filter_requires_unique_safe_properties_override(tmp_path):
+    source_dir = tmp_path / "src/main/java/example"
+    resources = tmp_path / "src/main/resources"
+    source_dir.mkdir(parents=True)
+    resources.mkdir(parents=True)
+    java = source_dir / "Crypto.java"
+    source = (
+        "class Crypto {\n"
+        "  void encrypt() throws Exception {\n"
+        '    java.util.Properties props = new java.util.Properties();\n'
+        '    props.load(getClass().getClassLoader().getResourceAsStream("crypto.properties"));\n'
+        '    String algorithm = props.getProperty("cipher", "AES/ECB/PKCS5Padding");\n'
+        '    javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance(algorithm);\n'
+        "  }\n"
+        "}\n"
+    )
+    java.write_text(source, encoding="utf-8")
+    config = resources / "crypto.properties"
+    config.write_text("cipher=AES/CCM/NoPadding\n", encoding="utf-8")
+    line = 5
+    finding = {"check_id": "local.weak-crypto-ecb", "path": str(java), "start": {"line": line}}
+
+    assert _filter_proven_java_crypto_config_findings([finding], tmp_path) == []
+
+    config.write_text("cipher=AES/ECB/PKCS5Padding\n", encoding="utf-8")
+    assert _filter_proven_java_crypto_config_findings([finding], tmp_path) == [finding]
+
+    config.write_text("cipher=AES/CCM/NoPadding\n", encoding="utf-8")
+    duplicate = tmp_path / "other" / "crypto.properties"
+    duplicate.parent.mkdir()
+    duplicate.write_text("cipher=AES/GCM/NoPadding\n", encoding="utf-8")
+    assert _filter_proven_java_crypto_config_findings([finding], tmp_path) == [finding]
 
 
 def test_go_ssrf_filter_removes_request_and_response_getters_but_keeps_http_clients(tmp_path):
