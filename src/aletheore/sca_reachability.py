@@ -464,6 +464,13 @@ def _vcpkg_imported_packages(
             body = node.child_by_field_name("body")
             if body is None:
                 continue
+            package_headers = {
+                key for key in package_by_key
+                if any(_VCPKG_C_CPP_APIS[key][0].search(header) for header in headers)
+            }
+            direct_callee_ranges: dict[str, set[tuple[int, int]]] = {
+                key: set() for key in package_headers
+            }
             for call in _walk_nodes(body):
                 if call.type != "call_expression":
                     continue
@@ -471,15 +478,32 @@ def _vcpkg_imported_packages(
                 if function is None:
                     continue
                 callee = _text(source, function)
-                for key, package in package_by_key.items():
-                    header_pattern, api_pattern = _VCPKG_C_CPP_APIS[key]
-                    if any(header_pattern.search(header) for header in headers) and api_pattern.search(callee):
+                for key in package_headers:
+                    package = package_by_key[key]
+                    _header_pattern, api_pattern = _VCPKG_C_CPP_APIS[key]
+                    if api_pattern.search(callee):
+                        direct_callee_ranges[key].add((function.start_byte, function.end_byte))
                         calls.append({
                             "package": package,
                             "file": relative,
                             "caller": caller,
                             "line": call.start_point[0] + 1,
                         })
+            for reference in _walk_nodes(body):
+                if reference.type not in {
+                    "identifier", "field_identifier", "namespace_identifier", "qualified_identifier",
+                }:
+                    continue
+                for key in package_headers:
+                    _header_pattern, api_pattern = _VCPKG_C_CPP_APIS[key]
+                    if (
+                        api_pattern.search(_text(source, reference))
+                        and not any(
+                            start <= reference.start_byte and reference.end_byte <= end
+                            for start, end in direct_callee_ranges[key]
+                        )
+                    ):
+                        uncertain.add(package_by_key[key])
     return calls, skips, uncertain, recognized, cli_entrypoints
 
 
