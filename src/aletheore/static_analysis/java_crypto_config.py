@@ -5,9 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from aletheore.safe_io import read_text_or_none
+
 
 _ECB = re.compile(r"(?i)(?:AES\s*/\s*ECB|AES[-_](?:128|192|256)[-_]ECB)")
 _SAFE_EXPLICIT_MODE = re.compile(r"(?i)(?:/|-)(?:CBC|GCM|CCM|CFB|OFB|CTR|XTS|KW)(?:/|-|$)")
+_MAX_PROPERTIES_BYTES = 1_000_000
 
 
 def _java_string(value: str) -> str:
@@ -28,10 +31,10 @@ def _resource_override_is_safe(root: Path, name: str, key: str) -> bool:
     if len(matches) != 1:
         return False
 
-    try:
-        lines = matches[0].read_text(encoding="ISO-8859-1").splitlines()
-    except (OSError, UnicodeError):
+    properties = read_text_or_none(matches[0], encoding="ISO-8859-1", max_bytes=_MAX_PROPERTIES_BYTES)
+    if properties is None:
         return False
+    lines = properties.splitlines()
     values: list[str] = []
     for line in lines:
         stripped = line.lstrip()
