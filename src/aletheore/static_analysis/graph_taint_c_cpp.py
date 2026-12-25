@@ -59,6 +59,10 @@ _SQL_SINK_ARGUMENTS = {
 }
 _XML_ENTITY_OPTIONS = {"XML_PARSE_NOENT", "XML_PARSE_DTDLOAD", "XML_PARSE_DTDATTR", "XML_PARSE_DTDVALID"}
 _SQL_STRING_BUILDERS = {"sprintf", "snprintf", "vsprintf", "vsnprintf", "strcat", "strncat"}
+_C_CPP_SENSITIVE_VALUE = re.compile(
+    r"\b(?:authorization|password|passwd|secret|token|api[_-]?key|credential|cookie|session)\b",
+    re.IGNORECASE,
+)
 
 
 def _c_input_output_index(call, source: bytes) -> int | None:
@@ -1033,6 +1037,11 @@ _contains = fx_contains(_contains_base)
 
 def _node_is_source(node, source: bytes) -> bool:
     return _is_external_source(_text(source, node))
+
+
+def _c_sensitive_source(node, source: bytes) -> bool:
+    text = _text(source, node)
+    return _node_is_source(node, source) and bool(_C_CPP_SENSITIVE_VALUE.search(text))
 
 
 def _source_buffers(function: dict) -> tuple[set[str], int | None]:
@@ -2213,6 +2222,27 @@ def _log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
         function["source"], args[1]
     ).strip() in {"stderr", "::stderr"} and _contains(args[0], function["source"], tainted) and not _c_cpp_header_log_sanitized(
         args[0], function["source"], tainted, function, call.start_byte,
+    )
+
+
+def _sensitive_log_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    """Match visibly sensitive values sent to the same C logging APIs as log-flow analysis."""
+    name = _call_name(call, function["source"])
+    args = _arguments(call)
+    if name in {"syslog", "vsyslog"}:
+        values = args[2:]
+    elif name in {"fprintf", "vfprintf"}:
+        if len(args) < 3 or _text(function["source"], args[0]).strip() not in {"stderr", "::stderr"}:
+            return False
+        values = args[2:]
+    elif name == "fputs" and len(args) >= 2 and _text(function["source"], args[1]).strip() in {"stderr", "::stderr"}:
+        values = args[:1]
+    else:
+        return False
+    return any(
+        (_c_sensitive_source(value, function["source"]) or _contains(value, function["source"], tainted))
+        and not _c_cpp_header_log_sanitized(value, function["source"], tainted, function, call.start_byte)
+        for value in values
     )
 
 
@@ -3632,7 +3662,14 @@ def _c_html_model(index: dict[tuple[str, str], dict]) -> ClassModel:
 
 
 def _c_models(index: dict[tuple[str, str], dict]) -> dict[str, ClassModel]:
-    return {"general": _c_model(index), "html": _c_html_model(index)}
+    def sensitive_names_at(function, seeds, before_byte=None, fx=None):
+        return _tainted_names(index[function.key], seeds, before_byte, None, fx)
+
+    sensitive = ClassModel(
+        "sensitive", sensitive_names_at, _c_sensitive_source, _contains_base,
+        lambda _node, _source: False,
+    )
+    return {"general": _c_model(index), "sensitive": sensitive, "html": _c_html_model(index)}
 
 
 def _c_html_response_header_before(function: dict, sink) -> bool:
@@ -3881,7 +3918,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         numeric_validators_by_caller.setdefault(caller_key, set()).add(
             (edge.callee.rsplit(".", 1)[-1], call.start_point[0] + 1, callee_column)
         )
-    models = {"general": _c_model(unique), "path": _c_path_model(unique)}
+    models = _c_models(unique)
+    models["path"] = _c_path_model(unique)
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
     flow = Flow(_C_ADAPTER, by_fn, outgoing, models)
@@ -3928,14 +3966,15 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 continue
             flow_source_file = returned_sources[0].source_file or root["path"]
             source_line = returned_sources[0].source_line
-        pending: list[tuple[dict, frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), ())
+        pending: list[tuple[dict, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, tainted_names, path_names, hops = pending.pop()
+            current, tainted_names, path_names, sensitive_seed_names, hops = pending.pop()
             fx = flow.effects(current["fn"], model)
+            sensitive_fx = flow.effects(current["fn"], models["sensitive"])
             path_fx = flow.effects(current["fn"], models["path"])
-            state = (current["path"], current["name"], tainted_names, path_names, root["path"], source_line)
+            state = (current["path"], current["name"], tainted_names, path_names, sensitive_seed_names, root["path"], source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -3945,6 +3984,9 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         (current["path"], current["name"]), set()
                     ) if root_has_nul_terminated_source else set()
                     tainted = _tainted_names(current, set(tainted_names), sink.start_byte, numeric_validators, fx)
+                    sensitive_names = _tainted_names(
+                        current, set(sensitive_seed_names), sink.start_byte, None, sensitive_fx,
+                    )
                     path_tainted = _tainted_names(
                         current, set(path_names), sink.start_byte, None, path_fx,
                         path_sanitizers=True,
@@ -3975,11 +4017,13 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         sql = _sql_sink_tainted(current, sink, tainted)
                         xxe = _xml_entity_sink_tainted(current, sink, tainted)
                         log_flow = _log_sink_tainted(current, sink, tainted)
+                        sensitive_log_flow = _sensitive_log_sink_tainted(current, sink, sensitive_names)
                         header_flow = _c_header_sink_tainted(current, sink, tainted)
-                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not xxe and not log_flow and not header_flow:
+                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not xxe and not log_flow and not header_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
+                        "c-cpp-graph-sensitive-data-in-logs" if sensitive_log_flow and not log_flow else
                         "c-cpp-graph-untrusted-ssrf-url" if ssrf else
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
@@ -3994,7 +4038,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     if identity in seen:
                         continue
                     seen.add(identity)
-                    guard = guard_annotation("c_cpp", flow, root["fn"], hops, current["fn"], sink, set(tainted), rule_id)
+                    guard = guard_annotation("c_cpp", flow, root["fn"], hops, current["fn"], sink, set(tainted | sensitive_names), rule_id)
                     fixed_buffer = (
                         _tainted_write_to_fixed_char_array(current, sink)
                         if vulnerable and cwe == "CWE-120" else None
@@ -4002,6 +4046,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
                         "rule_name": (
+                            "Sensitive external data may reach a C/C++ log sink through resolved calls"
+                            if sensitive_log_flow and not log_flow else
                             "External input may reach an outbound HTTP URL through resolved C/C++ calls"
                             if ssrf else "External input may reach shell execution through resolved C/C++ calls"
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
@@ -4013,11 +4059,13 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if cwe != "CWE-134" else "External input may control a C/C++ format string through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-611" if xxe else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
+                        "cwe": ["CWE-532" if sensitive_log_flow and not log_flow else "CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-611" if xxe else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
                         "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or xxe or log_flow or header_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
+                            "Sensitive external data reaches a C/C++ log sink through Aletheore's resolved call graph; redact credentials and avoid logging request bodies."
+                            if sensitive_log_flow and not log_flow else
                             "External C/C++ input reaches an outbound HTTP URL setting through Aletheore's resolved call graph; validate the destination against an explicit allowlist."
                             if ssrf else "External C/C++ input reaches shell execution through Aletheore's resolved call graph; avoid system/popen or pass validated arguments to a fixed executable."
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
@@ -4046,6 +4094,15 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             "buffer_candidate": fixed_buffer,
                         })
                     findings[-1]["guard"] = guard
+                    if sensitive_log_flow and log_flow:
+                        sensitive_finding = dict(findings[-1])
+                        sensitive_finding.update({
+                            "rule_id": "c-cpp-graph-sensitive-data-in-logs",
+                            "rule_name": "Sensitive external data may reach a C/C++ log sink through resolved calls",
+                            "cwe": ["CWE-532"],
+                            "message": "Sensitive external data reaches a C/C++ log sink through Aletheore's resolved call graph; redact credentials and avoid logging request bodies.",
+                        })
+                        findings.append(sensitive_finding)
             for edge in outgoing.get((current["path"], current["name"]), ()):
                 target = unique.get((edge.callee_file, edge.callee))
                 if target is None or target["line"] != edge.callee_line:
@@ -4055,13 +4112,19 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     continue
                 tainted = _tainted_names(current, set(tainted_names), call.start_byte, None, fx)
                 transferred = flow.transfer(current["fn"], call, target["fn"], tainted, model)
+                sensitive_names = _tainted_names(
+                    current, set(sensitive_seed_names), call.start_byte, None, sensitive_fx,
+                )
+                sensitive_transferred = flow.transfer(
+                    current["fn"], call, target["fn"], sensitive_names, models["sensitive"],
+                )
                 path_tainted = _tainted_names(
                     current, set(path_names), call.start_byte, None, path_fx, path_sanitizers=True,
                 )
                 path_transferred = flow.transfer(current["fn"], call, target["fn"], path_tainted, models["path"])
-                if transferred or path_transferred:
+                if transferred or path_transferred or sensitive_transferred:
                     pending.append((
-                        target, frozenset(transferred), frozenset(path_transferred),
+                        target, frozenset(transferred), frozenset(path_transferred), frozenset(sensitive_transferred),
                         (*hops, {"file": current["path"], "line": edge.line, "callee": edge.callee}),
                     ))
         if len(states_seen) >= _MAX_FLOW_STATES:

@@ -598,6 +598,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-xxe"
                         else "external-input-to-log-injection"
                         if finding.get("rule_id") == "c-cpp-graph-log-injection"
+                        else "external-input-to-sensitive-data-in-logs"
+                        if finding.get("rule_id") == "c-cpp-graph-sensitive-data-in-logs"
                         else "request-input-to-header-log-injection"
                         if finding.get("rule_id") == "c-cpp-graph-header-injection"
                         else "external-input-to-xss"
@@ -855,6 +857,7 @@ def annotate_route_reachable_findings(
                             "kotlin-graph-sensitive-data-in-logs",
                             "swift-graph-sensitive-data-in-logs",
                             "rust-graph-sensitive-data-in-logs",
+                            "c-cpp-graph-sensitive-data-in-logs",
                         }
                         else "request-input-to-sql"
                     ),
