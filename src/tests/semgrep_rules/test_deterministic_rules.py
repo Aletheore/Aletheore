@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 36001)
-Total output lines: 2422
+Warning: truncated output (original token count: 36021)
+Total output lines: 2423
 
 """Real-Semgrep fixtures for deterministic Python correctness rules."""
 
@@ -400,7 +400,7 @@ CASES = [
     ("javascript-shared-global-mutation", "shared-global/javascript-local.js"),
     ("javascript-shared-global-mutation", "shared-global/typescript-positive.ts"),
     ("javascript-shared-global-mutation", "shared-global/typescript-local.ts"),
-    ("go-shared-global-mutation-in-gorou…24001 tokens truncated…int_languages),
+    ("go-shared-global-mutation-in-gorou…24021 tokens truncated…int_languages),
             "positive fixtures": sorted(supported - positive_languages),
         }
     missing = {

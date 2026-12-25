@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 138158)
-Total output lines: 8541
+Warning: truncated output (original token count: 138211)
+Total output lines: 8544
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -193,12 +193,7 @@ Flask/Django, Express, Spring MVC, Rails and Gin request sources.
 | Lock-order aliases | The current scanner resolves local variable aliases, direct helper-parameter mappings, and bounded same-file helper-summary chains up to four levels, including a wrapper summary used from another file. Tests cover reversed identities and safe identical orders across all 13 supported languages. Any reassignment that cannot be proven to retain a lock identity invalidates the prior alias; conditional and short-circuit writes are handled conservatively before later lock events or helper-call instantiation. | Dynamic dispatch, ambiguous same-name overloads, and call chains deeper than four remain unresolved; keep those limits explicit. |
 | SQL index dialects | Existing positive fixtures cover PostgreSQL, SQL Server, SQLite, and MySQL inline indexes. Added a parametrized negative-index case for PostgreSQL `USING btree`, SQL Server `NONCLUSTERED`/bracketed identifiers, SQLite, and MariaDB's MySQL-compatible inline `KEY` syntax. Follow-up coverage models PostgreSQL/SQLite partial and SQL Server filtered index predicates: a query receives index credit only when its same-table predicate visibly includes the filter, not when it appears only on one side of `OR` or on the other alias of a self-join. Complex predicate implication is not guessed. Predicate parsing also recognizes PostgreSQL `ILIKE` plus standard `BETWEEN` and `SIMILAR TO` filters, with existing indexed controls remaining quiet. Simple one-argument function indexes such as `lower(email)` are matched only against the same query expression; plain-column or different-function predicates do not inherit that index credit. Simple `GROUP BY` columns are checked against matching index prefixes and equality-constrained leading keys; an equality under a filter containing `OR` no longer counts as a guaranteed prefix for every row. Grouping expressions remain unmodeled. Complex expression indexes remain unmodeled. The scanner is a bounded SQL-pattern hint, not a database planner. | Run `test_schema_index_scanner.py`; retain explicit supported syntax and add other dialect-specific index forms only with fixtures. |
 | Path traversal source coverage | Java now models servlet `getHeader`/`getHeaders`, imported and fully qualified cookie loops, along with the existing parameter maps/arrays, query strings, Spring route arguments and filesystem sinks. Fixtures include unsafe direct/enumerated headers and imported cookies plus an unrelated-header/fixed-file negative control. The focused pinned OWASP Java profile reports 49 TP, 44 FP, 84 FN and 91 TN across 268 CWE-22 cases (52.7% precision, 36.8% recall). Constant-branch flows account for some safe-labeled alerts; no benchmark-specific suppression was added, and the rule remains an INFO hint. | Add branch-aware proof and more independently reviewed repository cases before changing confidence. |
-| SQL injection parameter binding | All 13 supported source languages have unsafe-flow and safe parameter-binding fixtures. Java now covers servlet header, cookie-loop, and parameter map/array sources; JDBC `prepareCall`/`prepareStatement`, typed `Statement.execute`/`executeUpdate` overloads, and `addBatch(String)`; Spring `JdbcTemplate` query/batch/update/execute APIs including `queryForRowSet`/`queryForLong`/`queryForInt`; and typed JPA/Hibernate native SQL and HQL sinks. C now models libmicrohttpd query parameters and C++ models Crow URL parameters as sources, with concatenated SQL positives and bound SQLite controls. Literal SQL templates with separately bound values remain safe controls; untyped `MessageDigest.update` is explicitly tested as a non-sink. Explicit primitive-number sanitizer models and paired safe-flow controls are present for all 13 languages. Python `decimal.Decimal`, JavaScript `BigInt`, and fully qualified Java `BigInteger`/`BigDecimal` constructors are also modeled with safe-flow controls. A custom Python `Decimal` class and Java `BigInteger` class with the same short names remain findings, so user-defined types are not trusted as numeric sanitizers. For Go, `strconv.Atoi`/`ParseInt` tuple handling and `strconv.Itoa` are fixture-verified against net/http and typed Gin `Context` sources; Gin sources are constrained to typed handlers to avoid the `Query()` collision with net/http `URL.Query()`. The initial focused pinned OWASP Java profile found 227 TP, 137 FP, 45 FN and 95 TN across…126158 tokens truncated… quiet. Focused regressions passed
-(**5 tests**); graph and orchestrator suites passed (**1,255 tests**).
-
-### Check Ruby File and FileUtils multi-path operations (2026-12-25)
-
-The Ruby native route graph now checks both arguments to `File.rename`,
+| SQL injection parameter binding | All 13 supported source languages have unsafe-flow and safe parameter-binding fixtures. Java now covers servlet header, cookie-loop, and parameter map/array sources; JDBC `prepareCall`/`prepareStatement`, typed `Statement.execute`/`executeUpdate` overloads, and `addBatch(String)`; Spring `JdbcTemplate` query/batch/update/execute APIs including `queryForRowSet`/`queryForLong`/`queryForInt`; and typed JPA/Hibernate native SQL and HQL sinks. C now models libmicrohttpd query parameters and C++ models Crow URL parameters as sources, with concatenated SQL positives and bound SQLite controls. Literal SQL templates with separately bound values remain safe controls; untyped `MessageDigest.update` is explicitly tested as a non-sink. Explicit primitive-number sanitizer models and paired safe-flow controls are present for all 13 languages. Python `decimal.Decimal`, JavaScript `BigInt`, and fully qualified Java `BigInteger`/`BigDecimal` constructors are also modeled with safe-flow controls. A custom Python `Decimal` class and Java `BigInteger` class with the same short names remain findings, so user-defined types are not trusted as numeric sanitizers. For Go, `strconv.Atoi`/`ParseInt` tuple handling and `strconv.Itoa` are fixture-verified against net/http and typed Gin `Context` sources; Gin sources are constrained to typed handlers to avoid the `Query()` collision with net/http `URL.Query()`. The initial focused pinned OWASP Java profile found 227 TP, 137 FP, 45 FN and 95 TN across…126211 tokens truncated…cks both arguments to `File.rename`,
 `File.link`, `File.symlink`, and `FileUtils.cp`, `cp_r`, and `mv`; `FileUtils.mkdir_p`
 checks its destination. Request-controlled source or destination paths
 produce CWE-22 findings, while `File.basename` on a move destination stays
@@ -548,14 +543,17 @@ deterministic Semgrep suite.
 ### JWT inline-claims expiry hint (2026-12-26)
 
 - Added a LOW-confidence INFO hint for common inline JWT signing calls in
-  Python, JavaScript/TypeScript, Go, Rust, Ruby, PHP, and Java/Kotlin JJWT
-  builder chains. The rule checks for a visible `exp` claim in inline payloads,
-  a visible `expiresIn` option in Node signing calls, and expiration calls or
-  `exp` claims in JJWT builder chains.
-- Positive fixtures cover all nine source-language syntax forms; safe
+  Python, JavaScript/TypeScript, Go, Rust, Ruby, PHP, Java/Kotlin JJWT builder
+  chains, and the .NET `JwtSecurityToken` named-argument constructor. The rule
+  checks for a visible `exp` claim in inline payloads, a visible `expiresIn`
+  option in Node signing calls, expiration calls or `exp` claims in JJWT builder
+  chains, and `expires:` in .NET constructors with named claims and credentials.
+- Positive fixtures cover all ten source-language syntax forms; safe
   controls cover explicit expiry claims and signing options. The rule remains
   advisory because expiry requirements are policy-specific and variable
   claim objects or library wrappers cannot be resolved by this syntax match.
+  Swift and C/C++ JWT libraries have no single API shape this rule can safely
+  assume.
 - Comment-only positive examples, including inline block comments, remain
   quiet through a paired comment exclusion; a real-Semgrep regression exposed
   and fixed this generic-regex false positive.
