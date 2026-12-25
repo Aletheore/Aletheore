@@ -8339,6 +8339,6 @@ The cross-language cookie review hint no longer goes quiet when only one recogni
 
 ### Obsolete cipher coverage (2026-12-26)
 
-- Added a LOW-confidence INFO CWE-327 hint for DES, 3DES/DESede, and RC4 API use, with positive and safe controls in all 13 supported languages. The complete local deterministic marked-line catalog test passed.
+- Added a LOW-confidence INFO CWE-327 hint for DES, 3DES/DESede, and RC4 API use, with two positive API examples (DES-family and RC4) plus a modern AEAD safe control in all 13 supported languages. The complete local deterministic marked-line catalog test passed.
 - Pinned OWASP Benchmark Java 1.2 rule-only replay (Semgrep 1.177.0): new rule **130 TP / 0 FP / 0 FN / 116 TN** on 246 scorable CWE-327 cases. Existing AES/ECB hint alone: **0 / 27 / 130 / 89**. Combined: **130 / 27 / 0 / 89** (82.8% precision, 100% recall); all 27 remaining false positives come from the older ECB hint.
 - Scan/label hashes, reproduction command, and scope limitations are recorded in `benchmarks/deterministic-sast-corpora/OWASP_BENCHMARK_JAVA_2026-12-19.md`. This is planted-benchmark rule evidence, not held-out full-catalog precision evidence.
