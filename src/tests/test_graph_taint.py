@@ -2806,25 +2806,28 @@ def test_javascript_route_local_path_flow_and_basename_control(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("import_statement", "call_name"),
+    ("extension", "import_statement", "call_expression"),
     [
-        ('import { readFileSync as load } from "node:fs";\\n', "load"),
-        ('const { readFileSync: load } = require("fs");\\n', "load"),
+        (".js", 'import { readFileSync as load } from "node:fs";\n', "load(req.query.name);"),
+        (".js", 'const { readFileSync: load } = require("fs");\n', "load(req.query.name);"),
+        (".js", 'import * as io from "node:fs";\n', "io.readFileSync(req.query.name);"),
+        (".js", 'const io = require("fs");\n', "io.readFileSync(req.query.name);"),
+        (".ts", 'import * as io from "node:fs/promises";\n', "io.readFile(req.query.name);"),
     ],
 )
 def test_javascript_route_local_path_flow_resolves_imported_fs_aliases(
-    tmp_path, import_statement, call_name,
+    tmp_path, extension, import_statement, call_expression,
 ):
     repo = _js_repo(
         tmp_path,
-        ".js",
-        import_statement + f"function handler(req) {{ {call_name}(req.query.name); }}\n",
+        extension,
+        import_statement + f"function handler(req) {{ {call_expression} }}\n",
         "",
     )
-    endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
+    endpoints = [{"file": f"app{extension}", "handler": "handler", "path": "/files/:name"}]
 
     findings, skipped = find_javascript_graph_sql_candidates(
-        repo, build_call_graph(repo, ["javascript"]), endpoints,
+        repo, build_call_graph(repo, ["javascript" if extension == ".js" else "typescript"]), endpoints,
     )
 
     path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
@@ -2839,6 +2842,24 @@ def test_javascript_graph_does_not_treat_shadowed_imported_fs_alias_as_sink(tmp_
         ".js",
         'import { readFileSync as load } from "fs";\n'
         "function handler(req) { { const load = value => value; load(req.query.name); } }\n",
+        "",
+    )
+    endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]), endpoints,
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
+def test_javascript_graph_does_not_treat_project_import_as_filesystem_sink(tmp_path):
+    repo = _js_repo(
+        tmp_path,
+        ".js",
+        'import { readFileSync as load } from "./project-storage";\n'
+        "function handler(req) { load(req.query.name); }\n",
         "",
     )
     endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
