@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 128448)
-Total output lines: 7927
+Warning: truncated output (original token count: 128547)
+Total output lines: 7935
 
 # Deterministic scanner coverage audit — 2026-12-19
 
@@ -1313,12 +1313,7 @@ claim arbitrary variable, helper, or cross-file dataflow.
 
 The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
 on Semgrep 1.177.0, including expected finding-line checks and safe controls.
-The work was pushed in commits `f…78448 tokens truncated…w treats path arguments to `FileInputStream`,
-`FileOutputStream`, `FileReader`, `FileWriter`, `RandomAccessFile`, `ZipFile`,
-and `JarFile` as filesystem sinks. It also follows tainted `File` receivers
-through metadata and mutation methods such as `exists`, `isDirectory`,
-`canRead`, `delete`, and `listFiles`. Path-specific taint propagation keeps
-constant-dead assignments and proven safe collection reads quiet while
+The work was pushed in commits `f…78547 tokens truncated…lection reads quiet while
 preserving taint across null-fallback branches.
 
 The local OWASP Benchmark Java CWE-22 replay covered all 268 expected cases
@@ -2980,3 +2975,11 @@ paths map to CWE-22 CLI findings; a destination constrained by
 `System.IO.Path.GetFileName` stays quiet. Focused cases passed (**5 tests**),
 and graph plus orchestrator suites passed (**1,246 tests**). Other overloads
 and wrapper-based sanitizer proofs remain open.
+
+### Check both Rust copy, rename, and hard-link paths (2026-12-25)
+
+The Rust native route graph now checks both arguments to `std::fs::copy`,
+`rename`, and `hard_link`. Request-controlled source or destination paths
+produce CWE-22 CLI findings; a `Path::file_name()` destination remains quiet.
+Focused regressions passed (**4 tests**); graph and orchestrator suites
+passed (**1,250 tests**).

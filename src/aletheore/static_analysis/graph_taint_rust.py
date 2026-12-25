@@ -541,6 +541,7 @@ def _rust_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     if name not in {
         "read", "read_to_string", "read_dir", "write", "remove_file", "remove_dir",
         "remove_dir_all", "metadata", "symlink_metadata", "open",
+        "copy", "rename", "hard_link",
     }:
         return False
     if not any(prefix in qualified for prefix in ("std::fs::", "fs::", "file::", "file.")):
@@ -548,10 +549,12 @@ def _rust_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     args = _rust_arguments(call)
     if not args:
         return False
-    path = args[0]
-    if path.type == "call_expression" and _rust_is_path_sanitizer(path, function.source):
-        return False
-    return _rust_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+    paths = args[:2] if name in {"copy", "rename", "hard_link"} else args[:1]
+    return any(
+        not (path.type == "call_expression" and _rust_is_path_sanitizer(path, function.source))
+        and (_rust_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        for path in paths
+    )
 
 
 def _rust_edge_call(function: _Function, edge: CallEdge):
