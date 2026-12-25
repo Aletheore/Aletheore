@@ -212,6 +212,8 @@ def test_python_cors_candidate_requires_credentials_on_same_response(tmp_path):
         ('request.headers.get("Origin")', "", True),
         ('request.args.get("origin")', "", False),
         ('request.headers.get("Origin")', '    origin = "https://trusted.example"\n', False),
+        ('request.headers.get("Origin")', '    if condition:\n        origin = "https://trusted.example"\n', True),
+        ('"https://trusted.example"', '    if condition:\n        origin = request.headers.get("Origin")\n', True),
     ],
 )
 def test_python_cors_reflection_tracks_local_origin_alias_and_overwrite(
@@ -1609,6 +1611,8 @@ def test_javascript_cors_candidate_requires_credentials_on_same_response(tmp_pat
         ("req.headers.origin", "", True),
         ("req.query.origin", "", False),
         ("req.headers.origin", '  origin = "https://trusted.example";\n', False),
+        ("req.headers.origin", '  if (condition) { origin = "https://trusted.example"; }\n', True),
+        ('"https://trusted.example"', '  if (condition) { origin = req.headers.origin; }\n', True),
     ],
 )
 def test_javascript_cors_reflection_tracks_local_origin_alias_and_overwrite(

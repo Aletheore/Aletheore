@@ -369,16 +369,27 @@ def _js_is_origin_source(node, source: bytes) -> bool:
 def _js_origin_names_at(function: _Function, seeds: set[str], before_byte: int | None, fx=None) -> set[str]:
     """Resolve Origin aliases and graph-transferred values up to a sink."""
     names = set(seeds)
+    conditional_nodes = {
+        "if_statement", "else_clause", "switch_statement", "switch_case", "for_statement",
+        "for_in_statement", "while_statement", "do_statement", "try_statement", "catch_clause",
+    }
     for assignment, left, right in _js_assignments(function, fx):
         if before_byte is not None and assignment.start_byte >= before_byte:
             break
         if left is None or right is None or left.type != "identifier":
             continue
         target = _text(function.source, left)
+        parent = assignment.parent
+        conditional = False
+        while parent is not None and parent != function.node:
+            if parent.type in conditional_nodes:
+                conditional = True
+                break
+            parent = parent.parent
         flows = _js_is_origin_source(right, function.source) or (
             fx.flows(right, names) if fx is not None else _contains_identifier_base(right, function.source, names)
         )
-        if flows:
+        if flows or conditional and target in names:
             names.add(target)
         else:
             names.discard(target)

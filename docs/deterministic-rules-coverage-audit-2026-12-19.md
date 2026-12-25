@@ -7664,3 +7664,16 @@ all 13 supported languages. The upload scanner suite passed (**10 tests**),
 the mapped-evidence integration test passed (**1 test**), Ruff passed, and
 `git diff --check` passed. The checks remain lexical hints and do not prove
 that an allowlist or bound is appropriate.
+
+### Preserve request-Origin aliases across conditional writes (2026-12-25)
+
+The native Python and JavaScript/TypeScript CORS graph passes now retain
+request-Origin provenance when a local alias is reassigned inside conditional
+control flow. A conditional fixed-origin overwrite no longer hides the request
+value on paths where that branch does not run; a conditional request-Origin
+assignment is likewise treated as a possible source. Unconditional fixed
+overwrites and query-parameter controls remain quiet. The focused CORS alias
+regressions passed (**10 tests**), Ruff passed, and `git diff --check` passed.
+This is a conservative may-flow for Python and JavaScript/TypeScript; the
+equivalent conditional-alias treatment remains to be audited in the other
+supported native graph passes.

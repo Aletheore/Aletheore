@@ -841,6 +841,11 @@ def _python_origin_names_at(
 ) -> set[str]:
     """Resolve request-Origin aliases and graph-transferred values up to a sink."""
     names = set(seeds)
+    conditional_nodes = {
+        "if_statement", "elif_clause", "else_clause", "for_statement", "while_statement",
+        "try_statement", "except_clause", "finally_clause", "with_statement", "match_statement",
+        "case_clause",
+    }
     for item in function.assignments:
         if before_byte is not None and item.start_byte >= before_byte:
             break
@@ -848,10 +853,17 @@ def _python_origin_names_at(
         if left is None or right is None or left.type != "identifier":
             continue
         target = _text(function.source, left)
+        parent = item.parent
+        conditional = False
+        while parent is not None and parent != function.node:
+            if parent.type in conditional_nodes:
+                conditional = True
+                break
+            parent = parent.parent
         flows = _python_is_origin_source(right, function.source) or (
             fx.flows(right, names) if fx is not None else _contains_identifier_base(right, function.source, names)
         )
-        if flows:
+        if flows or conditional and target in names:
             names.add(target)
         else:
             names.discard(target)
