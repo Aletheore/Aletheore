@@ -1187,6 +1187,28 @@ def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return False
 
 
+def _java_xpath_sink(
+    function: _Function, call, tainted: set[str], class_index: dict[str, list[dict[str, object]]],
+) -> bool:
+    """Match request-tainted XPath expressions on a declared XPath receiver."""
+    if _java_call_name(call, function.source).casefold() not in {"evaluate", "compile"}:
+        return False
+    receiver = call.child_by_field_name("object")
+    if receiver is None or receiver.type != "identifier":
+        return False
+    if not _java_is_declared_receiver_type(
+        function, _text(function.source, receiver), call, {"XPath"}, class_index,
+    ):
+        return False
+    arguments = _java_arguments(call, function.source)
+    if not arguments:
+        return False
+    expression = arguments[0]
+    return _java_is_source(expression, function.source) or _contains_identifier(
+        expression, function.source, tainted,
+    )
+
+
 def _java_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
     """Match request XML parsed by a builder whose factory enables entities."""
     if _java_call_name(call, function.source) != "parse":
@@ -2368,6 +2390,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     html_names = _java_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = _java_is_sql_sink(current, sink, names)
+                        xpath_flow = _java_xpath_sink(current, sink, names, class_index)
                         ssrf_flow = _java_ssrf_sink(current, sink, names, class_index)
                         command_flow = _java_command_sink(current, sink, names, class_index)
                         redirect_flow = _java_open_redirect_sink(current, sink, names)
@@ -2385,7 +2408,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     with use_fx(fx["html"]):
                         xss_flow = _java_is_xss_sink(current, sink, html_names)
                     header_log_flow = _java_header_log_sink(current, sink, names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not xxe_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not xpath_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not template_flow and not xxe_flow and not jndi_flow and not ldap_flow and not nosql_flow and not redos_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _java_arguments(sink, current.source)[-1] if cors_flow else None
@@ -2399,6 +2422,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     if finding_uses_only_proven_dead_java_input(
                         repo_path / current.path, line,
                         set(names | html_names | path_names),
+                        sink_method_names={"evaluate", "compile"} if xpath_flow else None,
                     ):
                         continue
                     flow_prefix = "java-graph-cross-file-" if flow_crosses_file else "java-graph-route-"
@@ -2407,6 +2431,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         flow_prefix + "ssrf" if ssrf_flow else
                         flow_prefix + "command-injection" if command_flow else
                         flow_prefix + "path-traversal" if path_flow else
+                        flow_prefix + "xpath-injection" if xpath_flow else
                         flow_prefix + "reflected-xss" if xss_flow else
                         flow_prefix + "open-redirect" if redirect_flow else
                         flow_prefix + "template-injection" if template_flow else
@@ -2431,7 +2456,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             "Request input may reach an outbound HTTP URL through Aletheore's resolved route call graph"
                             if ssrf_flow else "Request input may reach shell execution through Aletheore's resolved route call graph"
                             if command_flow else "Request input may reach a filesystem operation through Aletheore's resolved route call graph"
-                            if path_flow else "Request input may reach a raw servlet response writer through Aletheore's resolved route call graph"
+                            if path_flow else "Request input may reach an XPath expression through Aletheore's resolved route call graph"
+                            if xpath_flow else "Request input may reach a raw servlet response writer through Aletheore's resolved route call graph"
                             if xss_flow else "Request input may reach an HTTP redirect destination through Aletheore's resolved route call graph"
                             if redirect_flow else "Request input may reach dynamic template source through Aletheore's resolved route call graph"
                             if template_flow else "Request input may reach a Java XML parser with external entities enabled through Aletheore's resolved call graph"
@@ -2443,7 +2469,7 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through Aletheore's resolved route call graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-643" if xpath_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-1336" if template_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-1333" if redos_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -2453,7 +2479,8 @@ def find_java_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             "Request-derived Java input reaches an outbound HTTP URL through Aletheore's resolved route call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Java input reaches shell execution through Aletheore's resolved route call graph; avoid shell interpreters or use a strict allowlist."
                             if command_flow else "Request-derived Java input reaches a filesystem operation through Aletheore's resolved route call graph; constrain it to an approved base directory."
-                            if path_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved route call graph; HTML-encode values before writing into an HTML response."
+                            if path_flow else "Request-derived Java input reaches an XPath expression through Aletheore's resolved route call graph; bind values as XPath variables and keep query structure server-controlled."
+                            if xpath_flow else "Request-derived Java input reaches a raw response writer through Aletheore's resolved route call graph; HTML-encode values before writing into an HTML response."
                             if xss_flow else "Request-derived Java input reaches an HTTP redirect destination through Aletheore's resolved route call graph; accept only local paths or validate against an explicit origin allowlist."
                             if redirect_flow else "Request-derived Java input reaches dynamic template source through Aletheore's resolved route call graph; keep template source static and pass untrusted values as context data."
                             if template_flow else "Request-derived Java XML reaches a parser with external entity processing explicitly enabled; disable DTD and external entity features for untrusted input."
