@@ -8306,10 +8306,10 @@ passed.
 
 ### Resolve aliased JavaScript filesystem sinks in graph taint (2026-12-26)
 
-The native JavaScript/TypeScript route graph now recognizes explicitly
-imported filesystem functions through ESM aliases and CommonJS destructuring,
-including Node's `fs` and `fs/promises` module names. Request-controlled
-paths passed to renamed `readFileSync` calls produce CWE-22 route findings;
-local declarations or assignments shadowing the imported name stay quiet.
-The graph-taint and orchestrator suites passed (**1,294 tests**); Ruff,
-`py_compile`, and `git diff --check` passed.
+The native JavaScript/TypeScript route graph now recognizes named imports and
+renamed filesystem namespaces through ESM and CommonJS forms, including
+Node's `fs` and `fs/promises` module names. Request-controlled paths passed
+to renamed read and write operations produce CWE-22 route findings; local
+declarations or assignments shadowing the imported name and same-named imports
+from project modules stay quiet. Graph and orchestrator suites passed (**1,298
+tests**); Ruff, `py_compile`, and `git diff --check` passed.
