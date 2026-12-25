@@ -1052,10 +1052,21 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
     collection_results: dict[int, tuple[str, bool]] = {}
     _java_tainted_names_at(function, seeds, before_byte, fx, collection_results)
     proven_dead_assignments = proven_dead_java_assignment_offsets(function.source)
-    for declaration in fx_steps(function, fx):
-        if declaration.start_byte >= before_byte:
+    assignments_by_start = {assignment.start_byte: assignment for assignment in function.assignments}
+    for step in fx_steps(function, fx):
+        if step.start_byte >= before_byte:
             break
-        if fx_event(declaration, tainted, fx):
+        if fx_event(step, tainted, fx):
+            collection_result = collection_results.get(step.start_byte)
+            if collection_result is not None:
+                name, value_is_tainted = collection_result
+                if value_is_tainted:
+                    tainted.add(name)
+                else:
+                    tainted.discard(name)
+            continue
+        declaration = assignments_by_start.get(step.start_byte)
+        if declaration is None:
             continue
         declarators = [declaration] if declaration.type == "assignment_expression" else [n for n in _walk(declaration) if n.type == "variable_declarator"]
         for assignment in declarators:
@@ -1086,8 +1097,6 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             elif not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
                 tainted.discard(name)
     return tainted
-
-
 def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
     if call.type == "object_creation_expression":
         constructed_type = call.child_by_field_name("type")
