@@ -63,3 +63,20 @@ def test_a_guard_on_an_already_defined_macro_is_not_a_guard(tmp_path):
                     "int f(void){return helper();}\n",
              "b.c": "int helper(void){return 2;}\n"}
     assert not any(e[3] == "resolved" for e in _edges(tmp_path, files))
+
+
+def test_an_object_like_macro_alias_is_not_linked_to_its_own_name(tmp_path):
+    files = {"a.c": "int helper(void){return 1;}\nint other(void){return 2;}\n#define helper other\n"
+                    "int f(void){return (helper)();}\n"}
+    assert not any(e[2] == 1 for e in _edges(tmp_path, files))
+
+
+def test_a_file_scope_pointer_called_plainly_is_not_another_files_function(tmp_path):
+    files = {"a.c": "static int (*run)(int);\nint f(void){return run(1);}\n", "b.c": "int run(int x){return x;}\n"}
+    assert _edges(tmp_path, files) == set()
+
+
+def test_a_prototype_returning_a_function_pointer_is_still_a_function(tmp_path):
+    files = {"a.c": "int (*helper(void))(int);\nint (*helper(void))(int){return 0;}\n"
+                    "int f(void){return (helper)() != 0;}\n"}
+    assert {(e[0], e[2]) for e in _edges(tmp_path, files)} == {("f", 2)}
