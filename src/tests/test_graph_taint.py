@@ -43,6 +43,21 @@ def _route():
     return [{"file": "app.py", "handler": "handler", "path": "/items"}]
 
 
+def _assert_route_local_path_dataflow(repo: Path, language: str, endpoint: dict, rule_id: str) -> None:
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(
+        evidence, modules, [endpoint], repo, build_call_graph(repo, [language]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == rule_id
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-path-traversal"
+    assert path["source"]["file"] == endpoint["file"]
+    assert path["sink"]["file"] == endpoint["file"]
+
+
 def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
     repo = _repo(
         tmp_path,
@@ -2406,6 +2421,33 @@ def test_javascript_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
 
     assert evidence["findings"][0]["rule_id"] == "javascript-graph-cross-file-path-traversal"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_javascript_route_local_path_flow_and_basename_control(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js", "const fs = require('fs');\n"
+        "function handler(req) { fs.readFileSync(req.query.name); }\n", "",
+    )
+    endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name"}]
+    findings, skipped = find_javascript_graph_sql_candidates(repo, build_call_graph(repo, ["javascript"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    _assert_route_local_path_dataflow(repo, "javascript", endpoints[0], "javascript-graph-route-path-traversal")
+
+    safe_root = tmp_path / "safe"
+    safe_root.mkdir()
+    safe_repo = _js_repo(
+        safe_root, ".js", "const fs = require('fs'); const path = require('path');\n"
+        "function handler(req) { fs.readFileSync(path.basename(req.query.name)); }\n", "",
+    )
+    safe_findings, safe_skipped = find_javascript_graph_sql_candidates(
+        safe_repo, build_call_graph(safe_repo, ["javascript"]), endpoints,
+    )
+    assert safe_findings == []
+    assert safe_skipped == []
 
 
 def test_typescript_graph_taint_keeps_parameterized_sql_quiet(tmp_path):
@@ -7565,6 +7607,41 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path
     assert finding["cwe"] == ["CWE-22"]
 
 
+def test_go_graph_taint_detects_route_local_file_read(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "os"\nfunc Handler(fileName string) { os.ReadFile(fileName) }\n',
+        "func Unused() {}\n",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["flow_hops"] == []
+
+
+def test_go_graph_taint_keeps_route_local_filepath_base_control_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("os"; "path/filepath")\nfunc Handler(fileName string) { safe := filepath.Base(fileName); os.ReadFile(safe) }\n',
+        "func Unused() {}\n",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
     repo = _go_repo(
         tmp_path,
@@ -7631,6 +7708,28 @@ def test_go_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
 
     assert evidence["findings"][0]["rule_id"] == "go-graph-cross-file-path-traversal"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_go_route_local_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "os"\nfunc Handler(fileName string) { os.ReadFile(fileName) }\n',
+        "func Unused() {}\n",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "go-graph-route-path-traversal"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-path-traversal"
+    assert path["source"]["file"] == "api.go"
+    assert path["sink"]["file"] == "api.go"
 
 
 def test_go_graph_taint_is_integrated_into_route_dataflow(tmp_path):
@@ -8230,6 +8329,31 @@ def test_php_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
 
     assert evidence["findings"][0]["rule_id"] == "php-graph-cross-file-path-traversal"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_php_route_local_path_flow_and_basename_control(tmp_path):
+    repo = _php_repo(
+        tmp_path, "class Controller { public function handler($fileName) { unlink($fileName); } }\n", "",
+    )
+    endpoints = [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}]
+    findings, skipped = find_php_graph_sql_candidates(repo, build_call_graph(repo, ["php"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "php-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    _assert_route_local_path_dataflow(repo, "php", endpoints[0], "php-graph-route-path-traversal")
+
+    safe_root = tmp_path / "safe"
+    safe_root.mkdir()
+    safe_repo = _php_repo(
+        safe_root, "class Controller { public function handler($fileName) { unlink(basename($fileName)); } }\n", "",
+    )
+    safe_findings, safe_skipped = find_php_graph_sql_candidates(
+        safe_repo, build_call_graph(safe_repo, ["php"]), endpoints,
+    )
+    assert safe_findings == []
+    assert safe_skipped == []
 
 
 def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
@@ -10453,6 +10577,31 @@ def test_rust_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
+def test_rust_route_local_path_flow_and_file_name_control(tmp_path):
+    repo = _rust_repo(
+        tmp_path, 'pub fn handler(file_name: String) { std::fs::read_to_string(file_name); }\n', "",
+    )
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}]
+    findings, skipped = find_rust_graph_sql_candidates(repo, build_call_graph(repo, ["rust"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    _assert_route_local_path_dataflow(repo, "rust", endpoints[0], "rust-graph-route-path-traversal")
+
+    safe_root = tmp_path / "safe"
+    safe_root.mkdir()
+    safe_repo = _rust_repo(
+        safe_root, 'pub fn handler(file_name: String) { let safe = std::path::Path::new(&file_name).file_name(); std::fs::read_to_string(safe.unwrap()); }\n', "",
+    )
+    safe_findings, safe_skipped = find_rust_graph_sql_candidates(
+        safe_repo, build_call_graph(safe_repo, ["rust"]), endpoints,
+    )
+    assert safe_findings == []
+    assert safe_skipped == []
+
+
 def _kotlin_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     (tmp_path / "Controller.kt").write_text(handler, encoding="utf-8")
     (tmp_path / "Db.kt").write_text(helper, encoding="utf-8")
@@ -11039,6 +11188,31 @@ def test_kotlin_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
 
     assert evidence["findings"][0]["rule_id"] == "kotlin-graph-cross-file-path-traversal"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_kotlin_route_local_path_flow_and_file_name_control(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path, 'class Controller { fun handler(fileName: String) { java.io.File(fileName).readText() } }\n', "",
+    )
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}]
+    findings, skipped = find_kotlin_graph_sql_candidates(repo, build_call_graph(repo, ["kotlin"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    _assert_route_local_path_dataflow(repo, "kotlin", endpoints[0], "kotlin-graph-route-path-traversal")
+
+    safe_root = tmp_path / "safe"
+    safe_root.mkdir()
+    safe_repo = _kotlin_repo(
+        safe_root, 'class Controller { fun handler(fileName: String) { val safe = java.io.File(fileName).name; java.io.File(safe).readText() } }\n', "",
+    )
+    safe_findings, safe_skipped = find_kotlin_graph_sql_candidates(
+        safe_repo, build_call_graph(safe_repo, ["kotlin"]), endpoints,
+    )
+    assert safe_findings == []
+    assert safe_skipped == []
 
 
 def _swift_repo(tmp_path: Path, handler: str, helper: str) -> Path:
@@ -11659,6 +11833,33 @@ def test_swift_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
 
     assert evidence["findings"][0]["rule_id"] == "swift-graph-cross-file-path-traversal"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
+
+
+def test_swift_route_local_path_flow_and_file_name_control(tmp_path):
+    repo = _swift_repo(
+        tmp_path, 'struct Controller { func handler(fileName: String) { FileManager.default.contents(atPath: fileName) } }\n', "",
+    )
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}]
+    findings, skipped = find_swift_graph_sql_candidates(repo, build_call_graph(repo, ["swift"]), endpoints)
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "swift-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    _assert_route_local_path_dataflow(repo, "swift", endpoints[0], "swift-graph-route-path-traversal")
+
+    safe_root = tmp_path / "safe"
+    safe_root.mkdir()
+    safe_repo = _swift_repo(
+        safe_root,
+        'import Foundation\nstruct Controller { func handler(fileName: String) { let safe = URL(fileURLWithPath: fileName).lastPathComponent; FileManager.default.contents(atPath: safe) } }\n',
+        "",
+    )
+    safe_findings, safe_skipped = find_swift_graph_sql_candidates(
+        safe_repo, build_call_graph(safe_repo, ["swift"]), endpoints,
+    )
+    assert safe_findings == []
+    assert safe_skipped == []
 
 
 def _c_repo(tmp_path: Path, suffix: str, main: str, helper: str) -> Path:

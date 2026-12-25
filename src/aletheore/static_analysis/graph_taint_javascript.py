@@ -1169,8 +1169,6 @@ def find_javascript_graph_sql_candidates(
                     cors_flow = is_call and _js_cors_reflection_sink(
                         current, sink, set(origin_names), flow.effects(current, origin_model),
                     )
-                    if not cross_file and not prototype_flow and not cors_flow:
-                        continue
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = cross_file and is_call and _js_sql_sink(current, sink, tainted)
@@ -1181,7 +1179,9 @@ def find_javascript_graph_sql_candidates(
                         redos_flow = cross_file and is_call and _js_redos_sink(current, sink, tainted)
                     path_tainted = _js_path_tainted_names_at(current, set(path_seeds), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = cross_file and is_call and _js_path_traversal_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and is_call and _js_path_traversal_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _js_xss_sink(current, sink, html_tainted)
                     header_log_flow = cross_file and _js_header_log_sink(current, sink, tainted)
@@ -1201,7 +1201,8 @@ def find_javascript_graph_sql_candidates(
                         if prototype_flow else "javascript-graph-cors-origin-reflection"
                         if cors_flow else "javascript-graph-cross-file-ssrf"
                         if ssrf_flow else "javascript-graph-cross-file-command-injection"
-                        if command_flow else "javascript-graph-cross-file-path-traversal"
+                        if command_flow else
+                        ("javascript-graph-cross-file-path-traversal" if cross_file else "javascript-graph-route-path-traversal")
                         if path_flow else "javascript-graph-cross-file-reflected-xss"
                         if xss_flow else "javascript-graph-cross-file-open-redirect"
                         if redirect_flow else "javascript-graph-cross-file-template-injection"

@@ -1015,7 +1015,9 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         command_flow = cross_file and _rust_is_command_sink(current, sink, tainted)
                     path_tainted = _rust_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = cross_file and _rust_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _rust_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _rust_is_xss_sink(current, sink, html_tainted)
                     header_log_flow = _rust_header_log_sink(current, sink, tainted) if cross_file else None
@@ -1030,7 +1032,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         "rust-graph-cors-origin-reflection" if cors_flow else
                         "rust-graph-cross-file-ssrf" if ssrf_flow else
                         "rust-graph-cross-file-command-injection" if command_flow else
-                        "rust-graph-cross-file-path-traversal" if path_flow else
+                        ("rust-graph-cross-file-path-traversal" if cross_file else "rust-graph-route-path-traversal") if path_flow else
                         "rust-graph-cross-file-reflected-xss" if xss_flow else
                         "rust-graph-cross-file-header-log-injection" if header_log_flow else
                         "rust-graph-cross-file-sql-injection"

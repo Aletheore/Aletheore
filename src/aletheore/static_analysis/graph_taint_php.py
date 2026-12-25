@@ -762,8 +762,6 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                     cors_flow = _php_cors_reflection_sink(
                         current, sink, set(origin_names), fx["request_origin"],
                     )
-                    if not cross_file and not cors_flow:
-                        continue
                     tainted = _php_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _php_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
@@ -773,7 +771,9 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         redirect_flow = cross_file and _php_is_open_redirect_sink(current, sink, tainted)
                     path_tainted = _php_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = cross_file and _php_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _php_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _php_is_xss_sink(current, sink, html_tainted)
                     header_log_flow = _php_header_log_sink(current, sink, tainted) if cross_file else None
@@ -787,7 +787,7 @@ def find_php_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None,
                         "php-graph-cors-origin-reflection" if cors_flow else
                         "php-graph-cross-file-ssrf" if ssrf_flow else
                         "php-graph-cross-file-command-injection" if command_flow else
-                        "php-graph-cross-file-path-traversal" if path_flow else
+                        ("php-graph-cross-file-path-traversal" if cross_file else "php-graph-route-path-traversal") if path_flow else
                         "php-graph-cross-file-reflected-xss" if xss_flow else
                         "php-graph-cross-file-open-redirect" if redirect_flow else
                         "php-graph-cross-file-header-log-injection" if header_log_flow else

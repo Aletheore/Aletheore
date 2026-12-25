@@ -7694,3 +7694,19 @@ CLI `request-input-to-path-traversal` dataflow category. The full C# graph
 selection passed (**50 tests**), Ruff passed, and `git diff --check` passed.
 This closes route-local sink coverage only; it does not prove general path
 containment or symlink safety, and the candidate remains a hint.
+
+### Detect route-local path traversal in remaining native adapters (2026-12-25)
+
+The JavaScript/TypeScript, PHP, Rust, Kotlin, and Swift graph passes now
+evaluate filesystem sinks in the mapped handler itself, alongside their
+existing cross-file paths. Direct request-derived path values produce CWE-22
+candidates; platform basename or filename controls remain quiet. Findings
+map to CLI `request-input-to-path-traversal` paths with route-local source and
+sink locations. The complete graph-taint module passed (**1,101 tests**),
+including the route-local positives, safe controls, and CLI mapping checks;
+Ruff's `E4`, `E7`, `E9`, and `F` checks passed, as did `py_compile` and
+`git diff --check`. These route-local findings remain LOW-confidence hints;
+the checks do not prove general containment, symlink safety, or path-sensitive
+guard dominance. The complete strict Ruff configuration still reports
+pre-existing findings in these large modules and was not represented as
+passing here.

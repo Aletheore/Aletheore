@@ -869,8 +869,6 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                     cors_flow = _swift_cors_reflection_sink(
                         current, sink, set(origin_names), fx["request_origin"],
                     )
-                    if not cross_file and not cors_flow:
-                        continue
                     tainted = _swift_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _swift_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
@@ -879,7 +877,9 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         command_flow = cross_file and _swift_is_command_sink(current, sink, tainted)
                     path_tainted = _swift_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = cross_file and _swift_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _swift_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _swift_is_xss_sink(current, sink, html_tainted)
                     header_log_flow = _swift_header_log_sink(current, sink, tainted) if cross_file else None
@@ -893,7 +893,7 @@ def find_swift_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | Non
                         "swift-graph-cors-origin-reflection" if cors_flow else
                         "swift-graph-cross-file-ssrf" if ssrf_flow else
                         "swift-graph-cross-file-command-injection" if command_flow else
-                        "swift-graph-cross-file-path-traversal" if path_flow else
+                        ("swift-graph-cross-file-path-traversal" if cross_file else "swift-graph-route-path-traversal") if path_flow else
                         "swift-graph-cross-file-reflected-xss" if xss_flow else
                         "swift-graph-cross-file-header-log-injection" if header_log_flow else
                         "swift-graph-cross-file-sql-injection"
