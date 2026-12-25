@@ -34,6 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
     is_html_sanitizer,
+    is_ldap_filter_sanitizer,
     is_structured_json_source,
     request_source_text,
 )
@@ -421,6 +422,55 @@ def _ruby_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
     # NOENT in the parser options before treating the XML data as entity-enabled.
     options = " ".join(_text(function.source, arg) for arg in args[1:])
     return bool(re.search(r"\b(?:Nokogiri::XML::ParseOptions::)?NOENT\b", options, re.IGNORECASE))
+
+
+def _ruby_is_ldap_filter_sanitized(function: _Function, expression, tainted: set[str]) -> bool:
+    candidates = [
+        node for node in _walk(expression)
+        if _ruby_is_source(node, function.source)
+        or node.type in {"identifier", "instance_variable"}
+        and _text(function.source, node) in tainted
+    ]
+    values = [
+        node for node in candidates
+        if not any(
+            other is not node
+            and node.start_byte <= other.start_byte and other.end_byte <= node.end_byte
+            for other in candidates
+        )
+    ]
+    if not values:
+        return False
+    for value in values:
+        current = value
+        escaped = False
+        while current is not None and current.start_byte >= expression.start_byte and current.end_byte <= expression.end_byte:
+            if current.type == "call":
+                receiver = _text(function.source, current.child_by_field_name("receiver"))
+                qualified = f"{receiver}.{_ruby_call_name(current, function.source)}" if receiver else _ruby_call_name(current, function.source)
+                if is_ldap_filter_sanitizer("ruby", qualified):
+                    escaped = True
+                    break
+            current = current.parent
+        if not escaped:
+            return False
+    return True
+
+
+def _ruby_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+    method = _ruby_call_name(call, function.source).casefold()
+    receiver = _text(function.source, call.child_by_field_name("receiver")).casefold()
+    if method != "construct" or receiver not in {"net::ldap::filter", "ldap::filter"}:
+        return False
+    args = _ruby_arguments(call)
+    if not args:
+        return False
+    filter_expression = args[0]
+    if _ruby_is_ldap_filter_sanitized(function, filter_expression, tainted):
+        return False
+    return _ruby_is_source(filter_expression, function.source) or _contains_identifier(
+        filter_expression, function.source, tainted,
+    )
 
 
 def _ruby_flows(fx, node, source: bytes, names: set[str]) -> bool:
@@ -1007,11 +1057,12 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         redirect_flow = _ruby_is_open_redirect_sink(current, sink, tainted)
                         template_flow = _ruby_is_template_sink(current, sink, tainted)
                         xxe_flow = _ruby_is_xxe_sink(current, sink, tainted)
+                        ldap_flow = _ruby_is_ldap_sink(current, sink, tainted)
                         xss_flow = _ruby_is_xss_sink(current, sink, _ruby_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"]))
                     path_tainted = _ruby_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = _ruby_is_path_sink(current, sink, path_tainted)
-                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow and not path_flow and not template_flow and not xxe_flow:
+                    if not sql_flow and not command_flow and not ssrf_flow and not redirect_flow and not xss_flow and not path_flow and not template_flow and not xxe_flow and not ldap_flow:
                         continue
                     line = sink.start_point[0] + 1
                     for flow_kind, active in (
@@ -1021,6 +1072,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         ("path", path_flow),
                         ("template", template_flow),
                         ("xxe", xxe_flow),
+                        ("ldap", ldap_flow),
                     ):
                         if not active:
                             continue
@@ -1033,6 +1085,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             "path": "ruby-graph-route-path-traversal",
                             "template": "ruby-graph-route-template-injection",
                             "xxe": "ruby-graph-route-xxe",
+                            "ldap": "ruby-graph-route-ldap-injection",
                         }[flow_kind]
                         identity = (current.path, line, root.path, source_line, rule_id)
                         if identity in seen:
@@ -1049,13 +1102,14 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 if flow_kind == "xss" else "Request input may reach a filesystem path in a route handler"
                                 if flow_kind == "path" else "Request input may reach dynamic template compilation in a route handler"
                                 if flow_kind == "template" else "Request input may reach entity-enabled XML parsing in a route handler"
+                                if flow_kind == "xxe" else "Request input may reach an LDAP filter constructor in a route handler"
                             ),
                             "severity": "info", "type": "vulnerability", "category": "security",
                             "cwe": [
                                 "CWE-89" if flow_kind == "sql" else "CWE-78" if flow_kind == "command"
                                 else "CWE-918" if flow_kind == "ssrf" else "CWE-601" if flow_kind == "redirect"
                                 else "CWE-79" if flow_kind == "xss" else "CWE-22" if flow_kind == "path"
-                                else "CWE-1336" if flow_kind == "template" else "CWE-611"
+                                else "CWE-1336" if flow_kind == "template" else "CWE-611" if flow_kind == "xxe" else "CWE-90"
                             ],
                             "confidence": "LOW", "hint": True,
                             "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
@@ -1069,6 +1123,7 @@ def find_ruby_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                                 if flow_kind == "xss" else "Request-derived Ruby input may reach a filesystem operation in this route handler; resolve it and enforce containment beneath an approved base directory."
                                 if flow_kind == "path" else "Request-derived Ruby input may be compiled as a template in this route handler; keep template source static and pass untrusted values as context data."
                                 if flow_kind == "template" else "Request-derived XML reaches Nokogiri with entity substitution enabled; disable NOENT and reject external entity processing."
+                                if flow_kind == "xxe" else "Request-derived Ruby input may reach a constructed LDAP filter; escape assertion values with Net::LDAP::Filter.escape and keep filter structure server-controlled."
                             ),
                             "flow_source": {"file": flow_source_file, "line": source_line}, "flow_hops": list(hops),
                         })

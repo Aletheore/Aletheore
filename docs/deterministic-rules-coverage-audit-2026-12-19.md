@@ -7409,3 +7409,17 @@ return-flow, and shared-model suites passed (**1,260 tests**), Ruff passed,
 and `git diff --check` passed. This remains LOW/INFO candidate coverage and
 models only this explicit Nokogiri entity-substitution option, not every XML
 parser or option combination.
+
+### Add Ruby route-local LDAP-filter injection flow (2026-12-25)
+
+The Ruby native graph pass now checks request-derived filter strings passed to
+`Net::LDAP::Filter.construct`. It recognizes the library's documented
+`Net::LDAP::Filter.escape` method as an assertion-value sanitizer; an
+unrecognized helper such as `escape_filter` does not remove taint. The sink
+produces a CWE-90 candidate and maps to CLI dataflow as
+`request-input-to-ldap-injection`. Unsafe, library-escaped, and unknown-helper
+controls pass. The graph-taint, return-flow, and shared-model suites passed
+(**1,265 tests**), Ruff passed, and `git diff --check` passed. This is LOW/INFO
+candidate coverage for the `Filter.construct` API; the graph does not claim
+all LDAP builders, bind APIs, or cross-file helper flows are modeled. The
+sanitizer name was checked against the [net-ldap method documentation](https://www.rubydoc.info/gems/net-ldap/Net%2FLDAP%2FFilter.escape).

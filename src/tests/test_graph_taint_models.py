@@ -159,6 +159,11 @@ def test_shared_python_ldap_filter_sanitizer_model(name):
     assert is_ldap_filter_sanitizer("python", name)
 
 
+def test_shared_ruby_ldap_filter_sanitizer_model_is_library_scoped():
+    assert is_ldap_filter_sanitizer("ruby", "Net::LDAP::Filter.escape")
+    assert not is_ldap_filter_sanitizer("ruby", "escape_filter")
+
+
 @pytest.mark.parametrize("source", ["request.json", "request.get_json()", "req.get_json(force=True)"])
 def test_shared_structured_json_source_model(source):
     assert is_structured_json_source("python", source)

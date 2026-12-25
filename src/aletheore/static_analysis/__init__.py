@@ -741,7 +741,10 @@ def annotate_route_reachable_findings(
                             "java-graph-route-redos",
                         }
                         else "request-input-to-ldap-injection"
-                        if finding.get("rule_id") == "python-graph-cross-file-ldap-injection"
+                        if finding.get("rule_id") in {
+                            "python-graph-cross-file-ldap-injection",
+                            "ruby-graph-route-ldap-injection",
+                        }
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "python-graph-cross-file-nosql-injection"
                         else "request-input-to-nosql-injection"
