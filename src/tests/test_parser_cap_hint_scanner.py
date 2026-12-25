@@ -1,6 +1,7 @@
 import pytest
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis import parser_cap_hint_scanner
 from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
 from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
 from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
@@ -99,3 +100,34 @@ def test_scanners_keep_typescript_and_tsx_grammars_separate(tmp_path):
 
     for result in results:
         assert not any("b.tsx" in item for item in result["tools_skipped"]), result
+
+
+def test_parser_cap_cache_reuses_unchanged_file_and_invalidates_changed_content(tmp_path, monkeypatch):
+    (tmp_path / ".aletheore").mkdir()
+    source = tmp_path / "parser.py"
+    source.write_text(_CAP_GAP_SAMPLES[".py"], encoding="utf-8")
+    original = parser_cap_hint_scanner._analyze_file
+    analyzed = []
+
+    def counting_analyze(path, relative):
+        analyzed.append(relative)
+        return original(path, relative)
+
+    monkeypatch.setattr(parser_cap_hint_scanner, "_analyze_file", counting_analyze)
+    first = find_sibling_parser_cap_gaps(tmp_path)
+    assert len(first["findings"]) == 1
+    assert analyzed == ["parser.py"]
+
+    analyzed.clear()
+    second = find_sibling_parser_cap_gaps(tmp_path)
+    assert len(second["findings"]) == 1
+    assert analyzed == []
+
+    source.write_text(
+        "def parse_json(data, depth=0):\n    if depth >= MAX_DEPTH: return None\n"
+        "def parse_yaml(data, depth=0):\n    if depth >= MAX_DEPTH: return None\n",
+        encoding="utf-8",
+    )
+    third = find_sibling_parser_cap_gaps(tmp_path)
+    assert third["findings"] == []
+    assert analyzed == ["parser.py"]

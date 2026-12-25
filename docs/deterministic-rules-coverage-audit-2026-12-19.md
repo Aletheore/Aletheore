@@ -7126,3 +7126,13 @@ and stops test-file enumeration at the existing 5,000-file cap. Cache tests
 prove unchanged reuse and invalidation after a content edit. The test-assertion
 and static-analysis orchestrator suites passed (**103 tests**), Ruff passed,
 and `git diff --check` passed.
+
+### Cache parser-cap hint facts per file hash (2026-12-25)
+
+The parser-cap hint scanner now caches each file's parser-function facts and
+aggregates sibling comparisons after loading cached or freshly parsed facts.
+File byte counts, checked languages, parse skips, the 5,000-file cap, and the
+200-finding cap remain represented in the result. Cache tests prove unchanged
+reuse and content-change invalidation. The parser-cap, test-assertion, and
+static-analysis orchestrator suites passed (**121 tests**), Ruff passed, and
+`git diff --check` passed.
