@@ -858,7 +858,7 @@ def _python_origin_names_at(
     return names
 
 
-def _python_cors_reflection_sink(function: _Function, assignment: Node, origin_names: set[str]) -> bool:
+def _python_cors_reflection_sink(function: _Function, assignment: Node, origin_names: set[str], origin_fx=None) -> bool:
     """Match request Origin reflection, including simple local aliases, with credentials."""
     target = assignment.child_by_field_name("left")
     value = assignment.child_by_field_name("right")
@@ -875,7 +875,7 @@ def _python_cors_reflection_sink(function: _Function, assignment: Node, origin_n
     local_origin_names = _python_origin_names_at(function, origin_names, assignment.start_byte)
     if not _python_is_origin_source(value, function.source) and not _contains_identifier_base(
         value, function.source, local_origin_names,
-    ):
+    ) and not (origin_fx is not None and origin_fx.flows(value, origin_names)):
         return False
     receiver = match.group("receiver").casefold()
     for other in function.assignments:
@@ -1648,12 +1648,13 @@ def find_python_graph_sql_candidates(
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _python_models()
-    flow = Flow(_PYTHON_ADAPTER, by_key, outgoing, models)
-    attach_inferred(flow, call_graph)
     origin_model = ClassModel(
         "request_origin", _python_origin_names_at, _python_is_origin_source,
         _contains_identifier_base, lambda _node, _source: False,
     )
+    models[origin_model.name] = origin_model
+    flow = Flow(_PYTHON_ADAPTER, by_key, outgoing, models)
+    attach_inferred(flow, call_graph)
 
     findings: list[dict] = []
     seen: set[tuple[str, int, str, int, str]] = set()
@@ -1704,7 +1705,9 @@ def find_python_graph_sql_candidates(
                         ldap_flow = nosql_flow = False
                         xxe_flow = False
                         header_log_flow = "header" if cross_file and _python_header_assignment_sink(current, sink, sink_names) else None
-                        cors_flow = _python_cors_reflection_sink(current, sink, set(origin_names_frozen))
+                        cors_flow = _python_cors_reflection_sink(
+                            current, sink, set(origin_names_frozen), flow.effects(current, origin_model),
+                        )
                         ldap_names = structured_names = path_names = set()
                     else:
                         html_names = _html_tainted_names_at(current, set(html_names_frozen), sink.start_byte, fx["html"])

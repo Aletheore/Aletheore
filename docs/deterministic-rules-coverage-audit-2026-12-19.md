@@ -7525,3 +7525,14 @@ stays quiet. The selected CORS regression suite passed (**76 tests**), Ruff
 passed, and `git diff --check` passed. The new flow tracks helper arguments,
 not Origin returned from helper functions, and it does not add branch-sensitive
 alias semantics.
+
+### Preserve Origin provenance through helper returns (2025-12-25)
+
+The native Python and JavaScript/TypeScript graph passes now register a
+separate request-Origin taint model with the shared return-flow engine. A route
+handler that receives an Origin value from a resolved helper return and writes
+it to a credentialed CORS response is reported; helper returns of query input
+remain quiet. The full graph-taint, shared-model, and return-flow suites passed
+(**1,290 tests**), Ruff passed, and `git diff --check` passed. This still does
+not prove branch-sensitive Origin alias state or add helper-return models to
+the other supported language scanners.

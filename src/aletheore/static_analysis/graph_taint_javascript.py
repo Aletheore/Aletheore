@@ -385,7 +385,7 @@ def _js_origin_names_at(function: _Function, seeds: set[str], before_byte: int |
     return names
 
 
-def _js_cors_reflection_sink(function: _Function, call, origin_names: set[str]) -> bool:
+def _js_cors_reflection_sink(function: _Function, call, origin_names: set[str], origin_fx=None) -> bool:
     """Recognize request Origin reflected into ACAO, including graph aliases.
 
     Keep this deliberately narrow: a tainted value must reach the specific
@@ -412,7 +412,7 @@ def _js_cors_reflection_sink(function: _Function, call, origin_names: set[str]) 
     local_origin_names = _js_origin_names_at(function, origin_names, call.start_byte)
     if not _js_is_origin_source(args[-1], function.source) and not _contains_identifier_base(
         args[-1], function.source, local_origin_names,
-    ):
+    ) and not (origin_fx is not None and origin_fx.flows(args[-1], origin_names)):
         return False
     for other in function.calls:
         if other == call:
@@ -1084,12 +1084,13 @@ def find_javascript_graph_sql_candidates(
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
     models = _javascript_models()
-    flow = Flow(_JAVASCRIPT_ADAPTER, by_key, outgoing, models)
-    attach_inferred(flow, call_graph)
     origin_model = ClassModel(
         "request_origin", _js_origin_names_at, _js_is_origin_source,
         _contains_identifier_base, lambda _node, _source: False,
     )
+    models[origin_model.name] = origin_model
+    flow = Flow(_JAVASCRIPT_ADAPTER, by_key, outgoing, models)
+    attach_inferred(flow, call_graph)
     findings: list[dict] = []
     states_seen = set()
     seen = set()
@@ -1154,7 +1155,9 @@ def find_javascript_graph_sql_candidates(
                     is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte, fx["general"])
                     prototype_flow = is_call and _js_prototype_pollution_sink(current, sink, tainted)
-                    cors_flow = is_call and _js_cors_reflection_sink(current, sink, set(origin_names))
+                    cors_flow = is_call and _js_cors_reflection_sink(
+                        current, sink, set(origin_names), flow.effects(current, origin_model),
+                    )
                     if not cross_file and not prototype_flow and not cors_flow:
                         continue
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte, fx["html"])

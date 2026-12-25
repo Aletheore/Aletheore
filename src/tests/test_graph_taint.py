@@ -220,6 +220,38 @@ def test_python_cors_origin_alias_flows_through_resolved_helper(tmp_path, origin
     assert any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings) is expected
 
 
+@pytest.mark.parametrize(
+    "returned_expression,expected",
+    [
+        ('request.headers.get("Origin")', True),
+        ('request.args.get("origin")', False),
+    ],
+)
+def test_python_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, returned_expression, expected,
+):
+    repo = tmp_path
+    (repo / "app.py").write_text(
+        "from cors import get_origin\n"
+        "def handler(request):\n"
+        "    origin = get_origin(request)\n"
+        "    response = {}\n"
+        '    response["Access-Control-Allow-Origin"] = origin\n'
+        '    response["Access-Control-Allow-Credentials"] = "true"\n',
+        encoding="utf-8",
+    )
+    (repo / "cors.py").write_text(
+        "def get_origin(request):\n"
+        f"    return {returned_expression}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_python_graph_sql_candidates(repo, build_call_graph(repo), _route())
+
+    assert skipped == []
+    assert any(item["rule_id"] == "python-graph-cors-origin-reflection" for item in findings) is expected
+
+
 def test_python_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
     repo = _repo(
         tmp_path,
@@ -1576,6 +1608,36 @@ def test_javascript_cors_origin_alias_flows_through_resolved_helper(tmp_path, or
         '  res.setHeader("Access-Control-Allow-Origin", origin);\n'
         '  res.setHeader("Access-Control-Allow-Credentials", "true");\n'
         "}\nmodule.exports = setCors;\n",
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/cors", "framework": "express"}],
+    )
+
+    assert skipped == []
+    assert any(item["rule_id"] == "javascript-graph-cors-origin-reflection" for item in findings) is expected
+
+
+@pytest.mark.parametrize(
+    "returned_expression,expected",
+    [
+        ("req.headers.origin", True),
+        ("req.query.origin", False),
+    ],
+)
+def test_javascript_cors_origin_provenance_flows_through_resolved_helper_return(
+    tmp_path, returned_expression, expected,
+):
+    repo = _js_repo(
+        tmp_path, ".js",
+        "const getOrigin = require('./db');\n"
+        "function handler(req, res) {\n"
+        "  const origin = getOrigin(req);\n"
+        '  res.setHeader("Access-Control-Allow-Origin", origin);\n'
+        '  res.setHeader("Access-Control-Allow-Credentials", "true");\n'
+        "}\n",
+        "function getOrigin(req) { return " + returned_expression + "; }\nmodule.exports = getOrigin;\n",
     )
 
     findings, skipped = find_javascript_graph_sql_candidates(
