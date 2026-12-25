@@ -7454,9 +7454,10 @@ XML parser or all parser option combinations.
 
 The native JVM XML settings scanner now reports non-empty string values assigned
 through `setAttribute` or `setProperty` to JAXP `ACCESS_EXTERNAL_DTD` and
-`ACCESS_EXTERNAL_SCHEMA` settings. Empty strings remain safe controls, and
-non-literal values are left unknown rather than treated as proven enabled
-settings. Java and Kotlin positive/safe tests pass alongside all existing XML
-fixture checks (**4 tests**); Ruff and `git diff --check` pass. This covers
-explicit JAXP property values only and does not resolve aliases or prove the
-runtime parser uses the configured factory.
+`ACCESS_EXTERNAL_SCHEMA` settings. Empty strings remain safe controls. Direct
+same-block string aliases are resolved, and an overwrite to an empty value
+clears the unsafe setting; unresolved values remain unknown. Java and Kotlin
+positive/safe tests pass alongside all existing XML fixture checks (**4
+tests**); Ruff and `git diff --check` pass. This covers explicit JAXP property
+values and local aliases only; it does not prove the runtime parser uses the
+configured factory.

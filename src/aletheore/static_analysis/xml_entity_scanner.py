@@ -114,16 +114,69 @@ def _walk(root: Node):
         stack.extend(reversed(node.named_children))
 
 
-def _java_external_access_enabled(key: str, value: str) -> bool:
+def _jvm_string_literal(value: str) -> str | None:
+    literal = value.strip()
+    if len(literal) >= 2 and literal[0] in {"'", '"'} and literal[-1] == literal[0]:
+        return literal[1:-1]
+    return None
+
+
+def _jvm_string_aliases_before(call: Node, source: bytes, language: str) -> dict[str, str]:
+    block_type = "block"
+    ancestor = call.parent
+    while ancestor is not None and ancestor.type != block_type:
+        ancestor = ancestor.parent
+    if ancestor is None:
+        return {}
+
+    aliases: dict[str, str] = {}
+
+    def assign(name_node: Node | None, value_node: Node | None) -> None:
+        if name_node is None:
+            return
+        name = _text(source, name_node).strip()
+        value = _text(source, value_node).strip() if value_node is not None else ""
+        literal = _jvm_string_literal(value)
+        if literal is None and value in aliases:
+            literal = aliases[value]
+        if literal is None:
+            aliases.pop(name, None)
+        else:
+            aliases[name] = literal
+
+    for statement in ancestor.named_children:
+        if statement.start_byte >= call.start_byte:
+            break
+        if language == "java" and statement.type == "local_variable_declaration":
+            declarators = [node for node in statement.named_children if node.type == "variable_declarator"]
+            for declarator in declarators:
+                assign(declarator.child_by_field_name("name"), declarator.child_by_field_name("value"))
+        elif language == "kotlin" and statement.type == "property_declaration":
+            variable = next((node for node in _walk(statement) if node.type == "variable_declaration"), None)
+            value = next((node for node in statement.named_children if node.type == "string_literal"), None)
+            name = variable.named_children[0] if variable is not None and variable.named_children else None
+            assign(name, value)
+        elif language == "java" and statement.type == "expression_statement":
+            for assignment in _walk(statement):
+                if assignment.type == "assignment_expression":
+                    assign(assignment.child_by_field_name("left"), assignment.child_by_field_name("right"))
+        elif language == "kotlin" and statement.type == "assignment":
+            assign(statement.child_by_field_name("left"), statement.child_by_field_name("right"))
+    return aliases
+
+
+def _java_external_access_enabled(key: str, value: str, aliases: dict[str, str]) -> bool:
     normalized_key = re.sub(r"\s+", "", key).casefold()
     is_external_access_property = any(
         name in normalized_key
         for name in ("access_external_dtd", "access_external_schema", "accessexternaldtd", "accessexternalschema")
     )
-    literal = value.strip()
-    if not is_external_access_property or len(literal) < 2 or literal[0] not in {"'", '"'} or literal[-1] != literal[0]:
+    literal = _jvm_string_literal(value)
+    if literal is None:
+        literal = aliases.get(value.strip())
+    if not is_external_access_property or literal is None:
         return False
-    return bool(literal[1:-1].strip())
+    return bool(literal.strip())
 
 
 def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
@@ -137,6 +190,7 @@ def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None
         name = _text(source, node.child_by_field_name("name"))
         args = node.child_by_field_name("arguments")
         values = args.named_children if args is not None else []
+        aliases = _jvm_string_aliases_before(node, source, "java") if name in {"setAttribute", "setProperty"} else {}
         if name == "setXIncludeAware" and values and _text(source, values[-1]).strip() == "true":
             findings.append(_finding(relative, node.start_point.row + 1, "java"))
         elif name in {"setFeature", "setProperty"} and len(values) >= 2:
@@ -144,10 +198,10 @@ def _java_findings(source: bytes, relative: str) -> tuple[list[dict], str | None
             enabled = _text(source, values[-1]).strip()
             if enabled == "true" and any(feature in key for feature in _JAVA_FEATURES):
                 findings.append(_finding(relative, node.start_point.row + 1, "java"))
-            elif name == "setProperty" and _java_external_access_enabled(key, enabled):
+            elif name == "setProperty" and _java_external_access_enabled(key, enabled, aliases):
                 findings.append(_finding(relative, node.start_point.row + 1, "java"))
         elif name == "setAttribute" and len(values) >= 2:
-            if _java_external_access_enabled(_text(source, values[0]), _text(source, values[-1])):
+            if _java_external_access_enabled(_text(source, values[0]), _text(source, values[-1]), aliases):
                 findings.append(_finding(relative, node.start_point.row + 1, "java"))
     return findings, None
 
@@ -171,15 +225,16 @@ def _kotlin_findings(source: bytes, relative: str) -> tuple[list[dict], str | No
             continue
         method = _text(source, callee).rsplit(".", 1)[-1]
         values = arguments.named_children
+        aliases = _jvm_string_aliases_before(node, source, "kotlin") if method in {"setAttribute", "setProperty"} else {}
         if method == "setXIncludeAware" and values and _text(source, values[-1]).strip() == "true":
             findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
             continue
         if method == "setAttribute" and len(values) >= 2:
-            if _java_external_access_enabled(_text(source, values[0]), _text(source, values[-1])):
+            if _java_external_access_enabled(_text(source, values[0]), _text(source, values[-1]), aliases):
                 findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
             continue
         if method == "setProperty" and len(values) >= 2 and _java_external_access_enabled(
-            _text(source, values[0]), _text(source, values[-1])
+            _text(source, values[0]), _text(source, values[-1]), aliases
         ):
             findings.append(_finding(relative, node.start_point.row + 1, "kotlin"))
         if method not in {"setFeature", "setProperty"} or len(values) < 2:
