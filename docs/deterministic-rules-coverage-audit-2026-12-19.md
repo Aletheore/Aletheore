@@ -8380,3 +8380,31 @@ the filtered 514-rule Semgrep replay, CWE-328 scored **129 TP / 0 FP / 0 FN /
 TP / 55 FP / 232 FN / 1,227 TN**. Seven focused scanner tests and 93 combined
 scanner/orchestrator/cache/deterministic-rule tests passed. This is planted
 benchmark development evidence, not held-out precision evidence.
+
+
+### Java XPath flow precision and native graph coverage (2026-12-26)
+
+The Java constant-dead-branch proof now applies to `java-xpath-injection`
+findings and only reads arguments at XPath `evaluate`/`compile` sites. It
+removes a Semgrep result only when the request-derived assignment is proven
+unreachable and the sink value is fully determined by live constant writes.
+Unknown conditions, parse errors, and live tainted branches keep the finding.
+
+Aletheore's native Java graph pass recognizes request-tainted expressions at
+declared `XPath` receivers and follows resolved route-to-call edges, including
+request values returned from a cross-file wrapper. Graph candidates carry
+CWE-643 and the existing request-flow evidence shape. Unit and benchmark
+controls cover cross-file flow, wrapper sources, non-XPath receivers, live
+branches, dead branches, and fixed XPath expressions.
+
+On the pinned OWASP Benchmark Java 1.2 corpus, 35 CWE-643 servlet handlers
+were mapped. The native graph found all 15 vulnerable cases and none of the 20
+safe cases; after proof-based Semgrep suppression, CWE-643 case metrics are
+15 TP / 0 FP / 0 FN / 20 TN. Across the full 10-CWE supported slice, combined
+metrics are 1,061 TP / 42 FP / 271 FN / 1,240 TN. This is planted-benchmark
+evidence, not held-out public-repository precision or rule-promotion evidence.
+
+Validation: Java constant-branch, XPath graph, and deterministic Semgrep
+fixture/catalog tests passed (**70 tests**); the focused Java graph suite
+passed (**161 tests**); the final dedicated XPath graph/CLI suite passed
+(**5 tests**). Ruff, `py_compile`, and `git diff --check` passed.
