@@ -10910,6 +10910,44 @@ def _kotlin_repo(tmp_path: Path, handler: str, helper: str) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize(
+    ("external_entities", "dtd", "expected"),
+    [("true", "true", True), ("false", "true", False), ("true", "false", False)],
+)
+def test_kotlin_graph_traces_route_xml_to_entity_enabled_stax_reader(
+    tmp_path, external_entities, dtd, expected,
+):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(xml: String) { XmlParser.parse(xml) } }\n',
+        "import javax.xml.stream.XMLInputFactory\n"
+        "object XmlParser { fun parse(xml: String) {\n"
+        "  val factory = XMLInputFactory.newFactory()\n"
+        f"  factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, {external_entities})\n"
+        f"  factory.setProperty(XMLInputFactory.SUPPORT_DTD, {dtd})\n"
+        "  factory.createXMLStreamReader(xml)\n"
+        "} }\n",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/xml/{xml}"}],
+    )
+
+    xxe = [item for item in findings if item["cwe"] == ["CWE-611"]]
+    assert bool(xxe) is expected
+    assert skipped == []
+    if expected:
+        assert xxe[0]["rule_id"] == "kotlin-graph-cross-file-xxe"
+        evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+        endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/xml/{xml}"}]
+        annotate_route_reachable_findings(
+            evidence, build_module_graph(repo)[0], endpoints, repo, build_call_graph(repo, ["kotlin"]),
+        )
+        path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == xxe[0]["rule_id"]]
+        assert path["category"] == "external-input-to-xxe"
+
+
 def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_webview_html(tmp_path):
     repo = _kotlin_repo(
         tmp_path,

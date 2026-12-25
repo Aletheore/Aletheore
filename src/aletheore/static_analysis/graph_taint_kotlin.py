@@ -406,6 +406,72 @@ def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
 
 
+def _kotlin_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Match request XML parsed by a typed StAX factory with entities and DTDs enabled."""
+    if _kotlin_call_name(call, function.source) not in {"createXMLStreamReader", "createXMLEventReader"}:
+        return False
+    arguments = _kotlin_arguments(call)
+    if not arguments or not (_kotlin_is_source(arguments[0], function.source) or _contains_identifier(arguments[0], function.source, tainted)):
+        return False
+    call_text = _text(function.source, call)
+    function_text = call_text.split("(", 1)[0].strip()
+    receiver, separator, _method = function_text.rpartition(".")
+    if not separator or not re.fullmatch(r"[A-Za-z_]\w*", receiver):
+        return False
+
+    source_text = function.source.decode("utf-8", errors="replace")
+    imported = re.search(
+        r"(?m)^\s*import\s+javax\.xml\.stream\.XMLInputFactory(?:\s+as\s+([A-Za-z_]\w*))?\s*$",
+        source_text,
+    )
+    factory_type = imported.group(1) if imported and imported.group(1) else "XMLInputFactory"
+    wildcard_imported = re.search(r"(?m)^\s*import\s+javax\.xml\.stream\.\*\s*$", source_text) is not None
+    latest_factory = None
+    latest_factory_offset = -1
+    for assignment in function.assignments:
+        if assignment.start_byte >= call.start_byte:
+            break
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        if assignment.type == "property_declaration":
+            declaration = next((item for item in assignment.named_children if item.type == "variable_declaration"), None)
+            left = next((item for item in declaration.named_children if item.type == "identifier"), None) if declaration is not None else None
+            right = next((item for item in assignment.named_children if item.type == "call_expression"), None)
+        if left is None or _text(function.source, left).strip() != receiver:
+            continue
+        latest_factory = _text(function.source, right).strip() if right is not None else ""
+        latest_factory_offset = assignment.start_byte
+
+    constructor = re.compile(
+        rf"(?:javax\.xml\.stream\.)?{re.escape(factory_type)}\.(?:newFactory|newInstance)\s*\("
+    )
+    if latest_factory is None or not (
+        constructor.search(latest_factory)
+        and (imported is not None or wildcard_imported or "javax.xml.stream.XMLInputFactory" in latest_factory)
+    ):
+        return False
+
+    states: dict[str, bool] = {}
+    for candidate in function.calls:
+        if candidate.start_byte <= latest_factory_offset or candidate.start_byte >= call.start_byte:
+            continue
+        if _kotlin_call_name(candidate, function.source) != "setProperty":
+            continue
+        candidate_text = _text(function.source, candidate).split("(", 1)[0].strip()
+        if candidate_text != f"{receiver}.setProperty":
+            continue
+        options = _kotlin_arguments(candidate)
+        if len(options) < 2:
+            continue
+        property_name = _text(function.source, options[0]).casefold()
+        property_value = _text(function.source, options[1]).strip().casefold()
+        if "is_supporting_external_entities" in property_name or "issupportingexternalentities" in property_name:
+            states["external"] = property_value == "true"
+        elif "support_dtd" in property_name or "supportdtd" in property_name:
+            states["dtd"] = property_value == "true"
+    return states.get("external", False) and states.get("dtd", False)
+
+
 def _kotlin_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
     qualified = _text(function.source, function_node).casefold()
@@ -854,8 +920,9 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _kotlin_is_xss_sink(current, sink, html_tainted)
+                    xxe_flow = cross_file and _kotlin_is_xxe_sink(current, sink, tainted)
                     header_log_flow = _kotlin_header_log_sink(current, sink, tainted) if cross_file else None
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not header_log_flow and not cors_flow:
+                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not xxe_flow and not header_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _kotlin_arguments(sink)[-1] if cors_flow else None
@@ -869,6 +936,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "kotlin-graph-cross-file-command-injection" if command_flow else
                         ("kotlin-graph-cross-file-path-traversal" if cross_file else "kotlin-graph-route-path-traversal") if path_flow else
                         "kotlin-graph-cross-file-reflected-xss" if xss_flow else
+                        "kotlin-graph-cross-file-xxe" if xxe_flow else
                         "kotlin-graph-cross-file-header-log-injection" if header_log_flow else
                         "kotlin-graph-cross-file-sql-injection"
                     )
@@ -886,11 +954,12 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
                             if path_flow else "Request input may reach a browser HTML rendering sink through a resolved cross-file call path"
-                            if xss_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
+                            if xss_flow else "Request input may reach a StAX factory with external entities enabled through a resolved cross-file call path"
+                            if xxe_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -901,7 +970,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if ssrf_flow else "Request-derived Kotlin input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or validate arguments."
                             if command_flow else "Request-derived Kotlin input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Kotlin input reaches WebView.loadData or loadDataWithBaseURL through Aletheore's resolved cross-file call graph; HTML-escape or sanitize the value first."
-                            if xss_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
+                            if xss_flow else "Request-derived Kotlin XML reaches a StAX factory with external entities and DTD support enabled; disable both properties before creating the XML reader."
+                            if xxe_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's resolved cross-file call graph; bind values as SQL parameters."
                             if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line},

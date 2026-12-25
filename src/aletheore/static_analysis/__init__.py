@@ -749,6 +749,7 @@ def annotate_route_reachable_findings(
                             "java-graph-route-xxe",
                             "java-graph-cross-file-xxe",
                             "csharp-graph-cross-file-xxe",
+                            "kotlin-graph-cross-file-xxe",
                         }
                         else "request-input-to-redos"
                         if finding.get("rule_id") in {

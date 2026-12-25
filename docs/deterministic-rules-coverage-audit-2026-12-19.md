@@ -7772,6 +7772,17 @@ JavaScript/TypeScript XML flow cases passed across both parser adapters. This
 bounded check requires a direct options object and does not model aliases or
 other XML libraries.
 
+### Trace Kotlin route XML into explicitly entity-enabled StAX readers (2026-12-25)
+
+The Kotlin native graph follows route-derived XML through resolved calls into
+StAX reader creation when a typed `XMLInputFactory` has both external entity
+support and DTD support explicitly enabled. Explicitly disabling either
+property stays quiet. Findings carry CWE-611 and CLI `external-input-to-xxe`
+dataflow. Positive and both safe-property controls pass. This bounded check
+requires local factory construction and direct property values; aliases,
+provider defaults, SAX factories, and parser setup returned from helper methods
+are not modeled.
+
 ### Add native C and C++ XML entity setting checks (2026-12-25)
 
 The native XML entity settings scanner now parses C and C++ source for direct
