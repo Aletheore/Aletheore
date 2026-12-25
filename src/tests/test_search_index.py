@@ -3450,3 +3450,14 @@ def test_reusable_vectors_keeps_memory_near_the_size_of_the_vectors_themselves(t
     assert len(vectors) == 4000
     raw_bytes = 4000 * 64 * 4
     assert peak < raw_bytes * 3, f"peak {peak} bytes for {raw_bytes} bytes of vectors"
+
+
+def test_detect_query_language_requires_word_boundaries():
+    from aletheore.search_index import _detect_query_language
+
+    assert _detect_query_language("how is trust verified for untrusted inputs?") is None
+    assert _detect_query_language("how does the .network layer handle retries?") is None
+    assert _detect_query_language("where is this implemented in Rust?") == "rust"
+    assert _detect_query_language("where is this implemented in C++?") == "cpp"
+    assert _detect_query_language("where is this implemented in C#?") == "csharp"
+    assert _detect_query_language("where is this implemented in .NET?") == "csharp"
