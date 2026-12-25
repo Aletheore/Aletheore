@@ -61,10 +61,24 @@ def test_sensitive_state_check_then_update_is_detected_in_all_supported_language
             "if (account.balance >= amount) { account.balance -= amount; } } }\n",
             "update",
         ),
+        (
+            "from django.db import transaction\n"
+            "@transaction.atomic\n"
+            "def update(account, amount):\n"
+            "    if account.balance >= amount:\n"
+            "        account.balance -= amount\n",
+            "update",
+        ),
+        (
+            "import org.springframework.transaction.annotation.Transactional;\n"
+            "class Routes { @Transactional void update(Account account, int amount) { "
+            "if (account.balance >= amount) { account.balance -= amount; } } }\n",
+            "update",
+        ),
     ],
 )
 def test_visible_python_and_java_lock_scopes_suppress_race_hint(tmp_path, source, handler):
-    extension = ".py" if source.startswith("from contextlib") else ".java"
+    extension = ".py" if source.startswith(("from contextlib", "from django")) else ".java"
     relative = f"routes{extension}"
     (tmp_path / relative).write_text(source, encoding="utf-8")
 

@@ -177,6 +177,9 @@ def check_security_race_hints(repo_path: Path, endpoints: list[dict]) -> dict:
         extracted = _ast_handler(language_info, text, endpoint.get("handler"))
         if extracted is not None:
             body, declaration = extracted
+            declaration = _handler_declaration(
+                language_info[0], text, endpoint.get("handler")
+            ) or declaration
         else:
             body = _handler_body(language_info[0], text, endpoint.get("handler"))
             declaration = _handler_declaration(language_info[0], text, endpoint.get("handler")) or ""
