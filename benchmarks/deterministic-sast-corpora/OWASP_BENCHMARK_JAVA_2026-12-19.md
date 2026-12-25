@@ -1005,3 +1005,11 @@ Artifacts are outside the repository under `/private/tmp`:
 - Combined score: `aletheore-owasp-514-java-command-sql-path-xpath-list-followup-score.json`, SHA-256 `2485aa93e77c535de5d242b88e5dcd55c3535de7cf9abf89e2eb294c824bfedf`.
 
 Validation: Java graph-taint tests **174 passed**; Ruff and `git diff --check` passed.
+
+
+### Java XSS safe-output proof follow-up (2026-12-25)
+
+- Java XSS findings can be anchored at the source line rather than the writer sink. The local proof now checks every modeled writer sink in that handler, limits `write`/print inputs to their content argument, handles formatted writer overloads, and follows unconditional safe overwrites only when their dependency chain does not cross an unproven tainted collection read. Exact local map/list lookup proofs still apply. Tainted values, mixed safe/tainted sinks, and conditional overwrites remain findings.
+- Re-applied the updated post-filter to the saved 514-rule full-catalog OWASP scan JSON (the Semgrep scan itself was not rerun). It removed 31 finding rows and all nine previously measured CWE-79 false-positive cases without reducing true-positive case coverage. Ten-CWE case-level score changed from **1,262 TP / 39 FP / 70 FN / 1,243 TN** to **1,262 TP / 30 FP / 70 FN / 1,252 TN** (97.7% precision, 94.7% recall, 97.7% specificity, 96.2% F1). CWE-79 changed from **220 / 9 / 26 / 200** to **220 / 0 / 26 / 209**.
+- This is post-filter development evidence on the same inspected planted benchmark, not held-out precision or rule-promotion evidence. The filtered result and scorer output are saved under `/private/tmp/aletheore-owasp-514-java-xss-filter-replay.json` and `/private/tmp/aletheore-owasp-514-java-xss-filter-replay-score.json`.
+- Validation: Java constant-branch and Semgrep scanner suites passed (**146 tests**) with the system CA bundle configured; Ruff and Python compilation passed.
