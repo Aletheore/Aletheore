@@ -1101,8 +1101,6 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     cors_flow = _csharp_cors_reflection_sink(
                         current, sink, set(origin_names), fx["request_origin"],
                     )
-                    if not cross_file and not cors_flow:
-                        continue
                     tainted = _csharp_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
                     html_tainted = _csharp_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
@@ -1111,7 +1109,9 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         command_flow = cross_file and _csharp_is_command_sink(current, sink, tainted)
                     path_tainted = _csharp_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
-                        path_flow = cross_file and _csharp_is_path_sink(current, sink, path_tainted)
+                        path_flow = (cross_file or current.key == root.key) and _csharp_is_path_sink(
+                            current, sink, path_tainted,
+                        )
                     with use_fx(fx["html"]):
                         xss_flow = cross_file and _csharp_is_xss_sink(current, sink, html_tainted)
                     header_log_flow = _csharp_header_log_sink(current, sink, tainted) if cross_file else None
@@ -1128,7 +1128,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "csharp-graph-cors-origin-reflection" if cors_flow else
                         "csharp-graph-cross-file-ssrf" if ssrf_flow else
                         "csharp-graph-cross-file-command-injection" if command_flow else
-                        "csharp-graph-cross-file-path-traversal" if path_flow else
+                        ("csharp-graph-cross-file-path-traversal" if cross_file else "csharp-graph-route-path-traversal") if path_flow else
                         "csharp-graph-cross-file-reflected-xss" if xss_flow else
                         "csharp-graph-cross-file-header-log-injection" if header_log_flow else
                         "csharp-graph-cross-file-sql-injection"
@@ -1145,7 +1145,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
-                            if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
+                            if command_flow else "Request input may reach a filesystem operation through the native C# graph"
                             if path_flow else "Request input may reach raw HTML output through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a response header or logger through a resolved cross-file call path"
                             if header_log_flow else "Request input may reach dynamic SQL through a resolved cross-file call path"
@@ -1160,7 +1160,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if cors_flow else
                             "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or strictly validate command arguments."
-                            if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
+                            if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's native C# call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived C# input reaches raw HTML output through Aletheore's resolved cross-file call graph; preserve Razor encoding or encode for HTML before writing."
                             if xss_flow else "Request-derived C# input reaches a response header through Aletheore's resolved cross-file call graph; remove CR and LF before writing the header."
                             if header_log_flow == "header" else "Request-derived C# input reaches a logger through Aletheore's resolved cross-file call graph; remove CR and LF before logging and prefer structured fields."

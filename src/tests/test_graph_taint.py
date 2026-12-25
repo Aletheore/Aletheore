@@ -6443,6 +6443,61 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_
     assert finding["cwe"] == ["CWE-22"]
 
 
+def test_csharp_graph_taint_detects_route_local_file_read(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return System.IO.File.ReadAllText(fileName); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "csharp-graph-route-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["flow_hops"] == []
+
+
+def test_csharp_graph_taint_keeps_route_local_get_filename_control_quiet(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'using System.IO; class Controller { public string Handler([FromRoute] string fileName) { '
+        'var safe = Path.GetFileName(fileName); return File.ReadAllText(safe); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_csharp_route_local_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public string Handler([FromRoute] string fileName) { return System.IO.File.ReadAllText(fileName); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "csharp-graph-route-path-traversal"
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-path-traversal"
+    assert path["source"]["file"] == "Controller.cs"
+    assert path["sink"]["file"] == "Controller.cs"
+
+
 def test_csharp_graph_taint_keeps_get_filename_control_quiet(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',

@@ -7683,3 +7683,14 @@ stand without a second, generic header/log taint proof. Java's existing
 branch-sensitive alias helper passed the end-to-end cases. These are
 conservative may-flows. This entry covers adapters with native web/API graph
 passes; it does not imply web CORS analysis for C/C++.
+
+### Detect route-local C# path traversal flows (2026-12-25)
+
+The C# native graph now checks filesystem sinks in the mapped route handler,
+in addition to sinks reached through cross-file calls. A `[FromRoute]` value
+passed directly to `File.ReadAllText` produces a route-local CWE-22 candidate;
+`Path.GetFileName` remains a quiet control. Findings map into the existing
+CLI `request-input-to-path-traversal` dataflow category. The full C# graph
+selection passed (**50 tests**), Ruff passed, and `git diff --check` passed.
+This closes route-local sink coverage only; it does not prove general path
+containment or symlink safety, and the candidate remains a hint.

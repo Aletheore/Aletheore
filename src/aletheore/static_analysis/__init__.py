@@ -690,6 +690,7 @@ def annotate_route_reachable_findings(
                             "kotlin-graph-cross-file-path-traversal",
                             "swift-graph-cross-file-path-traversal",
                             "csharp-graph-cross-file-path-traversal",
+                            "csharp-graph-route-path-traversal",
                         }
                         else "request-input-to-xss"
                         if finding.get("rule_id") in {
