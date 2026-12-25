@@ -100,3 +100,79 @@ def test_a_directory_without_git_still_reports_comments(tmp_path):
 def test_a_file_that_does_not_exist_is_an_error_not_an_empty_answer(repo):
     with pytest.raises(ValueError):
         find_decisions(repo, "no/such.py")
+
+
+def test_a_markdown_bullet_is_not_a_comment_but_a_block_comment_line_is(repo):
+    _commit(repo, "add", {"notes.md": "* NOTE: cache is cold\n", "a.c": "/*\n * WHY: the clock can jump\n */\n"})
+    assert find_decisions(repo, "notes.md")["decisions"] == []
+    assert [d["title"] for d in find_decisions(repo, "a.c")["decisions"]] == ["WHY: the clock can jump"]
+
+
+def test_a_control_character_in_a_commit_message_does_not_break_the_report(repo):
+    _commit(repo, "odd \x01 message because \x02 reasons", {"a.py": "1\n"})
+    _commit(repo, "plain", {"a.py": "2\n"})
+    (found,) = _by_source(find_decisions(repo, "a.py"), "commit")
+    assert found["changes_since"] == 1
+
+
+def test_later_changes_in_the_same_second_are_counted(repo):
+    _commit(repo, "cap retries because the API bans clients", {"a.py": "0\n"})
+    for i in range(1, 11):
+        _commit(repo, f"edit {i}", {"a.py": f"{i}\n"})
+    (found,) = _by_source(find_decisions(repo, "a.py"), "commit")
+    assert (found["changes_since"], found["possibly_stale"]) == (10, True)
+
+
+def test_a_change_made_inside_a_merge_counts(repo):
+    _commit(repo, "cap retries because the API bans clients", {"a.py": "0\n"})
+    _git(repo, "checkout", "-qb", "side")
+    _commit(repo, "side", {"b.py": "1\n"})
+    _git(repo, "checkout", "-q", "-")
+    _git(repo, "merge", "--no-ff", "--no-commit", "side")
+    _commit(repo, "merge side", {"a.py": "1\n"})
+    (found,) = _by_source(find_decisions(repo, "a.py"), "commit")
+    assert found["changes_since"] == 1
+
+
+def test_an_adr_is_dated_from_the_commit_that_added_it(repo, monkeypatch):
+    from aletheore import decisions
+
+    _commit(repo, "add", {"src/db.py": "1\n", "docs/adr/001-db.md": "# Use SQLite\n"}, date="2025-01-01T00:00:00Z")
+    _commit(repo, "edit adr", {"docs/adr/001-db.md": "# Use SQLite\n\nMore.\n"}, date="2026-01-01T00:00:00Z")
+    monkeypatch.setattr(decisions, "_MAX_COMMITS", 1)
+    (found,) = _by_source(find_decisions(repo, "src/db.py"), "adr")
+    assert (found["date"], found["link"]) == ("2025-01-01", "same_commit")
+
+
+def test_a_form_feed_does_not_shift_comment_lines(repo):
+    _commit(repo, "add", {"a.py": "x = 1\n\f\n# WHY: order matters\n"})
+    (found,) = _by_source(find_decisions(repo, "a.py"), "comment")
+    assert found["evidence"] == "a.py:3" and found["date"] == "2026-01-01"
+
+
+def test_blame_runs_once_however_many_comments_there_are(repo, monkeypatch):
+    from aletheore import decisions
+
+    _commit(repo, "add", {"a.py": "".join(f"# NOTE: number {i}\n" for i in range(20))})
+    calls, real = [], decisions._git
+    monkeypatch.setattr(decisions, "_git", lambda r, *a: (calls.append(a[0]), real(r, *a))[1])
+    assert len(find_decisions(repo, "a.py")["decisions"]) == 20
+    assert calls.count("blame") == 1
+
+
+def test_a_shallow_clone_says_so_and_does_not_date_the_boundary(repo, tmp_path_factory):
+    _commit(repo, "add", {"a.py": "# WHY: legacy clients\n"}, date="2025-01-01T00:00:00Z")
+    _commit(repo, "later", {"b.py": "1\n"})
+    clone = tmp_path_factory.mktemp("clone") / "c"
+    _git(repo, "clone", "-q", "--depth", "1", f"file://{repo}", str(clone))
+    result = find_decisions(clone, "a.py")
+    assert result["history_shallow"] is True
+    (found,) = result["decisions"]
+    assert (found["date"], found["changes_since"]) == (None, None)
+
+
+def test_skipped_adr_documents_are_reported(repo):
+    (repo / "docs/adr").mkdir(parents=True)
+    (repo / "docs/adr/001-bad.md").write_bytes(b"\xff\xfe\x00bad")
+    _commit(repo, "add", {"a.py": "1\n"})
+    assert find_decisions(repo, "a.py")["adr_documents_skipped"] == [{"path": "docs/adr/001-bad.md", "reason": "unreadable"}]

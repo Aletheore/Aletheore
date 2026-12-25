@@ -21,7 +21,7 @@ _MAX_FILES_PER_COMMIT = 20      # a sweeping commit says nothing about any one f
 _MAX_FILE_BYTES = 1024 * 1024
 _MAX_COMMIT_DECISIONS = 50
 _REASON = re.compile(r"\b(because|instead of|rather than|decided|decision|revert(?:s|ed)?|so that|in order to)\b", re.I)
-_COMMENT = re.compile(r"^\s*(?:#|//|--|;|/\*+|\*)\s*((?:WHY|NOTE|DECISION)\b[:\s(].*?)\s*(?:\*/)?\s*$")
+_COMMENT = re.compile(r"^\s*(#|//|--|;|/\*+|\*)\s*((?:WHY|NOTE|DECISION)\b[:\s(].*?)\s*(?:\*/)?\s*$")
 
 
 def _git(repo: Path, *args: str) -> str | None:
@@ -37,16 +37,13 @@ def _git(repo: Path, *args: str) -> str | None:
 def _history(repo: Path) -> list[dict] | None:
     """Newest first: {sha, time, message, files}."""
     out = _git(repo, "log", "--no-merges", "--relative", "-n", str(_MAX_COMMITS), "--name-only",
-               "--pretty=format:%x01%H%x00%ct%x00%B%x02")
+               "--pretty=format:%x00%x00%H%x00%ct%x00%B%x00")
     if out is None:
         return None
-    commits = []
-    for chunk in out.split("\x01")[1:]:
-        head, _, names = chunk.partition("\x02")
-        sha, time, message = head.split("\x00", 2)
-        commits.append({"sha": sha, "time": int(time), "message": message.strip(),
-                        "files": [line for line in names.splitlines() if line]})
-    return commits
+    parts = out.split("\x00")
+    return [{"sha": parts[i], "time": int(parts[i + 1]), "message": parts[i + 2].strip(),
+             "files": [line for line in parts[i + 3].splitlines() if line]}
+            for i in range(2, len(parts) - 3, 5)]
 
 
 def _mentions(text: str, path: str) -> bool:
@@ -57,32 +54,67 @@ def _date(time: int) -> str:
     return datetime.datetime.fromtimestamp(time, datetime.timezone.utc).date().isoformat()
 
 
-def _dated(decision: dict, time: int | None, history: list[dict], target: str) -> dict:
-    if time is None:
-        return {**decision, "date": None, "changes_since": None, "possibly_stale": False}
-    changes = sum(1 for c in history if c["time"] > time and target in c["files"])
-    return {**decision, "date": _date(time), "changes_since": changes, "possibly_stale": changes >= STALE_AFTER}
+def _changes_since(repo: Path, sha: str, target: str, counted: dict) -> int | None:
+    """Commits after `sha` that changed target, by history rather than clock, merges included."""
+    if sha not in counted:
+        out = _git(repo, "rev-list", "--count", f"{sha}..HEAD", "--", target)
+        counted[sha] = int(out) if out is not None else None
+    return counted[sha]
 
 
-def _adr_link(adr: dict, history: list[dict], target: str) -> tuple[str, int | None] | None:
-    """(how the ADR governs target, when it was recorded), or None."""
-    touching = [c for c in history if adr["path"] in c["files"]]
-    time = touching[-1]["time"] if touching else None
+def _dated(decision: dict, when: tuple[str, int] | None, repo: Path, target: str, counted: dict) -> dict:
+    """`when` is (sha, time) of the commit that recorded the decision."""
+    changes = _changes_since(repo, when[0], target, counted) if when else None
+    return {**decision, "date": _date(when[1]) if when else None, "changes_since": changes,
+            "possibly_stale": changes is not None and changes >= STALE_AFTER}
+
+
+def _added(repo: Path, path: str) -> dict | None:
+    """The commit that added `path`, however far back."""
+    out = _git(repo, "log", "--diff-filter=A", "--relative", "--pretty=format:%H %ct", "--", path)
+    if not out or not out.strip():
+        return None
+    sha, time = [line for line in out.splitlines() if line.strip()][-1].split()
+    names = _git(repo, "show", "--relative", "--name-only", "--pretty=format:", sha) or ""
+    return {"sha": sha, "time": int(time), "files": [line for line in names.splitlines() if line]}
+
+
+def _adr_link(repo: Path, adr: dict, history: list[dict], target: str) -> tuple[str, tuple[str, int] | None] | None:
+    """(how the ADR governs target, the commit that recorded it), or None."""
+    added = _added(repo, adr["path"])
+    when = (added["sha"], added["time"]) if added else None
     if _mentions(adr["text"], target):
-        return "mentioned", time
-    if touching:
-        for link, commits in (("same_commit", touching[-1:]), ("co_change", touching[:-1])):
-            if any(target in c["files"] and len(c["files"]) <= _MAX_FILES_PER_COMMIT for c in commits):
-                return link, time
+        return "mentioned", when
+
+    def governs(commit: dict) -> bool:
+        return target in commit["files"] and len(commit["files"]) <= _MAX_FILES_PER_COMMIT
+
+    if added and governs(added):
+        return "same_commit", when
+    if any(adr["path"] in c["files"] and governs(c) for c in history if not added or c["sha"] != added["sha"]):
+        return "co_change", when
     return None
 
 
-def _comment_time(repo: Path, target: str, line: int) -> int | None:
-    out = _git(repo, "blame", "--porcelain", "-L", f"{line},{line}", "--", target)
-    if out is None or out.startswith("0" * 40):
-        return None
-    match = re.search(r"(?m)^committer-time (\d+)$", out)
-    return int(match.group(1)) if match else None
+def _blame(repo: Path, target: str, shallow: bool) -> dict[int, tuple[str, int]]:
+    """line -> (sha, time) of the commit that last wrote it; one `git blame` for the whole file."""
+    out = _git(repo, "blame", "--porcelain", "--", target) or ""
+    times: dict[str, int] = {}
+    boundary: set[str] = set()
+    lines: dict[int, str] = {}
+    sha = ""
+    for row in out.split("\n"):
+        header = re.match(r"^([0-9a-f]{40,64}) \d+ (\d+)", row)
+        if header:
+            sha = header.group(1)
+            lines[int(header.group(2))] = sha
+        elif row.startswith("committer-time "):
+            times[sha] = int(row.split()[1])
+        elif row == "boundary":
+            boundary.add(sha)
+    # in a shallow clone the oldest commit present takes the blame for everything older: its date means nothing
+    return {n: (c, times[c]) for n, c in lines.items()
+            if c in times and c.strip("0") and not (shallow and c in boundary)}
 
 
 def find_decisions(repo: Path, target: str) -> dict:
@@ -95,14 +127,16 @@ def find_decisions(repo: Path, target: str) -> dict:
         raise ValueError(f"{target!r} is not a file in this repository")
     history = _history(repo)
     commits = history or []
+    shallow = (_git(repo, "rev-parse", "--is-shallow-repository") or "").strip() == "true"
+    counted: dict = {}
     decisions = []
 
     documents, coverage = _adr_documents(repo)
     for adr in documents:
-        link = _adr_link(adr, commits, target)
+        link = _adr_link(repo, adr, commits, target)
         if link:
             decisions.append(_dated({"source": "adr", "title": adr["title"], "evidence": adr["path"], "link": link[0]},
-                                    link[1], commits, target))
+                                    link[1], repo, target, counted))
 
     found = 0
     for commit in commits:
@@ -117,17 +151,26 @@ def find_decisions(repo: Path, target: str) -> dict:
             continue
         found += 1
         decisions.append(_dated({"source": "commit", "title": message.splitlines()[0],
-                                 "evidence": commit["sha"], "link": link}, commit["time"], commits, target))
+                                 "evidence": commit["sha"], "link": link}, (commit["sha"], commit["time"]),
+                                repo, target, counted))
 
     if path.stat().st_size <= _MAX_FILE_BYTES:
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            match = _COMMENT.match(line)
-            if match:
-                decisions.append(_dated({"source": "comment", "title": match.group(1),
-                                         "evidence": f"{target}:{number}", "link": "in_file"},
-                                        _comment_time(repo, target, number) if history is not None else None,
-                                        commits, target))
+        comments, in_block = [], False
+        # split on newlines only, as git counts them: splitlines() also breaks on a form feed
+        for number, line in enumerate(path.read_bytes().decode("utf-8", errors="replace").split("\n"), 1):
+            match = _COMMENT.match(line.rstrip("\r"))
+            # a leading `*` is a comment only inside /* */; elsewhere it is a list bullet
+            if match and (match.group(1) != "*" or in_block):
+                comments.append((number, match.group(2)))
+            opened, closed = line.rfind("/*"), line.rfind("*/")
+            if opened != closed:
+                in_block = opened > closed
+        written = _blame(repo, target, shallow) if comments and history is not None else {}
+        for number, title in comments:
+            decisions.append(_dated({"source": "comment", "title": title, "evidence": f"{target}:{number}",
+                                     "link": "in_file"}, written.get(number), repo, target, counted))
 
     return {"file": target, "decisions": decisions, "git_history": history is not None,
             "commits_read": len(commits), "history_truncated": len(commits) >= _MAX_COMMITS,
-            "adr_files_checked": coverage["checked"]}
+            "history_shallow": shallow, "adr_files_checked": coverage["checked"],
+            "adr_documents_skipped": coverage["skipped"][:20]}
