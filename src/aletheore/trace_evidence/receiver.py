@@ -83,6 +83,25 @@ def _read_chunked(handler: BaseHTTPRequestHandler) -> bytes:
         out += chunk
 
 
+def _decompress_gzip(data: bytes) -> bytes:
+    """Decompress one or more concatenated gzip members up to MAX_BODY_BYTES."""
+    out = bytearray()
+    remaining = data
+    while remaining:
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        chunk = decoder.decompress(remaining, MAX_BODY_BYTES + 1 - len(out))
+        out += chunk
+        if len(out) > MAX_BODY_BYTES or decoder.unconsumed_tail:
+            raise OverflowError("decompressed body too large")
+        if not decoder.eof:
+            raise ValueError("truncated gzip stream")
+        out += decoder.flush(MAX_BODY_BYTES + 1 - len(out))
+        if len(out) > MAX_BODY_BYTES:
+            raise OverflowError("decompressed body too large")
+        remaining = decoder.unused_data
+    return bytes(out)
+
+
 def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
     if "chunked" in (handler.headers.get("Transfer-Encoding") or "").lower():
         body = _read_chunked(handler)
@@ -99,12 +118,9 @@ def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
         body = handler.rfile.read(length)
         if len(body) != length:
             raise ValueError("request body shorter than its Content-Length")
-    encoding = (handler.headers.get("Content-Encoding") or "").lower()
+    encoding = (handler.headers.get("Content-Encoding") or "").strip().lower()
     if encoding in ("gzip", "x-gzip"):
-        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        body = decoder.decompress(body, MAX_BODY_BYTES + 1)
-        if len(body) > MAX_BODY_BYTES or decoder.unconsumed_tail:
-            raise OverflowError("decompressed body too large")
+        body = _decompress_gzip(body)
     elif encoding not in ("", "identity"):
         raise ValueError(f"unsupported Content-Encoding {encoding!r}")
     return body

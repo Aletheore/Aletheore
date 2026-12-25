@@ -339,3 +339,34 @@ def test_receiver_refuses_a_foreign_host_header_and_oversized_exports():
         assert c.getresponse().status == 413
     finally:
         server.shutdown()
+
+
+def test_receiver_rejects_truncated_gzip_and_handles_concatenated_members_and_header_whitespace():
+    import gzip
+    import http.client
+    import threading
+
+    from aletheore.trace_evidence import receiver
+
+    payload = json.dumps(_json_export()).encode()
+    compressed = gzip.compress(payload)
+    truncated = compressed[:-4]
+
+    half = len(payload) // 2
+    concatenated = gzip.compress(payload[:half]) + gzip.compress(payload[half:])
+
+    buf = receiver.Buffer()
+    server = receiver.make_server("127.0.0.1", 0, buf)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("POST", "/v1/traces", truncated, {"Content-Type": "application/json", "Content-Encoding": "gzip"})
+        assert c.getresponse().status == 400
+
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("POST", "/v1/traces", concatenated, {"Content-Type": "application/json", "Content-Encoding": " gzip "})
+        assert c.getresponse().status == 200
+        assert len(buf.spans) == 1
+    finally:
+        server.shutdown()
