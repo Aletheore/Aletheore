@@ -229,6 +229,51 @@ def _assignment_pairs(root: Node) -> list[tuple[str, Node]]:
     return pairs
 
 
+@lru_cache(maxsize=512)
+def _request_wrapper_names(method: Node, source: bytes) -> set[str]:
+    """Find local objects constructed from an HTTP request, plus direct aliases.
+
+    A few frameworks wrap the servlet request before exposing its values. Treat
+    calls on such wrappers as sources in this conservative post-filter so it
+    cannot discard a finding merely because the wrapper's getter has a custom
+    name.
+    """
+    request_names = set()
+    parameters = method.child_by_field_name("parameters")
+    for parameter in _children(parameters) if parameters is not None else ():
+        name = _identifier(parameter.child_by_field_name("name"))
+        type_text = _text(source, parameter.child_by_field_name("type")).casefold()
+        if name and ("request" in type_text or name.casefold() in {"request", "req", "httprequest"}):
+            request_names.add(name)
+    if not request_names:
+        return set()
+
+    wrappers: set[str] = set()
+    assignments = _assignment_pairs(method)
+    changed = True
+    while changed:
+        changed = False
+        for name, expression in assignments:
+            if name in wrappers:
+                continue
+            if expression.type == "object_creation_expression":
+                arguments = expression.child_by_field_name("arguments")
+                if arguments is not None and _expression_identifiers(arguments) & (request_names | wrappers):
+                    wrappers.add(name)
+                    changed = True
+            elif expression.type == "identifier" and _identifier(expression) in wrappers:
+                wrappers.add(name)
+                changed = True
+    return wrappers
+
+
+def _is_request_wrapper_call(node: Node, wrappers: set[str]) -> bool:
+    return (
+        node.type == "method_invocation"
+        and _identifier(node.child_by_field_name("object")) in wrappers
+    )
+
+
 def _source_variables(
     method: Node,
     source: bytes,
@@ -236,6 +281,7 @@ def _source_variables(
     seeded_names: set[str] | None = None,
 ) -> set[str]:
     assignments = _assignment_pairs(method)
+    request_wrappers = _request_wrapper_names(method, source)
     names: set[str] = set(seeded_names or ())
     changed = True
     while changed:
@@ -248,7 +294,11 @@ def _source_variables(
                 node = stack.pop()
                 if node.type == "method_invocation":
                     method_name = _identifier(node.child_by_field_name("name"))
-                    if method_name in _SOURCE_METHODS or (method_name == "getValue" and cookie_source_present):
+                    if (
+                        method_name in _SOURCE_METHODS
+                        or (method_name == "getValue" and cookie_source_present)
+                        or _is_request_wrapper_call(node, request_wrappers)
+                    ):
                         names.add(name)
                         changed = True
                         break
@@ -274,12 +324,21 @@ def _expression_identifiers(node: Node) -> set[str]:
 def _is_tainted_expression(node: Node, tainted_names: set[str], source: bytes, cookie_source_present: bool) -> bool:
     if _expression_identifiers(node) & tainted_names:
         return True
+    method = next(
+        (ancestor for ancestor in _ancestors(node) if ancestor.type in {"method_declaration", "constructor_declaration"}),
+        None,
+    )
+    request_wrappers = _request_wrapper_names(method, source) if method is not None else set()
     stack = [node]
     while stack:
         current = stack.pop()
         if current.type == "method_invocation":
             method_name = _identifier(current.child_by_field_name("name"))
-            if method_name in _SOURCE_METHODS or (method_name == "getValue" and cookie_source_present):
+            if (
+                method_name in _SOURCE_METHODS
+                or (method_name == "getValue" and cookie_source_present)
+                or _is_request_wrapper_call(current, request_wrappers)
+            ):
                 return True
         stack.extend(_children(current))
     return False

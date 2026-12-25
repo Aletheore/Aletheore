@@ -220,8 +220,39 @@ cases. Across the full saved scan, the scored CWE-78 outcome changed from TP
 46 / FP 49 / FN 80 / TN 76 to TP 46 / FP 7 / FN 80 / TN 118. The saved
 case-level cohort now has 86.8% precision and 36.5% recall for CWE-78. This is
 a targeted replay against previously saved results and benchmark labels, not
-a fresh scan or an independent precision estimate. Seven safe command hits
-remain unproven by the local filter.
+a fresh scan or an independent precision estimate. The 2026-12-25
+wrapper-source follow-up below reduces the remaining safe command hits to
+three.
+
+### Follow-up — Java request-wrapper source tracking (2026-12-25)
+
+The Java constant-branch post-filter now recognizes local objects constructed
+from an `HttpServletRequest` (or a request-like parameter) and treats calls on
+those wrappers as request-derived sources. This is deliberately conservative:
+it only strengthens taint provenance for the proof that decides whether a
+candidate may be dropped. It does not change Semgrep's candidate generation.
+
+Replayed the filter against the saved Semgrep JSON
+`/private/tmp/aletheore-pr2041-current-owasp-plus-native.json` (SHA-256
+`365bcdf96798f8a843fa191b01e33f77dd3c56c91f745759c0d119d4aaeeebb5`). The
+Java command-injection slice moved from 46 TP / 7 FP / 80 FN / 118 TN to 46
+TP / 3 FP / 80 FN / 122 TN. Precision is 93.9%, recall 36.5%, specificity
+97.6%, and F1 52.6%. All 46 vulnerable labeled cases remained detected while
+four additional safe cases were removed. The three remaining safe alerts are
+not proven safe by the local analysis and remain candidates.
+
+The filtered output and score are saved outside the repository under
+`/private/tmp/aletheore-java-command-wrapper-followup-2026-12-25/`:
+
+- Filtered JSON SHA-256:
+  `77aca356ff433dcf92312b1c3b51cfa8c4338fb156317838ca05b13cc4da61b1`.
+- Score JSON SHA-256:
+  `2149c74bd1e43d04e978064386cffd630f7095be61b1ad047347e2892d13862f`.
+
+The focused Java branch and Semgrep scanner suites passed **130 tests** with
+the local CA bundle and writable Semgrep settings paths. This is a replay on
+the same planted OWASP corpus, not a fresh scan, independent repository
+sample, or promotion result; the command rule remains a LOW/INFO hint.
 
 ### Follow-up — GitHub Actions immutable-reference sample (2026-12-24)
 

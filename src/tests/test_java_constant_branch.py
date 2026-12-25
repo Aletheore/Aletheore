@@ -623,6 +623,49 @@ def test_java_command_filter_keeps_live_helper_passthrough(tmp_path):
     assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
 
 
+def test_java_command_filter_tracks_request_sources_through_wrappers(tmp_path):
+    path = tmp_path / "CommandExample.java"
+    path.write_text(
+        "class CommandExample { void run(javax.servlet.http.HttpServletRequest request) throws Exception {\n"
+        "  SeparateClassRequest raw = new SeparateClassRequest(request);\n"
+        "  SeparateClassRequest wrapper = raw;\n"
+        '  String input = wrapper.getTheParameter("cmd");\n'
+        '  String command = (7 * 18 + 106 > 200) ? "echo safe" : input;\n'
+        "  Runtime.getRuntime().exec(command);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-runtime-exec-command-injection",
+        "path": str(path),
+        "start": {"line": 6, "col": 3},
+    }
+
+    assert finding_uses_only_proven_dead_java_input(path, 6)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == []
+
+
+def test_java_command_filter_keeps_request_wrapper_input_on_unknown_branch(tmp_path):
+    path = tmp_path / "CommandExample.java"
+    path.write_text(
+        "class CommandExample { void run(javax.servlet.http.HttpServletRequest request, boolean enabled) throws Exception {\n"
+        "  SeparateClassRequest wrapper = new SeparateClassRequest(request);\n"
+        '  String input = wrapper.getTheParameter("cmd");\n'
+        '  String command = enabled ? "echo safe" : input;\n'
+        "  Runtime.getRuntime().exec(command);\n"
+        "} }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "check_id": "local.java-runtime-exec-command-injection",
+        "path": str(path),
+        "start": {"line": 5, "col": 3},
+    }
+
+    assert not finding_uses_only_proven_dead_java_input(path, 5)
+    assert _filter_proven_dead_java_findings([finding], tmp_path) == [finding]
+
+
 def test_scanner_filter_removes_java_xss_only_when_response_value_is_proven_dead(tmp_path):
     path = tmp_path / "Example.java"
     path.write_text(
