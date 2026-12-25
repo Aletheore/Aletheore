@@ -803,6 +803,62 @@ real-repository precision evidence or promotion evidence. The null-fallback,
 constant-dead-branch, unknown-branch merge, and tainted-collection behavior
 also have focused positive and safe-control fixtures.
 
+### CWE-328 SHA-1 spelling coverage follow-up (2026-12-26)
+
+The weak-hash rule now recognizes Java's `SHA1` provider spelling alongside
+`SHA-1`, including the `MessageDigest.getInstance(algorithm, provider)` form.
+The change remains a LOW-confidence INFO review hint; it does not treat a
+runtime-configured digest name as proven weak.
+
+The pinned OWASP Benchmark Java 1.2 snapshot at
+`86d670ff5ef683a73ba81926c7ba69412e77d364` was replayed with Semgrep 1.177.0
+and the 514-rule catalog. Semgrep scanned 2,740 Java files with 86 applicable
+rules, produced 3,863 findings, and reported zero errors, skipped rules, or
+taint fixpoint timeouts. The full-catalog post-filter case-level result is
+**1,060 TP / 55 FP / 272 FN / 1,227 TN** (95.1% precision, 79.6% recall,
+95.7% specificity, 86.6% F1). CWE-328 is **89 TP / 0 FP / 40 FN / 107 TN**
+(100% precision, 69.0% recall). The prior CWE-328 result was 28 TP / 0 FP /
+101 FN / 107 TN; the spelling fix adds 61 vulnerable cases without alerting
+on any of the 107 safe cases.
+
+Scan JSON SHA-256: `c7868fdcfd81fcb38f0d63bc027ce3c7fb94043c6f22a04ef6a2724c9f672509`.
+Filtered JSON SHA-256: `863edb847595128218c7e21bfd21b1070d43cd3b79ac69fc3d2afed2caa5aa51`.
+Raw score SHA-256: `0005ceb0f26e6fa631b9b0cdcc8a7a98d1a9899eb5f59297d47df3c42039f2d4`.
+Filtered score SHA-256: `b8c3c108bb7b3a4ee4f50101550aac2c506eed64298226d66e49a5a732597106`.
+This is development evidence from the planted benchmark, not held-out
+real-repository precision or rule-promotion evidence.
+
+### CWE-643 Java XPath precision and graph coverage (2026-12-26)
+
+The full 514-rule Semgrep replay was post-filtered with Aletheore's Java
+constant-branch proof. It removed 13 `java-xpath-injection` hits where the
+request value was assigned only on a branch proven unreachable. The proof
+keeps findings when the request value is selected by the constant condition,
+and is scoped to the XPath `evaluate`/`compile` sinks.
+
+Aletheore's native Java graph pass then analyzed the 35 mapped servlet
+`doPost` handlers labeled CWE-643. It followed request-derived expressions
+through cross-file calls and request-wrapper return values to typed
+`javax.xml.xpath.XPath` sinks. It produced 15 candidates for the 15 vulnerable
+cases and none for the 20 safe cases, with 7,837 call edges and zero skips.
+The combined CWE-643 case-level result is **15 TP / 0 FP / 0 FN / 20 TN**
+(100% precision, recall, and specificity). Across all 10 supported benchmark
+CWEs, the combined result is **1,061 TP / 42 FP / 271 FN / 1,240 TN** (96.2%
+precision, 79.7% recall, 96.7% specificity, and 87.1% F1).
+
+The combined score normalizes the separate native graph candidates into the
+benchmark scorer's result schema; the native graph output is also saved
+separately. These remain planted-benchmark development results and do not
+establish held-out precision on real repositories.
+
+Artifacts are saved outside the repository under `/private/tmp`:
+
+- Native CWE-643 graph output: SHA-256
+  `19a0280d1bbd266e97aa1fbed3cf9aa26b34b0ada4c1a36d0151cadd819369c6`.
+- Combined filtered findings: SHA-256
+  `9ea4ed058afe5f5f06c5db8732eb715a88a19dae10d4bbe03b336589b3ce28a9`.
+- Combined score: SHA-256
+  `5716066e75f012a2e42530d8f1cb98f4846afeb6954fa50d14af6e1b8a57ea03`.
 
 ## Obsolete cipher rule replay (2026-12-26)
 
