@@ -33,7 +33,6 @@ _ASSIGNMENTS = {
     "update_expression", "augmented_assignment_expression", "compound_assignment_expr",
     "operator_assignment",
 }
-_GUARDED_SCOPE = {"with_statement", "synchronized_statement", "lock_statement", "critical_section"}
 
 
 def _text(source: bytes, node) -> str:
@@ -77,10 +76,23 @@ def _assignment_target(source: bytes, node) -> str | None:
 def _is_guarded(node, function_body, source: bytes) -> bool:
     parent = node.parent
     while parent is not None and parent != function_body:
-        if parent.type in _GUARDED_SCOPE:
-            scope = _text(source, parent)
-            if re.search(r"(?i)lock|mutex|synchronized|transaction|atomic|critical", scope[:512]):
-                return True
+        if parent.type in {"synchronized_statement", "lock_statement", "critical_section"}:
+            return True
+        if parent.type == "with_statement":
+            clause = next((child for child in parent.named_children if child.type == "with_clause"), None)
+            if clause is not None:
+                context_names = {
+                    _text(source, item).casefold()
+                    for item in _walk(clause)
+                    if item.type in {"identifier", "attribute", "field_identifier"}
+                }
+                if any(
+                    name in {"lock", "mutex", "synchronized", "transaction", "atomic", "critical"}
+                    or name.endswith(("_lock", "_mutex"))
+                    or name.startswith(("lock_", "mutex_"))
+                    for name in context_names
+                ):
+                    return True
         parent = parent.parent
     return False
 

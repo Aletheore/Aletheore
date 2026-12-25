@@ -8490,3 +8490,19 @@ deterministic Semgrep suite.
 - Archive-slip scanner suite: **19 passed**. Ruff and `git diff --check`
   passed. This tightens the existing Python proof; it does not establish
   complete control-flow or symlink-race analysis across languages.
+
+
+### Security race lock-context precision (2026-12-26)
+
+- A route-level race-hint test showed a comment containing “lock” or
+  “transaction” inside an ordinary Python `with` block suppressed a
+  check-then-update candidate even though the context manager provided no
+  synchronization.
+- The scanner now recognizes Python guards from identifiers in the parsed
+  context-manager clause and ignores comments. Language constructs with
+  explicit `synchronized`, `lock`, or `critical_section` semantics retain
+  their direct suppression behavior. The regression failed before the fix
+  and passes after it.
+- Security-race scanner suite: **34 passed**. Ruff and `git diff --check`
+  passed. This remains a LOW-confidence race hint; a context manager named
+  like a lock is not proof of runtime atomicity.

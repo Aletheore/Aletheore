@@ -178,3 +178,21 @@ def test_sensitive_authorization_check_without_mutation_stays_quiet(tmp_path):
     }])
 
     assert result["findings"] == []
+
+
+def test_comment_claiming_lock_does_not_suppress_unprotected_python_race(tmp_path):
+    relative = "routes.py"
+    (tmp_path / relative).write_text(
+        "def update(account, amount):\n"
+        "    with ordinary_context():  # no lock or transaction is held\n"
+        "        if account.balance >= amount:\n"
+        "            account.balance -= amount\n",
+        encoding="utf-8",
+    )
+
+    result = check_security_race_hints(tmp_path, [{
+        "method": "POST", "path": "/accounts/debit", "file": relative,
+        "line": 1, "handler": "update",
+    }])
+
+    assert len(result["findings"]) == 1
