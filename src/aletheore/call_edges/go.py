@@ -421,7 +421,8 @@ class _Walker:
         if node.type == "channel_type":
             return self.resolve_type(node.child_by_field_name("value"), f)
         if node.type == "type_identifier":  # `type L []*A`
-            td = f.pkg.types.get(_t(f.src, node))
+            name = _t(f.src, node)
+            td = None if name in f.pkg.dup_types else f.pkg.types.get(name)
             under = td.node.child_by_field_name("type") if td is not None else None
             if under is not None and under.type in ("slice_type", "array_type", "map_type", "channel_type"):
                 return self.elem_ref(under, self._file_of(td))
@@ -438,11 +439,9 @@ class _Walker:
         if t == "parenthesized_expression":
             return self.elem_of(expr.named_children[0] if expr.named_children else None, env, depth + 1)
         if t == "identifier":
-            found, ty = env.lookup("[]" + _t(self.src, expr))
+            found, ty = env.element(_t(self.src, expr))
             if found:
                 return ty
-            if env.lookup(_t(self.src, expr))[0]:
-                return None
             v = self.f.pkg.vars.get(_t(self.src, expr))
             return self.elem_ref(v[1], v[0]) if v and v[1] is not None and v[0] is not None else None
         if t == "composite_literal":
@@ -567,6 +566,7 @@ class _Walker:
                  "select_statement", "expression_case", "default_case", "type_case", "communication_case"):
             env = env.child()
             if t == "type_switch_statement":
+                env.vars["#switch"] = None   # its cases bind its own alias only, never an enclosing switch's
                 alias = n.child_by_field_name("alias")
                 for c in (alias.named_children if alias is not None and alias.type == "expression_list" else [alias] if alias is not None else []):
                     if c.type == "identifier":
@@ -575,7 +575,7 @@ class _Walker:
             if t == "type_case":  # in `case *A:` the switched name is an *A; with two types it keeps the interface
                 found, name = env.lookup("#switch")
                 types = n.children_by_field_name("type")
-                if found and len(types) == 1:
+                if found and name and len(types) == 1:
                     env.bind(name, self.resolve_type(types[0]))
         if t == "short_var_declaration":
             right = n.child_by_field_name("right")
@@ -1074,6 +1074,16 @@ class _Scope:
         if name != "_":
             self.vars[name] = ty
             self.vars.pop("[]" + name, None)
+
+    def element(self, name: str):
+        """(bound here or above, element type) of the variable `name`: an inner variable hides an outer one's
+        element type, known or not."""
+        s = self
+        while s is not None:
+            if name in s.vars or "[]" + name in s.vars:
+                return True, s.vars.get("[]" + name)
+            s = s.parent
+        return False, None
 
     def has_here(self, name: str) -> bool:
         return name in self.vars
