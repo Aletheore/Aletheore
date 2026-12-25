@@ -323,16 +323,22 @@ def _python_qualified_call(node: Node, source: bytes, scope: _Function | None = 
         if parts[0] in scope.parameters:
             return function
         for assignment in scope.assignments:
-            if assignment.end_byte > node.start_byte:
-                continue
             left = assignment.child_by_field_name("left")
-            if left is not None and any(
-                item.type == "identifier" and _text(source, item).casefold() == parts[0]
-                for item in _walk(left)
-            ):
+            if left is not None and _python_target_binds_name(left, parts[0], source):
                 return function
     imported = _python_imported_call_aliases(source).get(parts[0])
     return ".".join([imported, *parts[1:]]) if imported else function
+
+
+def _python_target_binds_name(target: Node, name: str, source: bytes) -> bool:
+    """Match Python local binding targets without confusing attributes or indexes."""
+    if target.type == "identifier":
+        return _text(source, target).casefold() == name
+    if target.type in {"pattern_list", "pattern_tuple", "list_pattern", "tuple_pattern"}:
+        return any(_python_target_binds_name(child, name, source) for child in target.named_children)
+    if target.type == "list_splat_pattern":
+        return any(_python_target_binds_name(child, name, source) for child in target.named_children)
+    return False
 
 
 def _ssrf_sink(function: _Function, call: Node, tainted: set[str]) -> bool:
