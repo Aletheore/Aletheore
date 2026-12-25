@@ -7246,3 +7246,14 @@ maps to CLI dataflow as `request-input-to-cors-origin-reflection`. The full
 graph-taint suite passed (**945 tests**), Ruff passed, and `git diff --check`
 passed. This is a LOW/INFO direct-call hint and does not follow aliases or
 helpers, prove branch dominance, or model middleware configuration.
+
+### Add C# route-local credentialed CORS Origin reflection (2026-12-25)
+
+The C# graph pass now detects direct ASP.NET request-header Origin values
+written through `Response.Headers` when credentials are enabled on that same
+response. Fixed origins, query values, false or absent credentials, and a
+second response object are safe controls. The candidate is mapped to CLI
+dataflow as `request-input-to-cors-origin-reflection`. The graph-taint suite
+passed (**953 tests**), Ruff passed, and `git diff --check` passed. This is a
+LOW/INFO direct-call hint; it does not follow aliases/helpers, prove branch
+dominance, or model CORS middleware.

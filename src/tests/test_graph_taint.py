@@ -5393,6 +5393,85 @@ def test_csharp_graph_taint_follows_request_input_to_cross_file_header_or_logger
             assert path["category"] == "request-input-to-header-log-injection"
 
 
+@pytest.mark.parametrize(
+    ("origin_value", "credentials", "include_credentials", "expected"),
+    [
+        ('Request.Headers["Origin"]', '"true"', True, True),
+        ('Request.Headers["origin"]', "true", True, True),
+        ('"https://trusted.example"', '"true"', True, False),
+        ('Request.Query["origin"]', '"true"', True, False),
+        ('Request.Headers["Origin"]', '"false"', True, False),
+        ('Request.Headers["Origin"]', '"true"', False, False),
+    ],
+)
+def test_csharp_native_graph_detects_only_credentialed_cors_origin_reflection(
+    tmp_path, origin_value, credentials, include_credentials, expected,
+):
+    controller = (
+        "class Controller {\n"
+        "  public void Handler(HttpRequest Request, HttpResponse Response) {\n"
+        f'    Response.Headers.Append("Access-Control-Allow-Origin", {origin_value});\n'
+        + (f'    Response.Headers.Append("Access-Control-Allow-Credentials", {credentials});\n' if include_credentials else "")
+        + "  }\n}"
+    )
+    (tmp_path / "Controller.cs").write_text(controller, encoding="utf-8")
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/cors", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    cors = [item for item in findings if item["rule_id"] == "csharp-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["flow_hops"] == []
+
+
+def test_csharp_cors_reflection_is_mapped_to_cli_dataflow(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller {\n"
+        "  public void Handler(HttpRequest Request, HttpResponse Response) {\n"
+        '    Response.Headers.Append("Access-Control-Allow-Origin", Request.Headers["Origin"]);\n'
+        '    Response.Headers.Append("Access-Control-Allow-Credentials", "true");\n'
+        "  }\n}",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/cors", "framework": "aspnet"}]
+
+    annotate_route_reachable_findings(
+        result, build_module_graph(tmp_path)[0], endpoints, tmp_path,
+        build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "csharp-graph-cors-origin-reflection"]
+    path, = [item for item in result["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-cors-origin-reflection"
+    assert path["source"]["file"] == "Controller.cs"
+    assert path["sink"]["file"] == "Controller.cs"
+
+
+def test_csharp_cors_candidate_requires_credentials_on_same_response(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        "class Controller {\n"
+        "  public void Handler(HttpRequest Request, HttpResponse Response, HttpResponse Other) {\n"
+        '    Response.Headers.Append("Access-Control-Allow-Origin", Request.Headers["Origin"]);\n'
+        '    Other.Headers.Append("Access-Control-Allow-Credentials", "true");\n'
+        "  }\n}",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/cors", "framework": "aspnet"}],
+    )
+
+    assert skipped == []
+    assert not any(item["rule_id"] == "csharp-graph-cors-origin-reflection" for item in findings)
+
+
 
 def test_csharp_graph_taint_uses_qualified_route_handler_when_method_names_collide(tmp_path):
     (tmp_path / "Controllers.cs").write_text(
