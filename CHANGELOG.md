@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: `aletheore coverage-diff` lists the added or changed lines that no test ran, from a coverage report and the git diff, with `--fail-under` for CI.
+- Added: with a symbol, the `aletheore_get_blast_radius` MCP tool also lists the functions that reach it through resolved calls, up to 3 deep, with call sites and confidence.
 - Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
 
 ## 0.19.1 - 2026-12-24
