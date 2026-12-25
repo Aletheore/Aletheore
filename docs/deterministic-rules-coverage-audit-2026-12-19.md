@@ -8270,3 +8270,15 @@ copyFileSync, cp, and cpSync, including fs.promises forms. Request-controlled
 source and destination cases produce CWE-22 CLI dataflow candidates; a
 path.basename-constrained destination remains quiet. The full graph-taint
 suite passed (1,221 tests), as did Ruff, py_compile, and git diff --check.
+
+
+### Move PHP SQL and Ruby shell taint rules onto shared models (2026-12-25)
+
+The PHP SQL-injection and Ruby shell-command taint rules now reference the
+shared per-language source/sanitizer registry instead of embedding those
+lists in each rule. PHP SQL inherits the existing web-request source model,
+including request JSON and filter-input forms, with its numeric, SQL-escape,
+and quoted-value sanitizers in a dedicated shared model. Ruby shell input and
+Shellwords/string escaping use named shared models. The model-consistency and
+complete deterministic marked-line rule suites passed (18 tests total);
+Ruff, py_compile, and git diff --check passed.
