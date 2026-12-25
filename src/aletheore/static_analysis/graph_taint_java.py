@@ -1750,12 +1750,12 @@ def _java_process_builder_shell_flow(
     start_call,
     tainted: set[str],
     class_index: dict[str, list[dict[str, object]]],
-) -> bool:
+) -> int | None:
     """Follow a local ProcessBuilder command only while its state is unambiguous."""
     if "ProcessBuilder" in class_index or not _java_is_declared_receiver_type(
         function, receiver_name, start_call, {"ProcessBuilder"}, class_index,
     ):
-        return False
+        return None
 
     source = function.source
     declarations = []
@@ -1769,15 +1769,15 @@ def _java_process_builder_shell_flow(
             if name is not None and _text(source, name) == receiver_name:
                 declarations.append(declaration)
     if len(declarations) != 1:
-        return False
+        return None
 
     declaration = declarations[0]
     value = declaration.child_by_field_name("value")
     if value is None or value.type != "object_creation_expression":
-        return False
+        return None
     built_type = value.child_by_field_name("type")
     if built_type is None or _text(source, built_type).rsplit(".", 1)[-1] != "ProcessBuilder":
-        return False
+        return None
 
     def in_control_flow(node) -> bool:
         current = node.parent
@@ -1789,7 +1789,7 @@ def _java_process_builder_shell_flow(
             }:
                 return True
             current = current.parent
-        return False
+        return None
 
     if in_control_flow(declaration):
         return False
@@ -1918,7 +1918,7 @@ def _java_process_builder_shell_flow(
             if statement.type == "assignment_expression":
                 left = statement.child_by_field_name("left")
                 if left is not None and _text(source, left).strip() == receiver_name:
-                    return False
+                    return None
             if any(
                 node.type == "method_invocation"
                 and _java_call_name(node, source) == "command"
@@ -1926,7 +1926,7 @@ def _java_process_builder_shell_flow(
                 and _text(source, node.child_by_field_name("object")).strip() == receiver_name
                 for node in _walk(statement)
             ):
-                return False
+                    return None
         if statement.type == "assignment_expression":
             left = statement.child_by_field_name("left")
             right = statement.child_by_field_name("right")
@@ -1967,23 +1967,27 @@ def _java_process_builder_shell_flow(
                 for argument in _java_arguments(node, source)
             ):
                 # An unresolved helper can mutate the builder through an alias.
-                return False
+                return None
 
     if len(arguments) < 3:
-        return False
+        return None
     try:
         executable = python_ast.literal_eval(_text(source, arguments[0]))
         shell_flag = python_ast.literal_eval(_text(source, arguments[1]))
     except (RecursionError, SyntaxError, ValueError):
-        return False
+        return None
     if not isinstance(executable, str) or not isinstance(shell_flag, str):
-        return False
+        return None
     if not re.search(r"(?:^|[/\\])(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?$", executable, re.IGNORECASE):
-        return False
+        return None
     if shell_flag.casefold() not in {"-c", "/c", "-command"}:
-        return False
+        return None
 
-    return any(_contains_identifier(argument, source, tainted) for argument in arguments[2:])
+    return next((
+        argument.start_point[0] + 1
+        for argument in arguments[2:]
+        if _contains_identifier(argument, source, tainted)
+    ), None)
 def _java_command_sink(
     function: _Function,
     call,
