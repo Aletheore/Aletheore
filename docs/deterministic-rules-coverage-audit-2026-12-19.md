@@ -8211,6 +8211,7 @@ and safe alias cases are covered. The full graph-taint suite passed
 The native IDOR hint now follows bounded ORM-style `.filter(...).get(...)`
 chains when a mapped route parameter reaches the lookup. An unscoped chained
 fetch remains a review hint, while a filter binding `owner` to the current
-request principal suppresses it. The full IDOR/webhook scanner suite passed
-(**31 tests**), as did the evidence integration check (**1 test**). Ruff,
+request principal suppresses it. Comments and string literals cannot supply
+the ORM receiver evidence. The full IDOR/webhook scanner suite passed
+(**32 tests**), as did the evidence integration check (**1 test**). Ruff,
 `py_compile`, and `git diff --check` passed.

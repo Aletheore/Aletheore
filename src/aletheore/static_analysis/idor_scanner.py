@@ -68,7 +68,7 @@ def _query_chain_filter_arguments(
         return []
     prefix_start = max(0, match.start() - 1024)
     prefix = body[prefix_start:match.start()]
-    if not _QUERY_ROOT.search(prefix):
+    if not _QUERY_ROOT.search(_mask_lookup_non_code(prefix, language)):
         return []
     results: list[str] = []
     for candidate in _QUERY_FILTER.finditer(prefix):

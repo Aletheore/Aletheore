@@ -575,6 +575,20 @@ def test_idor_hint_checks_ownership_in_chained_orm_filters(tmp_path):
     ]
 
 
+def test_idor_chained_lookup_does_not_use_comments_as_orm_evidence(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def detail(request):\n"
+        "    # User.objects lookups use owner filters\n"
+        '    return items.filter(active=True).get(id=request.path_params["user_id"])\n'
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 1, "handler": "detail"},
+    ])
+
+    assert result["findings"] == []
+
+
 def test_idor_hint_requires_owner_field_bound_to_the_principal(tmp_path):
     (tmp_path / "routes.py").write_text(
         "def unpaired(request):\n"
