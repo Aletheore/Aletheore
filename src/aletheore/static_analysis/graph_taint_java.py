@@ -1879,6 +1879,159 @@ def _java_command_array_shell_flow(
     return None
 
 
+def _java_command_array_shell_flow(
+    function: _Function,
+    array_expression,
+    sink_call,
+    tainted: set[str],
+) -> list | None:
+    """Resolve a simple local Java string array used as a shell command."""
+    source = function.source
+
+    def initializer(node):
+        if node is None:
+            return None
+        if node.type == "array_initializer":
+            return node
+        if node.type == "array_creation_expression":
+            return node.child_by_field_name("value")
+        return None
+
+    pending_variants = []
+    if array_expression.type == "identifier":
+        array_name = _text(source, array_expression)
+        declarations = []
+        for statement in function.assignments:
+            if statement.type != "local_variable_declaration" or statement.start_byte >= sink_call.start_byte:
+                continue
+            for node in _walk(statement):
+                if node.type != "variable_declarator":
+                    continue
+                name = node.child_by_field_name("name")
+                if name is not None and _text(source, name) == array_name:
+                    declarations.append(node)
+        if len(declarations) != 1:
+            return None
+        array_declaration = declarations[0]
+        array_value = array_declaration.child_by_field_name("value")
+        if array_value is not None:
+            if initializer(array_value) is not None:
+                pending_variants.append((initializer(array_value), array_declaration, array_value.start_byte))
+            elif _text(source, array_value).strip() != "null":
+                return None
+        for statement in function.assignments:
+            if not array_declaration.start_byte < statement.start_byte < sink_call.start_byte:
+                continue
+            if statement.type != "assignment_expression":
+                continue
+            left = statement.child_by_field_name("left")
+            right = statement.child_by_field_name("right")
+            if left is None or _text(source, left).strip() != array_name:
+                continue
+            if right is None or initializer(right) is None:
+                return None
+            pending_variants.append((initializer(right), statement, right.start_byte))
+    else:
+        array_initializer = initializer(array_expression)
+        if array_initializer is None:
+            return None
+        pending_variants.append((array_initializer, array_expression, array_expression.start_byte))
+
+    def branch_signature(node) -> tuple[tuple[int, str], ...]:
+        signature = []
+        child = node
+        parent = child.parent
+        while parent is not None and parent is not function.node:
+            if parent.type == "if_statement":
+                consequence = parent.child_by_field_name("consequence")
+                alternative = parent.child_by_field_name("alternative")
+                branch = "then" if consequence is not None and child == consequence else "else" if alternative is not None and child == alternative else "other"
+                signature.append((parent.start_byte, branch))
+            child, parent = parent, parent.parent
+        return tuple(signature)
+
+    def compatible(*signatures: tuple[tuple[int, str], ...]) -> bool:
+        branches: dict[int, str] = {}
+        for signature in signatures:
+            for conditional, branch in signature:
+                prior = branches.get(conditional)
+                if prior is not None and prior != branch:
+                    return False
+                branches[conditional] = branch
+        return True
+
+    def literal_options(node, array_position) -> list[tuple[str, tuple[tuple[int, str], ...], int, object]]:
+        if node.type == "string_literal":
+            try:
+                value = python_ast.literal_eval(_text(source, node))
+            except (RecursionError, SyntaxError, ValueError):
+                return []
+            return [(value, branch_signature(node), node.start_byte, node)] if isinstance(value, str) else []
+        if node.type != "identifier":
+            return []
+        name = _text(source, node)
+        writes: list[tuple[object, tuple[tuple[int, str], ...], int]] = []
+        for statement in function.assignments:
+            if statement.start_byte >= array_position:
+                continue
+            for candidate in _walk(statement):
+                if candidate.type == "variable_declarator":
+                    target = candidate.child_by_field_name("name")
+                    value = candidate.child_by_field_name("value")
+                    if target is not None and _text(source, target) == name and value is not None:
+                        writes.append((value, branch_signature(candidate), value.start_byte))
+                elif candidate.type == "assignment_expression":
+                    target = candidate.child_by_field_name("left")
+                    value = candidate.child_by_field_name("right")
+                    if target is not None and target.type == "identifier" and _text(source, target) == name and value is not None:
+                        writes.append((value, branch_signature(candidate), value.start_byte))
+        options = []
+        for value_node, signature, position in writes:
+            if value_node.type != "string_literal":
+                return []
+            try:
+                value = python_ast.literal_eval(_text(source, value_node))
+            except (RecursionError, SyntaxError, ValueError):
+                return []
+            if not isinstance(value, str):
+                return []
+            if any(
+                later_position > position and compatible(signature, later_signature)
+                for _later_value, later_signature, later_position in writes
+            ):
+                continue
+            options.append((value, signature, position, value_node))
+        return options
+
+    variants = []
+    for array_node, variant_owner, position in pending_variants:
+        variants.append((list(array_node.named_children), branch_signature(variant_owner), position))
+    for variant_index, (elements, array_branch, array_position) in enumerate(variants):
+        if len(elements) < 3:
+            continue
+        if any(
+            later_position > array_position and compatible(array_branch, later_branch)
+            for _later_elements, later_branch, later_position in variants[variant_index + 1:]
+        ):
+            continue
+        shell_options = literal_options(elements[0], array_position)
+        flag_options = literal_options(elements[1], array_position)
+        for executable, shell_branch, _shell_pos, shell_node in shell_options:
+            if not re.search(r"(?:^|[/\\])(?:sh|bash|zsh|cmd|powershell)(?:\.exe)?$", executable, re.IGNORECASE):
+                continue
+            for flag, flag_branch, _flag_pos, flag_node in flag_options:
+                if flag.casefold() not in {"-c", "/c", "-command"}:
+                    continue
+                if not compatible(array_branch, shell_branch, flag_branch):
+                    continue
+                for argument in elements[2:]:
+                    if _contains_identifier(argument, source, tainted) and compatible(
+                        array_branch, shell_branch, flag_branch, branch_signature(argument),
+                    ):
+                        return [shell_node, flag_node, argument]
+    return None
+
+
 def _java_process_builder_shell_flow(
     function: _Function,
     receiver_name: str,
