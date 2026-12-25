@@ -453,7 +453,7 @@ def _gather(repo: Path, working: list[str]) -> _Facts:
             if re.search(r"(?mi)^\s*(extra-)?index[-_]url\s*[=:]", _read(repo, rel) or ""):
                 pip_hits.append(rel)
         elif name.startswith("requirements") and name.endswith(".txt"):
-            if re.search(r"(?m)^\s*(--index-url|--extra-index-url|-i)(\s|=)", _read(repo, rel) or ""):
+            if re.search(r"(?m)^[ \t]*(--index-url|--extra-index-url|-i)(\s|=)", _read(repo, rel) or ""):
                 pip_hits.append(rel)
         elif name == ".npmrc":
             if _npmrc_private(_read(repo, rel) or ""):
