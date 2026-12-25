@@ -378,7 +378,7 @@ def test_a_corrupt_pins_cache_is_ignored_and_replaced(tmp_path, parsed):
     cache.write_text('{"v": 1, "units": {"k": [[1, 2]]}', encoding="utf-8")
     _write(repo, "requirements.txt", "requests==2.0\nfastjsonx==1.0\n")
     assert added_dependencies(repo)[0] == [DepRef("PyPI", "fastjsonx", "manifest", "requirements.txt")]
-    assert json.loads(cache.read_text(encoding="utf-8"))["v"] == 1
+    assert json.loads(cache.read_text(encoding="utf-8"))["v"] == _deps._PINS_CACHE_VERSION
     parsed.clear()
     assert added_dependencies(repo)[0] == [DepRef("PyPI", "fastjsonx", "manifest", "requirements.txt")]
     assert parsed == [("requirements.txt",)]
@@ -425,7 +425,7 @@ def test_an_over_full_cache_evicts_old_entries_and_catches_up(tmp_path, monkeypa
     junk = {f"{i:064x}": [[f"oldpkg{i}-" + "x" * 300, "1.0", "PyPI"]] for i in range(5)}
     cache = _cache_file(repo)
     cache.parent.mkdir()
-    cache.write_text(json.dumps({"v": 1, "parser": _deps._parser_version(), "units": junk}), encoding="utf-8")
+    cache.write_text(json.dumps({"v": _deps._PINS_CACHE_VERSION, "parser": _deps._parser_version(), "units": junk}), encoding="utf-8")
     monkeypatch.setattr(_deps, "PINS_CACHE_MAX_BYTES", cache.stat().st_size + 900)
     clock = _Clock()
     real = _deps.pins_in_directory
