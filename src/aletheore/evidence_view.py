@@ -14,11 +14,18 @@ nothing is lost: everything is still reachable, it just has to be asked for.
 """
 import re
 from collections.abc import Callable
+from pathlib import Path
 
+from aletheore.safe_io import read_bytes_or_none
 from aletheore.toon_encoding import to_toon, toon_length
 
 # About 9,000 tokens of TOON. A section at or under this is returned whole.
 MAX_SECTION_CHARS = 30_000
+# air.toon is produced from the canonical evidence file only up to the
+# 50-million-character inline-build threshold. Keep a separate finite bound
+# on adapter reads so a hand-edited or attacker-replaced evidence file cannot
+# force an unbounded allocation before read_bounded limits model output.
+MAX_AIR_TOON_BYTES = 64 * 1024 * 1024
 # A separate, independently-calibrated ratio from live_wiki.py's
 # _SUBSYSTEM_BATCH_CHARS_PER_TOKEN - not a duplicate to reconcile. That one
 # measures JSON-encoded subsystem payloads; this one measures TOON-encoded
@@ -32,6 +39,11 @@ _HEADER_CHARS = 700
 
 def _approx_tokens(chars: int) -> int:
     return round(chars / _APPROX_CHARS_PER_TOKEN)
+
+
+def read_air_toon_bytes(path: Path) -> bytes | None:
+    """Read adapter evidence with a hard byte bound; oversized files fail closed."""
+    return read_bytes_or_none(path, max_bytes=MAX_AIR_TOON_BYTES)
 
 
 def _describe(value) -> str:
