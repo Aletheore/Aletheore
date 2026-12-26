@@ -153,3 +153,31 @@ def test_find_calls_matches_cpp_and_rust_scope_qualified_symbols(tmp_path):
     res_caller = find_calls(tmp_path, "main.cpp", "run", ev)
     assert res_caller["total_callees"] == 1
     assert res_caller["callees"][0]["caller"] == "App::run"
+
+
+def _cpp_edges_at(tmp_path, source: str, line: int) -> list[str]:
+    (tmp_path / "a.cpp").write_text(source)
+    g = build_call_graph(tmp_path, ["cpp"])
+    return [e.callee for e in g.edges if e.line == line]
+
+
+_NS = "namespace n {\nstruct S {};\nvoid use(const S&) {}\nvoid take(S*) {}\n}\n"
+
+
+def test_an_unqualified_call_finds_a_function_in_its_argument_namespace(tmp_path):
+    src = _NS + "void f(n::S s) {\n  use(s);\n  take(&s);\n}\n"
+    assert _cpp_edges_at(tmp_path, src, 7) == ["use"]
+    assert _cpp_edges_at(tmp_path, src, 8) == ["take"]
+
+
+def test_a_function_found_by_ordinary_lookup_is_not_replaced_by_the_argument_namespace(tmp_path):
+    src = _NS + "void use(int) {}\nvoid f(n::S s) {\n  use(s);\n}\n"
+    assert _cpp_edges_at(tmp_path, src, 8) == ["use"]
+    g = build_call_graph(tmp_path, ["cpp"])
+    assert [e.callee_line for e in g.edges if e.line == 8] == [6]
+
+
+def test_argument_namespaces_that_both_offer_the_name_link_to_neither(tmp_path):
+    src = ("namespace a {\nstruct A {};\nvoid mix(A, int) {}\n}\nnamespace b {\nstruct B {};\nvoid mix(int, B) {}\n}\n"
+           "void f(a::A x, b::B y) {\n  mix(x, y);\n}\n")
+    assert _cpp_edges_at(tmp_path, src, 10) == []
