@@ -39,6 +39,7 @@ from aletheore.static_analysis.regex_compile_loop_scanner import check_regex_com
 from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
+from aletheore.static_analysis.toctou_scanner import check_toctou_paths
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
 from aletheore.static_analysis.saml_config_scanner import check_saml_security_settings
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
@@ -96,6 +97,7 @@ _SCANNERS = (
     ("schema_indexes", check_schema_indexes),
     ("structured_syntax", check_structured_syntax),
     ("archive_slip", check_archive_slip),
+    ("toctou_paths", check_toctou_paths),
     ("archive_bombs", check_archive_bombs),
     ("parse_recursion", check_parse_recursion),
     ("file_reads_in_loops", check_file_reads_in_loops),
@@ -423,6 +425,7 @@ def _deduplicate_native_rule_candidates(findings: list[dict]) -> list[dict]:
         "aletheore_xml_entity",
         "aletheore_saml",
         "aletheore_csp_policy",
+        "aletheore_toctou",
     }
     merged: list[dict] = []
     index: dict[tuple[str, int, int | None, str, str], int] = {}
