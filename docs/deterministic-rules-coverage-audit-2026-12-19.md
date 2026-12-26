@@ -8718,3 +8718,16 @@ deterministic Semgrep suite.
   response is sent, follow helper returns, model other C/C++ web frameworks,
   or prove branch-sensitive allowlist checks. It remains a review candidate,
   not a confirmed vulnerability or held-out precision result.
+
+
+### Follow C/C++ CORS Origin aliases (2026-12-26)
+
+- The native libmicrohttpd CORS check now follows same-function local aliases
+  from a request `Origin` value to the response header. It uses the sink's
+  taint state to keep an unconditional fixed-origin overwrite quiet.
+- Added positive two-step alias and fixed-overwrite controls for both C and
+  C++. The focused C/C++ CORS and CLI mapping tests passed (**74 tests**), and
+  the complete graph-taint suite passed (**1,305 tests**). Python compilation
+  and `git diff --check` passed.
+- Conditional alias updates and allowlist dominance are still not proven; the
+  finding remains LOW/INFO.

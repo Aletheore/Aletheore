@@ -3776,28 +3776,30 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
         return False
 
     origin_names: set[str] = set()
-    for assignment in function["assignments"]:
+    origin_lookup = re.compile(
+        r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
+        re.IGNORECASE,
+    )
+    for assignment in sorted(function["assignments"], key=lambda item: item.start_byte):
+        if assignment.start_byte >= call.start_byte:
+            break
         right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
         if right is None:
             continue
         expression = _text(source, right)
-        if not re.search(
-            r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
-            expression,
-            re.IGNORECASE,
-        ):
-            continue
         left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
         ident = _decl_identifier(left)
-        if ident is not None:
+        if ident is None:
+            continue
+        if origin_lookup.search(expression):
+            origin_names.add(_text(source, ident))
+        elif origin_names and _contains(right, source, origin_names):
+            # Preserve Origin identity through ordinary local aliases. The
+            # taint state at the sink removes aliases overwritten by constants.
             origin_names.add(_text(source, ident))
 
     value = args[2]
-    direct_origin = bool(re.search(
-        r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
-        _text(source, value),
-        re.IGNORECASE,
-    ))
+    direct_origin = bool(origin_lookup.search(_text(source, value)))
     if not direct_origin and (not origin_names or not _contains(value, source, origin_names & tainted)):
         return False
 
@@ -3819,7 +3821,6 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
         ):
             return True
     return False
-
 
 def _c_cpp_html_candidates(
     call_graph: CallGraph,

@@ -15899,6 +15899,22 @@ def test_c_cpp_native_graph_tracks_http_request_source_to_sql(tmp_path, suffix, 
         (
             'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
             'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
+            'const char *alias = origin; const char *second = alias; '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", second); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            True,
+        ),
+        (
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
+            'origin = "https://trusted.example"; '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            False,
+        ),
+        (
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
             'MHD_add_response_header(response, "Access-Control-Allow-Origin", "https://trusted.example"); '
             'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
             False,
@@ -15921,9 +15937,9 @@ def test_c_cpp_native_graph_tracks_http_request_source_to_sql(tmp_path, suffix, 
 )
 @pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
 def test_c_graph_tracks_credentialed_cors_origin_reflection(tmp_path, source, expected, suffix, language):
-    repo = _c_repo(tmp_path, ".c", source, "")
+    repo = _c_repo(tmp_path, suffix, source, "")
 
-    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
     cors = [item for item in findings if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
     assert bool(cors) is expected
@@ -15951,6 +15967,7 @@ def test_c_cpp_graph_cors_flow_is_mapped_to_cli_dataflow(tmp_path, suffix, langu
     finding, = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
     assert finding["cwe"] == ["CWE-942"]
     assert result["dataflow_paths"][0]["category"] == "request-input-to-cors-origin-reflection"
+
 
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
