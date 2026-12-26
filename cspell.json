@@ -21,6 +21,7 @@
   ],
   "words": [
     "Alamofire",
+    "Serilog",
     "callees",
     "dataclasses",
     "getattr",
