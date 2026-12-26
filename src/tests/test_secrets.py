@@ -1391,3 +1391,42 @@ def test_a_failed_secrets_scan_does_not_cache_the_unscanned_file_as_clean(tmp_pa
     assert len(result["findings"]) == 1
     assert result["findings"][0]["path"] == "config.py"
     assert (tmp_path / "repo" / ".aletheore" / "file-cache.db").exists()  # the cache really was in play
+
+
+_ONE_LINE_KEY_BODY = "MIIBogIBAAJBAMYyESZLdNb8DPh2SXP0h9E5cLXCwd6P8XkYzWuJZR3kV0Cw6R7X"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        # A Google service-account file, and a key in an .env file: the whole key is on the header's own line.
+        (
+            "service-account.json",
+            json.dumps({"private_key": f"-----BEGIN PRIVATE KEY-----\n{_ONE_LINE_KEY_BODY}\n-----END PRIVATE KEY-----\n"}, indent=2),
+        ),
+        ("prod.env", f'JWT_KEY="-----BEGIN RSA PRIVATE KEY-----\\n{_ONE_LINE_KEY_BODY}\\n-----END RSA PRIVATE KEY-----"\nPORT=80\n'),
+    ],
+)
+def test_find_secrets_keeps_a_private_key_stored_on_one_line(tmp_path, name, text):
+    (tmp_path / name).write_text(text)
+
+    findings = [f for f in find_secrets(tmp_path)["findings"] if f["pattern"] == "private_key_header"]
+
+    assert [f["likely_placeholder"] for f in findings] == [False]
+
+
+def test_find_secrets_still_flags_one_line_header_and_footer_with_no_key_between(tmp_path):
+    (tmp_path / "pem.py").write_text('return "-----BEGIN PRIVATE KEY-----\\n" + body + "\\n-----END PRIVATE KEY-----\\n"\n')
+
+    findings = find_secrets(tmp_path)["findings"]
+
+    assert [f["likely_placeholder"] for f in findings] == [True]
+
+
+def test_find_secrets_ignores_unrelated_text_far_along_a_minified_line(tmp_path):
+    # A bundled PEM library: the header is a string constant, and the rest of the file is on the same line.
+    (tmp_path / "bundle.js").write_text(
+        'a="-----BEGIN PRIVATE KEY-----"+n;' + "b(c);" * 60 + f'd="{_ONE_LINE_KEY_BODY}";\n'
+    )
+
+    assert [f["likely_placeholder"] for f in find_secrets(tmp_path)["findings"]] == [True]
