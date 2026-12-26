@@ -18,6 +18,8 @@ from aletheore.user_paths import user_home
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_VULN_URL_TEMPLATE = "https://api.osv.dev/v1/vulns/{vuln_id}"
 DEFAULT_TIMEOUT_SECONDS = 10
+# OSV.dev answers HTTP 400 "too many queries" above this many in one request.
+OSV_MAX_QUERIES_PER_BATCH = 1000
 
 # Each advisory detail is its own blocking HTTP call, one per vuln found -
 # same shape as licenses.py's per-package registry lookup, which hit the
@@ -1704,6 +1706,14 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
 
 
 def _query_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
+    """One result per pin, in order. Raises if any request fails, so a partial answer is never taken for a full one."""
+    results: list[dict] = []
+    for start in range(0, len(pins), OSV_MAX_QUERIES_PER_BATCH):
+        results.extend(_query_one_batch(pins[start:start + OSV_MAX_QUERIES_PER_BATCH], timeout))
+    return results
+
+
+def _query_one_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
     queries = [
         {
             "package": {"name": name, "ecosystem": ecosystem},
