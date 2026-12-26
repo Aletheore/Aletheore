@@ -799,6 +799,8 @@ def annotate_route_reachable_findings(
                         else "request-input-to-ldap-injection"
                         if finding.get("rule_id") in {
                             "python-graph-cross-file-ldap-injection",
+                            "go-graph-cross-file-ldap-injection",
+                            "go-graph-route-ldap-injection",
                             "ruby-graph-route-ldap-injection",
                             "ruby-graph-cross-file-ldap-injection",
                         }

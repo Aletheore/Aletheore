@@ -9059,6 +9059,10 @@ def test_go_graph_ldap_candidate_is_added_by_route_reachability_integration(tmp_
 
     finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-90"]]
     assert finding["rule_id"] == "go-graph-cross-file-ldap-injection"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-ldap-injection"
+    assert path["source"] == {"file": "api.go", "line": 3}
+    assert path["sink"] == {"file": "db/db.go", "line": 3}
 
 
 @pytest.mark.parametrize(
