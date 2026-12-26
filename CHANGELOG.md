@@ -6,11 +6,16 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Fixed: more Go calls get an edge: on channel receives, type-switch cases, named slice types and the results of function-typed fields ([#1344](https://github.com/Aletheore/Aletheore/issues/1344)).
+- Fixed: a license lookup that failed (offline, rate limited, registry down) is tried again on the next scan. It was saved as "unknown" for 30 days.
 - Added: `aletheore query decisions FILE` and the `aletheore_decisions` MCP tool list why a file is built the way it is, from ADR files, commit messages that state a reason and `WHY`/`NOTE`/`DECISION` comments, and flag decisions the file has moved on from ([#1545](https://github.com/Aletheore/Aletheore/issues/1545)). No model is called. Extraction accuracy has not been benchmarked.
+- Fixed: Packagist packages get their license for every version. Only the newest version, or one where the license changed, had it, and versions tagged with a `v` (`v6.4.0`) were never found.
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under `#ifdef` now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under a preprocessor condition now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
+- Fixed: NuGet packages with many versions, such as Serilog, get their license. The registry splits their version list into pages, which were not read.
 - Fixed: more C++ calls get an edge: through namespace aliases and `using a::b;`, on type aliases, `make_shared`/`make_unique` results, casts, vector elements and lambda parameters, and written `(name)(x)` ([#1530](https://github.com/Aletheore/Aletheore/issues/1530)).
+- Fixed: license expressions with parentheses and `AND` are read as SPDX defines them. `(MIT OR Apache-2.0) AND GPL-3.0-only` was reported as permissive and is strong copyleft.
 - Fixed: more Kotlin calls get an edge: after `!!`, on list elements and `first()`, inside `with(x) { }`, through type aliases and bounded type parameters, and infix calls ([#1528](https://github.com/Aletheore/Aletheore/issues/1528)).
+- Fixed: the vulnerability check works for projects with more than 1,000 dependency pins. OSV.dev rejects larger requests, so the check was skipped with "unreachable"; the pins are now sent in groups.
 - Fixed: more Swift calls get an edge: after `if let a` and `guard let`, on static properties, array and dictionary subscripts, `first`/`last`, type aliases, bounded generics, ternaries and `??` ([#1529](https://github.com/Aletheore/Aletheore/issues/1529)).
 - Added: `aletheore coverage-diff` lists the added or changed lines that no test ran, from a coverage report and the git diff, with `--fail-under` for CI.
 - Added: with a symbol, the `aletheore_get_blast_radius` MCP tool also lists the functions that reach it through resolved calls, up to 3 deep, with call sites and confidence.
