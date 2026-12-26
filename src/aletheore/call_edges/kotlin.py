@@ -75,6 +75,7 @@ class _Cls:
     ctor_line: int = 0              # the line a primary constructor starts on; the class line when the header is on one line
     secondary: list = field(default_factory=list)
     tparams: set = field(default_factory=set)
+    torder: list = field(default_factory=list)     # type parameters as declared, to match type arguments
     tbounds: dict = field(default_factory=dict)    # type parameter -> the node of its declared bound
     ambiguous: bool = False
 
@@ -215,6 +216,7 @@ class _Ctx:
                     pn = next((x for x in p.children if x.type == "identifier"), None)
                     if pn is not None:
                         c.tparams.add(_t(src, pn))
+                        c.torder.append(_t(src, pn))
                         bound = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
                         if bound is not None:
                             c.tbounds[_t(src, pn)] = bound
@@ -657,6 +659,7 @@ class _Walker:
                 ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
                     env.vars[_t(src, pn)] = self.resolve_type(ty)
+                    env.vars["<>" + _t(src, pn)] = ty
                     el = self.elem_from_node(ty)
                     if el:
                         env.vars["[]" + _t(src, pn)] = el
@@ -751,6 +754,7 @@ class _Walker:
                 ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
                     env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else (self.type_of(init, env, 0) if init is not None else None)
+                    env.vars["<>" + _t(src, pn)] = ty
                     el = self.elem_from_node(ty) if ty is not None else (self.elem_of(init, env, 0) if init is not None else None)
                     if el:
                         env.vars["[]" + _t(src, pn)] = el
@@ -1031,7 +1035,11 @@ class _Walker:
             if recv is None:
                 return None
             rt = self.type_of(recv, env, depth + 1)
-            return self.prop_type(rt, name) if rt in self.ctx.classes else None
+            if rt not in self.ctx.classes:
+                return None
+            c = self.ctx.classes[rt]
+            given = self.type_argument(recv, c, c.props[name][0], env) if name in c.props else None
+            return given or self.prop_type(rt, name)
         if t == "call_expression":
             callee = e.children[0] if e.children else None
             if callee is not None and callee.type == "identifier":
@@ -1048,10 +1056,60 @@ class _Walker:
                     return self.elem_of(recv, env, depth + 1)
             if tgt is not None and tgt.ret is not None:
                 owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+                if callee is not None and callee.type == "navigation_expression":
+                    given = self.type_argument(self.split_nav(callee)[0], owner, tgt.ret, env)
+                    if given:
+                        return given
                 w = _Walker(self.ctx, tgt.file)
                 chain = self.chain_for(owner) if owner else []
                 return w.resolve_type(tgt.ret, tgt.file, chain, tgt.file.pkg)
         return None
+
+    def declared_type(self, e: Node, env: _Scope):
+        """(type node, its file) that a name, or a property of a typed value, is declared with."""
+        if e.type == "identifier":
+            name = _t(self.src, e)
+            scope = env
+            while scope is not None:
+                if name in scope.vars:   # the scope that binds the name: a shadowing one hides an outer type
+                    node = scope.vars.get("<>" + name)
+                    return (node, self.f) if node is not None else None
+                scope = scope.parent
+            for c in reversed(self.chain):
+                if name in c.props:
+                    return (c.props[name][0], c.file) if c.props[name][0] is not None else None
+        elif e.type == "navigation_expression":
+            recv, name = self.split_nav(e)
+            rt = self.type_of(recv, env, 1) if recv is not None else None
+            c = self.ctx.classes.get(rt) if rt else None
+            if c is not None and name in c.props and c.props[name][0] is not None:
+                return c.props[name][0], c.file
+        return None
+
+    def type_argument(self, recv: Node, owner: _Cls | None, member: Node | None, env: _Scope) -> str | None:
+        """When a member of generic `owner` is declared as one of its type parameters, the class that `recv`'s
+        declared type passes for it: `val b: Box<T>` gives `T` for `b.value` when `value: A` and `Box<A>`."""
+        while member is not None and member.type == "nullable_type":
+            member = member.named_children[0] if member.named_children else None
+        if owner is None or member is None:
+            return None
+        name = _Walker(self.ctx, owner.file).type_name(member)
+        declared = self.declared_type(recv, env) if name in owner.torder else None
+        if declared is None:
+            return None
+        node, f = declared
+        while node is not None and node.type == "nullable_type":
+            node = node.named_children[0] if node.named_children else None
+        args = next((x for x in node.children if x.type == "type_arguments"), None) if node is not None else None
+        if args is None or len(args.named_children) != len(owner.torder):
+            return None
+        arg = args.named_children[owner.torder.index(name)]
+        if arg.type == "type_projection":
+            arg = next((x for x in arg.named_children if x.type in ("user_type", "nullable_type")), None)
+        w = _Walker(self.ctx, f)
+        w.fun_tparams = self.fun_tparams
+        found = w.resolve_type(arg, f, self.chain, f.pkg) if arg is not None else None
+        return found if found in self.ctx.classes else None
 
     def elem_from_node(self, node: Node | None, f=None, chain=None, pkg=None) -> str | None:
         """`List<Option>` (also nullable) -> the resolved element class, when it is a class of this repository."""

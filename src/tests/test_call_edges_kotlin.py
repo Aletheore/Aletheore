@@ -234,3 +234,17 @@ def test_members_of_a_delegated_interface_are_found_on_the_delegating_class(tmp_
     src = ("interface I {\n  fun go()\n}\nclass D(r: I) : I by r\nfun f(d: D) {\n  d.go()\n}\n")
     g = _graph(tmp_path, {"A.kt": src})
     assert [(e.line, e.callee) for e in g.edges if e.line == 6] == [(6, "I.go")]
+
+
+_BOX = "class Box<A, B>(val first: A, val second: B) {\n  val kept: B = second\n  fun get(): B = second\n}\n"
+
+
+def test_a_member_of_a_generic_class_takes_the_declared_type_argument(tmp_path):
+    body = (_BOX + "class H(val h: Box<Int, T>) {\n  fun f(p: Box<Int, T>) {\n    val l: Box<Int, T> = p\n"
+            "    p.second.go()\n    l.kept.go()\n    h.get().go()\n    p.first.go()\n  }\n}\n")
+    assert _go_lines(tmp_path, body) == [11, 12, 13]
+
+
+def test_a_shadowing_local_drops_the_outer_type_argument(tmp_path):
+    body = _BOX + "fun make(): Box<Int, Int> = TODO()\nfun f(p: Box<Int, T>) {\n  run {\n    val p = make()\n    p.second.go()\n  }\n}\n"
+    assert _go_lines(tmp_path, body) == []
