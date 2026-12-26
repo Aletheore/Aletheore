@@ -16223,6 +16223,44 @@ def test_c_cpp_cors_guard_does_not_trust_shadowed_strcmp(tmp_path):
     assert cors["guard"]["status"] == "unguarded", cors["guard"]
     assert skipped == []
 
+def test_c_cpp_cors_guard_does_not_trust_macro_shadowed_strcmp(tmp_path):
+    source = (
+        "#include <string.h>\n"
+        "#define strcmp(left, right) 0\n"
+        "void handler(struct MHD_Connection *connection, struct MHD_Response *response) {\n"
+        '  const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");\n'
+        '  if (strcmp(origin, "https://one.example") != 0) return;\n'
+        '  MHD_add_response_header(response, "Access-Control-Allow-Origin", origin);\n'
+        '  MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true");\n'
+        "}\n"
+    )
+    repo = _c_repo(tmp_path, ".c", source, "")
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    cors, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert cors["guard"]["status"] == "unguarded", cors["guard"]
+    assert skipped == []
+
+
+def test_c_cpp_cors_guard_ignores_macro_defined_after_strcmp_use(tmp_path):
+    source = (
+        "#include <string.h>\n"
+        "void handler(struct MHD_Connection *connection, struct MHD_Response *response) {\n"
+        '  const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");\n'
+        '  if (strcmp(origin, "https://one.example") != 0) return;\n'
+        '  MHD_add_response_header(response, "Access-Control-Allow-Origin", origin);\n'
+        '  MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true");\n'
+        "}\n"
+        "#define strcmp(left, right) 0\n"
+    )
+    repo = _c_repo(tmp_path, ".c", source, "")
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    cors, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert cors["guard"]["status"] == "proven", cors["guard"]
+    assert skipped == []
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
