@@ -14056,7 +14056,7 @@ def test_kotlin_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow
 
     finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-90"]]
     assert finding["rule_id"] == "kotlin-graph-cross-file-jndi-injection"
-    assert finding["path"] == "Registry.kt"
+    assert finding["path"] == "Db.kt"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-jndi-injection"
 
 
@@ -14074,7 +14074,7 @@ def test_kotlin_graph_follows_route_input_to_static_jndi_do_lookup(tmp_path):
 
     finding, = [item for item in findings if item.get("cwe") == ["CWE-90"]]
     assert finding["rule_id"] == "kotlin-graph-cross-file-jndi-injection"
-    assert finding["path"] == "Registry.kt"
+    assert finding["path"] == "Db.kt"
     assert skipped == []
 
 
