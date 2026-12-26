@@ -8851,3 +8851,10 @@ filters are modeled.
 
 - urllib3 also accepts `cert_reqs="CERT_NONE"` and numeric `0` as disabled verification values. The Python TLS rule now recognizes those forms on `PoolManager` and `HTTPSConnectionPool`, including directly imported class names, alongside `ssl.CERT_NONE`.
 - Added eight unsafe string/numeric positive cases and two `CERT_REQUIRED` controls. A focused Semgrep 1.177.0 replay matched the unsafe constants and kept the required-verification controls quiet.
+
+
+### Apache Java TLS bypass APIs (2026-12-26)
+
+- Expanded the CWE-295 Java TLS rule beyond custom `HostnameVerifier.verify() == true` callbacks to Apache `NoopHostnameVerifier`, legacy `AllowAllHostnameVerifier`, `TrustAllStrategy`, and custom always-true `TrustStrategy` callbacks. The check remains MEDIUM-confidence INFO because these APIs are dangerous configurations whose runtime wiring is not proven.
+- Added unsafe fixtures for singleton, constructor, qualified class, and custom strategy forms, plus default/strict verifier and selective trust-strategy controls. Focused Semgrep 1.177.0 replay found every marked unsafe use and kept the safe controls quiet.
+- Apache documentation confirms `NoopHostnameVerifier` turns hostname checks off and `TrustAllStrategy` accepts all certificates: https://hc.apache.org/httpcomponents-client-5.6.x/current/httpclient5/apidocs/org/apache/hc/client5/http/ssl/TrustAllStrategy.html

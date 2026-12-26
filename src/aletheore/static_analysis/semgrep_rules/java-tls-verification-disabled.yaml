@@ -10,8 +10,42 @@ rules:
         - https://cwe.mitre.org/data/definitions/295.html
       fix: "This verifier accepts every host certificate. Validate the peer hostname and certificate chain before returning true."
     message: >
-      This verifier accepts every host certificate. Validate the peer hostname
-      and certificate chain before returning true.
+      This TLS verifier accepts every hostname or certificate. Keep hostname
+      and trust-chain validation enabled.
+    pattern-either:
+      - pattern: |
+          new HostnameVerifier() {
+              ...
+              public boolean verify(... ) {
+                  ...
+                  return true;
+                  ...
+              }
+              ...
+          }
+      - pattern-either:
+          - pattern: NoopHostnameVerifier.INSTANCE
+          - pattern: new NoopHostnameVerifier()
+          - pattern: org.apache.http.conn.ssl.NoopHostnameVerifier.INSTANCE
+          - pattern: org.apache.hc.client5.http.ssl.NoopHostnameVerifier.INSTANCE
+          - pattern: org.apache.http.conn.ssl.NoopHostnameVerifier()
+          - pattern: org.apache.hc.client5.http.ssl.NoopHostnameVerifier()
+      - pattern-either:
+          - pattern: TrustAllStrategy.INSTANCE
+          - pattern: new TrustAllStrategy()
+          - pattern: org.apache.http.conn.ssl.TrustAllStrategy.INSTANCE
+          - pattern: org.apache.hc.client5.http.ssl.TrustAllStrategy.INSTANCE
+      - pattern: new org.apache.http.conn.ssl.AllowAllHostnameVerifier()
+      - pattern: |
+          new TrustStrategy() {
+              ...
+              public boolean isTrusted(...) {
+                  ...
+                  return true;
+                  ...
+              }
+              ...
+          }
     pattern: |
       new HostnameVerifier() {
           ...
