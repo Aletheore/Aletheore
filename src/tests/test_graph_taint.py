@@ -1294,6 +1294,46 @@ def test_fastapi_parameter_source_reaches_ssrf_but_not_dependency_value(tmp_path
     assert [finding["rule_id"] for finding in findings] == ([expected_rule] if expected_rule else [])
 
 
+@pytest.mark.parametrize(
+    ("handler_source", "route_path", "framework"),
+    [
+        (
+            "from flask import Flask\\napp = Flask(__name__)\\n"
+            "@app.get('/files/<path:name>')\\ndef handler(name):\\n    return read_file(name)\\n",
+            "/files/<path:name>",
+            "flask",
+        ),
+        (
+            "from fastapi import FastAPI, Path\\napp = FastAPI()\\n"
+            "@app.get('/files/{name}')\\ndef handler(name: str = Path(...)):\\n    return read_file(name)\\n",
+            "/files/{name}",
+            "fastapi",
+        ),
+    ],
+)
+def test_framework_path_parameter_reaches_cross_file_file_read(
+    tmp_path, handler_source, route_path, framework
+):
+    (tmp_path / "app.py").write_text(
+        "from files import read_file\\n" + handler_source,
+        encoding="utf-8",
+    )
+    (tmp_path / "files.py").write_text(
+        "def read_file(name):\\n    return open(name, encoding='utf-8').read()\\n",
+        encoding="utf-8",
+    )
+    endpoints = [{"file": "app.py", "handler": "handler", "path": route_path, "framework": framework}]
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path), endpoints
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "python-graph-cross-file-path-traversal"]
+    assert finding["flow_source"]["file"] == "app.py"
+    assert finding["path"] == "files.py"
+
+
 def test_internal_graph_taint_transfers_django_request_object_to_helper(tmp_path):
     (tmp_path / "app.py").write_text(
         "from django.urls import path\nfrom db import run_query\n"
