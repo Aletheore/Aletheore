@@ -541,6 +541,9 @@ def _fetch_pypi_license(name: str, version: str, timeout: int) -> str | None:
     with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
         data = json.loads(response.read())
     info = data.get("info", {})
+    license_expression = info.get("license_expression")
+    if isinstance(license_expression, str) and license_expression.strip():
+        return license_expression
     license_field = info.get("license")
     if license_field and license_field.strip().upper() not in ("", "UNKNOWN"):
         return license_field
@@ -813,6 +816,8 @@ def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
 
 
 def _license_cache_key(ecosystem: str, name: str, version: str) -> str:
+    # PyPI answers cached before license_expression was read can name the wrong license.
+    ecosystem = "PyPI-expression" if ecosystem == "PyPI" else ecosystem
     return f"{ecosystem}|{name}|{version}"
 
 

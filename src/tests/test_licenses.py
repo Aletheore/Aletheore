@@ -857,6 +857,46 @@ def test_check_dependency_licenses_falls_back_to_classifiers_when_license_field_
     assert result["findings"][0]["category"] == "copyleft-strong"
 
 
+def test_check_dependency_licenses_prefers_pypi_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("pep639pkg==1.0.0\n")
+
+    response = _mock_response(
+        {
+            "info": {
+                "license_expression": "GPL-3.0-only",
+                "license": "MIT",
+                "classifiers": [],
+            }
+        }
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL-3.0-only"
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_ignores_an_empty_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("legacylicense==1.0.0\n")
+
+    response = _mock_response(
+        {"info": {"license_expression": "", "license": "GPL v3", "classifiers": []}}
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL v3"
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
 def test_check_dependency_licenses_degrades_gracefully_when_one_lookup_fails(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
