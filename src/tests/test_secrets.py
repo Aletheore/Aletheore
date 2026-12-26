@@ -1445,3 +1445,11 @@ def test_find_secrets_ignores_unrelated_text_far_along_a_minified_line(tmp_path)
     )
 
     assert [f["likely_placeholder"] for f in find_secrets(tmp_path)["findings"]] == [True]
+
+
+def test_text_after_an_empty_key_on_one_line_is_not_its_body():
+    from aletheore.secrets import _private_key_header_has_no_body
+
+    header = "-----BEGIN PRIVATE KEY-----"
+    line = '{"key": "' + header + '\\n-----END PRIVATE KEY-----", "checksum": "0123456789abcdef0123456789abcdef"}'
+    assert _private_key_header_has_no_body([line], 1, line.index(header) + len(header))

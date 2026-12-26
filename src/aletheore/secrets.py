@@ -544,7 +544,9 @@ def _private_key_header_has_no_body(lines: list[str], header_line_no: int, heade
     # JSON and .env files hold the whole key on one line, with its line breaks written as "\\n".
     # Sliced, not split: this runs once per header, and one generated line can hold thousands.
     header_line = lines[header_line_no - 1]
-    if _KEY_BODY_RUN_RE.search(header_line[header_end : header_end + _KEY_BODY_SAME_LINE_CHARS]):
+    # Nothing after the END line or the next header belongs to this key.
+    window = header_line[header_end : header_end + _KEY_BODY_SAME_LINE_CHARS].split("-----END ")[0].split("-----BEGIN ")[0]
+    if _KEY_BODY_RUN_RE.search(window):
         return False
     checked = 0
     armor_headers = 0
