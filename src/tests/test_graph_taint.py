@@ -14060,6 +14060,24 @@ def test_kotlin_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-jndi-injection"
 
 
+def test_kotlin_graph_follows_route_input_to_static_jndi_do_lookup(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(name: String) { Registry.resolve(name) } }\n',
+        'object Registry { fun resolve(name: String) { javax.naming.InitialContext.doLookup(name) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/lookup/{name}"}],
+    )
+
+    finding, = [item for item in findings if item.get("cwe") == ["CWE-90"]]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-jndi-injection"
+    assert finding["path"] == "Registry.kt"
+    assert skipped == []
+
+
 def test_kotlin_graph_keeps_constant_jndi_lookup_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,

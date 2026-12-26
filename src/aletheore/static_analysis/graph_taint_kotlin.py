@@ -625,7 +625,8 @@ def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 def _kotlin_is_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
     """Detect request-derived JNDI names passed to a naming context lookup."""
-    if _kotlin_call_name(call, function.source).casefold() != "lookup":
+    method = _kotlin_call_name(call, function.source).casefold()
+    if method not in {"lookup", "lookuplink", "dolookup"}:
         return False
     function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
     if function_node is None:
@@ -633,12 +634,16 @@ def _kotlin_is_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
     qualified = _text(function.source, function_node).casefold()
     receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
     receiver_name = receiver.rsplit(".", 1)[-1]
-    typed_context = bool(re.search(
-        rf"(?i)\b(?:val|var)\s+{re.escape(receiver_name)}\s*:\s*(?:[A-Za-z_]\w*\.)*(?:Context|InitialContext|DirContext)\b",
-        function.source.decode("utf-8", errors="replace"),
-    ))
-    if not typed_context and not any(name in receiver for name in ("context", "initialcontext", "dircontext")):
-        return False
+    if method == "dolookup":
+        if receiver_name != "initialcontext":
+            return False
+    else:
+        typed_context = bool(re.search(
+            rf"(?i)\b(?:val|var)\s+{re.escape(receiver_name)}\s*:\s*(?:[A-Za-z_]\w*\.)*(?:Context|InitialContext|DirContext)\b",
+            function.source.decode("utf-8", errors="replace"),
+        ))
+        if not typed_context and not any(name in receiver for name in ("context", "initialcontext", "dircontext")):
+            return False
     arguments = _kotlin_arguments(call)
     if not arguments:
         return False
