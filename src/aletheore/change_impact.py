@@ -240,7 +240,7 @@ def resolve_seeds(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     seen: set[tuple] = set()
     unique = []
     for seed in seeds:
-        key = (seed.kind, seed.file, seed.symbol, seed.lines if seed.kind == "new_code" else None)
+        key = (seed.kind, seed.file, seed.symbol, seed.lines)
         if key not in seen:
             seen.add(key)
             unique.append(seed)
