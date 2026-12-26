@@ -198,3 +198,39 @@ def test_token_body_and_bundle_never_in_logs(env, caplog):
     logged = caplog.text
     assert "tok-alice" not in logged and "tok-bob" not in logged
     assert "SECRET-MESSAGE-TEXT" not in logged and "SECRET-BUNDLE-BYTES" not in logged
+
+
+def test_concurrent_bundle_uploads_respect_room_quota_and_transfer_budget(tmp_path):
+    import asyncio
+    import httpx
+
+    store = SqliteRoomStore(tmp_path / "r.db")
+    store.create_room("r1", "alice")
+    app = create_app(
+        store,
+        {"tok-alice": "alice"},
+        tmp_path / "bundles",
+        max_bundles_per_room=1,
+        max_room_bundle_bytes=100,
+    )
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            payloads = [f"bundle-{i}-".encode() * 6 for i in range(6)]
+            resps = await asyncio.gather(
+                *[
+                    client.put(
+                        f"/v1/rooms/r1/bundles/{hashlib.sha256(p).hexdigest()}",
+                        content=p,
+                        headers=auth("tok-alice"),
+                    )
+                    for p in payloads
+                ]
+            )
+            return [resp.status_code for resp in resps]
+
+    statuses = asyncio.run(run())
+    assert statuses.count(200) == 1
+    assert statuses.count(429) == 5
+    stored = list((tmp_path / "bundles" / "r1").glob("*.bundle"))
+    assert len(stored) == 1
