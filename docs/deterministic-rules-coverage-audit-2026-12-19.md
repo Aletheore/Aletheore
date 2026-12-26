@@ -9154,9 +9154,9 @@ focused on server request-to-HTML flows.
 ### PostgreSQL concurrent and partitioned-table index DDL (2026-12-26)
 
 The SQL schema/index scanner now recognizes PostgreSQL `CREATE INDEX
-CONCURRENTLY`, `IF NOT EXISTS`, and `ON ONLY` forms, including a concurrent
-unique index. A regression checks that filters on columns covered by these
-indexes stay quiet instead of being reported as missing indexes. The full
-schema-index scanner suite passed (**54 tests**). This extends DDL parsing; it
-does not make an index recommendation equivalent to a database planner or
-execution-plan analysis.
+CONCURRENTLY`, `IF NOT EXISTS`, and `ON ONLY` forms, including concurrent
+unique and unnamed indexes. A regression checks that filters on columns
+covered by these indexes stay quiet instead of being reported as missing
+indexes. The full schema-index scanner suite passed (**54 tests**). This
+extends DDL parsing; it does not make an index recommendation equivalent to a
+database planner or execution-plan analysis.

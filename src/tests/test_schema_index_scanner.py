@@ -195,6 +195,7 @@ def test_understands_postgres_concurrent_and_partitioned_index_ddl(tmp_path):
         "ON ONLY accounting.events USING btree (tenant_id, state);\n"
         "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS events_id_unique "
         "ON ONLY accounting.events (id);\n"
+        "CREATE INDEX CONCURRENTLY ON ONLY accounting.events (state);\n"
     )
     (tmp_path / "query.sql").write_text(
         "SELECT id FROM accounting.events WHERE tenant_id = 7 AND state = 'open';\n"
