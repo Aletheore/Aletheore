@@ -180,6 +180,10 @@ def test_shared_python_ldap_filter_sanitizer_model(name):
     assert is_ldap_filter_sanitizer("python", name)
 
 
+def test_shared_go_ldap_filter_sanitizer_model():
+    assert is_ldap_filter_sanitizer("go", "ldap.EscapeFilter")
+
+
 def test_shared_ruby_ldap_filter_sanitizer_model_is_library_scoped():
     assert is_ldap_filter_sanitizer("ruby", "Net::LDAP::Filter.escape")
     assert not is_ldap_filter_sanitizer("ruby", "escape_filter")

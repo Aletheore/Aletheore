@@ -8876,6 +8876,32 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+@pytest.mark.parametrize(
+    ("filter_expression", "expected"),
+    [
+        ('"(&(uid=" + value + "))"', True),
+        ('"(&(uid=" + ldap.EscapeFilter(value) + "))"', False),
+    ],
+)
+def test_go_graph_taint_tracks_cross_file_ldap_filters_and_escape_filter(tmp_path, filter_expression, expected):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        f'func Search(value string) {{ filter := {filter_expression}; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users/{value}"}],
+    )
+
+    assert skipped == []
+    ldap_findings = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    assert bool(ldap_findings) is expected
+
+
 def test_go_graph_taint_tracks_standard_http_body_read_into_cross_file_sql(tmp_path):
     repo = _go_repo(
         tmp_path,

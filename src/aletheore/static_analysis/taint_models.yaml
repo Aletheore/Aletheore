@@ -1492,6 +1492,7 @@ runtime_models:
     gin: ['\b\w+\s*\.\s*(?:Query|GetQuery|DefaultQuery|PostForm|Param|GetHeader)\s*\(']
     net_http: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b']
     numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
+    ldap-filter-sanitizers: [EscapeFilter]
     path-containment-guards: [IsLocal]
     html-sanitizers: [template.HTMLEscapeString, html.EscapeString]
     header-log-sanitizers: [strings.ReplaceAll]

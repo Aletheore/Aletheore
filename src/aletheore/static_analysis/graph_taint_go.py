@@ -35,7 +35,8 @@ from aletheore.static_analysis.graph_taint_flow import (
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
+    is_ldap_filter_sanitizer, is_numeric_sanitizer,
     is_sensitive_request_source, is_path_containment_guard,
     request_source_text,
 )
@@ -306,7 +307,8 @@ def _go_is_sanitized(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
     function = node.child_by_field_name("function")
-    return is_numeric_sanitizer("go", _text(source, function).rsplit(".", 1)[-1])
+    name = _text(source, function).rsplit(".", 1)[-1]
+    return is_numeric_sanitizer("go", name) or is_ldap_filter_sanitizer("go", name)
 
 
 def _go_is_html_sanitized(node, source: bytes) -> bool:
@@ -977,6 +979,23 @@ def _go_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return False
 
 
+def _go_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Detect tainted go-ldap search filters while honoring its filter escaper."""
+    if "go-ldap/ldap" not in function.source.decode("utf-8", errors="replace"):
+        return False
+    if _go_call_name(call, function.source) != "NewSearchRequest":
+        return False
+    args = _go_arguments(call)
+    if len(args) <= 6:
+        return False
+    filter_value = args[6]
+    if _go_is_sanitized(filter_value, function.source):
+        return False
+    return _go_is_source(filter_value, function.source) or _contains_identifier(
+        filter_value, function.source, tainted,
+    )
+
+
 def _go_is_ssrf_sink(function: _Function, call, tainted: set[str]) -> bool:
     function_node = call.child_by_field_name("function")
     qualified = _text(function.source, function_node)
@@ -1400,6 +1419,9 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _go_is_sql_sink(current, sink, tainted)
                         nosql_flow = cross_file and _go_is_nosql_sink(current, sink, tainted)
+                        ldap_flow = (cross_file or current.key == root.key) and _go_is_ldap_sink(
+                            current, sink, tainted,
+                        )
                         ssrf_flow = cross_file and _go_is_ssrf_sink(current, sink, tainted)
                         command_flow = (cross_file or current.key == root.key) and _go_is_command_sink(
                             current, sink, tainted,
@@ -1417,7 +1439,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     header_log_flow = _go_header_log_sink(current, sink, tainted) if cross_file else None
                     with use_fx(fx["sensitive"]):
                         sensitive_log_flow = _go_sensitive_log_sink(current, sink, sensitive_names)
-                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
+                    if not sql_flow and not nosql_flow and not ldap_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _go_arguments(sink)[1] if cors_flow else None
@@ -1436,6 +1458,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         ("go-graph-cross-file-open-redirect" if cross_file else "go-graph-route-open-redirect") if redirect_flow else
                         "go-graph-cross-file-header-log-injection" if header_log_flow else
                         "go-graph-cross-file-nosql-injection" if nosql_flow else
+                        ("go-graph-cross-file-ldap-injection" if cross_file else "go-graph-route-ldap-injection") if ldap_flow else
                         ("go-graph-cross-file-sql-injection" if cross_file else "go-graph-route-sql-injection")
                     )
                     identity = (current.path, line, root.path, source_line, rule_id)
@@ -1451,7 +1474,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
+                            if ssrf_flow else "Request input may reach a go-ldap search filter through Aletheore's native Go graph"
+                            if ldap_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
                             if command_flow else "Request input may reach a filesystem operation through the native Go graph"
                             if path_flow else "Request input may reach Go's raw HTML type through a resolved cross-file call path"
                             if xss_flow else "Request input may reach a redirect destination through a resolved cross-file call path"
@@ -1460,7 +1484,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             if nosql_flow else "Request input may reach dynamic SQL through Aletheore's native Go graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-90" if ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1470,7 +1494,8 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else
                             "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Go input reaches shell execution through Aletheore's route-reachable call graph; avoid shell interpreters or pass validated arguments separately."
+                            if ssrf_flow else "Request-derived Go input reaches a go-ldap search filter through Aletheore's resolved call graph; escape assertion values or construct the filter grammar from trusted pieces."
+                            if ldap_flow else "Request-derived Go input reaches shell execution through Aletheore's route-reachable call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's native Go call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Go input reaches template.HTML through Aletheore's resolved cross-file call graph; keep html/template autoescaping or escape input before marking it as trusted HTML."
                             if xss_flow else "Request-derived Go input reaches a redirect destination through Aletheore's resolved cross-file call graph; accept only local paths or validate against an explicit origin allowlist."
