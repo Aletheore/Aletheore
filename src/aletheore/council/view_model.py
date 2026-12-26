@@ -100,7 +100,7 @@ def _size_kb(raw: object) -> int:
         return 1
     try:
         return max(1, int(raw) // 1024)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return 1
 
 
