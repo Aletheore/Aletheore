@@ -267,13 +267,20 @@ class SQLiteCodeGraphStore:
         sql = (f"SELECT DISTINCT src_path, src_name, line, dst_path, dst_name, confidence, dst_line FROM code_edges "  # nosec B608
                f"WHERE kind = 'calls' AND {path_col} = ?")
         args: list = [file]
-        if symbol:
+        nul_filter = bool(symbol and "\0" in symbol)
+        if symbol and not nul_filter:
             # GLOB, not LIKE: LIKE folds ASCII case and a symbol "parse" must not match "Foo.Parse"
             sql += f" AND ({name_col} = ? OR {name_col} GLOB ? OR {name_col} GLOB ?)"
             literal = "".join(f"[{ch}]" if ch in "*?[" else ch for ch in symbol)
             args += [symbol, "*." + literal, "*::" + literal]
-        return [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "confidence": r[5], "callee_line": r[6]}
-                for r in self._conn.execute(sql, args)]
+        rows = self._conn.execute(sql, args)
+        out = [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "confidence": r[5], "callee_line": r[6]}
+               for r in rows]
+        if nul_filter:
+            field = "callee" if direction == "callers" else "caller"
+            dot_suffix, scope_suffix = "." + symbol, "::" + symbol
+            out = [row for row in out if row[field] == symbol or row[field].endswith(dot_suffix) or row[field].endswith(scope_suffix)]
+        return out
 
     def call_graph_section(self) -> dict | None:
         """The call-graph section as `air.json` stores it (file table and edge rows, in the same order), from every stored

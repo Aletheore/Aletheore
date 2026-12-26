@@ -271,6 +271,7 @@ def test_calls_matching_accepts_a_scope_qualified_suffix(tmp_path):
         assert [r["callee"] for r in st.calls_matching("s.cpp", "start", "callers")] == ["Server::start"]
         assert [r["caller"] for r in st.calls_matching("m.cpp", "run", "callees")] == ["App::run"]
         assert st.calls_matching("s.cpp", "Start", "callers") == []
+        assert st.calls_matching("s.cpp", "start\0suffix", "callers") == []
     finally:
         st.close()
 
