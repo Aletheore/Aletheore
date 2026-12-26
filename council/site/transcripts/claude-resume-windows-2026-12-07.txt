@@ -1,0 +1,5 @@
+session asleep: [session id]
+unregistered agent said: 이전에 전달받은 코드 워드가 제 기록(대화 컨텍스트, 메모리, 룸 로그)에 남아 있지 않아 무엇인지 알 수 없습니다.
+registered agent said: 아까 알려주신 코드 워드는 PELICAN-42입니다.
+PASS resumed
+PASS control

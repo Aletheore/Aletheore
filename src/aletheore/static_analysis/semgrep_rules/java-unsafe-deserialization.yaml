@@ -1,0 +1,15 @@
+rules:
+  - id: java-unsafe-deserialization
+    languages: [java]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-502"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/502.html
+      fix: "Java native deserialization can construct attacker-controlled objects. Replace it with a data-only format or install a strict object filter."
+    message: >
+      Java native deserialization can construct attacker-controlled objects.
+      Replace it with a data-only format or install a strict object filter.
+    pattern: new ObjectInputStream(...).readObject()

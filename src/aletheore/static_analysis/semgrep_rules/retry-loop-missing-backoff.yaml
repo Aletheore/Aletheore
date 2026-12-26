@@ -1,0 +1,37 @@
+rules:
+  - id: retry-loop-missing-backoff
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: reliability
+      confidence: LOW
+      references:
+        - https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+      fix: "Add bounded exponential backoff with jitter between retry attempts."
+    message: >
+      This retry loop has an apparent attempt cap but no nearby backoff delay.
+      Add bounded exponential backoff with jitter to avoid repeatedly
+      overloading the dependency.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.hpp"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?is)^[ \t]*(?:while|for)\s*(?:\((?=[^)\n]*(?:\bmax\w*|\blimit\w*|\bcap\w*|\b(?:max_?)?retries\b|\bmax_?attempts\b|\battempts?\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*attempts?|\b\w*retry\w*\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*\w*retry\w*)\))[^)\n]*(?:retry|attempt|again)[^)\n]*\)|(?=[^\n]*(?:\bmax\w*|\blimit\w*|\bcap\w*|\b(?:max_?)?retries\b|\bmax_?attempts\b|\battempts?\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*attempts?|\b\w*retry\w*\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*\w*retry\w*|\brange\s*\(\s*(?:\d+\s*,\s*)?\d+|\bin\s+\d+\s*(?:\.{2,3}|until)\s*(?:<\s*)?\d+))[^\n]*(?:retry|attempt|again)[^\n]*(?::|\{)?)\s*(?!(?:(?!\n[ \t]*(?:while|for)\b)[\s\S]){0,220}?\b(?:sleep(?:_for|_until)?|usleep|time_nanosleep|wait|pause|backoff|delay|setTimeout)\w*\s*\()[\s\S]{0,500}?\b(?:request|send|fetch|call|connect|execute|run|process)[A-Za-z0-9_$.]*\s*\(

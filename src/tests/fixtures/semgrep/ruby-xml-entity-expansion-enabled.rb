@@ -1,0 +1,9 @@
+doc = Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::NOENT) # ruleid: ruby-xml-entity-expansion-enabled
+doc = Nokogiri::XML::Document.parse(xml, nil, nil, Nokogiri::XML::ParseOptions::DTDATTR) # ruleid: ruby-xml-entity-expansion-enabled
+doc = Nokogiri::XML.parse(xml, nil, nil, Nokogiri::XML::ParseOptions::DTDVALID) # ruleid: ruby-xml-entity-expansion-enabled
+reader = Nokogiri::XML::Reader.from_memory(xml, nil, nil, Nokogiri::XML::ParseOptions::DTDLOAD) # ruleid: ruby-xml-entity-expansion-enabled
+options = Nokogiri::XML::ParseOptions::NOENT
+options = Nokogiri::XML::ParseOptions::STRICT
+doc = Nokogiri::XML(xml, nil, nil, options) # ok: ruby-xml-entity-expansion-enabled
+unused_options = Nokogiri::XML::ParseOptions::NOENT # ok: ruby-xml-entity-expansion-enabled
+doc = Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::STRICT) # ok: ruby-xml-entity-expansion-enabled

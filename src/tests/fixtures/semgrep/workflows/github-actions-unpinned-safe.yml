@@ -1,0 +1,6 @@
+name: CI
+on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567

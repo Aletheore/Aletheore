@@ -1,0 +1,24 @@
+rules:
+  - id: python-resource-not-closed
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-404"
+      category: "correctness"
+      confidence: "LOW"
+      fix: "A file returned by open() or Path.open() is not visibly closed in this function; use a context manager or close it on every exit path."
+      references:
+        - "https://cwe.mitre.org/data/definitions/404.html"
+    message: A file returned by open() or Path.open() is not visibly closed in this function; use a context manager or close it on every exit path.
+    patterns:
+      - pattern-either:
+          - pattern: $RESOURCE = open(...)
+          - pattern: $RESOURCE = $PATH.open(...)
+      - pattern-inside: |
+          def $FUNCTION(...):
+            ...
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $RESOURCE.close()
+            ...

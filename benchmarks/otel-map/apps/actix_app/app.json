@@ -1,0 +1,1 @@
+{"port": 5130, "cmd": ["./target/release/otel-map-actix", "{port}"], "setup": [["cargo", "build", "--release", "--locked"]]}

@@ -1,0 +1,36 @@
+rules:
+  - id: unbounded-pagination-fetch-all
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      references:
+        - https://google.aip.dev/158
+      fix: "This cursor or page loop fetches and accumulates results without an apparent page cap. Add a maximum page or item budget, or confirm the upstream pagination contract guarantees a finite result set."
+    message: >
+      This cursor or page loop fetches and accumulates results without an
+      apparent page cap. Add a maximum page or item budget, or confirm the
+      upstream pagination contract guarantees a finite result set.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.hpp"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?is)^[ \t]*(?:while|for)\s*(?:\((?![^)\n]*(?:\bmax\w*|\blimit\w*|\bcap\w*|\bpage_?count\b))[^)\n]*(?:cursor|page[_A-Z]?token|next[_A-Z]?page[_A-Z]?token|has[_A-Z]?more)[^)\n]*\)|(?!(?:[^\n]*(?:\bmax\w*|\blimit\w*|\bcap\w*|\bpage_?count\b)))[^\n]*(?:cursor|page[_A-Z]?token|next[_A-Z]?page[_A-Z]?token|has[_A-Z]?more)[^\n]*(?::|\{)?)\s*[\s\S]{0,900}?(?:\b(?:fetch|list|request|query|get)[A-Za-z0-9_$.]*\s*\()[\s\S]{0,500}?(?:\b(?:append|push|add(?:All|Range)?|extend|concat|insert|array_push)\s*\(|\[[^\]\n]*\]\s*=)

@@ -1,0 +1,10 @@
+Held-out first run, before any miss was read (2026-12-08)
+commit: 408e4ec0
+mapper: baseline
+echo_app         requests=62 correct=28 wrong=0 missed=34 no_span=0 | wrong/mapped=0.0% | handler 7/7 (+0 unavailable)
+fastapi_app      requests=62 correct=50 wrong=0 missed=12 no_span=0 | wrong/mapped=0.0% | handler 31/31 (+0 unavailable)
+fastify_app      requests=62 correct=51 wrong=0 missed=11 no_span=0 | wrong/mapped=0.0% | handler 0/34 (+0 unavailable)
+mapper: trace_evidence
+echo_app         requests=62 correct=28 wrong=0 missed=34 no_span=0 | wrong/mapped=0.0% | handler 7/7 (+0 unavailable)
+fastapi_app      requests=62 correct=47 wrong=3 missed=12 no_span=0 | wrong/mapped=8.8% | handler 31/31 (+0 unavailable)
+fastify_app      requests=62 correct=54 wrong=0 missed=8 no_span=0 | wrong/mapped=0.0% | handler 0/37 (+0 unavailable)

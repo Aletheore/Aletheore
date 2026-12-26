@@ -1,0 +1,83 @@
+{
+  "label": "requests",
+  "repo": "/Users/underline/bench-repos/requests",
+  "commit": "0e322af",
+  "aletheore": "aletheore 0.15.0",
+  "node": "v26.14.0",
+  "platform": "darwin-arm64",
+  "files": 21,
+  "generatedAt": "2026-12-09T13:58:09.693Z",
+  "features": {
+    "cold": {
+      "trials": 5,
+      "p50": 800.2,
+      "p95": 864.5,
+      "max": 864.5
+    },
+    "dependents": {
+      "queries": 21,
+      "p50": 1.7,
+      "p95": 6.8,
+      "max": 7.5,
+      "correctness": {
+        "checked": 21,
+        "identical": 21,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "calls": {
+      "queries": 16,
+      "p50": 3.3,
+      "p95": 9.7,
+      "max": 9.7,
+      "correctness": {
+        "checked": 16,
+        "identical": 16,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "secrets": {
+      "queries": 21,
+      "p50": 1.4,
+      "p95": 6.6,
+      "max": 7.2,
+      "correctness": {
+        "checked": 21,
+        "identical": 21,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "staticAnalysis": {
+      "queries": 1,
+      "checked": 1,
+      "findings": 0,
+      "skipped": 8,
+      "equalToCli": true
+    },
+    "testsFor": {
+      "queries": 20,
+      "p50": 439.1,
+      "p95": 481.9,
+      "max": 533.1,
+      "correctness": {
+        "checked": 0,
+        "mismatches": 0,
+        "note": "the extension runs this command itself"
+      }
+    }
+  },
+  "serverRssKb": 45168,
+  "scanDirKb": 1472
+}

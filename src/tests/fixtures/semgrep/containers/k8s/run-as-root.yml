@@ -1,0 +1,10 @@
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          securityContext:
+            # ruleid-next-line: kubernetes-container-runs-as-root
+            runAsUser: 0

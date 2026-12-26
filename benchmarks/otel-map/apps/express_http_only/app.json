@@ -1,0 +1,1 @@
+{"base": "express_app", "port": 5108, "env": {"OTEL_MAP_HTTP_ONLY": "1"}}

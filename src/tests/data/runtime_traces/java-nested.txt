@@ -1,0 +1,4 @@
+Exception in thread "main" java.lang.IllegalStateException: boom 1
+	at com.example.Main.step(Main.java:7)
+	at com.example.Main.run(Main.java:5)
+	at com.example.Main.main(Main.java:4)

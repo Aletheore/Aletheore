@@ -1,0 +1,10 @@
+Exception in thread "main" java.lang.IllegalStateException: config failed
+	at com.example.Main.load(Main.java:7)
+	at com.example.Main.main(Main.java:4)
+Caused by: java.lang.NumberFormatException: For input string: "x"
+	at java.base/java.lang.NumberFormatException.forInputString(NumberFormatException.java:67)
+	at java.base/java.lang.Integer.parseInt(Integer.java:565)
+	at java.base/java.lang.Integer.parseInt(Integer.java:662)
+	at com.example.Main.parse(Main.java:11)
+	at com.example.Main.load(Main.java:6)
+	... 1 more

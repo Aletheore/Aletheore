@@ -1,0 +1,9 @@
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false # ok: kubernetes-privilege-escalation-enabled

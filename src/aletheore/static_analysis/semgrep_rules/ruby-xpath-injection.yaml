@@ -1,0 +1,21 @@
+rules:
+  - id: ruby-xpath-injection
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      taint_source_models: [ruby.rails_request_params]
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep the XPath expression fixed and pass request values through Nokogiri's XPath variable bindings."
+    message: Rails request data reaches a Nokogiri XPath expression; keep the expression fixed and bind values separately.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $NODE.xpath($EXPRESSION, ...)
+              - pattern: $NODE.at_xpath($EXPRESSION, ...)
+          - focus-metavariable: $EXPRESSION

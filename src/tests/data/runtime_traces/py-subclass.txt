@@ -1,0 +1,9 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    Child().run()
+  File "/srv/app/app/m.py", line 3, in run
+    self.step()
+  File "/srv/app/app/m.py", line 8, in step
+    raise NotImplementedError('x')  # CRASH
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+NotImplementedError: x

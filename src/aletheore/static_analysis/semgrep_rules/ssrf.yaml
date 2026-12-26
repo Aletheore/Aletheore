@@ -1,0 +1,350 @@
+# URL parsing and syntax validation are intentionally not sanitizers here.
+# They do not constrain the destination host/IP range, redirect destination, or
+# DNS resolution. Add a sanitizer only for a vetted policy that proves those
+# checks for the exact value used by the outbound request.
+rules:
+  - id: ssrf-python-hint
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+        - python.interactive_input
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: requests.$METHOD($URL, ...)
+          - pattern: httpx.$METHOD($URL, ...)
+          - pattern: aiohttp.request($METHOD, $URL, ...)
+          - pattern: urllib.request.urlopen($URL, ...)
+          - pattern: urlopen($URL, ...)
+      - patterns:
+          - pattern: await $CLIENT.$METHOD($URL, ...)
+          - pattern-inside: |
+              async with httpx.AsyncClient(...) as $CLIENT:
+                ...
+      - patterns:
+          - pattern: await $SESSION.$METHOD($URL, ...)
+          - pattern-inside: |
+              async with aiohttp.ClientSession(...) as $SESSION:
+                ...
+
+  - id: ssrf-javascript-hint
+    languages: [javascript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    paths:
+      exclude:
+        # Browser assets make outbound requests from the user agent; they
+        # cannot cause server-side request forgery and can trigger expensive
+        # taint fixpoints on large generated or bundled files.
+        - "**/static/**"
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mts"
+        - "**/*.cts"
+    pattern-sinks:
+      - pattern-either:
+          - pattern: fetch($URL, ...)
+          - pattern: undici.fetch($URL, ...)
+          - pattern: undici.request($URL, ...)
+          - pattern: axios.$METHOD($URL, ...)
+          - pattern: http.get($URL, ...)
+          - pattern: https.get($URL, ...)
+          - pattern: http.request($URL, ...)
+          - pattern: https.request($URL, ...)
+          - pattern: got($URL, ...)
+          - pattern: got.$METHOD($URL, ...)
+
+  - id: ssrf-typescript-hint
+    languages: [typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+    pattern-sinks:
+      - pattern-either:
+          - pattern: fetch($URL, ...)
+          - pattern: undici.fetch($URL, ...)
+          - pattern: undici.request($URL, ...)
+          - pattern: axios.$METHOD($URL, ...)
+          - pattern: http.get($URL, ...)
+          - pattern: https.get($URL, ...)
+          - pattern: http.request($URL, ...)
+          - pattern: https.request($URL, ...)
+          - pattern: got($URL, ...)
+          - pattern: got.$METHOD($URL, ...)
+
+  - id: ssrf-go-hint
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - go.net_http_request_fields
+        - go.gin_request_fields
+        - go.request_body_fields
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: http.Get($URL)
+          - pattern: http.Post($URL, ...)
+          - pattern: $CLIENT.Get($URL)
+          - pattern: $CLIENT.Do($REQUEST)
+
+  - id: ssrf-rust-hint
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - rust.cli_and_query_input
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: reqwest::get($URL)
+          - pattern: $CLIENT.get($URL)
+          - pattern: $CLIENT.post($URL)
+
+  - id: ssrf-java-hint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - java.servlet_request_fields
+        - java.spring_handler_parameters
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: new URL($URL).openStream(...)
+          - pattern: $URL.openStream(...)
+          - pattern: new URL($URL).openConnection(...).connect(...)
+          - pattern: new URL($URL).openConnection(...).getInputStream(...)
+          - pattern: $REST.getForObject($URL, ...)
+          - pattern: $WEBCLIENT.get().uri($URL).retrieve().bodyToMono(...)
+          - pattern: $WEBCLIENT.get().uri($URL).retrieve().bodyToEntity(...)
+          - pattern: $WEBCLIENT.post().uri($URL).retrieve().bodyToMono(...)
+          - pattern: $CLIENT.send($REQUEST, ...)
+
+  - id: ssrf-kotlin-hint
+    languages: [kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - kotlin.web_request_fields
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: URL($URL).openStream(...)
+          - pattern: $URL.openStream(...)
+          - pattern: URL($URL).openConnection(...).connect(...)
+          - pattern: URL($URL).openConnection(...).getInputStream(...)
+          - pattern: $REST.getForObject($URL, ...)
+          - pattern: $CLIENT.send($REQUEST, ...)
+
+  - id: ssrf-ruby-hint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - ruby.rails_request_params
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: URI.open($URL, ...)
+          - pattern: Net::HTTP.get(URI($URL), ...)
+          - pattern: $HTTP.get($URL, ...)
+
+  - id: ssrf-php-hint
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - php.web_request_fields
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: file_get_contents($URL, ...)
+      - patterns:
+          - pattern: curl_init($URL)
+          - pattern-inside: |
+              $HANDLE = curl_init($URL);
+              ...
+              curl_exec($HANDLE);
+      - patterns:
+          - pattern: curl_setopt($HANDLE, CURLOPT_URL, $URL)
+          - pattern-inside: |
+              ...
+              curl_exec($HANDLE);
+              ...
+
+  - id: ssrf-c-hint
+    languages: [c]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - c.command_line_environment
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - patterns:
+          - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
+          - pattern-inside: |
+              ...
+              curl_easy_perform($HANDLE);
+              ...
+
+  - id: ssrf-cpp-hint
+    languages: [cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - cpp.command_line_environment
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - patterns:
+          - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
+          - pattern-inside: |
+              ...
+              curl_easy_perform($HANDLE);
+              ...
+
+  - id: ssrf-csharp-hint
+    languages: [csharp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - csharp.aspnet_request
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $CLIENT.GetAsync($URL, ...)
+          - pattern: $CLIENT.SendAsync($REQUEST, ...)
+
+  - id: ssrf-swift-hint
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-918"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - swift.external_input
+      hint: true
+      fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
+      references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
+    message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: 'URLSession.shared.dataTask(with: URL(string: $URL)!, ...)'
+          - pattern: 'URLSession.shared.dataTask(with: $URL, ...)'
+          - pattern: 'URLSession.shared.download(from: URL(string: $URL)!, ...)'
+          - pattern: 'URLSession.shared.download(from: $URL, ...)'
+          - pattern: 'URLSession.shared.data(for: $REQUEST)'
+          - pattern: '$SESSION.dataTask(with: URL(string: $URL)!, ...)'
+          - pattern: '$SESSION.dataTask(with: $URL, ...)'
+          - pattern: '$SESSION.download(from: URL(string: $URL)!, ...)'
+          - pattern: '$SESSION.download(from: $URL, ...)'
+          - pattern: '$SESSION.data(for: $REQUEST)'

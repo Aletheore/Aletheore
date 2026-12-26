@@ -1,0 +1,8036 @@
+{
+ "repo": "/private/tmp/claude-501/s/259557595586/scratchpad/h2h/erpnext",
+ "project": "erpnext",
+ "names": [
+  "after_mapping",
+  "cancel_merge_logs",
+  "create_account",
+  "create_charts",
+  "create_customer",
+  "gain_loss_journal_already_booked",
+  "generate",
+  "get_advance_payment_doctypes",
+  "get_invoices",
+  "get_operation_qty",
+  "get_party_account_currency",
+  "get_report_row",
+  "get_standard_account_category_mapping",
+  "get_stock_uoms",
+  "get_warehouses_with_descendants",
+  "make_asset_maintenance",
+  "make_journal_entry",
+  "make_quotation",
+  "make_supplier",
+  "search_by_term",
+  "set_advance_flag",
+  "set_default_accounts",
+  "set_required_items",
+  "set_total_in_words",
+  "test_blank_and_multiple_payment_method_filters",
+  "test_make_purchase_invoice",
+  "test_set_advances_needs_read_permission_on_advance_vouchers",
+  "tolerance",
+  "update_ordered_and_reserved_qty",
+  "validate_price_list_country"
+ ],
+ "summary": {
+  "old": {
+   "tol0": {
+    "median_precision": 0.06382978723404255,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 8,
+    "micro_precision": 0.10595934280144806,
+    "micro_recall": 0.9781491002570694,
+    "micro_recall_call": 0.9826897470039947,
+    "definitions": 93
+   },
+   "tol2": {
+    "median_precision": 0.06382978723404255,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 8,
+    "micro_precision": 0.10790866054023948,
+    "micro_recall": 0.9781491002570694,
+    "micro_recall_call": 0.9826897470039947,
+    "definitions": 93
+   }
+  },
+  "new_resolved": {
+   "tol0": {
+    "median_precision": 1.0,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 19,
+    "micro_precision": 0.9711684370257967,
+    "micro_recall": 0.8226221079691517,
+    "micro_recall_call": 0.8521970705725699,
+    "definitions": 93
+   },
+   "tol2": {
+    "median_precision": 1.0,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 19,
+    "micro_precision": 0.9711684370257967,
+    "micro_recall": 0.8239074550128535,
+    "micro_recall_call": 0.8521970705725699,
+    "definitions": 93
+   }
+  },
+  "new_all": {
+   "tol0": {
+    "median_precision": 0.13043478260869565,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 10,
+    "micro_precision": 0.175,
+    "micro_recall": 0.980719794344473,
+    "micro_recall_call": 0.9853528628495339,
+    "definitions": 93
+   },
+   "tol2": {
+    "median_precision": 0.13043478260869565,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 10,
+    "micro_precision": 0.17821100917431193,
+    "micro_recall": 0.980719794344473,
+    "micro_recall_call": 0.9853528628495339,
+    "definitions": 93
+   }
+  },
+  "graphify": {
+   "tol0": {
+    "median_precision": 1.0,
+    "median_recall": 0.9,
+    "median_recall_call": 1.0,
+    "empty_answers": 19,
+    "micro_precision": 0.9538950715421304,
+    "micro_recall": 0.7712082262210797,
+    "micro_recall_call": 0.7989347536617842,
+    "definitions": 93
+   },
+   "tol2": {
+    "median_precision": 1.0,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 19,
+    "micro_precision": 0.9538950715421304,
+    "micro_recall": 0.8187660668380463,
+    "micro_recall_call": 0.848202396804261,
+    "definitions": 93
+   }
+  }
+ },
+ "rows": [
+  {
+   "name": "after_mapping",
+   "def": "erpnext/controllers/accounts_controller.py:1740",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "after_mapping",
+   "def": "erpnext/stock/doctype/delivery_trip/delivery_trip.py:59",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_merge_logs",
+   "def": "erpnext/accounts/doctype/pos_invoice_merge_log/pos_invoice_merge_log.py:690",
+   "truth": 2,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "cancel_merge_logs",
+   "def": "erpnext/accounts/doctype/pos_invoice_merge_log/pos_invoice_merge_log.py:690",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "create_account",
+   "def": "erpnext/accounts/report/balance_sheet/test_balance_sheet.py:352",
+   "truth": 7,
+   "truth_call": 7,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 206,
+     "tol0": {
+      "precision": 0.03398058252427184,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 0.03398058252427184,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     }
+    },
+    "new_resolved": {
+     "n": 7,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     }
+    },
+    "new_all": {
+     "n": 92,
+     "tol0": {
+      "precision": 0.07608695652173914,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 0.07608695652173914,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     }
+    },
+    "graphify": {
+     "n": 12,
+     "tol0": {
+      "precision": 0.4166666666666667,
+      "recall": 0.7142857142857143,
+      "recall_call": 0.7142857142857143,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 0.4166666666666667,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 7,
+      "cov_call": 7
+     }
+    }
+   }
+  },
+  {
+   "name": "create_account",
+   "def": "erpnext/buying/doctype/purchase_order/test_purchase_order.py:1549",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 206,
+     "tol0": {
+      "precision": 0.009708737864077669,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.009708737864077669,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 87,
+     "tol0": {
+      "precision": 0.022988505747126436,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.022988505747126436,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "create_account",
+   "def": "erpnext/accounts/doctype/account/test_account.py:627",
+   "truth": 143,
+   "truth_call": 143,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 206,
+     "tol0": {
+      "precision": 0.6941747572815534,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 143,
+      "cov": 143,
+      "cov_call": 143
+     },
+     "tol2": {
+      "precision": 0.7330097087378641,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 151,
+      "cov": 143,
+      "cov_call": 143
+     }
+    },
+    "new_resolved": {
+     "n": 109,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.7622377622377622,
+      "recall_call": 0.7622377622377622,
+      "tp": 109,
+      "cov": 109,
+      "cov_call": 109
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.7622377622377622,
+      "recall_call": 0.7622377622377622,
+      "tp": 109,
+      "cov": 109,
+      "cov_call": 109
+     }
+    },
+    "new_all": {
+     "n": 194,
+     "tol0": {
+      "precision": 0.7371134020618557,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 143,
+      "cov": 143,
+      "cov_call": 143
+     },
+     "tol2": {
+      "precision": 0.7783505154639175,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 151,
+      "cov": 143,
+      "cov_call": 143
+     }
+    },
+    "graphify": {
+     "n": 105,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.7342657342657343,
+      "recall_call": 0.7342657342657343,
+      "tp": 105,
+      "cov": 105,
+      "cov_call": 105
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.7342657342657343,
+      "recall_call": 0.7342657342657343,
+      "tp": 105,
+      "cov": 105,
+      "cov_call": 105
+     }
+    }
+   }
+  },
+  {
+   "name": "create_account",
+   "def": "erpnext/accounts/doctype/period_closing_voucher/test_period_closing_voucher.py:1035",
+   "truth": 5,
+   "truth_call": 4,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 206,
+     "tol0": {
+      "precision": 0.024271844660194174,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.024271844660194174,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6,
+      "recall_call": 0.75,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6,
+      "recall_call": 0.75,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 88,
+     "tol0": {
+      "precision": 0.056818181818181816,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.056818181818181816,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     }
+    },
+    "graphify": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    }
+   }
+  },
+  {
+   "name": "create_charts",
+   "def": "erpnext/accounts/doctype/account/chart_of_accounts/chart_of_accounts.py:13",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "create_charts",
+   "def": "erpnext/accounts/doctype/account/chart_of_accounts/chart_of_accounts.py:13",
+   "truth": 3,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/support/doctype/issue/test_issue.py:1255",
+   "truth": 16,
+   "truth_call": 16,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.09195402298850575,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 0.09195402298850575,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "new_resolved": {
+     "n": 16,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "new_all": {
+     "n": 138,
+     "tol0": {
+      "precision": 0.11594202898550725,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 0.11594202898550725,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "graphify": {
+     "n": 12,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 0.75,
+      "tp": 12,
+      "cov": 12,
+      "cov_call": 12
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9375,
+      "recall_call": 0.9375,
+      "tp": 12,
+      "cov": 15,
+      "cov_call": 15
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/crm/frappe_crm_api.py:151",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 122,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/support/doctype/service_level_agreement/test_service_level_agreement.py:564",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.017241379310344827,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.017241379310344827,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 125,
+     "tol0": {
+      "precision": 0.024,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.024,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/accounts/doctype/payment_entry/test_payment_entry.py:3980",
+   "truth": 5,
+   "truth_call": 5,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.028735632183908046,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 0.028735632183908046,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_resolved": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_all": {
+     "n": 127,
+     "tol0": {
+      "precision": 0.03937007874015748,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 0.03937007874015748,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "graphify": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/accounts/test/accounts_mixin.py:9",
+   "truth": 14,
+   "truth_call": 14,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.08045977011494253,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 0.08045977011494253,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     }
+    },
+    "new_resolved": {
+     "n": 14,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     }
+    },
+    "new_all": {
+     "n": 136,
+     "tol0": {
+      "precision": 0.10294117647058823,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 0.10294117647058823,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/accounts/test_party.py:317",
+   "truth": 11,
+   "truth_call": 11,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.06321839080459771,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 11
+     },
+     "tol2": {
+      "precision": 0.06321839080459771,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 11
+     }
+    },
+    "new_resolved": {
+     "n": 11,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 11
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 11
+     }
+    },
+    "new_all": {
+     "n": 133,
+     "tol0": {
+      "precision": 0.08270676691729323,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 11
+     },
+     "tol2": {
+      "precision": 0.08270676691729323,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 11
+     }
+    },
+    "graphify": {
+     "n": 10,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.9090909090909091,
+      "recall_call": 0.9090909090909091,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 10
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9090909090909091,
+      "recall_call": 0.9090909090909091,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 10
+     }
+    }
+   }
+  },
+  {
+   "name": "create_customer",
+   "def": "erpnext/selling/report/customer_wise_item_price/test_customer_wise_item_price.py:32",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 174,
+     "tol0": {
+      "precision": 0.017241379310344827,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.017241379310344827,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 125,
+     "tol0": {
+      "precision": 0.024,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.024,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    }
+   }
+  },
+  {
+   "name": "gain_loss_journal_already_booked",
+   "def": "erpnext/controllers/accounts_controller.py:1300",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "gain_loss_journal_already_booked",
+   "def": "erpnext/accounts/services/exchange_gain_loss.py:20",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "generate",
+   "def": "erpnext/accounts/doctype/financial_report_template/financial_report_engine.py:1857",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 468,
+     "tol0": {
+      "precision": 0.002136752136752137,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.002136752136752137,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 421,
+     "tol0": {
+      "precision": 0.0023752969121140144,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.0023752969121140144,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "generate",
+   "def": "erpnext/stock/report/stock_ageing/stock_ageing.py:305",
+   "truth": 51,
+   "truth_call": 51,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 468,
+     "tol0": {
+      "precision": 0.10897435897435898,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 51,
+      "cov": 51,
+      "cov_call": 51
+     },
+     "tol2": {
+      "precision": 0.10897435897435898,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 51,
+      "cov": 51,
+      "cov_call": 51
+     }
+    },
+    "new_resolved": {
+     "n": 47,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.9215686274509803,
+      "recall_call": 0.9215686274509803,
+      "tp": 47,
+      "cov": 47,
+      "cov_call": 47
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9215686274509803,
+      "recall_call": 0.9215686274509803,
+      "tp": 47,
+      "cov": 47,
+      "cov_call": 47
+     }
+    },
+    "new_all": {
+     "n": 467,
+     "tol0": {
+      "precision": 0.10920770877944326,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 51,
+      "cov": 51,
+      "cov_call": 51
+     },
+     "tol2": {
+      "precision": 0.10920770877944326,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 51,
+      "cov": 51,
+      "cov_call": 51
+     }
+    },
+    "graphify": {
+     "n": 45,
+     "tol0": {
+      "precision": 0.9777777777777777,
+      "recall": 0.8627450980392157,
+      "recall_call": 0.8627450980392157,
+      "tp": 44,
+      "cov": 44,
+      "cov_call": 44
+     },
+     "tol2": {
+      "precision": 0.9777777777777777,
+      "recall": 0.9019607843137255,
+      "recall_call": 0.9019607843137255,
+      "tp": 44,
+      "cov": 46,
+      "cov_call": 46
+     }
+    }
+   }
+  },
+  {
+   "name": "get_advance_payment_doctypes",
+   "def": "erpnext/controllers/accounts_controller.py:1677",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 27,
+     "tol0": {
+      "precision": 0.037037037037037035,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.037037037037037035,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 12,
+     "tol0": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_advance_payment_doctypes",
+   "def": "erpnext/accounts/utils.py:2861",
+   "truth": 19,
+   "truth_call": 16,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 27,
+     "tol0": {
+      "precision": 0.6666666666666666,
+      "recall": 0.9473684210526315,
+      "recall_call": 0.9375,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 0.6666666666666666,
+      "recall": 0.9473684210526315,
+      "recall_call": 0.9375,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 15
+     }
+    },
+    "new_resolved": {
+     "n": 16,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8421052631578947,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8421052631578947,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "new_all": {
+     "n": 27,
+     "tol0": {
+      "precision": 0.7037037037037037,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 19,
+      "cov": 19,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 0.7037037037037037,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 19,
+      "cov": 19,
+      "cov_call": 16
+     }
+    },
+    "graphify": {
+     "n": 15,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.7894736842105263,
+      "recall_call": 0.9375,
+      "tp": 15,
+      "cov": 15,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8421052631578947,
+      "recall_call": 1.0,
+      "tp": 15,
+      "cov": 16,
+      "cov_call": 16
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/doctype/invoice_discounting/invoice_discounting.py:338",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/report/sales_register/sales_register.py:479",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/report/purchase_register/purchase_register.py:449",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/report/accounts_receivable/accounts_receivable.py:211",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/report/deferred_revenue_and_expense/deferred_revenue_and_expense.py:305",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/report/sales_payment_summary/sales_payment_summary.py:361",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.06060606060606061,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.06060606060606061,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 24,
+     "tol0": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/doctype/opening_invoice_creation_tool/opening_invoice_creation_tool.py:170",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.030303030303030304,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/accounts/doctype/pos_closing_entry/pos_closing_entry.py:345",
+   "truth": 4,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.12121212121212122,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.15151515151515152,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 4,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 24,
+     "tol0": {
+      "precision": 0.16666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.20833333333333334,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 4,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "get_invoices",
+   "def": "erpnext/bulk_transaction/doctype/bulk_transaction_log_detail/test_bulk_transaction_log_detail.py:92",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 33,
+     "tol0": {
+      "precision": 0.06060606060606061,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.06060606060606061,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 24,
+     "tol0": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "get_operation_qty",
+   "def": "erpnext/manufacturing/doctype/work_order/mapper.py:507",
+   "truth": 16,
+   "truth_call": 14,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 24,
+     "tol0": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 14
+     }
+    },
+    "new_resolved": {
+     "n": 14,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.875,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.875,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     }
+    },
+    "new_all": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.7272727272727273,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 0.7272727272727273,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 14
+     }
+    },
+    "graphify": {
+     "n": 14,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.875,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.875,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 14,
+      "cov_call": 14
+     }
+    }
+   }
+  },
+  {
+   "name": "get_operation_qty",
+   "def": "erpnext/manufacturing/doctype/work_order/services/plant_run/flow.py:150",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 24,
+     "tol0": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 10,
+     "tol0": {
+      "precision": 0.2,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.2,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "get_party_account_currency",
+   "def": "erpnext/accounts/party.py:600",
+   "truth": 10,
+   "truth_call": 9,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 16,
+     "tol0": {
+      "precision": 0.625,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 0.625,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 9
+     }
+    },
+    "new_resolved": {
+     "n": 9,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     }
+    },
+    "new_all": {
+     "n": 16,
+     "tol0": {
+      "precision": 0.625,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 0.625,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 9
+     }
+    },
+    "graphify": {
+     "n": 9,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     }
+    }
+   }
+  },
+  {
+   "name": "get_party_account_currency",
+   "def": "erpnext/accounts/party.py:600",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 16,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 9,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 16,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 9,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_report_row",
+   "def": "erpnext/support/report/issue_summary/test_issue_summary.py:138",
+   "truth": 7,
+   "truth_call": 7,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 19,
+     "tol0": {
+      "precision": 0.3684210526315789,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 0.3684210526315789,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     }
+    },
+    "new_resolved": {
+     "n": 7,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     }
+    },
+    "new_all": {
+     "n": 7,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     }
+    },
+    "graphify": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.7142857142857143,
+      "recall_call": 0.7142857142857143,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "recall_call": 0.8571428571428571,
+      "tp": 5,
+      "cov": 6,
+      "cov_call": 6
+     }
+    }
+   }
+  },
+  {
+   "name": "get_report_row",
+   "def": "erpnext/support/report/support_hour_distribution/test_support_hour_distribution.py:104",
+   "truth": 5,
+   "truth_call": 5,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 19,
+     "tol0": {
+      "precision": 0.2631578947368421,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 0.2631578947368421,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_resolved": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_all": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "graphify": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6,
+      "recall_call": 0.6,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 5,
+      "cov_call": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "get_report_row",
+   "def": "erpnext/projects/report/project_wise_stock_tracking/test_project_wise_stock_tracking.py:122",
+   "truth": 6,
+   "truth_call": 6,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 19,
+     "tol0": {
+      "precision": 0.3157894736842105,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 0.3157894736842105,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "new_resolved": {
+     "n": 6,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "new_all": {
+     "n": 6,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "graphify": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 6,
+      "cov_call": 6
+     }
+    }
+   }
+  },
+  {
+   "name": "get_report_row",
+   "def": "erpnext/stock/report/stock_ageing/stock_ageing.py:105",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 19,
+     "tol0": {
+      "precision": 0.05263157894736842,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.05263157894736842,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_standard_account_category_mapping",
+   "def": "erpnext/patches/v16_0/update_account_categories_for_existing_accounts.py:37",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_standard_account_category_mapping",
+   "def": "erpnext/patches/v16_0/update_account_categories_for_existing_accounts.py:37",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_stock_uoms",
+   "def": "erpnext/manufacturing/doctype/bom_creator/material_cost.py:181",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "get_stock_uoms",
+   "def": "erpnext/manufacturing/doctype/bom_creator/operation_plan.py:338",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_warehouses_with_descendants",
+   "def": "erpnext/stock/report/serial_and_batch_summary/serial_and_batch_summary.py:98",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_warehouses_with_descendants",
+   "def": "erpnext/stock/report/item_shortage_report/item_shortage_report.py:67",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_asset_maintenance",
+   "def": "erpnext/assets/doctype/asset_maintenance_log/test_asset_maintenance_log.py:140",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.09090909090909091,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.09090909090909091,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "make_asset_maintenance",
+   "def": "erpnext/assets/doctype/asset_maintenance/test_asset_maintenance.py:340",
+   "truth": 17,
+   "truth_call": 15,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.7727272727272727,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 0.7727272727272727,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 15
+     }
+    },
+    "new_resolved": {
+     "n": 15,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8823529411764706,
+      "recall_call": 1.0,
+      "tp": 15,
+      "cov": 15,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8823529411764706,
+      "recall_call": 1.0,
+      "tp": 15,
+      "cov": 15,
+      "cov_call": 15
+     }
+    },
+    "new_all": {
+     "n": 17,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 15
+     }
+    },
+    "graphify": {
+     "n": 15,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8823529411764706,
+      "recall_call": 1.0,
+      "tp": 15,
+      "cov": 15,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8823529411764706,
+      "recall_call": 1.0,
+      "tp": 15,
+      "cov": 15,
+      "cov_call": 15
+     }
+    }
+   }
+  },
+  {
+   "name": "make_asset_maintenance",
+   "def": "erpnext/assets/doctype/asset_maintenance_team/test_asset_maintenance_team.py:54",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.045454545454545456,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.045454545454545456,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_asset_maintenance",
+   "def": "erpnext/assets/report/asset_maintenance/test_asset_maintenance.py:36",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.09090909090909091,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.09090909090909091,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "make_journal_entry",
+   "def": "erpnext/assets/doctype/asset/mapper.py:121",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 282,
+     "tol0": {
+      "precision": 0.0035460992907801418,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0035460992907801418,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 120,
+     "tol0": {
+      "precision": 0.008333333333333333,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.008333333333333333,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "make_journal_entry",
+   "def": "erpnext/accounts/report/financial_ratios/test_financial_ratios.py:238",
+   "truth": 18,
+   "truth_call": 18,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 282,
+     "tol0": {
+      "precision": 0.06382978723404255,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     },
+     "tol2": {
+      "precision": 0.06382978723404255,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     }
+    },
+    "new_resolved": {
+     "n": 18,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     }
+    },
+    "new_all": {
+     "n": 138,
+     "tol0": {
+      "precision": 0.13043478260869565,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     },
+     "tol2": {
+      "precision": 0.13043478260869565,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     }
+    },
+    "graphify": {
+     "n": 10,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5555555555555556,
+      "recall_call": 0.5555555555555556,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 10
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "recall_call": 0.8888888888888888,
+      "tp": 10,
+      "cov": 16,
+      "cov_call": 16
+     }
+    }
+   }
+  },
+  {
+   "name": "make_journal_entry",
+   "def": "erpnext/accounts/doctype/journal_entry/test_journal_entry.py:1208",
+   "truth": 182,
+   "truth_call": 182,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 282,
+     "tol0": {
+      "precision": 0.6453900709219859,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 182,
+      "cov": 182,
+      "cov_call": 182
+     },
+     "tol2": {
+      "precision": 0.6595744680851063,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 186,
+      "cov": 182,
+      "cov_call": 182
+     }
+    },
+    "new_resolved": {
+     "n": 134,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.7362637362637363,
+      "recall_call": 0.7362637362637363,
+      "tp": 134,
+      "cov": 134,
+      "cov_call": 134
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.7362637362637363,
+      "recall_call": 0.7362637362637363,
+      "tp": 134,
+      "cov": 134,
+      "cov_call": 134
+     }
+    },
+    "new_all": {
+     "n": 254,
+     "tol0": {
+      "precision": 0.7165354330708661,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 182,
+      "cov": 182,
+      "cov_call": 182
+     },
+     "tol2": {
+      "precision": 0.7322834645669292,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 186,
+      "cov": 182,
+      "cov_call": 182
+     }
+    },
+    "graphify": {
+     "n": 149,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8186813186813187,
+      "recall_call": 0.8186813186813187,
+      "tp": 149,
+      "cov": 149,
+      "cov_call": 149
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "recall_call": 0.8571428571428571,
+      "tp": 149,
+      "cov": 156,
+      "cov_call": 156
+     }
+    }
+   }
+  },
+  {
+   "name": "make_journal_entry",
+   "def": "erpnext/accounts/doctype/payment_order/payment_order.py:294",
+   "truth": 3,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 282,
+     "tol0": {
+      "precision": 0.010638297872340425,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.010638297872340425,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 121,
+     "tol0": {
+      "precision": 0.024793388429752067,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.024793388429752067,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_journal_entry",
+   "def": "erpnext/accounts/report/balance_sheet/test_balance_sheet.py:338",
+   "truth": 9,
+   "truth_call": 9,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 282,
+     "tol0": {
+      "precision": 0.031914893617021274,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 0.031914893617021274,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     }
+    },
+    "new_resolved": {
+     "n": 9,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     }
+    },
+    "new_all": {
+     "n": 129,
+     "tol0": {
+      "precision": 0.06976744186046512,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 0.06976744186046512,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     }
+    },
+    "graphify": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5555555555555556,
+      "recall_call": 0.5555555555555556,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5555555555555556,
+      "recall_call": 0.5555555555555556,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/crm/doctype/opportunity/mapper.py:16",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 55,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/crm/doctype/opportunity/mapper.py:16",
+   "truth": 5,
+   "truth_call": 4,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.027472527472527472,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.027472527472527472,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     }
+    },
+    "new_resolved": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "new_all": {
+     "n": 55,
+     "tol0": {
+      "precision": 0.09090909090909091,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.09090909090909091,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 4
+     }
+    },
+    "graphify": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/selling/doctype/quotation/test_quotation.py:1907",
+   "truth": 121,
+   "truth_call": 119,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.6483516483516484,
+      "recall": 0.9752066115702479,
+      "recall_call": 0.9747899159663865,
+      "tp": 118,
+      "cov": 118,
+      "cov_call": 116
+     },
+     "tol2": {
+      "precision": 0.6538461538461539,
+      "recall": 0.9752066115702479,
+      "recall_call": 0.9747899159663865,
+      "tp": 119,
+      "cov": 118,
+      "cov_call": 116
+     }
+    },
+    "new_resolved": {
+     "n": 105,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8677685950413223,
+      "recall_call": 0.8823529411764706,
+      "tp": 105,
+      "cov": 105,
+      "cov_call": 105
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8677685950413223,
+      "recall_call": 0.8823529411764706,
+      "tp": 105,
+      "cov": 105,
+      "cov_call": 105
+     }
+    },
+    "new_all": {
+     "n": 156,
+     "tol0": {
+      "precision": 0.7564102564102564,
+      "recall": 0.9752066115702479,
+      "recall_call": 0.9747899159663865,
+      "tp": 118,
+      "cov": 118,
+      "cov_call": 116
+     },
+     "tol2": {
+      "precision": 0.7628205128205128,
+      "recall": 0.9752066115702479,
+      "recall_call": 0.9747899159663865,
+      "tp": 119,
+      "cov": 118,
+      "cov_call": 116
+     }
+    },
+    "graphify": {
+     "n": 108,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8925619834710744,
+      "recall_call": 0.907563025210084,
+      "tp": 108,
+      "cov": 108,
+      "cov_call": 108
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9090909090909091,
+      "recall_call": 0.9243697478991597,
+      "tp": 108,
+      "cov": 110,
+      "cov_call": 110
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/buying/doctype/supplier_quotation/mapper.py:109",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.005494505494505495,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.005494505494505495,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 52,
+     "tol0": {
+      "precision": 0.019230769230769232,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.019230769230769232,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/buying/report/supplier_quotation_comparison/test_supplier_quotation_comparison.py:21",
+   "truth": 16,
+   "truth_call": 16,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.08791208791208792,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 0.08791208791208792,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "new_resolved": {
+     "n": 16,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "new_all": {
+     "n": 67,
+     "tol0": {
+      "precision": 0.23880597014925373,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     },
+     "tol2": {
+      "precision": 0.23880597014925373,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 16,
+      "cov": 16,
+      "cov_call": 16
+     }
+    },
+    "graphify": {
+     "n": 9,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5625,
+      "recall_call": 0.5625,
+      "tp": 9,
+      "cov": 9,
+      "cov_call": 9
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 16,
+      "cov_call": 16
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/selling/doctype/customer/mapper.py:11",
+   "truth": 2,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.01098901098901099,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.01098901098901099,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 52,
+     "tol0": {
+      "precision": 0.038461538461538464,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.038461538461538464,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/crm/doctype/lead/mapper.py:98",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 51,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/controllers/tests/test_mapper.py:148",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.01098901098901099,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.01098901098901099,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 53,
+     "tol0": {
+      "precision": 0.03773584905660377,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.03773584905660377,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/crm/doctype/lead/mapper.py:98",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.005494505494505495,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.005494505494505495,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 51,
+     "tol0": {
+      "precision": 0.0196078431372549,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0196078431372549,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "make_quotation",
+   "def": "erpnext/stock/report/material_requests_for_which_supplier_quotations_are_not_created/test_material_requests_for_which_supplier_quotations_are_not_created.py:28",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 182,
+     "tol0": {
+      "precision": 0.01098901098901099,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.01098901098901099,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 53,
+     "tol0": {
+      "precision": 0.03773584905660377,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.03773584905660377,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "make_supplier",
+   "def": "erpnext/tests/utils.py:959",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_supplier",
+   "def": "erpnext/regional/report/vat_audit_report/test_vat_audit_report.py:258",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_supplier",
+   "def": "erpnext/regional/report/uae_vat_201/test_uae_vat_201.py:317",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_supplier",
+   "def": "erpnext/accounts/doctype/bank_transaction/test_bank_transaction.py:384",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "search_by_term",
+   "def": "erpnext/selling/page/point_of_sale/point_of_sale.py:22",
+   "truth": 4,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "search_by_term",
+   "def": "erpnext/selling/page/point_of_sale/point_of_sale.py:22",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "set_advance_flag",
+   "def": "erpnext/accounts/doctype/sales_invoice/test_sales_invoice.py:7406",
+   "truth": 4,
+   "truth_call": 4,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 6,
+     "tol0": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "new_resolved": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "set_advance_flag",
+   "def": "erpnext/accounts/doctype/purchase_invoice/test_purchase_invoice.py:4846",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 6,
+     "tol0": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "set_default_accounts",
+   "def": "erpnext/accounts/doctype/chart_of_accounts_importer/chart_of_accounts_importer.py:520",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "set_default_accounts",
+   "def": "erpnext/setup/doctype/company/company.py:818",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "set_required_items",
+   "def": "erpnext/manufacturing/doctype/work_order/services/required_items.py:93",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 7,
+     "tol0": {
+      "precision": 0.14285714285714285,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.14285714285714285,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "set_required_items",
+   "def": "erpnext/manufacturing/doctype/job_card/job_card.py:1059",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 7,
+     "tol0": {
+      "precision": 0.42857142857142855,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.42857142857142855,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 5,
+     "tol0": {
+      "precision": 0.6,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.6,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "set_required_items",
+   "def": "erpnext/manufacturing/doctype/work_order/work_order.py:1266",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 7,
+     "tol0": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "set_total_in_words",
+   "def": "erpnext/controllers/selling_controller.py:237",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "set_total_in_words",
+   "def": "erpnext/controllers/buying_controller.py:907",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "set_total_in_words",
+   "def": "erpnext/accounts/doctype/payment_entry/payment_entry.py:1213",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "test_blank_and_multiple_payment_method_filters",
+   "def": "erpnext/accounts/report/purchase_register/test_purchase_register.py:14",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "test_blank_and_multiple_payment_method_filters",
+   "def": "erpnext/accounts/report/sales_register/test_sales_register.py:16",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "test_make_purchase_invoice",
+   "def": "erpnext/stock/doctype/purchase_receipt/test_purchase_receipt.py:167",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "test_make_purchase_invoice",
+   "def": "erpnext/buying/doctype/purchase_order/test_purchase_order.py:1193",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "test_set_advances_needs_read_permission_on_advance_vouchers",
+   "def": "erpnext/accounts/doctype/sales_invoice/test_sales_invoice.py:6172",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "test_set_advances_needs_read_permission_on_advance_vouchers",
+   "def": "erpnext/accounts/doctype/purchase_invoice/test_purchase_invoice.py:1026",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "tolerance",
+   "def": "erpnext/manufacturing/doctype/work_order/services/plant_run/plan.py:35",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 136,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 136,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "tolerance",
+   "def": "erpnext/manufacturing/doctype/work_order/services/plant_run/lot.py:25",
+   "truth": 2,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 136,
+     "tol0": {
+      "precision": 0.014705882352941176,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.014705882352941176,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 136,
+     "tol0": {
+      "precision": 0.014705882352941176,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.014705882352941176,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "update_ordered_and_reserved_qty",
+   "def": "erpnext/controllers/buying_controller.py:1816",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "update_ordered_and_reserved_qty",
+   "def": "erpnext/controllers/subcontracting_controller.py:1721",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "validate_price_list_country",
+   "def": "erpnext/controllers/selling_controller.py:123",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "validate_price_list_country",
+   "def": "erpnext/stock/doctype/price_list/price_list.py:165",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  }
+ ],
+ "errors": [],
+ "gate_union_violations": [],
+ "gate_recall_drops_new_all_vs_old": []
+}

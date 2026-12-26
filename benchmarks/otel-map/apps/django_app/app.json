@@ -1,0 +1,1 @@
+{"port": 5107, "cmd": ["{python}", "app.py", "{port}"], "setup": []}

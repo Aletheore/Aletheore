@@ -1,0 +1,59 @@
+rules:
+  - id: ruby-file-read-in-loop
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/400.html
+      fix: "Review this file read inside a loop. If the loop is driven by the file's contents, read once and reuse the result instead of reopening it per item."
+    message: >
+      Review this file read inside a loop. If the loop is driven by the file's
+      contents, read once and reuse the result instead of reopening it per item.
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              $ITEMS.each do |$ITEM|
+                ...
+              end
+          - pattern-inside: |
+              $ITEMS.each { |$ITEM| ... }
+          - pattern-inside: |
+              $ITEMS.each { ... }
+          - pattern-inside: |
+              while $COND
+                ...
+              end
+          - pattern-inside: |
+              for $ITEM in $ITEMS
+                ...
+              end
+          - pattern-inside: |
+              loop do
+                ...
+              end
+          - pattern-inside: |
+              $COUNT.times do |$ITEM|
+                ...
+              end
+          - pattern-inside: |
+              $ITEMS.map { |$ITEM| ... }
+          - pattern-inside: |
+              $ITEMS.map { ... }
+          - pattern-inside: |
+              $ITEMS.map do |$ITEM|
+                ...
+              end
+          - pattern-inside: |
+              $ITEMS.map do
+                ...
+              end
+      - pattern-either:
+          - pattern: File.read($PATH, ...)
+          - pattern: File.binread($PATH, ...)
+          - pattern: File.open($PATH, ...).read(...)
+          - pattern: File.open($PATH, ...).read
+          - pattern: require_relative($PATH)

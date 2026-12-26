@@ -16127,6 +16127,64 @@ def test_c_cpp_graph_tracks_returned_cors_origin_through_helpers(
         assert all(hop["bindings_complete"] for hop in path["hops"])
     assert result["tools_skipped"] == []
 
+
+@pytest.mark.parametrize(
+    "suffix,language,params_text,header,credential,guard_body,expected",
+    [
+        (".c", "c", 'struct MHD_Connection *connection, struct MHD_Response *response',
+         'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");',
+         'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true");',
+         'if (strcmp(origin, "https://one.example") != 0 && strcmp(origin, "https://two.example") != 0) return;\n', "proven"),
+        (".c", "c", 'struct MHD_Connection *connection, struct MHD_Response *response',
+         'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");',
+         'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true");',
+         'if (enabled) { if (strcmp(origin, "https://one.example") != 0 && strcmp(origin, "https://two.example") != 0) return; }\n', "unguarded"),
+        (".c", "c", 'struct MHD_Connection *connection, struct MHD_Response *response',
+         'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");',
+         'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true");',
+         'if (strcmp(origin, "https://one.example") != 0 && strcmp(origin, "https://two.example") != 0) return;\n'
+         'origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");\n', "unguarded"),
+        (".c", "c", 'struct MHD_Connection *connection, struct MHD_Response *response',
+         'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");',
+         'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true");',
+         'if (strncmp(origin, "https://one.example", 10) != 0) return;\n', "unguarded"),
+        (".cpp", "cpp", 'const crow::request& request, crow::response& response',
+         'auto origin = request.get_header_value("Origin");',
+         'response.add_header("Access-Control-Allow-Credentials", "true");',
+         'if (origin != "https://one.example" && origin != "https://two.example") return;\n', "proven"),
+        (".cpp", "cpp", 'const crow::request& request, crow::response& response',
+         'auto origin = request.get_header_value("Origin");',
+         'response.add_header("Access-Control-Allow-Credentials", "true");',
+         'if (enabled) { if (origin != "https://one.example" && origin != "https://two.example") return; }\n', "unguarded"),
+        (".cpp", "cpp", 'const crow::request& request, crow::response& response',
+         'auto origin = request.get_header_value("Origin");',
+         'response.add_header("Access-Control-Allow-Credentials", "true");',
+         'if (origin != "https://one.example" && origin != "https://two.example") return;\n'
+         'origin = request.get_header_value("Origin");\n', "unguarded"),
+    ],
+)
+def test_c_cpp_cors_guard_must_dominate_and_protect_origin(
+    tmp_path, suffix, language, params_text, header, credential, guard_body, expected,
+):
+    source = (
+        f"void handler({params_text}) {{ {header}\n{guard_body}"
+        + ('MHD_add_response_header(response, "Access-Control-Allow-Origin", origin);\n' if language == "c"
+           else 'response.add_header("Access-Control-Allow-Origin", origin);\n')
+        + f"{credential} }}\n"
+    )
+    repo = _c_repo(tmp_path, suffix, source, "")
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    cors, = [item for item in findings if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert cors["guard"]["sink_class"] == "cors_origin"
+    assert cors["guard"]["status"] == expected, cors["guard"]
+    if expected == "proven":
+        assert any(
+            check["kind"] == "allowlist" and check["dominates_sink"] == "yes"
+            for check in cors["guard"]["checks"]
+        )
+    assert skipped == []
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

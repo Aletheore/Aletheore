@@ -1,0 +1,18 @@
+rules:
+  - id: javascript-unbounded-cache
+    languages: [javascript]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      references:
+        - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map
+      fix: "This cache-like Map has no built-in eviction. Confirm its key space is bounded or add an explicit size or time-based eviction policy."
+    message: >
+      This cache-like Map has no built-in eviction. Confirm its key space is
+      bounded or add an explicit size or time-based eviction policy.
+    patterns:
+      - pattern: $CACHE = new Map(...)
+      - metavariable-regex:
+          metavariable: $CACHE
+          regex: (?i).*(cache|memo|store).*

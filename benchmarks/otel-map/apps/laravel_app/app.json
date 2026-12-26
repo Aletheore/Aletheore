@@ -1,0 +1,7 @@
+{"port": 5124,
+ "setup": [["sh", "-c", "[ -d vendor ] || composer install --no-interaction --no-progress"]],
+ "cmd": ["php", "-S", "127.0.0.1:{port}", "public/index.php"],
+ "env": {"OTEL_PHP_AUTOLOAD_ENABLED": "true", "OTEL_SERVICE_NAME": "otel-map-laravel", "OTEL_TRACES_EXPORTER": "otlp",
+         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json", "OTEL_EXPORTER_OTLP_ENDPOINT": "{collector}",
+         "OTEL_PHP_TRACES_PROCESSOR": "simple", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none",
+         "SESSION_DRIVER": "array", "CACHE_STORE": "array", "LOG_CHANNEL": "null", "APP_ENV": "production", "APP_DEBUG": "false"}}

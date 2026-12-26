@@ -1,0 +1,36 @@
+rules:
+  - id: cache-like-container-may-grow-unbounded
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      references:
+        - https://owasp.org/www-community/attacks/Denial_of_Service
+      fix: "Review whether this cache's key space is bounded for its lifetime; add a finite size or expiration policy when request-controlled keys can accumulate."
+    message: >
+      This cache-like container may grow with each distinct key. Review its
+      lifetime, key space, and eviction policy, especially when keys come from
+      requests or other unbounded input.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.hpp"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?im)^[ \t]*(?:(?:let|var|const|mut|static|final|private|public)\s+)*\$?@?(?:cache|memo|store)\w*\s*(?::[^=;\n]+)?\s*(?:=|:=)\s*(?:\{\}|\[\]|\[:\]|(?:new\s+)?(?:HashMap|HashSet|ConcurrentHashMap|ConcurrentDictionary|Dictionary|unordered_map)\s*(?:<[^>\n]*>)?\s*(?:\(|\{)|(?:HashMap|HashSet)(?:\.|::)new\s*\(|mutableMapOf\s*(?:<[^>\n]*>)?\s*\(|make\s*\(\s*map\s*\[[^\]]+\]\s*[^)]*\)|map\s*\[[^\]]+\]\s*\{|(?:malloc|calloc)\s*\([^\n]*\))|^[ \t]*(?:(?:static|final|private|public)\s+)*(?:[\w.]+\s*(?:<[^>\n]+>)?\s+)+\$?@?(?:cache|memo|store)\w*\s*=\s*(?:new\s+(?:HashMap|HashSet|ConcurrentHashMap|ConcurrentDictionary|Dictionary|unordered_map)\b[^\n]*|(?:HashMap|HashSet)(?:\.|::)new\s*\(|mutableMapOf\s*(?:<[^>\n]*>)?\s*\(|(?:malloc|calloc)\s*\([^\n]*\))|^[ \t]*struct\s+[\w ]+\*\s*\$?@?(?:cache|memo|store)\w*\s*=\s*(?:malloc|calloc)\s*\([^\n]*\)|^[ \t]*(?:std::)?(?:unordered_map|map)\s*<[^;\n]+>\s*\$?@?(?:cache|memo|store)\w*\s*(?:;|=\s*\{\})

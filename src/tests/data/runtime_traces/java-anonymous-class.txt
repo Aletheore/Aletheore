@@ -1,0 +1,3 @@
+Exception in thread "main" java.lang.IllegalStateException: anon
+	at com.example.Main$1.run(Main.java:7)
+	at com.example.Main.main(Main.java:10)

@@ -1,0 +1,137 @@
+# Open redirect (CWE-601) from Express request data.
+#
+# Sinks: res.redirect(url), res.redirect(status, url), res.location(url), also
+# after res.status(...). The argument is reported when request data
+# (req.query, req.body, req.params, req.headers) can control it.
+#
+# Concatenation and template literals are tainted when the request data
+# controls any part of the string, with one exception: a literal prefix that is
+# a single "/" followed by a character other than "/" or "\" ("/home/" + id,
+# `/users/${id}`) keeps the redirect on-site, so it is not reported. A prefix
+# that is only "/" ("/" + x, `/${x}`) can become "//evil.example" and is
+# reported. The exemption applies only when the prefix is written directly in
+# the redirect argument; a prefixed string built in a variable first is still
+# reported.
+#
+# Sources are shared with the Express dynamic-evaluation rule and the native
+# graph model, including req.get() and req.header() header values.
+#
+# Accepted sanitizers (the value is treated as checked inside the guard):
+#   - allow-list membership: if (allowList.includes(x)) { ... }, the same with
+#     .has(x) or .indexOf(x) !== -1, and the ternary form
+#     allowList.includes(x) ? x : "/home"
+#   - relative-path check that also rejects a backslash:
+#     x.startsWith("/") && !x.startsWith("//") && !x.startsWith("/\\")
+#     (browsers read "/\\evil.example" like "//evil.example", so the form
+#     without the backslash clause is reported)
+#   - origin check on a parsed URL: new URL(x, base).origin === base
+# Only the guarded branch is sanitized: the else branch of an if and the false
+# branch of a ternary are still reported.
+# Not recognised (they are reported): an early return after a negated check
+# (if (!allowList.includes(x)) return;), regex tests, and helpers whose body
+# Semgrep does not see. Validate with one of the accepted forms or suppress
+# with a nosemgrep comment on a reviewed line.
+rules:
+  - id: js-open-redirect-express
+    languages: [javascript]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-601"
+      confidence: HIGH
+      taint_source_models: [javascript.express_request]
+      references:
+        - https://expressjs.com/en/api.html#res.redirect
+        - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html
+      fix: 'Allowlist permitted local destinations or validated hosts before redirecting.'
+    message: >-
+      Express request data flows into a redirect (`res.redirect` or
+      `res.location`). An attacker who controls this URL can send users to
+      another site, for example `/login?next=https://evil.example`. Redirect
+      to a literal path, look the target up in an allow-list
+      (`allowList.includes(x)`), or accept only a relative path
+      (`x.startsWith("/") && !x.startsWith("//") && !x.startsWith("/\\")`).
+    mode: taint
+    pattern-sanitizers:
+      - patterns:
+          - pattern-either:
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($LIST.includes($X)) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($LIST.has($X)) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($LIST.indexOf($X) !== -1) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($LIST.indexOf($X) >= 0) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($LIST.includes($X) && ...) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($X.startsWith("/") && !$X.startsWith("//") && !$X.startsWith("/\\")) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if ($X.startsWith("/") && !$X.startsWith("/\\") && !$X.startsWith("//")) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        if (new URL($X, ...).origin === $BASE) $THEN
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        $LIST.includes($X) ? $THEN : $ELSE
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        $LIST.has($X) ? $THEN : $ELSE
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        $X.startsWith("/") && !$X.startsWith("//") && !$X.startsWith("/\\") ? $THEN : $ELSE
+                    - focus-metavariable: $THEN
+              - pattern-inside:
+                  patterns:
+                    - pattern: |
+                        $X.startsWith("/") && !$X.startsWith("/\\") && !$X.startsWith("//") ? $THEN : $ELSE
+                    - focus-metavariable: $THEN
+          - pattern: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: res.redirect($URL)
+              - pattern: res.redirect($STATUS, $URL)
+              - pattern: res.location($URL)
+              - pattern: res.status(...).redirect($URL)
+              - pattern: res.status(...).redirect($STATUS, $URL)
+              - pattern: res.status(...).location($URL)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?!["'`]/(?:[^/\\"'`$]|\$[^{]))[\s\S]*$
+          - focus-metavariable: $URL
+    paths:
+      exclude:
+        - "**/static/**"
+        - "**/*.umd.js"
+        - "**/test/**"
+        - "**/tests/**"

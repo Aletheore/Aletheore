@@ -8741,3 +8741,15 @@ deterministic Semgrep suite.
 - Validation: all C/C++ returned-Origin cases passed (**4 passed**); the full
   graph-taint suite passed (**1,316 passed**). Ruff, Python compilation, and
   `git diff --check` passed.
+
+
+### Prove native C/C++ CORS Origin allowlists (2026-12-26)
+
+- Shared guard facts recognize exact C/C++ `strcmp(value, literal) == 0` and
+  `!= 0` checks as allowlist facts. A rejecting guard can prove the same
+  request-Origin value is restricted before credentialed CORS output.
+  Conditional-only checks and checks followed by an Origin overwrite remain
+  unguarded; bounded `strncmp` comparisons do not prove whole-value equality.
+- Seven positive and negative guard cases cover libmicrohttpd C and Crow C++.
+  The full graph-taint and guard-facts suites passed (**1,630 tests**); Ruff,
+  Python compilation, and `git diff --check` passed.

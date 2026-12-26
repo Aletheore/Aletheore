@@ -1,0 +1,86 @@
+rules:
+  - id: python-lazy-relation-in-serializer
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: "performance"
+      confidence: "LOW"
+      fix: "A serializer loop reads an object relation per item. If the relation is lazy, eager-load or batch it before serialization to avoid N+1 queries."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      A serializer loop reads an object relation per item. If the relation is
+      lazy, eager-load or batch it before serialization to avoid N+1 queries.
+    patterns:
+      - pattern: $ITEM.$RELATION
+      - pattern-inside: |
+          def $METHOD(...):
+            ...
+      - pattern-inside: |
+          for $ITEM in $ITEMS:
+            ...
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: '^(to_dict|as_dict|serialize|serialize_.*|to_json|as_json)$'
+      - metavariable-regex:
+          metavariable: $RELATION
+          regex: '^(author|authors|profile|profiles|comments|items|orders|organization|owner|members|tags|posts|user|users|team|account)$'
+
+  - id: javascript-lazy-relation-in-serializer
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: "performance"
+      confidence: "LOW"
+      fix: "A serializer maps over records and reads a relation per item. If the relation is lazy, eager-load or batch it before serialization."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      A serializer maps over records and reads a relation per item. If the
+      relation is lazy, eager-load or batch it before serialization.
+    patterns:
+      - pattern: $ITEM.$RELATION
+      - pattern-inside: |
+          $ITEMS.map(($ITEM) => ({ ... }))
+      - pattern-inside: |
+          function $METHOD(...) {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: '(?i)^(toJSON|serialize.*)$'
+      - metavariable-regex:
+          metavariable: $RELATION
+          regex: '^(author|authors|profile|profiles|comments|items|orders|organization|owner|members|tags|posts|user|users|team|account)$'
+
+  - id: ruby-lazy-relation-in-serializer
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: "performance"
+      confidence: "LOW"
+      fix: "A serializer iterates records and reads a relation per item. If the relation is lazy, preload or batch it before serialization to avoid N+1."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      A serializer iterates records and reads a relation per item. If the
+      relation is lazy, preload or batch it before serialization to avoid N+1.
+    patterns:
+      - pattern: $ITEM.$RELATION
+      - pattern-inside: |
+          def $METHOD
+            ...
+          end
+      - pattern-inside: |
+          $ITEMS.each do |$ITEM|
+            ...
+          end
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: '^(as_json|to_json|serializable_hash|serialize)$'
+      - metavariable-regex:
+          metavariable: $RELATION
+          regex: '^(author|authors|profile|profiles|comments|items|orders|organization|owner|members|tags|posts|user|users|team|account)$'

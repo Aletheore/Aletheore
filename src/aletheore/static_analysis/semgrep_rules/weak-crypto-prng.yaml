@@ -1,0 +1,38 @@
+rules:
+  - id: weak-crypto-prng
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      cwe: "CWE-338"
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/338.html
+        - https://csrc.nist.gov/pubs/sp/800/90/a/r1/final
+      fix: "If this value protects a secret, key, token or authentication flow, replace the non-cryptographic generator with the language's cryptographic random API. This lexical hint only recognizes security-sensitive names on the same line."
+    message: >
+      A non-cryptographic random generator is used for a value named like a
+      secret, key, token or authentication value. Use a cryptographic random API
+      when the value protects a security boundary.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?=[^\r\n]*\b(?:key|token|password|passwd|secret|credential|authorization|session|csrf|nonce|salt)\b)[^\r\n]*(?:\brandom\.(?:random|randint|choice|randrange)\s*\(|\bMath\.random\s*\(|\b(?:math/rand|rand)\.(?:Int|Intn|Float64|Int31|Int63)\s*\(|\b(?:SmallRng|StepRng)\b|\b(?:new\s+)?(?:java\.util\.)?Random\s*\(|\b(?:mt_rand|rand)\s*\(|\bnew\s+Random\s*\(|\bGK(?:RandomSource|LinearCongruentialRandomSource)\b)

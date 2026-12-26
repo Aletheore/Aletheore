@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "users/me",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 51,
+  "handler": "Me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "users/{id:int}",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 54,
+  "handler": "GetUser",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "users/{uid}/posts/{pid}",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 57,
+  "handler": "UserPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "users/{uid}/posts/{pid}",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 58,
+  "handler": "UserPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "files/{**name}",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 61,
+  "handler": "GetFile",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 69,
+  "handler": "CreateOrder",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/Items",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 77,
+  "handler": "ListItems",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/Items/{id:int}",
+  "framework": "aspnet_attribute",
+  "file": "Program.cs",
+  "line": 80,
+  "handler": "GetItem",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "aspnet_minimal",
+  "file": "Program.cs",
+  "line": 37,
+  "handler": "unknown",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "aspnet_minimal",
+  "file": "Program.cs",
+  "line": 38,
+  "handler": "unknown",
+  "unresolved": false,
+  "note": null
+ }
+]

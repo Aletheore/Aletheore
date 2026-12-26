@@ -1,0 +1,6 @@
+/srv/app/app/billing.rb:7:in 'Billing#apply': negative (ArgumentError)
+
+    raise ArgumentError, 'negative' # CRASH
+          ^^^^^^^^^^^^^^^^^^^^^^^^^
+	from /srv/app/app/billing.rb:3:in 'Billing#charge'
+	from main.rb:2:in '<main>'

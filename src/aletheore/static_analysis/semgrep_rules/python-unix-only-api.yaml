@@ -1,0 +1,35 @@
+rules:
+  - id: python-unix-only-api
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: LOW
+      references:
+        - https://docs.python.org/3/library/os.html#os.fork
+      fix: "This Unix-only API can break a cross-platform tool on Windows. Guard it with an explicit platform check or use a portable alternative."
+    message: >
+      This Unix-only API can break a cross-platform tool on Windows. Guard it
+      with an explicit platform check or use a portable alternative.
+    patterns:
+      - pattern-either:
+          - pattern: os.fork(...)
+          - pattern: os.forkpty(...)
+          - pattern: os.geteuid(...)
+          - pattern: os.getegid(...)
+          - pattern: os.getuid(...)
+          - pattern: os.getgid(...)
+          - pattern: signal.SIGKILL
+          - pattern: fcntl.$FUNC(...)
+      - pattern-not-inside: |
+          if sys.platform != "win32":
+            ...
+            ...
+      - pattern-not-inside: |
+          if os.name != "nt":
+            ...
+            ...
+      - pattern-not-inside: |
+          if platform.system() != "Windows":
+            ...
+            ...

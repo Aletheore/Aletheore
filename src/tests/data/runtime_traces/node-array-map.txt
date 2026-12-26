@@ -1,0 +1,17 @@
+/srv/app/src/batch.js:3
+  throw new TypeError('bad ' + x); // CRASH
+  ^
+
+TypeError: bad 1
+    at explode (/srv/app/src/batch.js:3:9)
+    at /srv/app/src/batch.js:1:41
+    at Array.map (<anonymous>)
+    at all (/srv/app/src/batch.js:1:30)
+    at Object.<anonymous> (/srv/app/main.js:2:1)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32)
+    at Module._load (node:internal/modules/cjs/loader:1443:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+
+Node.js v24.22.3

@@ -1,0 +1,144 @@
+rules:
+  - id: go-local-replacement-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: supply-chain
+      confidence: LOW
+      hint: true
+      fix: "Replace a local Go module path with a published module version or document and review the local source boundary."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This go.mod replacement points to a local path rather than a versioned module; review the source provenance and reproducibility.
+    paths:
+      include: ["**/go.mod"]
+    pattern-regex: '(?im)^\s*replace\s+\S+\s+=>\s+(?:\.\.?/|[A-Za-z]:\\)[^\s]*'
+
+  - id: gradle-url-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: supply-chain
+      confidence: LOW
+      hint: true
+      fix: "Use a verified artifact repository coordinate where possible; if a direct artifact URL is required, pin and verify its checksum."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Gradle dependency is resolved from a direct URL rather than a versioned repository coordinate; verify its origin and integrity.
+    paths:
+      include: ["**/build.gradle", "**/build.gradle.kts"]
+    pattern-regex: '(?im)\b(?:implementation|api|compileOnly|runtimeOnly|testImplementation)\s*\(?\s*["\x27]https?://[^"\x27]+'
+
+  - id: cmake-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: supply-chain
+      confidence: LOW
+      hint: true
+      fix: "Verify the fetched source and pin an immutable revision or checksum; branch names and unverified URLs can change over time."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This CMake dependency fetches source or an archive directly from a URL; verify its provenance and pin an immutable revision or checksum.
+    paths:
+      include: ["**/CMakeLists.txt", "**/*.cmake"]
+    pattern-regex: '(?is)\b(?:FetchContent_Declare|CPMAddPackage)\s*\([^)]*(?:GIT_REPOSITORY|URL)\s+["\x27]?(?:https?://|git@)[^\s)"\x27]+'
+
+  - id: npm-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This npm dependency is sourced from Git, a URL, or a local path instead of a registry release. Verify the source and pin an immutable revision."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This npm dependency is sourced from Git, a URL, or a local path instead of a registry release. Verify the source and pin an immutable revision.
+    paths:
+      include: ["**/package.json"]
+    pattern-regex: >-
+      (?im)["'](?:dependencies|devDependencies|optionalDependencies|peerDependencies)["']\s*:\s*\{[^}]*["'][^"']+["']\s*:\s*["'](?:git\+|github:|gitlab:|bitbucket:|https?://|file:)[^"']*["']
+
+  - id: python-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Python dependency is sourced from Git or a direct URL instead of an indexed release. Verify the source and pin an immutable revision."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Python dependency is sourced from Git or a direct URL instead of an indexed release. Verify the source and pin an immutable revision.
+    paths:
+      include: ["**/requirements*.txt", "**/constraints*.txt", "**/pyproject.toml"]
+    pattern-regex: >-
+      (?im)(?:^\s*(?:-e\s+)?(?:git\+|hg\+|svn\+|bzr\+|https?://)[^\s]+|\b[A-Za-z0-9_.-]+\s*@\s*(?:git\+|hg\+|svn\+|bzr\+|https?://|file://)[^\s,"']+|(?s:^\[tool\.(?:poetry\.dependencies|uv\.sources)\]\s*(?:(?!^\s*\[).)*?\b(?:git|url)\s*=\s*["'][^"']+))
+
+  - id: cargo-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Cargo dependency is sourced from Git or a custom registry. Verify the source and pin an immutable revision."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Cargo dependency is sourced from Git or a custom registry. Verify the source and pin an immutable revision.
+    paths:
+      include: ["**/Cargo.toml"]
+    pattern-regex: >-
+      (?im)\b(?:git|registry)\s*=\s*["'][^"']+["']
+
+  - id: rubygems-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Gemfile dependency is sourced from Git or a URL instead of RubyGems. Verify the source and pin an immutable revision."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Gemfile dependency is sourced from Git or a URL instead of RubyGems. Verify the source and pin an immutable revision.
+    paths:
+      include: ["**/Gemfile"]
+    pattern-regex: >-
+      (?im)^\s*gem\s+["'][^"']+["'][^\r\n]*(?:\bgit\s*:|\bgithub\s*:|\bbranch\s*:|\bref\s*:|https?://)
+
+  - id: composer-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Composer repository or package is sourced directly from a URL. Verify the source and pin an immutable reference."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Composer repository or package is sourced directly from a URL. Verify the source and pin an immutable reference.
+    paths:
+      include: ["**/composer.json"]
+    pattern-regex: >-
+      (?im)["'](?:type|url)["']\s*:\s*["'](?:vcs|git|https?://)[^"']*["']
+
+  - id: swift-url-git-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Swift package is fetched directly from a Git URL. Verify the source and pin an immutable revision when reproducible supply-chain inputs are required."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Swift package is fetched directly from a Git URL. Verify the source and pin an immutable revision when reproducible supply-chain inputs are required.
+    paths:
+      include: ["**/Package.swift"]
+    pattern-regex: >-
+      (?im)\.package\s*\(\s*url\s*:\s*["']https?://[^"']+["']
