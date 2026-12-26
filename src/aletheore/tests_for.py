@@ -3,7 +3,8 @@ files instead of the whole suite. Combines three independent signals as one comp
 
 1. import graph - test files that import the file, directly or through other imports (same transitive walk as
    `dependents`, filtered to paths that look like tests).
-2. naming convention - test_<name>.py / <name>_test.py / <name>.test.* / <name>.spec.* for the file's own name,
+2. naming convention - test_<name>.py / <name>_test.py / <name>_spec.rb / <name>.test.* / <name>.spec.* / <Name>Test.java /
+   <Name>Tests.cs / __tests__/<name>.* for the file's own name,
    found even when nothing imports the file directly (pytest fixtures, monkeypatching, and parametrized
    decorators commonly exercise a module without a static import of it).
 3. resolved call path - test files whose functions call into a symbol defined in the file, directly or through a
@@ -204,10 +205,24 @@ def _transitive_importers(by_path: dict, target: str) -> list[str]:
     return sorted(seen)
 
 
-def _matches_naming_convention(target_stem: str, path: str) -> bool:
-    name = PurePosixPath(path).name
-    without_ext = _EXT.sub("", name)
-    return without_ext in (f"test_{target_stem}", f"{target_stem}_test", f"{target_stem}.test", f"{target_stem}.spec")
+# Languages whose tests are classes named after the class they test. A Kotlin test of a Java class is ordinary.
+_CLASS_NAMED_TESTS = {".cs": "cs", ".php": "php", ".swift": "swift", ".scala": "jvm", ".java": "jvm", ".kt": "jvm", ".kts": "jvm"}
+
+
+def _matches_naming_convention(target: str, path: str) -> bool:
+    target_path, test_path = PurePosixPath(target), PurePosixPath(path)
+    stem = target_path.stem
+    without_ext = _EXT.sub("", test_path.name)
+    if without_ext in (f"test_{stem}", f"{stem}_test", f"{stem}_tests", f"{stem}_spec", f"{stem}.test", f"{stem}.spec"):
+        return True
+    if without_ext == stem and "__tests__" in test_path.parts:  # Jest: src/__tests__/foo.ts tests src/foo.ts
+        return True
+    family = _CLASS_NAMED_TESTS.get(target_path.suffix)
+    return (
+        family is not None
+        and _CLASS_NAMED_TESTS.get(test_path.suffix) == family
+        and without_ext in (f"{stem}Test", f"{stem}Tests", f"Test{stem}")
+    )
 
 
 def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: object) -> list[str] | None:
@@ -246,7 +261,6 @@ def _test_signals(
     """
     via_imports_direct = {p for p in _direct_importers(by_path, target) if is_test(p)}
     via_imports_transitive = {p for p in _transitive_importers(by_path, target) if is_test(p)}
-    stem = PurePosixPath(target).stem
     via_naming = {
         m["path"]
         for m in modules
@@ -254,7 +268,7 @@ def _test_signals(
         and m["path"] != target
         # A convention-shaped name in a directory the runner skips (pkg/_old/a_test.go for `go test`) is not a test.
         and is_test(m["path"])
-        and _matches_naming_convention(stem, m["path"])
+        and _matches_naming_convention(target, m["path"])
     }
     via_calls = graph.tests_reaching(target, depth, is_test) if graph is not None else {}
     return via_imports_direct, via_imports_transitive, via_naming, via_calls
@@ -486,7 +500,7 @@ def tests_for_report(
     )
     lines.append(
         f"Coverage: {data['signals']['direct_imports']} found via direct import, {data['signals']['naming']} via filename convention "
-        f"(test_{stem}, {stem}_test, {stem}.test, {stem}.spec), {call_note}, {transitive_note}. Not tracked: tests that reach this file only through a "
+        f"(test_{stem}, {stem}_test, {stem}_spec, {stem}.test, {stem}.spec, {stem}Test, {stem}Tests), {call_note}, {transitive_note}. Not tracked: tests that reach this file only through a "
         f"fixture, a dynamic import, or a parametrize id that never names it or matches its filename. {fresh}."
         + (f" {blind_note}" if blind_note else "")
     )
