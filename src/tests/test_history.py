@@ -1140,3 +1140,12 @@ def test_snapshot_sort_key_and_rotate_survive_concurrent_unlink(tmp_path):
     with patch.object(Path, "unlink", race_unlink):
         _rotate(history, keep=1)
     assert not a.exists() and b.exists()
+
+
+def test_sarif_file_locations_are_valid_uris():
+    from aletheore.history import _sarif_result
+
+    result = _sarif_result("r", "error", "m", file_path="app/[id]/my page#1 100%.tsx", line=3)
+    uri = result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert uri == "app/%5Bid%5D/my%20page%231%20100%25.tsx"
+    assert _sarif_result("r", "error", "m", file_path="src/a_b-c.py")["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "src/a_b-c.py"
