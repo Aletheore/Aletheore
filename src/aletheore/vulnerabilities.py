@@ -424,7 +424,9 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             lock_data = {}
         pins = []
         for path, details in lock_data.get("packages", {}).items():
-            if not path.startswith("node_modules/"):
+            # "packages/web/node_modules/lodash" is a copy npm could not hoist out of a workspace. An entry
+            # without node_modules is the repository's own code: the root ("") or a workspace ("packages/web").
+            if not path.startswith("node_modules/") and "/node_modules/" not in path:
                 continue
             # A non-hoisted transitive dependency is keyed by its full nested
             # path ("node_modules/a/node_modules/lodash"); the package name is

@@ -1214,6 +1214,34 @@ def test_parse_pipfile_lock_with_no_pypi_pins_falls_back_to_requirements(tmp_pat
     assert _parse_python_pins(repo) == [("requests", "2.32.3", "PyPI")]
 
 
+def test_parse_npm_pins_reads_packages_installed_inside_a_workspace(tmp_path):
+    # npm keys a dependency it cannot hoist by the workspace that holds it. The workspace's own entry and the
+    # link to it are the repository's own code, not packages from the registry.
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "root", "version": "1.0.0", "workspaces": ["packages/*"]},
+                    "node_modules/lodash": {"version": "4.17.21"},
+                    "node_modules/web": {"resolved": "packages/web", "link": True},
+                    "packages/web": {"name": "web", "version": "1.0.0"},
+                    "packages/web/node_modules/lodash": {"version": "4.17.4"},
+                    "packages/web/node_modules/a/node_modules/@scope/b": {"version": "2.0.0"},
+                },
+            }
+        )
+    )
+
+    assert _parse_npm_pins(tmp_path) == [
+        ("lodash", "4.17.21", "npm"),
+        ("lodash", "4.17.4", "npm"),
+        ("@scope/b", "2.0.0", "npm"),
+    ]
+
+
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 
