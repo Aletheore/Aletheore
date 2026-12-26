@@ -8970,3 +8970,20 @@ not prove that a path is confined beneath an allowed root. Direct route-local,
 cross-file, and FileUtils destination flows remain CWE-22 candidates. A custom
 method with the same name remains untrusted too. The full graph-taint suite
 passed (**1,413 tests**); Ruff and `git diff --check` passed.
+
+
+### Keep basename extraction tainted across native and archive rules (2026-12-26)
+
+Native graph taint no longer treats platform basename APIs as proof of path
+containment in JavaScript/TypeScript, Java, C#, Go, PHP, Rust, Kotlin, Swift,
+or C/C++. The shared path model no longer lists those extractors as
+sanitizers. A basename can still be `..`; findings remain candidates until
+the final resolved path is proven to stay inside the permitted root.
+
+The archive traversal Semgrep rules also no longer clear taint for
+`basename`, `filepath.Base`, or `getFileName`. Fixtures now expect findings
+for extracted archive member names in Python, JavaScript/TypeScript, Go, and
+Java, while generated fixed names remain quiet. The full native graph-taint
+suite passed (**1,416 tests**); deterministic rule fixtures passed (**15
+tests**); shared taint model and native archive scanner tests passed (**143
+tests**). Ruff and `git diff --check` passed.

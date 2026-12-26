@@ -10,7 +10,7 @@ void unpackWithGeneratedName(ZipEntry entry, Path destination, InputStream data)
 
 void unpackWithMemberBase(ZipEntry entry, Path destination, InputStream data) throws Exception {
     Path output = destination.resolve(Paths.get(entry.getName()).getFileName());
-    Files.copy(data, output); // ok: java-archive-path-traversal
+    Files.copy(data, output); // ruleid: java-archive-path-traversal
 }
 
 class UnsafeZip4jExtraction {

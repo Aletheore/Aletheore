@@ -8,7 +8,6 @@ rules:
       category: security
       confidence: LOW
       taint_source_models: [archive.python_member_name]
-      taint_sanitizer_models: [archive.python_member_basename]
       references:
         - https://cwe.mitre.org/data/definitions/22.html
       fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
@@ -31,7 +30,6 @@ rules:
       category: security
       confidence: LOW
       taint_source_models: [archive.javascript_member_name]
-      taint_sanitizer_models: [archive.javascript_member_basename]
       references:
         - https://cwe.mitre.org/data/definitions/22.html
       fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
@@ -55,7 +53,6 @@ rules:
       category: security
       confidence: LOW
       taint_source_models: [archive.go_member_name]
-      taint_sanitizer_models: [archive.go_member_basename]
       references:
         - https://cwe.mitre.org/data/definitions/22.html
       fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
@@ -76,7 +73,6 @@ rules:
       category: security
       confidence: LOW
       taint_source_models: [archive.java_member_name]
-      taint_sanitizer_models: [archive.java_member_basename]
       references:
         - https://cwe.mitre.org/data/definitions/22.html
       fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."

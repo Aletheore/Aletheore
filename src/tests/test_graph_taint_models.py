@@ -155,6 +155,25 @@ def test_shared_numeric_sanitizer_models_are_language_scoped(language, name, rec
 def test_shared_python_path_sanitizer_models(name):
     assert is_path_sanitizer("python", name)
 
+@pytest.mark.parametrize(
+    ("language", "name"),
+    [
+        ("javascript", "basename"),
+        ("java", "getFileName"),
+        ("csharp", "GetFileName"),
+        ("go", "Base"),
+        ("php", "basename"),
+        ("ruby", "basename"),
+        ("rust", "file_name"),
+        ("kotlin", "name"),
+        ("swift", "lastPathComponent"),
+        ("c", "filename"),
+        ("cpp", "basename"),
+    ],
+)
+def test_basename_extraction_is_not_a_shared_path_sanitizer(language, name):
+    assert not is_path_sanitizer(language, name)
+
 
 @pytest.mark.parametrize("name", ["escape_filter_chars", "ldap.filter.escape_filter_chars"])
 def test_shared_python_ldap_filter_sanitizer_model(name):

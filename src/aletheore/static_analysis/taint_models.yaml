@@ -199,13 +199,6 @@ models:
     pattern-sources:
       - pattern: $ENTRY.filename
       - pattern: $ENTRY.name
-  archive.python_member_basename:
-    pattern-sanitizers:
-      - pattern: os.path.basename(...)
-      - pattern: pathlib.Path(...).name
-      - pattern: Path(...).name
-      - pattern: PurePath(...).name
-      - pattern: PureWindowsPath(...).name
   python.shell_argument:
     pattern-sanitizers:
       - pattern: shlex.quote(...)
@@ -390,11 +383,6 @@ models:
       - pattern: $ENTRY.entryName
       - pattern: $ENTRY.fileName
       - pattern: $ENTRY.name
-  archive.javascript_member_basename:
-    pattern-sanitizers:
-      - pattern: path.basename(...)
-      - pattern: path.win32.basename(...)
-      - pattern: basename(...)
   javascript.html_sanitizer:
     pattern-sanitizers:
       - pattern: DOMPurify.sanitize(...)
@@ -742,9 +730,6 @@ models:
           - pattern: "($HEADER : *zip.FileHeader).Name"
           - pattern: "($HEADER : zip.FileHeader).Name"
           - pattern: "($HEADER : *zip.File).Name"
-  archive.go_member_basename:
-    pattern-sanitizers:
-      - pattern: filepath.Base(...)
   go.gin_request_fields:
     source_context: request_input
     pattern-sources:
@@ -899,11 +884,6 @@ models:
   archive.java_member_name:
     pattern-sources:
       - pattern: $ENTRY.getName()
-  archive.java_member_basename:
-    pattern-sanitizers:
-      - pattern: Paths.get(...).getFileName()
-      - pattern: Path.of(...).getFileName()
-      - pattern: new File(...).getName()
   java.spring_handler_parameters:
     source_context: request_input
     pattern-sources:
@@ -1471,7 +1451,6 @@ runtime_models:
     nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']
     browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bwindow\s*\.\s*name\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
     numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
-    path-sanitizers: [basename]
     html-sanitizers: [DOMPurify.sanitize]
     header-log-sanitizers: [replaceAll]
   java:
@@ -1480,7 +1459,6 @@ runtime_models:
     servlet: ['\b(?:request|req)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getInputStream|getReader)\s*\(']
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req)\s*\.\s*(?:getParameter|getHeader)\s*\(']
     numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
-    path-sanitizers: [getFileName]
     path-containment-guards: [startsWith]
     html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, org.apache.commons.lang.StringEscapeUtils.escapeHtml, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
     ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
@@ -1506,7 +1484,6 @@ runtime_models:
       ToDecimal: [Convert]
       ToDouble: [Convert]
       ToSingle: [Convert]
-    path-sanitizers: [GetFileName]
     header-log-sanitizers: [Replace]
   go:
     common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b', '\b(?:r|req|request)\s*\.\s*Header\s*\.\s*Get\s*\(', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
@@ -1515,7 +1492,6 @@ runtime_models:
     gin: ['\b\w+\s*\.\s*(?:Query|GetQuery|DefaultQuery|PostForm|Param|GetHeader)\s*\(']
     net_http: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b']
     numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
-    path-sanitizers: [Base]
     path-containment-guards: [IsLocal]
     html-sanitizers: [template.HTMLEscapeString, html.EscapeString]
     header-log-sanitizers: [strings.ReplaceAll]
@@ -1538,7 +1514,6 @@ runtime_models:
     common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:request|req)\s*\.\s*headers\s*\(\s*\)', '\b(?:request|req)\s*\.\s*body\s*\(', '\b(?:params|query_params|path_params)\s*\.']
     actix-parameters: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
     axum-parameters: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
-    path-sanitizers: [file_name]
     path-containment-guards: [starts_with]
     html-sanitizers: [html_escape::encode_text, ammonia::clean, v_htmlescape::escape]
     header-log-sanitizers: [replace]
@@ -1547,7 +1522,6 @@ runtime_models:
     android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
     ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\(']
-    path-sanitizers: [name]
     path-containment-guards: [startsWith]
     html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
     header-log-sanitizers: [replace]
@@ -1556,7 +1530,6 @@ runtime_models:
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
     vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
     vapor-parameters: ['@(?:Query|Path|Body|Header)\b']
-    path-sanitizers: [lastPathComponent]
     html-sanitizers: [SwiftSoup.clean]
     header-log-sanitizers: [replacingOccurrences]
   c_cpp:
@@ -1567,7 +1540,6 @@ runtime_models:
       - '\b(?:req|request)\s*\.\s*(?:url_params|body|headers)\b'
       - '\b(?:req|request)\s*\.\s*get_header_value\s*\('
     sql-output-sanitizers: [mysql_real_escape_string]
-    path-sanitizers: [filename, basename]
     html-sanitizers: [xmlEncodeSpecialChars]
     header-log-sanitizers: [std::regex_replace, strcspn]
 
