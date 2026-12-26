@@ -1067,3 +1067,34 @@ def test_usages_tests_for_and_calls_say_the_calls_are_older(tmp_path):
     assert note in usages_report(evidence, repo, "fb")
     assert note in tests_for_report(evidence, repo, "b.py")
     assert note in find_calls(repo, "b.py", "fb", evidence)["note"]
+
+
+def _module(*symbols):
+    functions = [{"name": n, "start_line": s, "end_line": e} for n, s, e in symbols if n[0].islower()]
+    classes = [{"name": n, "start_line": s, "end_line": e} for n, s, e in symbols if n[0].isupper()]
+    return {"path": "a.py", "symbols": {"functions": functions, "classes": classes}}
+
+
+def _section(*edges):
+    return {"checked": True, "files": ["a.py"], "edges": [[0, a, line, 0, b, bl, 0] for a, line, b, bl in edges],
+            "stats": {"by_language": {"python": {"edges": len(edges)}}}}
+
+
+def test_carried_calls_do_not_move_onto_a_same_named_method_of_another_class():
+    from aletheore.call_edges.store import carry_forward
+
+    before = _module(("A", 1, 3), ("get", 2, 3), ("B", 4, 6), ("get", 5, 6), ("f", 7, 8))
+    after = _module(("B", 1, 3), ("get", 2, 3), ("f", 4, 5))
+    out = carry_forward(_section(("f", 8, "A.get", 2), ("f", 8, "B.get", 5)), None, [before], [after])
+    assert [e[4] for e in out["edges"]] == ["B.get"]
+    assert out["stats"]["by_language"]["python"]["edges"] == 1
+
+
+def test_carried_call_follows_its_line_inside_an_edited_function(tmp_path):
+    from aletheore.call_edges.store import carry_forward
+
+    (tmp_path / "a.py").write_text("def fb():\n    pass\n\ndef fa():\n    pass\n    return fb()\n")
+    before = _module(("fb", 1, 2), ("fa", 4, 5))
+    after = _module(("fb", 1, 2), ("fa", 4, 6))
+    out = carry_forward(_section(("fa", 5, "fb", 1)), None, [before], [after], tmp_path)
+    assert [e[2] for e in out["edges"]] == [6]

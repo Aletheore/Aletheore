@@ -413,6 +413,8 @@ def tests_for_report(
 
     if not data["all"]:
         none_found = f"No test file imports {target} (directly or transitively) or matches its naming convention."
+        if (carried := carried_note(evidence)) and data["signals"]["call_graph_state"] == "ok":
+            none_found += f" Note: {carried}."
         if blind:
             none_found += " That does not mean it is untested: " + blind_note
         if summary_only:
