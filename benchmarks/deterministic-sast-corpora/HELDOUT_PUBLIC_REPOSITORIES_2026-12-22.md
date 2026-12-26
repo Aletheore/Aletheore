@@ -306,9 +306,10 @@ finding remains an unconfirmed LOW/INFO hint.
 The generic rule excluded lowercase `tests/` but not conventional capitalized
 `Tests/` (or `Test/`, `Spec/`, and `Specs/`) directories. Those variants are
 now excluded, and the fixture catalog contains an unsafe-looking body read in
-an uppercase `Tests/` directory as a quiet control. A fresh real-Semgrep replay
-now returns only the production matcher hit, with zero scan errors. The
-five-row review ledger is
+an uppercase `Tests/` directory as a quiet control. A fresh real-Semgrep 1.177.0
+replay across all 13 pinned public repositories returns one result, at the
+production Symfony matcher; the other 12 repositories return no hits, and the
+run has zero scan errors. The five-row review ledger is
 [`reviews/unbounded-request-stream-read-symfony-2026-12-26.csv`](reviews/unbounded-request-stream-read-symfony-2026-12-26.csv).
 The complete deterministic fixture/catalog suite passed (14 tests), Ruff and
 `git diff --check` passed. Five hits do not meet the 50-hit review gate and do
