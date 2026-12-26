@@ -1753,6 +1753,51 @@ def test_parse_gradle_pins_empty_when_no_gradle_files(tmp_path):
     assert _parse_gradle_pins(repo) == []
 
 
+def test_check_vulnerabilities_splits_a_large_query_into_osv_sized_batches(tmp_path):
+    # OSV.dev answers HTTP 400 "too many queries" above 1000 queries in one request.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    packages = {f"node_modules/pkg-{i}": {"version": "1.0.0"} for i in range(1001)}
+    (repo / "package-lock.json").write_text(json.dumps({"packages": packages}))
+    batch_sizes = []
+
+    def osv(request, **_kwargs):
+        if request.data is None:
+            return _mock_response({"summary": "bad", "severity": []})
+        queries = json.loads(request.data)["queries"]
+        batch_sizes.append(len(queries))
+        if len(queries) > 1000:
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, None)
+        # Only the very last package is vulnerable, so results must stay lined up with their pins.
+        return _mock_response(
+            {"results": [{"vulns": [{"id": "X-1"}]} if q["package"]["name"] == "pkg-1000" else {} for q in queries]}
+        )
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", side_effect=osv):
+        result = check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert result["checked"] is True
+    assert batch_sizes == [1000, 1]
+    assert [f["package"] for f in result["findings"]] == ["pkg-1000"]
+
+
+def test_check_vulnerabilities_is_not_checked_when_a_later_batch_fails(tmp_path):
+    # A partial answer must not read as "the rest is clean".
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    packages = {f"node_modules/pkg-{i}": {"version": "1.0.0"} for i in range(1001)}
+    (repo / "package-lock.json").write_text(json.dumps({"packages": packages}))
+
+    with patch(
+        "aletheore.vulnerabilities.urllib.request.urlopen",
+        side_effect=[_mock_response({"results": [{}] * 1000}), urllib.error.URLError("offline")],
+    ):
+        result = check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert result["checked"] is False
+    assert "offline" in result["reason"]
+
+
 def test_check_vulnerabilities_includes_gradle_pins(tmp_path, monkeypatch):
     from aletheore import vulnerabilities
 
