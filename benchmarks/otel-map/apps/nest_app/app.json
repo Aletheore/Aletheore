@@ -1,0 +1,1 @@
+{"port": 5123, "cmd": ["node", "-r", "./tracing.js", "-r", "ts-node/register/transpile-only", "src/main.ts", "{port}"], "setup": [["npm", "install", "--no-audit", "--no-fund", "--silent"]]}

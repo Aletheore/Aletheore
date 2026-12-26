@@ -1,0 +1,1 @@
+{"port": 5113, "cmd": ["./echo_app", "{port}"], "setup": [["go", "build", "-o", "echo_app", "."]]}

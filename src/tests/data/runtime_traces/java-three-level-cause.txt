@@ -1,0 +1,11 @@
+Exception in thread "main" java.lang.IllegalStateException: top
+	at com.example.Main.top(Main.java:7)
+	at com.example.Main.main(Main.java:4)
+Caused by: java.lang.RuntimeException: mid
+	at com.example.Main.mid(Main.java:12)
+	at com.example.Main.top(Main.java:6)
+	... 1 more
+Caused by: java.lang.IllegalArgumentException: low
+	at com.example.Main.low(Main.java:16)
+	at com.example.Main.mid(Main.java:11)
+	... 2 more

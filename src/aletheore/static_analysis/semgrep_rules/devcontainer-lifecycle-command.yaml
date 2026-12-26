@@ -1,0 +1,20 @@
+rules:
+  - id: devcontainer-lifecycle-command
+    languages: [json]
+    severity: INFO
+    metadata:
+      category: security
+      cwe: "CWE-829"
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/829.html
+        - https://containers.dev/implementors/json_reference/
+      fix: "Review lifecycle commands before opening or building this Dev Container. Pin downloaded tools and require explicit trust before running repository scripts."
+    message: >
+      This Dev Container lifecycle hook can run repository-controlled commands
+      automatically. Review its script, network access, and trust boundary.
+    paths:
+      include:
+        - "**/.devcontainer/devcontainer.json"
+    pattern-regex: '(?i)"(?:initializeCommand|onCreateCommand|updateContentCommand|postCreateCommand|postStartCommand|postAttachCommand)"\s*:'

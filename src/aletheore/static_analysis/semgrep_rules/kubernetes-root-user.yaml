@@ -1,0 +1,34 @@
+rules:
+  - id: kubernetes-container-runs-as-root
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-250"
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Set a nonzero runAsUser or enforce runAsNonRoot: true in the pod or container securityContext, then verify the image supports that UID."
+      references:
+        - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+        - https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    message: >
+      This Kubernetes manifest explicitly runs the container as UID 0. Prefer a
+      non-root UID and enforce runAsNonRoot where the image supports it.
+    paths:
+      include:
+        - "**/k8s/*.yml"
+        - "**/k8s/*.yaml"
+        - "**/k8s/**/*.yml"
+        - "**/k8s/**/*.yaml"
+        - "**/kubernetes/*.yml"
+        - "**/kubernetes/*.yaml"
+        - "**/kubernetes/**/*.yml"
+        - "**/kubernetes/**/*.yaml"
+        - "**/manifests/*.yml"
+        - "**/manifests/*.yaml"
+        - "**/manifests/**/*.yml"
+        - "**/manifests/**/*.yaml"
+        - "**/charts/**/templates/**/*.yml"
+        - "**/charts/**/templates/**/*.yaml"
+    pattern-regex: >-
+      (?im)^\s*runAsUser\s*:\s*0\s*(?:#.*)?$

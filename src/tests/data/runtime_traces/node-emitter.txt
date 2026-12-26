@@ -1,0 +1,17 @@
+/srv/app/src/bus.js:4
+  return j.id.toString(); // CRASH
+              ^
+
+TypeError: Cannot read properties of undefined (reading 'toString')
+    at EventEmitter.onJob (/srv/app/src/bus.js:4:15)
+    at EventEmitter.emit (node:events:514:28)
+    at Object.<anonymous> (/srv/app/src/bus.js:7:5)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32)
+    at Module._load (node:internal/modules/cjs/loader:1443:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.require (node:internal/modules/cjs/loader:1674:12)
+    at require (node:internal/modules/helpers:157:16)
+
+Node.js v24.22.3

@@ -1,0 +1,22 @@
+rules:
+  - id: go-nosql-injection
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      taint_source_models: [go.net_http_request_fields]
+      cwe: "CWE-943"
+      references:
+        - https://cwe.mitre.org/data/definitions/943.html
+        - https://owasp.org/www-community/attacks/NoSQL_injection
+      fix: "Build BSON query operators from server-owned structure; validate request values and do not pass request maps as filters."
+    message: Request-controlled query structure reaches a document database operation; construct BSON operators server-side and validate fields.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $COLLECTION.Find($CTX, $QUERY)
+          - pattern: $COLLECTION.FindOne($CTX, $QUERY)
+          - pattern: $COLLECTION.UpdateOne($CTX, $QUERY, ...)
+          - pattern: $COLLECTION.DeleteOne($CTX, $QUERY)
+          - pattern: $COLLECTION.Aggregate($CTX, $PIPELINE)

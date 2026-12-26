@@ -1,0 +1,16 @@
+E
+======================================================================
+ERROR: test_x (tests.test_a.T.test_x)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/srv/app/tests/test_a.py", line 7, in test_x
+    compute(0)
+  File "/srv/app/app/calc.py", line 2, in compute
+    return 1 / n  # CRASH
+           ~~^~~
+ZeroDivisionError: division by zero
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)

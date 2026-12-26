@@ -1,0 +1,17 @@
+rules:
+  - id: ruby-yaml-alias-bomb
+    languages: [ruby]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-776"
+      category: reliability
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/776.html
+      fix: "YAML aliases are explicitly enabled here. Reject aliases or enforce a node/depth limit when the document is not trusted."
+    message: >
+      YAML aliases are explicitly enabled here. Reject aliases or enforce a
+      node/depth limit when the document is not trusted.
+    pattern-either:
+      - pattern: 'YAML.safe_load(..., aliases: true, ...)'
+      - pattern: 'Psych.safe_load(..., aliases: true, ...)'

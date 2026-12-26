@@ -1,0 +1,44 @@
+rules:
+  - id: ruby-xml-entity-expansion-enabled
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "These Nokogiri parse options enable DTD loading or entity substitution. Do not enable them for untrusted XML."
+    message: >
+      These Nokogiri parse options enable DTD loading or entity substitution.
+      Do not enable them for untrusted XML.
+    pattern-either:
+      - pattern-either:
+          - pattern: Nokogiri::XML(..., Nokogiri::XML::ParseOptions::NOENT, ...)
+          - pattern: Nokogiri::XML(..., Nokogiri::XML::ParseOptions::DTDLOAD, ...)
+          - pattern: Nokogiri::XML(..., Nokogiri::XML::ParseOptions::DTDATTR, ...)
+          - pattern: Nokogiri::XML(..., Nokogiri::XML::ParseOptions::DTDVALID, ...)
+      - pattern-either:
+          - pattern: Nokogiri::XML.parse(..., Nokogiri::XML::ParseOptions::NOENT, ...)
+          - pattern: Nokogiri::XML.parse(..., Nokogiri::XML::ParseOptions::DTDLOAD, ...)
+          - pattern: Nokogiri::XML.parse(..., Nokogiri::XML::ParseOptions::DTDATTR, ...)
+          - pattern: Nokogiri::XML.parse(..., Nokogiri::XML::ParseOptions::DTDVALID, ...)
+      - pattern-either:
+          - pattern: Nokogiri::XML::Document.parse(..., Nokogiri::XML::ParseOptions::NOENT, ...)
+          - pattern: Nokogiri::XML::Document.parse(..., Nokogiri::XML::ParseOptions::DTDLOAD, ...)
+          - pattern: Nokogiri::XML::Document.parse(..., Nokogiri::XML::ParseOptions::DTDATTR, ...)
+          - pattern: Nokogiri::XML::Document.parse(..., Nokogiri::XML::ParseOptions::DTDVALID, ...)
+      - pattern-either:
+          - pattern: Nokogiri::XML::DocumentFragment.parse(..., Nokogiri::XML::ParseOptions::NOENT, ...)
+          - pattern: Nokogiri::XML::DocumentFragment.parse(..., Nokogiri::XML::ParseOptions::DTDLOAD, ...)
+          - pattern: Nokogiri::XML::DocumentFragment.parse(..., Nokogiri::XML::ParseOptions::DTDATTR, ...)
+          - pattern: Nokogiri::XML::DocumentFragment.parse(..., Nokogiri::XML::ParseOptions::DTDVALID, ...)
+      - pattern-either:
+          - pattern: Nokogiri::XML::Reader.from_memory(..., Nokogiri::XML::ParseOptions::NOENT, ...)
+          - pattern: Nokogiri::XML::Reader.from_memory(..., Nokogiri::XML::ParseOptions::DTDLOAD, ...)
+          - pattern: Nokogiri::XML::Reader.from_memory(..., Nokogiri::XML::ParseOptions::DTDATTR, ...)
+          - pattern: Nokogiri::XML::Reader.from_memory(..., Nokogiri::XML::ParseOptions::DTDVALID, ...)
+          - pattern: Nokogiri::XML::Reader.from_io(..., Nokogiri::XML::ParseOptions::NOENT, ...)
+          - pattern: Nokogiri::XML::Reader.from_io(..., Nokogiri::XML::ParseOptions::DTDLOAD, ...)
+          - pattern: Nokogiri::XML::Reader.from_io(..., Nokogiri::XML::ParseOptions::DTDATTR, ...)
+          - pattern: Nokogiri::XML::Reader.from_io(..., Nokogiri::XML::ParseOptions::DTDVALID, ...)

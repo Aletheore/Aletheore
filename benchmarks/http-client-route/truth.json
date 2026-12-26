@@ -1,0 +1,29 @@
+{
+  "source": "src/agent.js",
+  "revision": "ee72eba4056392c95a27bc48d385d3f54ba38a18",
+  "source_blobs": {"src/agent.js": "adfbd7254fcba5990871391ab3b7025a211280a7"},
+  "calls": [
+    {"line": 31, "method": "GET", "path": "/api/user", "route": "/api/user"},
+    {"line": 33, "method": "POST", "path": "/api/users/login", "route": "/api/users/login"},
+    {"line": 35, "method": "POST", "path": "/api/users", "route": "/api/users"},
+    {"line": 37, "method": "PUT", "path": "/api/user", "route": "/api/user"},
+    {"line": 41, "method": "GET", "path": "/api/tags", "route": "/api/tags"},
+    {"line": 48, "method": "GET", "path": "/api/articles", "route": "/api/articles"},
+    {"line": 50, "method": "GET", "path": "/api/articles", "route": "/api/articles"},
+    {"line": 52, "method": "GET", "path": "/api/articles", "route": "/api/articles"},
+    {"line": 54, "method": "DELETE", "path": "/api/articles/{slug}", "route": "/api/articles/{slug}"},
+    {"line": 56, "method": "POST", "path": "/api/articles/{slug}/favorite", "route": "/api/articles/{slug}/favorite"},
+    {"line": 58, "method": "GET", "path": "/api/articles", "route": "/api/articles"},
+    {"line": 60, "method": "GET", "path": "/api/articles/feed", "route": "/api/articles/feed"},
+    {"line": 62, "method": "GET", "path": "/api/articles/{slug}", "route": "/api/articles/{slug}"},
+    {"line": 64, "method": "DELETE", "path": "/api/articles/{slug}/favorite", "route": "/api/articles/{slug}/favorite"},
+    {"line": 66, "method": "PUT", "path": "/api/articles/{slug}", "route": "/api/articles/{slug}"},
+    {"line": 68, "method": "POST", "path": "/api/articles", "route": "/api/articles"},
+    {"line": 73, "method": "POST", "path": "/api/articles/{slug}/comments", "route": "/api/articles/{slug}/comments"},
+    {"line": 75, "method": "DELETE", "path": "/api/articles/{slug}/comments/{id}", "route": "/api/articles/{slug}/comments/{id}"},
+    {"line": 77, "method": "GET", "path": "/api/articles/{slug}/comments", "route": "/api/articles/{slug}/comments"},
+    {"line": 82, "method": "POST", "path": "/api/profiles/{username}/follow", "route": "/api/profiles/{username}/follow"},
+    {"line": 84, "method": "GET", "path": "/api/profiles/{username}", "route": "/api/profiles/{username}"},
+    {"line": 86, "method": "DELETE", "path": "/api/profiles/{username}/follow", "route": "/api/profiles/{username}/follow"}
+  ]
+}

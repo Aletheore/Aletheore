@@ -1,0 +1,339 @@
+{
+  "source": "aletheore package build_server() and cli.QUERY_KIND_GROUPS",
+  "version": "0.18.1",
+  "default": [
+    "aletheore_add_custom_skill",
+    "aletheore_ask",
+    "aletheore_ast_pattern",
+    "aletheore_branch",
+    "aletheore_changes",
+    "aletheore_cluster",
+    "aletheore_database",
+    "aletheore_dead_code",
+    "aletheore_endpoints",
+    "aletheore_environment_variables",
+    "aletheore_error_handling",
+    "aletheore_find_evidence_for_dependency",
+    "aletheore_find_evidence_for_endpoint",
+    "aletheore_find_evidence_for_symbol",
+    "aletheore_find_external_skills",
+    "aletheore_find_skill",
+    "aletheore_get_blast_radius",
+    "aletheore_get_skill",
+    "aletheore_get_skill_file",
+    "aletheore_healthcheck",
+    "aletheore_hotspots",
+    "aletheore_imported_by",
+    "aletheore_imports",
+    "aletheore_index",
+    "aletheore_infrastructure",
+    "aletheore_layer_violations",
+    "aletheore_licenses",
+    "aletheore_list",
+    "aletheore_list_skills",
+    "aletheore_locate",
+    "aletheore_neighborhood",
+    "aletheore_overview",
+    "aletheore_ownership",
+    "aletheore_page",
+    "aletheore_remove_custom_skill",
+    "aletheore_scan",
+    "aletheore_search",
+    "aletheore_search_codebase",
+    "aletheore_search_skills",
+    "aletheore_secrets",
+    "aletheore_static_analysis",
+    "aletheore_symbol_path",
+    "aletheore_symbol_source",
+    "aletheore_symbols",
+    "aletheore_verify_citations",
+    "aletheore_vulnerabilities"
+  ],
+  "optional": [
+    "aletheore_answer",
+    "aletheore_managed_audit"
+  ],
+  "queryGroups": {
+    "Structure": [
+      "imports",
+      "imported-by",
+      "symbols",
+      "cluster",
+      "layer-violations",
+      "dead-code",
+      "schema",
+      "ast-pattern"
+    ],
+    "Security": [
+      "secrets",
+      "vulnerabilities",
+      "licenses",
+      "static-analysis"
+    ],
+    "Runtime": [
+      "endpoints",
+      "database",
+      "infrastructure",
+      "environment-variables",
+      "error-handling"
+    ],
+    "History": [
+      "branch",
+      "ownership",
+      "hotspots",
+      "changes"
+    ],
+    "Evidence": [
+      "evidence-for-symbol",
+      "evidence-for-endpoint",
+      "evidence-for-dependency"
+    ],
+    "AI-assisted": [
+      "answer",
+      "search-codebase",
+      "symbol-source"
+    ]
+  },
+  "tools": [
+    {
+      "name": "aletheore_add_custom_skill",
+      "group": "Hallbook",
+      "description": "Saves a local custom skill under the given name, so it can later be fetched via aletheore_get_skill('custom/<name>') and shows up in aletheore_list_skills."
+    },
+    {
+      "name": "aletheore_answer",
+      "group": "AI-assisted",
+      "description": "Answer a natural-language question about this repository from the semantic index."
+    },
+    {
+      "name": "aletheore_ask",
+      "group": "Other",
+      "description": "One entry point for code evidence."
+    },
+    {
+      "name": "aletheore_ast_pattern",
+      "group": "Search",
+      "description": "Structural search: find code by shape rather than by words, via a raw tree-sitter S-expression query: e.g. functions that catch a specific exception type, or classes implementing a given interface, regardless of naming."
+    },
+    {
+      "name": "aletheore_branch",
+      "group": "History",
+      "description": "Git branch metadata (head commit, tracking info)."
+    },
+    {
+      "name": "aletheore_changes",
+      "group": "History",
+      "description": "What changed between the two most recent scans of this repo."
+    },
+    {
+      "name": "aletheore_cluster",
+      "group": "Structure",
+      "description": "The architecture cluster containing this module."
+    },
+    {
+      "name": "aletheore_database",
+      "group": "Runtime",
+      "description": "Detected database usage: ORMs, connection strings, migrations."
+    },
+    {
+      "name": "aletheore_dead_code",
+      "group": "Structure",
+      "description": "Candidates for unreferenced functions/classes and unused dependencies; verify runtime usage."
+    },
+    {
+      "name": "aletheore_endpoints",
+      "group": "Runtime",
+      "description": "All API endpoints mapped from source."
+    },
+    {
+      "name": "aletheore_environment_variables",
+      "group": "Runtime",
+      "description": "Environment variables referenced in the codebase."
+    },
+    {
+      "name": "aletheore_error_handling",
+      "group": "Runtime",
+      "description": "Where the code defines, raises and catches errors: error types, raise or throw sites and catch handlers (file and line), plus per-type counts."
+    },
+    {
+      "name": "aletheore_find_evidence_for_dependency",
+      "group": "Evidence",
+      "description": "Resolve a dependency or import to source evidence."
+    },
+    {
+      "name": "aletheore_find_evidence_for_endpoint",
+      "group": "Evidence",
+      "description": "Resolve an API endpoint to source evidence: file, line, symbol, owner, commit, dependency, and risk."
+    },
+    {
+      "name": "aletheore_find_evidence_for_symbol",
+      "group": "Evidence",
+      "description": "Resolve a function or class symbol to source evidence."
+    },
+    {
+      "name": "aletheore_find_external_skills",
+      "group": "Other",
+      "description": "Search Hallbook first, then skills.sh only if Hallbook has no high-confidence match."
+    },
+    {
+      "name": "aletheore_find_skill",
+      "group": "Hallbook",
+      "description": "Finds the right Hallbook skill in one call, or says to move on."
+    },
+    {
+      "name": "aletheore_get_blast_radius",
+      "group": "Navigate",
+      "description": "Resolved import dependents of target (a file path), not a guarantee of every runtime impact: one call instead of manually chasing aletheore_imported_by recursively."
+    },
+    {
+      "name": "aletheore_get_skill",
+      "group": "Hallbook",
+      "description": "Fetches one skill by its skill_id (from aletheore_search_skills or aletheore_list_skills): its title, description, license, copyright holder, source_url (the pinned upstream), what it requires of the agent (e.g. subagents, an MCP server, a browser), and the full instructions in content."
+    },
+    {
+      "name": "aletheore_get_skill_file",
+      "group": "Hallbook",
+      "description": "Fetches one companion file of a bundled skill (a reference document, script, template or data file) by its path relative to the skill, as listed in the files field of aletheore_get_skill."
+    },
+    {
+      "name": "aletheore_healthcheck",
+      "group": "Run",
+      "description": "GET-only live health check of mapped API endpoints against a running instance."
+    },
+    {
+      "name": "aletheore_hotspots",
+      "group": "History",
+      "description": "Files with the most git churn/co-change activity."
+    },
+    {
+      "name": "aletheore_imported_by",
+      "group": "Structure",
+      "description": "Which modules import this one."
+    },
+    {
+      "name": "aletheore_imports",
+      "group": "Structure",
+      "description": "This module's own list of imports."
+    },
+    {
+      "name": "aletheore_index",
+      "group": "Run",
+      "description": "Build the semantic search index for this repo's evidence, required before aletheore_search_codebase or aletheore_answer can be used."
+    },
+    {
+      "name": "aletheore_infrastructure",
+      "group": "Runtime",
+      "description": "Detected infrastructure config: Docker, CI, IaC files."
+    },
+    {
+      "name": "aletheore_layer_violations",
+      "group": "Structure",
+      "description": "Layer-convention violations detected in the architecture."
+    },
+    {
+      "name": "aletheore_licenses",
+      "group": "Security",
+      "description": "All dependency license findings for this repo."
+    },
+    {
+      "name": "aletheore_list",
+      "group": "Navigate",
+      "description": "Lists the valid names/identifiers for one evidence collection, so other tools' exact-match target arguments can be filled in correctly."
+    },
+    {
+      "name": "aletheore_list_skills",
+      "group": "Hallbook",
+      "description": "Browses Hallbook."
+    },
+    {
+      "name": "aletheore_locate",
+      "group": "Search",
+      "description": "Find where something is defined and see the code, in one call."
+    },
+    {
+      "name": "aletheore_managed_audit",
+      "group": "Run",
+      "description": "Run a full audit report using Aletheore's managed audit service."
+    },
+    {
+      "name": "aletheore_neighborhood",
+      "group": "Navigate",
+      "description": "A module's imports, dependents, and cluster in one call."
+    },
+    {
+      "name": "aletheore_overview",
+      "group": "Navigate",
+      "description": "A repo-level summary: languages, frameworks, monorepo structure, dependency-graph size, module/cluster counts, and git age/commit cadence/branch count."
+    },
+    {
+      "name": "aletheore_ownership",
+      "group": "History",
+      "description": "Code ownership derived from git blame history."
+    },
+    {
+      "name": "aletheore_page",
+      "group": "Other",
+      "description": "Read one page of a list from another evidence tool's cut result: pass that tool's name and the same target, plus the section and offset the cut result named."
+    },
+    {
+      "name": "aletheore_remove_custom_skill",
+      "group": "Hallbook",
+      "description": "Deletes a custom skill by name: the local file (a <name>.md.deleted-<time>.bak copy is kept next to it) and, when signed in, the copy on your account, which is removed for every machine."
+    },
+    {
+      "name": "aletheore_scan",
+      "group": "Run",
+      "description": "Run the deterministic Aletheore scanner and save evidence for this repository."
+    },
+    {
+      "name": "aletheore_search",
+      "group": "Search",
+      "description": "Deterministic literal or regex search over the repository's source files."
+    },
+    {
+      "name": "aletheore_search_codebase",
+      "group": "Search",
+      "description": "Hybrid search (meaning + exact identifiers) over the repository's indexed code."
+    },
+    {
+      "name": "aletheore_search_skills",
+      "group": "Hallbook",
+      "description": "Searches Hallbook, Aletheore's library of vetted agent skills (over a thousand bundled skills plus your own custom ones), by what you are about to do, e.g. 'flaky test', 'stripe webhooks', 'write a plan', 'review a pull request for security'."
+    },
+    {
+      "name": "aletheore_secrets",
+      "group": "Security",
+      "description": "Secret-scanner findings for one file."
+    },
+    {
+      "name": "aletheore_static_analysis",
+      "group": "Security",
+      "description": "Static analysis findings from Aletheore's built-in and optional analyzers, normalized into one shape: {tool, rule_id, severity, type, path, line, message}."
+    },
+    {
+      "name": "aletheore_symbol_path",
+      "group": "Navigate",
+      "description": "Is there an evidence-backed path from source_symbol (defined in source) to target_symbol (defined in target)? Built from real imports edges and real file content, not a full symbol-level call graph: this scanner doesn't record per-call-site edges between arbitrary symbols, so confirmed is only ever True for the two cases with real content to check: same file, or a direct 1-hop import."
+    },
+    {
+      "name": "aletheore_symbol_source",
+      "group": "Search",
+      "description": "Exact source text for one named function/class, with resolved line bounds."
+    },
+    {
+      "name": "aletheore_symbols",
+      "group": "Structure",
+      "description": "This module's extracted functions and classes."
+    },
+    {
+      "name": "aletheore_verify_citations",
+      "group": "Evidence",
+      "description": "Checks every file:line citation in report_text against this repo's real evidence and real file line counts."
+    },
+    {
+      "name": "aletheore_vulnerabilities",
+      "group": "Security",
+      "description": "All dependency vulnerability findings for this repo."
+    }
+  ]
+}

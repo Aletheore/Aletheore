@@ -1,0 +1,10 @@
+Held-out set 6 first run, before any miss was read (2026-12-08)
+commit: 6b422881 (working tree)
+mapper: baseline
+actix_app        requests=62 correct=52 wrong=1 missed=9 no_span=0 | wrong/mapped=3.4% | handler 28/28 (+0 unavailable)
+fiber_app        requests=62 correct=51 wrong=8 missed=3 no_span=0 | wrong/mapped=15.7% | handler 39/43 (+0 unavailable)
+hono_app         requests=62 correct=22 wrong=0 missed=40 no_span=0 | wrong/mapped=0.0% | handler 0/0 (+0 unavailable)
+mapper: trace_evidence
+actix_app        requests=62 correct=49 wrong=13 missed=0 no_span=0 | wrong/mapped=31.7% | handler 28/28 (+0 unavailable)
+fiber_app        requests=62 correct=62 wrong=0 missed=0 no_span=0 | wrong/mapped=0.0% | handler 42/46 (+0 unavailable)
+hono_app         requests=62 correct=22 wrong=0 missed=40 no_span=0 | wrong/mapped=0.0% | handler 0/0 (+0 unavailable)

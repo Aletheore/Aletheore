@@ -1,0 +1,35 @@
+rules:
+  - id: javascript-xss-taint
+    languages: [javascript, typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      taint_source_models: [javascript.web_request_fields, javascript.browser_html_sources]
+      taint_sanitizer_models: [javascript.html_sanitizer]
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Keep untrusted values in text nodes or use a context-aware HTML sanitizer before inserting markup."
+    message: Untrusted request data reaches a browser HTML parsing sink; render as text or sanitize for the output context.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $DATA
+          - pattern: $EL.outerHTML = $DATA
+          - pattern: document.write($DATA)
+          - pattern: document.writeln($DATA)
+          - pattern: $EL.insertAdjacentHTML(..., $DATA)
+          - pattern: "$EL.dangerouslySetInnerHTML = {__html: $DATA}"
+          # React's common JSX form is an object literal passed as a prop,
+          # rather than an assignment to an element property.
+          - pattern: "<$TAG ... dangerouslySetInnerHTML={{__html: $DATA}} ... />"

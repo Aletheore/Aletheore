@@ -1,0 +1,23 @@
+rules:
+  - id: python-regex-compile-in-loop
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/re.html#re.compile
+      fix: "This non-literal regular expression is compiled inside a loop. Compile it once before the loop and reuse the pattern object."
+    message: >
+      This non-literal regular expression is compiled inside a loop. Compile
+      it once before the loop and reuse the pattern object.
+    patterns:
+      - pattern-inside: |
+          for $ITEM in ...:
+              ...
+      - pattern: re.compile($PATTERN)
+      - metavariable-pattern:
+          metavariable: $PATTERN
+          patterns:
+            - pattern: $VALUE
+            - pattern-not: '"..."'

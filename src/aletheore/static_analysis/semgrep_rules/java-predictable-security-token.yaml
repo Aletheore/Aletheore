@@ -1,0 +1,40 @@
+rules:
+  - id: java-predictable-security-token
+    languages: [java]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      cwe: "CWE-330"
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/330.html
+        - https://csrc.nist.gov/pubs/sp/800/90/a/r1/final
+      fix: "Use java.security.SecureRandom for values that protect a session, credential, key, token, or authentication boundary."
+    message: >-
+      A predictable Java random value reaches a security-sensitive cookie or
+      session attribute. Use java.security.SecureRandom for this value.
+    pattern-sources:
+      - pattern-either:
+          - pattern: Math.random()
+          - pattern: java.lang.Math.random()
+          - pattern: new Random(...).nextInt(...)
+          - pattern: new java.util.Random(...).nextInt(...)
+          - pattern: new Random(...).nextLong(...)
+          - pattern: new java.util.Random(...).nextLong(...)
+          - pattern: new Random(...).nextFloat(...)
+          - pattern: new java.util.Random(...).nextFloat(...)
+          - pattern: new Random(...).nextDouble(...)
+          - pattern: new java.util.Random(...).nextDouble(...)
+          - pattern: new Random(...).nextGaussian(...)
+          - pattern: new java.util.Random(...).nextGaussian(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new Cookie(..., $VALUE)
+              - pattern: new javax.servlet.http.Cookie(..., $VALUE)
+              - pattern: $SESSION.setAttribute(..., $VALUE)
+          - metavariable-regex:
+              metavariable: $VALUE
+              regex: (?i).*(?:key|token|password|passwd|secret|credential|authorization|session|csrf|nonce|salt).*

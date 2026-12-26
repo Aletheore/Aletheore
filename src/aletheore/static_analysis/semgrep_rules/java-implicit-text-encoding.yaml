@@ -1,0 +1,14 @@
+rules:
+  - id: java-implicit-text-encoding
+    languages: [java]
+    severity: WARNING
+    metadata:
+      category: portability
+      confidence: HIGH
+      references:
+        - https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/FileReader.html
+      fix: "FileReader uses the platform default charset. Pass an explicit charset, such as StandardCharsets.UTF_8, to keep decoding portable."
+    message: >
+      FileReader uses the platform default charset. Pass an explicit charset,
+      such as StandardCharsets.UTF_8, to keep decoding portable.
+    pattern: new FileReader($PATH)

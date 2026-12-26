@@ -1,0 +1,102 @@
+[
+ {
+  "method": "ANY",
+  "path": "",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 11,
+  "handler": "views.index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "health",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 12,
+  "handler": "views.health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "users/me",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 13,
+  "handler": "views.me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "users/<int:user_id>",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 14,
+  "handler": "views.get_user",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "users/<str:user_id>/posts/<str:post_id>",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 15,
+  "handler": "views.user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "files/<path:name>",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 16,
+  "handler": "views.get_file",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "orders",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 17,
+  "handler": "views.create_order",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "api/v1/items",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 6,
+  "handler": "views.list_items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "api/v1/items/<int:item_id>",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 7,
+  "handler": "views.get_item",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "reports/<year>/",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 19,
+  "handler": "views.legacy_report",
+  "unresolved": false,
+  "note": null
+ }
+]

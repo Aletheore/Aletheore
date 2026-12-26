@@ -1,0 +1,10 @@
+panic: boom
+
+goroutine 1 [running]:
+main.step(...)
+	/srv/app/main.go:8
+main.run(...)
+	/srv/app/main.go:5
+main.main()
+	/srv/app/main.go:3 +0x34
+exit status 2

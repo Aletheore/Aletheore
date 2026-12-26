@@ -1,0 +1,20 @@
+rules:
+  - id: ruby-nosql-injection
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      taint_source_models: [ruby.rails_request_params]
+      cwe: "CWE-943"
+      references:
+        - https://cwe.mitre.org/data/definitions/943.html
+        - https://owasp.org/www-community/attacks/NoSQL_injection
+      fix: "Construct Mongoid query operators in application code and validate request fields; do not pass the full params hash as a query."
+    message: Request parameters reach a document database query structure; construct operators server-side and validate scalar fields.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $MODEL.where($QUERY)
+          - pattern: $MODEL.find_by($QUERY)
+          - pattern: $COLLECTION.find($QUERY)

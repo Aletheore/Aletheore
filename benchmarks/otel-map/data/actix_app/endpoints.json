@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 57,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 58,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 59,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 60,
+  "handler": "get_user",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/posts/{pid}",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 64,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{id}/posts/{pid}",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 65,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{name:.*}",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 67,
+  "handler": "get_file",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 68,
+  "handler": "create_order",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 71,
+  "handler": "list_items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{id}",
+  "framework": "actix",
+  "file": "src/main.rs",
+  "line": 72,
+  "handler": "get_item",
+  "unresolved": false,
+  "note": null
+ }
+]

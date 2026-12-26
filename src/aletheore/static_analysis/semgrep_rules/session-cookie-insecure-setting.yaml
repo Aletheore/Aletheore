@@ -1,0 +1,17 @@
+rules:
+  - id: session-cookie-insecure-setting
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-614"
+      references:
+        - https://cwe.mitre.org/data/definitions/614.html
+        - https://owasp.org/www-project-web-security-testing-guide/
+      fix: "Set session cookies Secure and HttpOnly, and choose an appropriate SameSite policy for the application's cross-site flows."
+    message: Session-cookie configuration explicitly disables a protective cookie flag; verify production defaults and deployment overrides.
+    paths:
+      include: ["**/*.py", "**/*.js", "**/*.ts", "**/*.yaml", "**/*.yml", "**/*.json", "**/*.conf"]
+    pattern-regex: '(?i)(?:SESSION_COOKIE_(?:SECURE|HTTPONLY)|session_cookie_(?:secure|httponly)|cookie\.(?:secure|httpOnly))\s*[:=]\s*(?:false|False|0)'

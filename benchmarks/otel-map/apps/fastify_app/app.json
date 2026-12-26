@@ -1,0 +1,1 @@
+{"port": 5112, "cmd": ["node", "app.js", "{port}"], "setup": [["npm", "install", "--no-audit", "--no-fund", "--silent"]]}

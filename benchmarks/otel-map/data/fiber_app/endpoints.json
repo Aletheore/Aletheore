@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 67,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 68,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 69,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:id",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 70,
+  "handler": "getUser",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:id/posts/:pid",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 71,
+  "handler": "userPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/:id/posts/:pid",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 72,
+  "handler": "userPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/*",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 73,
+  "handler": "getFile",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 74,
+  "handler": "createOrder",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 76,
+  "handler": "listItems",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/:id",
+  "framework": "fiber",
+  "file": "main.go",
+  "line": 77,
+  "handler": "getItem",
+  "unresolved": false,
+  "note": null
+ }
+]

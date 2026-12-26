@@ -1,0 +1,7271 @@
+{
+ "repo": "/private/tmp/claude-501/s/259557595586/scratchpad/h2h/fastapi",
+ "project": "fastapi",
+ "names": [
+  "Depends",
+  "HTTPBase",
+  "HTTPBearer",
+  "Header",
+  "OAuth2",
+  "Security",
+  "SecurityBase",
+  "_configure_from_environment",
+  "_shutdown",
+  "_wrap_gen_lifespan_context",
+  "add_api_route",
+  "add_api_websocket_route",
+  "decorator",
+  "frontend",
+  "get_request_handler",
+  "get_websocket_app",
+  "handle",
+  "include_router",
+  "lifespan",
+  "make_authenticate_headers",
+  "make_not_authenticated_error",
+  "matches",
+  "on_event",
+  "options",
+  "render",
+  "request_response",
+  "validate",
+  "websocket",
+  "websocket_route",
+  "websocket_session"
+ ],
+ "summary": {
+  "old": {
+   "tol0": {
+    "median_precision": 0.02339604903930356,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 0,
+    "micro_precision": 0.07981128366424219,
+    "micro_recall": 0.9628458498023715,
+    "micro_recall_call": 0.9695885509838998,
+    "definitions": 84
+   },
+   "tol2": {
+    "median_precision": 0.02409145933137588,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 0,
+    "micro_precision": 0.0878055173317607,
+    "micro_recall": 0.9628458498023715,
+    "micro_recall_call": 0.9695885509838998,
+    "definitions": 84
+   }
+  },
+  "new_resolved": {
+   "tol0": {
+    "median_precision": 1.0,
+    "median_recall": 0.17424242424242425,
+    "median_recall_call": 0.6666666666666666,
+    "empty_answers": 21,
+    "micro_precision": 0.9716231555051078,
+    "micro_recall": 0.6766798418972332,
+    "micro_recall_call": 0.7656529516994633,
+    "definitions": 84
+   },
+   "tol2": {
+    "median_precision": 1.0,
+    "median_recall": 0.17424242424242425,
+    "median_recall_call": 0.6666666666666666,
+    "empty_answers": 21,
+    "micro_precision": 0.9716231555051078,
+    "micro_recall": 0.6766798418972332,
+    "micro_recall_call": 0.7656529516994633,
+    "definitions": 84
+   }
+  },
+  "new_all": {
+   "tol0": {
+    "median_precision": 0.02710843373493976,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 1,
+    "micro_precision": 0.08626957494407159,
+    "micro_recall": 0.9754940711462451,
+    "micro_recall_call": 0.9838998211091234,
+    "definitions": 84
+   },
+   "tol2": {
+    "median_precision": 0.035398230088495575,
+    "median_recall": 1.0,
+    "median_recall_call": 1.0,
+    "empty_answers": 1,
+    "micro_precision": 0.09333053691275167,
+    "micro_recall": 0.9754940711462451,
+    "micro_recall_call": 0.9838998211091234,
+    "definitions": 84
+   }
+  },
+  "graphify": {
+   "tol0": {
+    "median_precision": 1.0,
+    "median_recall": 0.0,
+    "median_recall_call": 0.3333333333333333,
+    "empty_answers": 15,
+    "micro_precision": 0.9181818181818182,
+    "micro_recall": 0.3193675889328063,
+    "micro_recall_call": 0.3613595706618962,
+    "definitions": 84
+   },
+   "tol2": {
+    "median_precision": 1.0,
+    "median_recall": 0.0,
+    "median_recall_call": 0.3333333333333333,
+    "empty_answers": 15,
+    "micro_precision": 0.9181818181818182,
+    "micro_recall": 0.34703557312252964,
+    "micro_recall_call": 0.3926654740608229,
+    "definitions": 84
+   }
+  }
+ },
+ "rows": [
+  {
+   "name": "Depends",
+   "def": "fastapi/param_functions.py:2391",
+   "truth": 485,
+   "truth_call": 478,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1508,
+     "tol0": {
+      "precision": 0.32161803713527853,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 485,
+      "cov": 485,
+      "cov_call": 478
+     },
+     "tol2": {
+      "precision": 0.32161803713527853,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 485,
+      "cov": 485,
+      "cov_call": 478
+     }
+    },
+    "new_resolved": {
+     "n": 406,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8371134020618557,
+      "recall_call": 0.8493723849372385,
+      "tp": 406,
+      "cov": 406,
+      "cov_call": 406
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8371134020618557,
+      "recall_call": 0.8493723849372385,
+      "tp": 406,
+      "cov": 406,
+      "cov_call": 406
+     }
+    },
+    "new_all": {
+     "n": 1508,
+     "tol0": {
+      "precision": 0.32161803713527853,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 485,
+      "cov": 485,
+      "cov_call": 478
+     },
+     "tol2": {
+      "precision": 0.32161803713527853,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 485,
+      "cov": 485,
+      "cov_call": 478
+     }
+    },
+    "graphify": {
+     "n": 118,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.24329896907216494,
+      "recall_call": 0.24686192468619247,
+      "tp": 118,
+      "cov": 118,
+      "cov_call": 118
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.27010309278350514,
+      "recall_call": 0.27405857740585776,
+      "tp": 118,
+      "cov": 131,
+      "cov_call": 131
+     }
+    }
+   }
+  },
+  {
+   "name": "Depends",
+   "def": "fastapi/params.py:792",
+   "truth": 11,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1508,
+     "tol0": {
+      "precision": 0.006631299734748011,
+      "recall": 0.9090909090909091,
+      "recall_call": 0.0,
+      "tp": 10,
+      "cov": 10,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.008620689655172414,
+      "recall": 0.9090909090909091,
+      "recall_call": 0.0,
+      "tp": 13,
+      "cov": 10,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.09090909090909091,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.09090909090909091,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1103,
+     "tol0": {
+      "precision": 0.009972801450589302,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.012692656391659111,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 14,
+      "cov": 11,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.09090909090909091,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.09090909090909091,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "HTTPBase",
+   "def": "fastapi/openapi/models.py:343",
+   "truth": 6,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 20,
+     "tol0": {
+      "precision": 0.1,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.1,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.21739130434782608,
+      "recall": 0.8333333333333334,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.21739130434782608,
+      "recall": 0.8333333333333334,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    }
+   }
+  },
+  {
+   "name": "HTTPBase",
+   "def": "fastapi/security/http.py:69",
+   "truth": 7,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 20,
+     "tol0": {
+      "precision": 0.35,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.35,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 20,
+     "tol0": {
+      "precision": 0.35,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.35,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "HTTPBearer",
+   "def": "fastapi/openapi/models.py:348",
+   "truth": 2,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 50,
+     "tol0": {
+      "precision": 0.02,
+      "recall": 0.5,
+      "recall_call": 0.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.02,
+      "recall": 0.5,
+      "recall_call": 0.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 49,
+     "tol0": {
+      "precision": 0.04081632653061224,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.04081632653061224,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "HTTPBearer",
+   "def": "fastapi/security/http.py:224",
+   "truth": 11,
+   "truth_call": 7,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 50,
+     "tol0": {
+      "precision": 0.22,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 0.22,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 7
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.18181818181818182,
+      "recall_call": 0.2857142857142857,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.18181818181818182,
+      "recall_call": 0.2857142857142857,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 50,
+     "tol0": {
+      "precision": 0.22,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 0.22,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 7
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.18181818181818182,
+      "recall_call": 0.2857142857142857,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.18181818181818182,
+      "recall_call": 0.2857142857142857,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "Header",
+   "def": "fastapi/params.py:321",
+   "truth": 7,
+   "truth_call": 6,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 751,
+     "tol0": {
+      "precision": 0.007989347536617843,
+      "recall": 0.8571428571428571,
+      "recall_call": 0.8333333333333334,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 0.007989347536617843,
+      "recall": 0.8571428571428571,
+      "recall_call": 0.8333333333333334,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 5
+     }
+    },
+    "new_resolved": {
+     "n": 6,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "new_all": {
+     "n": 649,
+     "tol0": {
+      "precision": 0.01078582434514638,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 0.01078582434514638,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 6
+     }
+    },
+    "graphify": {
+     "n": 6,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    }
+   }
+  },
+  {
+   "name": "Header",
+   "def": "fastapi/openapi/models.py:261",
+   "truth": 3,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 751,
+     "tol0": {
+      "precision": 0.0039946737683089215,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0039946737683089215,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 643,
+     "tol0": {
+      "precision": 0.004665629860031105,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.004665629860031105,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "Header",
+   "def": "fastapi/param_functions.py:734",
+   "truth": 163,
+   "truth_call": 103,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 751,
+     "tol0": {
+      "precision": 0.2170439414114514,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 163,
+      "cov": 163,
+      "cov_call": 103
+     },
+     "tol2": {
+      "precision": 0.2170439414114514,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 163,
+      "cov": 163,
+      "cov_call": 103
+     }
+    },
+    "new_resolved": {
+     "n": 103,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6319018404907976,
+      "recall_call": 1.0,
+      "tp": 103,
+      "cov": 103,
+      "cov_call": 103
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6319018404907976,
+      "recall_call": 1.0,
+      "tp": 103,
+      "cov": 103,
+      "cov_call": 103
+     }
+    },
+    "new_all": {
+     "n": 746,
+     "tol0": {
+      "precision": 0.21849865951742628,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 163,
+      "cov": 163,
+      "cov_call": 103
+     },
+     "tol2": {
+      "precision": 0.21849865951742628,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 163,
+      "cov": 163,
+      "cov_call": 103
+     }
+    },
+    "graphify": {
+     "n": 22,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.13496932515337423,
+      "recall_call": 0.21359223300970873,
+      "tp": 22,
+      "cov": 22,
+      "cov_call": 22
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.147239263803681,
+      "recall_call": 0.23300970873786409,
+      "tp": 22,
+      "cov": 24,
+      "cov_call": 24
+     }
+    }
+   }
+  },
+  {
+   "name": "OAuth2",
+   "def": "fastapi/security/oauth2.py:330",
+   "truth": 7,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 897,
+     "tol0": {
+      "precision": 0.007803790412486065,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.010033444816053512,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 7,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 899,
+     "tol0": {
+      "precision": 0.00778642936596218,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.010011123470522803,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 9,
+      "cov": 7,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "OAuth2",
+   "def": "fastapi/openapi/models.py:382",
+   "truth": 2,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 897,
+     "tol0": {
+      "precision": 0.0011148272017837235,
+      "recall": 0.5,
+      "recall_call": 0.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0011148272017837235,
+      "recall": 0.5,
+      "recall_call": 0.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 898,
+     "tol0": {
+      "precision": 0.0022271714922048997,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.0022271714922048997,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "Security",
+   "def": "fastapi/params.py:823",
+   "truth": 3,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 402,
+     "tol0": {
+      "precision": 0.004975124378109453,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.004975124378109453,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 346,
+     "tol0": {
+      "precision": 0.008670520231213872,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.008670520231213872,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "Security",
+   "def": "fastapi/param_functions.py:2522",
+   "truth": 65,
+   "truth_call": 64,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 402,
+     "tol0": {
+      "precision": 0.16169154228855723,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 65,
+      "cov": 65,
+      "cov_call": 64
+     },
+     "tol2": {
+      "precision": 0.16169154228855723,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 65,
+      "cov": 65,
+      "cov_call": 64
+     }
+    },
+    "new_resolved": {
+     "n": 57,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8769230769230769,
+      "recall_call": 0.890625,
+      "tp": 57,
+      "cov": 57,
+      "cov_call": 57
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8769230769230769,
+      "recall_call": 0.890625,
+      "tp": 57,
+      "cov": 57,
+      "cov_call": 57
+     }
+    },
+    "new_all": {
+     "n": 402,
+     "tol0": {
+      "precision": 0.16169154228855723,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 65,
+      "cov": 65,
+      "cov_call": 64
+     },
+     "tol2": {
+      "precision": 0.16169154228855723,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 65,
+      "cov": 65,
+      "cov_call": 64
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "SecurityBase",
+   "def": "fastapi/security/base.py:4",
+   "truth": 7,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 45,
+     "tol0": {
+      "precision": 0.15555555555555556,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.17777777777777778,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 8,
+      "cov": 7,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 45,
+     "tol0": {
+      "precision": 0.15555555555555556,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.17777777777777778,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 8,
+      "cov": 7,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "SecurityBase",
+   "def": "fastapi/openapi/models.py:326",
+   "truth": 5,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 45,
+     "tol0": {
+      "precision": 0.08888888888888889,
+      "recall": 0.8,
+      "recall_call": null,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.08888888888888889,
+      "recall": 0.8,
+      "recall_call": null,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 45,
+     "tol0": {
+      "precision": 0.08888888888888889,
+      "recall": 0.8,
+      "recall_call": null,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.08888888888888889,
+      "recall": 0.8,
+      "recall_call": null,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "_configure_from_environment",
+   "def": "fastapi/telemetry/_runtime.py:89",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "_configure_from_environment",
+   "def": "fastapi/telemetry/_runtime.py:89",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "_shutdown",
+   "def": "fastapi/telemetry/_runtime.py:32",
+   "truth": 11,
+   "truth_call": 10,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 12,
+     "tol0": {
+      "precision": 0.9166666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 10
+     },
+     "tol2": {
+      "precision": 0.9166666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 10
+     }
+    },
+    "new_resolved": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.45454545454545453,
+      "recall_call": 0.5,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.45454545454545453,
+      "recall_call": 0.5,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_all": {
+     "n": 11,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 10
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 11,
+      "cov": 11,
+      "cov_call": 10
+     }
+    },
+    "graphify": {
+     "n": 7,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6363636363636364,
+      "recall_call": 0.7,
+      "tp": 7,
+      "cov": 7,
+      "cov_call": 7
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8181818181818182,
+      "recall_call": 0.9,
+      "tp": 7,
+      "cov": 9,
+      "cov_call": 9
+     }
+    }
+   }
+  },
+  {
+   "name": "_shutdown",
+   "def": "fastapi/routing.py:6932",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 12,
+     "tol0": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.08333333333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 7,
+     "tol0": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "_wrap_gen_lifespan_context",
+   "def": "fastapi/routing.py:237",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "_wrap_gen_lifespan_context",
+   "def": "fastapi/routing.py:237",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "add_api_route",
+   "def": "fastapi/applications.py:1235",
+   "truth": 6,
+   "truth_call": 6,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 13,
+     "tol0": {
+      "precision": 0.46153846153846156,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 0.5384615384615384,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 11,
+     "tol0": {
+      "precision": 0.5454545454545454,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 0.6363636363636364,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 7,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "graphify": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    }
+   }
+  },
+  {
+   "name": "add_api_route",
+   "def": "fastapi/routing.py:3151",
+   "truth": 4,
+   "truth_call": 4,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 13,
+     "tol0": {
+      "precision": 0.23076923076923078,
+      "recall": 0.75,
+      "recall_call": 0.75,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.23076923076923078,
+      "recall": 0.75,
+      "recall_call": 0.75,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 0.75,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 0.75,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 11,
+     "tol0": {
+      "precision": 0.36363636363636365,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.36363636363636365,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.25,
+      "recall_call": 0.25,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.25,
+      "recall_call": 0.25,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "add_api_websocket_route",
+   "def": "fastapi/routing.py:3353",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "add_api_websocket_route",
+   "def": "fastapi/applications.py:1483",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "decorator",
+   "def": "fastapi/applications.py:5126",
+   "truth": 5,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 216,
+     "tol0": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 216,
+     "tol0": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "decorator",
+   "def": "fastapi/routing.py:6995",
+   "truth": 5,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 216,
+     "tol0": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 216,
+     "tol0": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.023148148148148147,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "frontend",
+   "def": "fastapi/applications.py:1318",
+   "truth": 63,
+   "truth_call": 63,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 719,
+     "tol0": {
+      "precision": 0.08762169680111266,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 63,
+      "cov": 63,
+      "cov_call": 63
+     },
+     "tol2": {
+      "precision": 0.08762169680111266,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 63,
+      "cov": 63,
+      "cov_call": 63
+     }
+    },
+    "new_resolved": {
+     "n": 56,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "recall_call": 0.8888888888888888,
+      "tp": 56,
+      "cov": 56,
+      "cov_call": 56
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "recall_call": 0.8888888888888888,
+      "tp": 56,
+      "cov": 56,
+      "cov_call": 56
+     }
+    },
+    "new_all": {
+     "n": 703,
+     "tol0": {
+      "precision": 0.08961593172119488,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 63,
+      "cov": 63,
+      "cov_call": 63
+     },
+     "tol2": {
+      "precision": 0.08961593172119488,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 63,
+      "cov": 63,
+      "cov_call": 63
+     }
+    },
+    "graphify": {
+     "n": 53,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8412698412698413,
+      "recall_call": 0.8412698412698413,
+      "tp": 53,
+      "cov": 53,
+      "cov_call": 53
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "recall_call": 0.8888888888888888,
+      "tp": 53,
+      "cov": 56,
+      "cov_call": 56
+     }
+    }
+   }
+  },
+  {
+   "name": "frontend",
+   "def": "fastapi/routing.py:2855",
+   "truth": 18,
+   "truth_call": 18,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 719,
+     "tol0": {
+      "precision": 0.02364394993045897,
+      "recall": 0.9444444444444444,
+      "recall_call": 0.9444444444444444,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 17
+     },
+     "tol2": {
+      "precision": 0.025034770514603615,
+      "recall": 0.9444444444444444,
+      "recall_call": 0.9444444444444444,
+      "tp": 18,
+      "cov": 17,
+      "cov_call": 17
+     }
+    },
+    "new_resolved": {
+     "n": 17,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.9444444444444444,
+      "recall_call": 0.9444444444444444,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 17
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.9444444444444444,
+      "recall_call": 0.9444444444444444,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 17
+     }
+    },
+    "new_all": {
+     "n": 664,
+     "tol0": {
+      "precision": 0.02710843373493976,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 18,
+      "cov": 18,
+      "cov_call": 18
+     },
+     "tol2": {
+      "precision": 0.0286144578313253,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 19,
+      "cov": 18,
+      "cov_call": 18
+     }
+    },
+    "graphify": {
+     "n": 15,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.8333333333333334,
+      "recall_call": 0.8333333333333334,
+      "tp": 15,
+      "cov": 15,
+      "cov_call": 15
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "recall_call": 0.8888888888888888,
+      "tp": 15,
+      "cov": 16,
+      "cov_call": 16
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 6,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.16666666666666666,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.16666666666666666,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.16666666666666666,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.16666666666666666,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_request_handler",
+   "def": "fastapi/routing.py:413",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 8,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_websocket_app",
+   "def": "fastapi/routing.py:831",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 5,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 5,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "get_websocket_app",
+   "def": "fastapi/routing.py:831",
+   "truth": 5,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "handle",
+   "def": "fastapi/routing.py:2330",
+   "truth": 2,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 250,
+     "tol0": {
+      "precision": 0.008,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.008,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 249,
+     "tol0": {
+      "precision": 0.008032128514056224,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.008032128514056224,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "handle",
+   "def": "fastapi/routing.py:1919",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 250,
+     "tol0": {
+      "precision": 0.004,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.004,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 248,
+     "tol0": {
+      "precision": 0.004032258064516129,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.004032258064516129,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "handle",
+   "def": "fastapi/routing.py:1365",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 250,
+     "tol0": {
+      "precision": 0.008,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.008,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 248,
+     "tol0": {
+      "precision": 0.008064516129032258,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.008064516129032258,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "handle",
+   "def": "fastapi/routing.py:3045",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 250,
+     "tol0": {
+      "precision": 0.004,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.004,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 250,
+     "tol0": {
+      "precision": 0.008,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.008,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "handle",
+   "def": "fastapi/routing.py:2254",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 250,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 248,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "include_router",
+   "def": "fastapi/routing.py:3451",
+   "truth": 58,
+   "truth_call": 58,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 384,
+     "tol0": {
+      "precision": 0.1484375,
+      "recall": 0.9827586206896551,
+      "recall_call": 0.9827586206896551,
+      "tp": 57,
+      "cov": 57,
+      "cov_call": 57
+     },
+     "tol2": {
+      "precision": 0.19010416666666666,
+      "recall": 0.9827586206896551,
+      "recall_call": 0.9827586206896551,
+      "tp": 73,
+      "cov": 57,
+      "cov_call": 57
+     }
+    },
+    "new_resolved": {
+     "n": 30,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5172413793103449,
+      "recall_call": 0.5172413793103449,
+      "tp": 30,
+      "cov": 30,
+      "cov_call": 30
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5172413793103449,
+      "recall_call": 0.5172413793103449,
+      "tp": 30,
+      "cov": 30,
+      "cov_call": 30
+     }
+    },
+    "new_all": {
+     "n": 287,
+     "tol0": {
+      "precision": 0.20209059233449478,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 58,
+      "cov": 58,
+      "cov_call": 58
+     },
+     "tol2": {
+      "precision": 0.21951219512195122,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 63,
+      "cov": 58,
+      "cov_call": 58
+     }
+    },
+    "graphify": {
+     "n": 24,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.41379310344827586,
+      "recall_call": 0.41379310344827586,
+      "tp": 24,
+      "cov": 24,
+      "cov_call": 24
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.4827586206896552,
+      "recall_call": 0.4827586206896552,
+      "tp": 24,
+      "cov": 28,
+      "cov_call": 28
+     }
+    }
+   }
+  },
+  {
+   "name": "include_router",
+   "def": "fastapi/applications.py:1563",
+   "truth": 149,
+   "truth_call": 149,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 384,
+     "tol0": {
+      "precision": 0.3880208333333333,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 149,
+      "cov": 149,
+      "cov_call": 149
+     },
+     "tol2": {
+      "precision": 0.4375,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 168,
+      "cov": 149,
+      "cov_call": 149
+     }
+    },
+    "new_resolved": {
+     "n": 98,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6577181208053692,
+      "recall_call": 0.6577181208053692,
+      "tp": 98,
+      "cov": 98,
+      "cov_call": 98
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6577181208053692,
+      "recall_call": 0.6577181208053692,
+      "tp": 98,
+      "cov": 98,
+      "cov_call": 98
+     }
+    },
+    "new_all": {
+     "n": 355,
+     "tol0": {
+      "precision": 0.4197183098591549,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 149,
+      "cov": 149,
+      "cov_call": 149
+     },
+     "tol2": {
+      "precision": 0.4450704225352113,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 158,
+      "cov": 149,
+      "cov_call": 149
+     }
+    },
+    "graphify": {
+     "n": 88,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5906040268456376,
+      "recall_call": 0.5906040268456376,
+      "tp": 88,
+      "cov": 88,
+      "cov_call": 88
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6577181208053692,
+      "recall_call": 0.6577181208053692,
+      "tp": 88,
+      "cov": 98,
+      "cov_call": 98
+     }
+    }
+   }
+  },
+  {
+   "name": "lifespan",
+   "def": "fastapi/telemetry/_runtime.py:224",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 404,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 404,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "lifespan",
+   "def": "fastapi/telemetry/_runtime.py:224",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 404,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 404,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "lifespan",
+   "def": "fastapi/telemetry/_runtime.py:224",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 404,
+     "tol0": {
+      "precision": 0.0049504950495049506,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.007425742574257425,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 404,
+     "tol0": {
+      "precision": 0.0049504950495049506,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.007425742574257425,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "make_authenticate_headers",
+   "def": "fastapi/security/http.py:199",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "make_authenticate_headers",
+   "def": "fastapi/security/http.py:84",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_not_authenticated_error",
+   "def": "fastapi/security/api_key.py:31",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 26,
+     "tol0": {
+      "precision": 0.038461538461538464,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.038461538461538464,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 17,
+     "tol0": {
+      "precision": 0.058823529411764705,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.058823529411764705,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "make_not_authenticated_error",
+   "def": "fastapi/security/http.py:87",
+   "truth": 8,
+   "truth_call": 8,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 26,
+     "tol0": {
+      "precision": 0.3076923076923077,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 8,
+      "cov": 8,
+      "cov_call": 8
+     },
+     "tol2": {
+      "precision": 0.3076923076923077,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 8,
+      "cov": 8,
+      "cov_call": 8
+     }
+    },
+    "new_resolved": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.625,
+      "recall_call": 0.625,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.625,
+      "recall_call": 0.625,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_all": {
+     "n": 21,
+     "tol0": {
+      "precision": 0.38095238095238093,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 8,
+      "cov": 8,
+      "cov_call": 8
+     },
+     "tol2": {
+      "precision": 0.38095238095238093,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 8,
+      "cov": 8,
+      "cov_call": 8
+     }
+    },
+    "graphify": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    }
+   }
+  },
+  {
+   "name": "make_not_authenticated_error",
+   "def": "fastapi/security/oauth2.py:401",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 26,
+     "tol0": {
+      "precision": 0.11538461538461539,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.11538461538461539,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 19,
+     "tol0": {
+      "precision": 0.15789473684210525,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.15789473684210525,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    }
+   }
+  },
+  {
+   "name": "make_not_authenticated_error",
+   "def": "fastapi/security/open_id_connect_url.py:80",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 26,
+     "tol0": {
+      "precision": 0.038461538461538464,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.038461538461538464,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 17,
+     "tol0": {
+      "precision": 0.058823529411764705,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.058823529411764705,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:1639",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.13043478260869565,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.13043478260869565,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 21,
+     "tol0": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:2225",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 21,
+     "tol0": {
+      "precision": 0.047619047619047616,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.047619047619047616,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:2299",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 22,
+     "tol0": {
+      "precision": 0.045454545454545456,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.045454545454545456,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:910",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 21,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:1355",
+   "truth": 4,
+   "truth_call": 4,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.08695652173913043,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.08695652173913043,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 21,
+     "tol0": {
+      "precision": 0.09523809523809523,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.09523809523809523,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:1905",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 21,
+     "tol0": {
+      "precision": 0.047619047619047616,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.047619047619047616,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "matches",
+   "def": "fastapi/routing.py:3055",
+   "truth": 3,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.043478260869565216,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.043478260869565216,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 23,
+     "tol0": {
+      "precision": 0.08695652173913043,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.08695652173913043,
+      "recall": 0.6666666666666666,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "on_event",
+   "def": "fastapi/applications.py:5018",
+   "truth": 6,
+   "truth_call": 6,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 30,
+     "tol0": {
+      "precision": 0.2,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 0.2,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.5,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 26,
+     "tol0": {
+      "precision": 0.23076923076923078,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     },
+     "tol2": {
+      "precision": 0.23076923076923078,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 6,
+      "cov": 6,
+      "cov_call": 6
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "recall_call": 0.3333333333333333,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "on_event",
+   "def": "fastapi/routing.py:6975",
+   "truth": 5,
+   "truth_call": 5,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 30,
+     "tol0": {
+      "precision": 0.13333333333333333,
+      "recall": 0.8,
+      "recall_call": 0.8,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 0.13333333333333333,
+      "recall": 0.8,
+      "recall_call": 0.8,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "new_resolved": {
+     "n": 5,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "new_all": {
+     "n": 28,
+     "tol0": {
+      "precision": 0.17857142857142858,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     },
+     "tol2": {
+      "precision": 0.17857142857142858,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 5,
+      "cov": 5,
+      "cov_call": 5
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "recall_call": 0.2,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.2,
+      "recall_call": 0.2,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "options",
+   "def": "fastapi/applications.py:3400",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 110,
+     "tol0": {
+      "precision": 0.00909090909090909,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.00909090909090909,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 110,
+     "tol0": {
+      "precision": 0.00909090909090909,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.00909090909090909,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "options",
+   "def": "fastapi/routing.py:5288",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 110,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 111,
+     "tol0": {
+      "precision": 0.009009009009009009,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.009009009009009009,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "render",
+   "def": "fastapi/responses.py:94",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 53,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 53,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "render",
+   "def": "fastapi/responses.py:64",
+   "truth": 0,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 53,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 53,
+     "tol0": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": null,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "request_response",
+   "def": "fastapi/routing.py:142",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "request_response",
+   "def": "fastapi/routing.py:142",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "request_response",
+   "def": "fastapi/routing.py:142",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 3,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "validate",
+   "def": "fastapi/openapi/models.py:27",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 113,
+     "tol0": {
+      "precision": 0.008849557522123894,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.008849557522123894,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 110,
+     "tol0": {
+      "precision": 0.00909090909090909,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.00909090909090909,
+      "recall": 1.0,
+      "recall_call": null,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "validate",
+   "def": "fastapi/_compat/v2.py:173",
+   "truth": 4,
+   "truth_call": 3,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 113,
+     "tol0": {
+      "precision": 0.035398230088495575,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.035398230088495575,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     }
+    },
+    "new_resolved": {
+     "n": 3,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.75,
+      "recall_call": 1.0,
+      "tp": 3,
+      "cov": 3,
+      "cov_call": 3
+     }
+    },
+    "new_all": {
+     "n": 113,
+     "tol0": {
+      "precision": 0.035398230088495575,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     },
+     "tol2": {
+      "precision": 0.035398230088495575,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 3
+     }
+    },
+    "graphify": {
+     "n": 2,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "recall_call": 0.6666666666666666,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket",
+   "def": "fastapi/routing.py:3375",
+   "truth": 13,
+   "truth_call": 13,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 497,
+     "tol0": {
+      "precision": 0.026156941649899398,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 13,
+      "cov": 13,
+      "cov_call": 13
+     },
+     "tol2": {
+      "precision": 0.05835010060362173,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 29,
+      "cov": 13,
+      "cov_call": 13
+     }
+    },
+    "new_resolved": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3076923076923077,
+      "recall_call": 0.3076923076923077,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3076923076923077,
+      "recall_call": 0.3076923076923077,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    },
+    "new_all": {
+     "n": 480,
+     "tol0": {
+      "precision": 0.027083333333333334,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 13,
+      "cov": 13,
+      "cov_call": 13
+     },
+     "tol2": {
+      "precision": 0.06041666666666667,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 29,
+      "cov": 13,
+      "cov_call": 13
+     }
+    },
+    "graphify": {
+     "n": 4,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.3076923076923077,
+      "recall_call": 0.3076923076923077,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.3076923076923077,
+      "recall_call": 0.3076923076923077,
+      "tp": 4,
+      "cov": 4,
+      "cov_call": 4
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket",
+   "def": "fastapi/applications.py:1498",
+   "truth": 45,
+   "truth_call": 45,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 497,
+     "tol0": {
+      "precision": 0.09054325955734406,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 45,
+      "cov": 45,
+      "cov_call": 45
+     },
+     "tol2": {
+      "precision": 0.2152917505030181,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 107,
+      "cov": 45,
+      "cov_call": 45
+     }
+    },
+    "new_resolved": {
+     "n": 17,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.37777777777777777,
+      "recall_call": 0.37777777777777777,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 17
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.37777777777777777,
+      "recall_call": 0.37777777777777777,
+      "tp": 17,
+      "cov": 17,
+      "cov_call": 17
+     }
+    },
+    "new_all": {
+     "n": 493,
+     "tol0": {
+      "precision": 0.09127789046653144,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 45,
+      "cov": 45,
+      "cov_call": 45
+     },
+     "tol2": {
+      "precision": 0.21703853955375255,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 107,
+      "cov": 45,
+      "cov_call": 45
+     }
+    },
+    "graphify": {
+     "n": 24,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 0.5333333333333333,
+      "recall_call": 0.5333333333333333,
+      "tp": 24,
+      "cov": 24,
+      "cov_call": 24
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 0.5333333333333333,
+      "recall_call": 0.5333333333333333,
+      "tp": 24,
+      "cov": 24,
+      "cov_call": 24
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket_route",
+   "def": "fastapi/applications.py:5001",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.25,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket_route",
+   "def": "fastapi/routing.py:3442",
+   "truth": 2,
+   "truth_call": 2,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "new_resolved": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 4,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 2,
+      "cov": 2,
+      "cov_call": 2
+     }
+    },
+    "graphify": {
+     "n": 0,
+     "tol0": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": null,
+      "recall": 0.0,
+      "recall_call": 0.0,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket_session",
+   "def": "fastapi/routing.py:186",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket_session",
+   "def": "fastapi/routing.py:186",
+   "truth": 1,
+   "truth_call": 0,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     },
+     "tol2": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "recall_call": null,
+      "tp": 0,
+      "cov": 0,
+      "cov_call": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "websocket_session",
+   "def": "fastapi/routing.py:186",
+   "truth": 1,
+   "truth_call": 1,
+   "state": "ok",
+   "arms": {
+    "old": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_resolved": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "new_all": {
+     "n": 2,
+     "tol0": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    },
+    "graphify": {
+     "n": 1,
+     "tol0": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     },
+     "tol2": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "recall_call": 1.0,
+      "tp": 1,
+      "cov": 1,
+      "cov_call": 1
+     }
+    }
+   }
+  }
+ ],
+ "errors": [],
+ "gate_union_violations": [],
+ "gate_recall_drops_new_all_vs_old": []
+}

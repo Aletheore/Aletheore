@@ -1,0 +1,2 @@
+[project]
+dependencies = ["private-lib @ https://example.invalid/private_lib.whl"] # ruleid: python-url-git-dependency

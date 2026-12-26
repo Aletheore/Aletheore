@@ -1,0 +1,20 @@
+{
+  "node": "v26.14.0",
+  "platform": "darwin-arm64",
+  "runs": 5,
+  "loadMs": {
+    "p50": 0.39,
+    "max": 2.79
+  },
+  "activateMs": {
+    "p50": 0.01,
+    "max": 0.12
+  },
+  "heapDeltaKb": {
+    "p50": 160,
+    "max": 655
+  },
+  "subscriptions": 11,
+  "generatedAt": "2026-12-11T14:02:34.518Z",
+  "note": "plain Node with a vscode stub; not the extension host"
+}

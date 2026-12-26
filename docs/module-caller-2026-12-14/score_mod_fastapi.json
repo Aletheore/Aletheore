@@ -1,0 +1,24 @@
+{
+ "edges_py": 7494,
+ "module_caller_edges": 2217,
+ "call_sites": {
+  "module_level": 2702,
+  "all": 7171,
+  "in_function": 4469
+ },
+ "found": {
+  "module_level": 2698,
+  "all": 6764,
+  "in_function": 4066
+ },
+ "recall_all": 0.9432436201366615,
+ "recall_in_function": 0.9098232266726337,
+ "recall_module_level": 0.9985196150999259,
+ "pairs_scip": 2931,
+ "pairs_found": 2793,
+ "pair_recall": 0.9529170931422722,
+ "precision": 0.9989258861439313,
+ "judged": 7448,
+ "wrong": 8,
+ "unverified": 46
+}

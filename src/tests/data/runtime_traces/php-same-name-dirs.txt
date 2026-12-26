@@ -1,0 +1,10 @@
+PHP Fatal error:  Uncaught Error: Call to a member function name() on null in /srv/app/shipping/util.php:3
+Stack trace:
+#0 /srv/app/main.php(3): shipping_label(NULL)
+#1 {main}
+  thrown in /srv/app/shipping/util.php on line 3
+Fatal error: Uncaught Error: Call to a member function name() on null in /srv/app/shipping/util.php:3
+Stack trace:
+#0 /srv/app/main.php(3): shipping_label(NULL)
+#1 {main}
+  thrown in /srv/app/shipping/util.php on line 3

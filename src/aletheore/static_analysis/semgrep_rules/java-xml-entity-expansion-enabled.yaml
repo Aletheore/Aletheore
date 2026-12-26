@@ -1,0 +1,25 @@
+rules:
+  - id: java-xml-entity-expansion-enabled
+    languages: [java]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "This XML parser enables external entities. Disable external general and parameter entities and reject DTD declarations for untrusted XML."
+    message: >
+      This XML parser enables external entities. Disable external general and
+      parameter entities and reject DTD declarations for untrusted XML.
+    pattern-either:
+      - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
+      - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
+      - pattern: $FACTORY.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", true)
+      - pattern: $FACTORY.setXIncludeAware(true)
+      - pattern: $FACTORY.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
+      - pattern: $FACTORY.setProperty(javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
+      - pattern: $FACTORY.setProperty("javax.xml.stream.isSupportingExternalEntities", true)
+      - pattern: $FACTORY.setProperty(XMLInputFactory.SUPPORT_DTD, true)
+      - pattern: $FACTORY.setProperty(javax.xml.stream.XMLInputFactory.SUPPORT_DTD, true)
+      - pattern: $FACTORY.setProperty("javax.xml.stream.supportDTD", true)

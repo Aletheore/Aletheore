@@ -1,0 +1,7 @@
+Held-out run on fresh apps, scored once before any miss was read (2026-12-08); source commit: 408e4ec0 plus uncommitted working tree
+mapper: baseline
+koa_app          requests=62 correct=55 wrong=0 missed=7 no_span=0 | wrong/mapped=0.0% | handler 0/39 (+0 unavailable)
+sinatra_app      requests=62 correct=59 wrong=0 missed=3 no_span=0 | wrong/mapped=0.0% | handler 0/41 (+0 unavailable)
+mapper: trace_evidence
+koa_app          requests=62 correct=53 wrong=0 missed=9 no_span=0 | wrong/mapped=0.0% | handler 0/37 (+0 unavailable)
+sinatra_app      requests=62 correct=62 wrong=0 missed=0 no_span=0 | wrong/mapped=0.0% | handler 0/44 (+0 unavailable)

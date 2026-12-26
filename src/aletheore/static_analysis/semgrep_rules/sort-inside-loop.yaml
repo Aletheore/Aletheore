@@ -1,0 +1,281 @@
+rules:
+  - id: python-sort-inside-loop
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: sorted($COLLECTION)
+          - pattern: $COLLECTION.sort(...)
+      - pattern-inside: |
+          for $ITEM in $ITERABLE:
+            ...
+      # `sorted(...)` in the loop header is evaluated once to create the
+      # iterator; it is not repeated for every loop item.
+      - pattern-not-inside: |
+          for $ITEM in sorted(...):
+            ...
+
+  - id: javascript-sort-inside-loop
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.sort(...)
+          - pattern: "[...$COLLECTION].sort(...)"
+      - pattern-inside: |
+          for (...) {
+            ...
+          }
+
+  - id: go-sort-inside-loop
+    languages: [go]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: sort.Slice($COLLECTION, ...)
+          - pattern: slices.Sort($COLLECTION)
+          - pattern: sort.Ints($COLLECTION)
+          - pattern: sort.Strings($COLLECTION)
+      - pattern-inside: |
+          for ... {
+            ...
+          }
+
+  - id: rust-sort-inside-loop
+    languages: [rust]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.sort()
+          - pattern: $COLLECTION.sort_unstable()
+          - pattern: $COLLECTION.sort_by(...)
+      - pattern-inside: |
+          for $ITEM in $ITERABLE {
+            ...
+          }
+
+  - id: java-sort-inside-loop
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.sort(...)
+          - pattern: Collections.sort($COLLECTION)
+      - pattern-inside: |
+          for (...) {
+            ...
+          }
+
+  - id: kotlin-sort-inside-loop
+    languages: [kotlin]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.sort()
+          - pattern: $COLLECTION.sortBy(...)
+          - pattern: $COLLECTION.sorted()
+      - pattern-inside: |
+          for ($ITEM in $ITERABLE) {
+            ...
+          }
+
+  - id: ruby-sort-inside-loop
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.sort
+          - pattern: $COLLECTION.sort!
+      - pattern-inside: |
+          for $ITEM in $ITERABLE do
+            ...
+          end
+
+  - id: php-sort-inside-loop
+    languages: [php]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: sort($COLLECTION)
+          - pattern: asort($COLLECTION)
+          - pattern: usort($COLLECTION, ...)
+      - pattern-inside: |
+          foreach ($ITERABLE as $VALUE) {
+            ...
+          }
+
+  - id: c-sort-inside-loop
+    languages: [c]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern: qsort(...)
+      - pattern-inside: |
+          for (...) {
+            ...
+          }
+
+  - id: cpp-sort-inside-loop
+    languages: [cpp]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: std::sort(...)
+          - pattern: $COLLECTION.sort(...)
+      - pattern-inside: |
+          for (...) {
+            ...
+          }
+
+  - id: csharp-sort-inside-loop
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern: $COLLECTION.Sort()
+      - pattern-inside: |
+          foreach (var $ITEM in $ITERABLE) {
+            ...
+          }
+
+  - id: swift-sort-inside-loop
+    languages: [swift]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Sorting within an iteration may repeat O(n log n) work. Sort once before the loop or maintain an ordered structure when the collection is stable."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Sorting within an iteration may repeat O(n log n) work. Sort once before
+      the loop or maintain an ordered structure when the collection is stable.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.sort()
+          - pattern: $COLLECTION.sorted()
+      - pattern-inside: |
+          for $ITEM in $ITERABLE {
+            ...
+          }

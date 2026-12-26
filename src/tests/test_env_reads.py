@@ -1,0 +1,163 @@
+from aletheore.scanner.env_reads import detect_env_reads
+from aletheore.scanner.config_declarations import detect_declarations, join_configuration
+
+
+def test_literal_reads_and_flags_do_not_include_values_or_writes(tmp_path):
+    (tmp_path / "app.py").write_text('''import os\n# os.getenv("COMMENT")\nx = "os.getenv('STRING')"\ndef run():\n a = os.getenv("TOKEN", "secret-default")\n b = os.environ['PORT']\n c = os.environ.get("HOST")\n d = os.getenv(key)\n os.environ['WRITE'] = 'value'\n''')
+    (tmp_path / "app.ts").write_text('''// process.env.COMMENT\nconst x = "process.env.STRING";\nfunction run() {\n const a = process.env.PORT;\n const b = process.env["TOKEN"];\n process.env.WRITE = "secret";\n client.variation("new-ui", user, false);\n const c = process.env[key];\n}\n''')
+    (tmp_path / "main.go").write_text('''package main\nfunc run() {\n a := os.Getenv("PORT")\n b := os.LookupEnv("HOST")\n c := viper.GetString("redis.host")\n}\n''')
+    (tmp_path / "Main.java").write_text('''class Main { void run() { String x = System.getenv("PORT"); } }''')
+    result = detect_env_reads(tmp_path)
+    reads = {(x["source"], x["name"], x["kind"], x["symbol"]) for x in result["reads"]}
+    assert reads == {("app.py", "TOKEN", "environment", "run"), ("app.py", "PORT", "environment", "run"),
+        ("app.py", "HOST", "environment", "run"), ("app.ts", "PORT", "environment", "run"),
+        ("app.ts", "TOKEN", "environment", "run"), ("app.ts", "new-ui", "flag", "run"),
+        ("main.go", "PORT", "environment", "run"), ("main.go", "HOST", "environment", "run"),
+        ("main.go", "redis.host", "setting", "run"), ("Main.java", "PORT", "environment", "run")}
+    assert "secret" not in str(result)
+
+
+def test_declarations_and_joins_keep_only_names(tmp_path):
+    (tmp_path / ".env.test").write_text('export DB_URL=secret-1\n')
+    (tmp_path / "compose.yaml").write_text('''services:\n  app:\n    environment:\n      DB_URL: secret-2\n      PORT: 8080\n  worker:\n    environment:\n      - QUEUE=secret-3\n''')
+    (tmp_path / "deployment.yaml").write_text('''apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        env:\n        - name: DB_URL\n          value: secret-4\n        - name: SECRET_TOKEN\n          valueFrom:\n            secretKeyRef: {name: creds, key: secret-5}\n''')
+    (tmp_path / "values.yaml").write_text('''app:\n  extraEnv:\n    - name: HELM_ENV\n      value: secret-6\n  port: 8080\n''')
+    workflow = tmp_path / '.github' / 'workflows' / 'ci.yml'
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text('''name: CI\nenv:\n  GLOBAL: secret-7\njobs:\n  test:\n    env: {JOB: secret-8}\n    steps:\n      - env: {STEP: secret-9}\n        run: echo ok\n''')
+    result = detect_declarations(tmp_path)
+    declarations = result["declaration_sites"]
+    assert {(x['name'], x['format']) for x in declarations} == {('DB_URL','dotenv'), ('DB_URL','compose'),
+        ('PORT','compose'), ('QUEUE','compose'), ('DB_URL','kubernetes'), ('SECRET_TOKEN','kubernetes'),
+        ('HELM_ENV','helm-values'), ('GLOBAL','github-actions'), ('JOB','github-actions'), ('STEP','github-actions')}
+    assert next(x for x in declarations if x['name'] == 'HELM_ENV')['confidence'] == 'matched'
+    assert 'secret-' not in str(result)
+    reads = [{'name':'DB_URL','kind':'environment'}, {'name':'MISSING','kind':'environment'}, {'name':'QUEUE','kind':'flag'}]
+    matches = join_configuration(reads, declarations)
+    assert [x['name'] for x in matches] == ['DB_URL', 'MISSING']
+    assert len(matches[0]['declarations']) == 3
+    assert matches[1]['status'] == 'no declaration found'
+
+
+def test_ignored_files_and_broken_yaml_are_reported_safely(tmp_path):
+    (tmp_path / "broken.yaml").write_text('env: [secret-value')
+    (tmp_path / "ignored.py").write_text('import os\na = os.getenv("HIDDEN")\n')
+    result = detect_declarations(tmp_path)
+    assert result['declaration_coverage']['skipped_files'] == [{'path':'broken.yaml','reason':'invalid or unsupported YAML'}]
+    assert 'secret-value' not in str(result)
+    assert detect_env_reads(tmp_path, ['ignored.py'])['reads'] == []
+
+
+def test_reads_cover_all_supported_language_parsers(tmp_path):
+    examples = {
+        'test.rs': 'fn run() { let x = std::env::var("RUST_KEY"); }',
+        'test.rb': 'def run\n ENV["RUBY_KEY"]; ENV.fetch("RUBY_OTHER")\nend',
+        'test.php': '<?php function run(){ $x=getenv("PHP_KEY"); $y=$_ENV["PHP_OTHER"]; }',
+        'test.c': 'void run(){char *x=getenv("C_KEY");}',
+        'test.cpp': 'void run(){auto x=std::getenv("CPP_KEY");}',
+        'test.cs': 'class A { void run(){ var x=Environment.GetEnvironmentVariable("CS_KEY"); }}',
+        'test.kt': 'fun run(){val x = System.getenv("KT_KEY")}',
+        'test.swift': 'func run() { let x = ProcessInfo.processInfo.environment["SWIFT_KEY"] }',
+    }
+    for path, content in examples.items():
+        (tmp_path / path).write_text(content)
+    result = detect_env_reads(tmp_path)
+    assert {x['name'] for x in result['reads']} == {'RUST_KEY', 'RUBY_KEY', 'RUBY_OTHER', 'PHP_KEY', 'PHP_OTHER', 'C_KEY', 'CPP_KEY', 'CS_KEY', 'KT_KEY', 'SWIFT_KEY'}
+    assert all(x['symbol'] == 'run' for x in result['reads'])
+    assert not result['read_coverage']['skipped_files']
+
+
+def test_kubernetes_envfrom_joins_only_matching_namespace_and_never_secret_values(tmp_path):
+    (tmp_path / 'config.yaml').write_text('''apiVersion: v1
+kind: ConfigMap
+metadata: {name: app-config, namespace: prod}
+data: {HOST: secret-value}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: credentials, namespace: prod}
+stringData: {TOKEN: another-secret}
+''')
+    (tmp_path / 'pod.yaml').write_text('''apiVersion: v1
+kind: Pod
+metadata: {name: app, namespace: prod}
+spec:
+  containers:
+  - name: app
+    envFrom:
+    - configMapRef: {name: app-config}
+      prefix: APP_
+    - secretRef: {name: credentials}
+''')
+    result = detect_declarations(tmp_path)
+    sites = result['declaration_sites']
+    assert {(x['name'], x['format']) for x in sites} == {('APP_HOST','kubernetes-envFrom'), ('TOKEN','kubernetes-envFrom')}
+    assert all(x['confidence'] == 'matched' and x['definition_source'] == 'config.yaml' for x in sites)
+    assert 'secret-value' not in str(result) and 'another-secret' not in str(result)
+
+
+def test_targeted_query_filters_names_and_preserves_coverage():
+    from aletheore.query import find_environment_variables
+    block = {'declared': [{'name':'FOO','source':'.env.example'}, {'name':'BAR','source':'compose.yml'}],
+             'reads':[{'name':'FOO','kind':'environment'}, {'name':'BAR','kind':'flag'}],
+             'declaration_sites':[], 'matches':[], 'read_coverage':{'languages':['python']}}
+    result = find_environment_variables({'repository':{'environment_variables':block}}, 'FOO')
+    assert [item['name'] for item in result['reads']] == ['FOO']
+    assert [item['name'] for item in result['declared']] == ['FOO']
+    assert result['read_coverage'] == block['read_coverage']
+    assert find_environment_variables({'repository':{'environment_variables':block}}, None) == block
+
+
+def test_chained_calls_do_not_duplicate_read_sites(tmp_path):
+    (tmp_path / 'main.rs').write_text('fn run() { let x = std::env::var_os("TOKEN").map(foo).filter(bar); }')
+    (tmp_path / 'app.py').write_text('import os\ndef run():\n return os.getenv("TOKEN", "fallback").strip().lower()\n')
+    reads = detect_env_reads(tmp_path)['reads']
+    assert [(r['source'], r['name']) for r in reads] == [('app.py','TOKEN'), ('main.rs','TOKEN')]
+
+
+def test_laravel_environment_helper_and_go_feature_flag(tmp_path):
+    (tmp_path / 'app.php').write_text('<?php function run(){ return env("APP_KEY", "secret"); }')
+    (tmp_path / 'app.go').write_text('package app\nfunc run(){ client.BoolVariation("new-ui", user, false) }')
+    reads = detect_env_reads(tmp_path)['reads']
+    assert {(r['name'], r['kind']) for r in reads} == {('APP_KEY','environment'), ('new-ui','flag')}
+    assert 'secret' not in str(reads)
+
+
+def test_flag_methods_in_php_and_swift(tmp_path):
+    (tmp_path / 'flags.php').write_text('<?php function run() { return $client->variation("flag-name", $user, false); }')
+    (tmp_path / 'flags.swift').write_text('func run() { let x = client.boolVariation(forKey: "swift-flag", defaultValue: false) }')
+    reads = detect_env_reads(tmp_path)['reads']
+    assert {(r['name'], r['kind']) for r in reads} == {('flag-name','flag'), ('swift-flag','flag')}
+
+
+def test_arrow_function_is_reported_as_the_enclosing_symbol(tmp_path):
+    (tmp_path / 'app.ts').write_text('const serve = () => process.env.PORT;\n')
+    reads = detect_env_reads(tmp_path)['reads']
+    assert len(reads) == 1 and reads[0]['symbol'] == 'serve'
+
+
+def test_environment_read_after_former_source_limit_is_reported(tmp_path):
+    (tmp_path / 'large.py').write_text(
+        '#' + ('x' * (2 * 1024 * 1024)) + '\nimport os\nTOKEN = os.getenv("LATE_TOKEN")\n',
+        encoding='utf-8',
+    )
+
+    result = detect_env_reads(tmp_path)
+
+    assert [(item['name'], item['source']) for item in result['reads']] == [('LATE_TOKEN', 'large.py')]
+
+
+def test_missing_envfrom_target_is_reported_as_unresolved(tmp_path):
+    (tmp_path / 'pod.yaml').write_text('''apiVersion: v1
+kind: Pod
+metadata: {name: app}
+spec:
+  containers:
+  - name: app
+    envFrom:
+    - secretRef: {name: external-secret}
+''')
+    result = detect_declarations(tmp_path)
+    assert result['declaration_sites'] == []
+    assert result['declaration_coverage']['unresolved_env_from'] == [
+        {'source':'pod.yaml', 'line':8, 'kind':'Secret', 'name':'external-secret'}]

@@ -1,0 +1,19 @@
+rules:
+  - id: ruby-ldap-injection
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-90"
+      taint_source_models: [ruby.rails_request_params]
+      references:
+        - https://cwe.mitre.org/data/definitions/90.html
+        - https://owasp.org/www-community/attacks/LDAP_Injection
+      fix: "Escape LDAP filter assertion values with the library API and keep filter structure server-controlled."
+    message: Request data reaches an LDAP filter constructor; escape assertion values and keep filter structure server-controlled.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Net::LDAP::Filter.construct($FILTER)
+          - pattern: LDAP::Filter.construct($FILTER)

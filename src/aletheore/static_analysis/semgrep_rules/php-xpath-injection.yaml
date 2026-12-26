@@ -1,0 +1,21 @@
+rules:
+  - id: php-xpath-injection
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      taint_source_models: [php.web_request_fields]
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep the XPath expression fixed and avoid concatenating request values into query text."
+    message: PHP request data reaches a DOMXPath expression; keep XPath structure server controlled and validate any dynamic values.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $XPATH->query($EXPRESSION, ...)
+              - pattern: $XPATH->evaluate($EXPRESSION, ...)
+          - focus-metavariable: $EXPRESSION

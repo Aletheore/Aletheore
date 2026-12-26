@@ -1,0 +1,368 @@
+rules:
+  - id: header-log-injection-python-hint
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers, logs, and event streams; use structured logging and framework-safe event encoding."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header, log, or event-stream sink; reject control characters and encode event data safely.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RESPONSE.headers[$KEY] = $VALUE
+          - pattern: $RESPONSE.set_header($KEY, $VALUE)
+          - patterns:
+              - pattern: $LOGGER.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(error|warn|warning|info|debug|critical|exception|log)$'
+          - patterns:
+              - pattern: logging.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(error|warn|warning|info|debug|critical|exception|log)$'
+
+  - id: header-log-injection-javascript-hint
+    languages: [javascript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mts"
+        - "**/*.cts"
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RES.setHeader($KEY, $VALUE)
+          - pattern: $RES.append($KEY, $VALUE)
+      - patterns:
+          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(error|warn|info|debug|log|trace|fatal|critical|exception)$'
+
+  - id: header-log-injection-typescript-hint
+    languages: [typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - javascript.web_request_fields
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RES.setHeader($KEY, $VALUE)
+          - pattern: $RES.append($KEY, $VALUE)
+      - patterns:
+          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(error|warn|info|debug|log|trace|fatal|critical|exception)$'
+
+  - id: header-log-injection-go-hint
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.URL.Query().Get(...)
+          - pattern: $REQ.FormValue(...)
+          - pattern: $REQ.Header.Get(...)
+          - pattern: $REQ.Header.Values(...)
+          - pattern: $REQ.PathValue(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $WRITER.Header().Set($KEY, $VALUE)
+          - pattern: $WRITER.Header().Add($KEY, $VALUE)
+          - pattern: log.Printf($FORMAT, $VALUE, ...)
+      - patterns:
+          - pattern: $LOGGER.$METHOD(..., $VALUE, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(Debug|Info|Warn|Warning|Error|Fatal|Panic|Trace|Critical)(f|ln)?$'
+
+  - id: header-log-injection-rust-hint
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Remove CR and LF from untrusted log fields or use structured logging with safe field encoding."
+      references: ["https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach a log sink; remove control characters or use structured logging.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.uri().query()
+          - pattern: std::env::args().$METHOD(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: tracing::info!($VALUE, ...)
+          - pattern: tracing::info!(..., $VALUE, ...)
+          - pattern: log::info!($VALUE, ...)
+          - pattern: log::info!(..., $VALUE, ...)
+
+  - id: header-log-injection-java-hint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RES.setHeader($KEY, $VALUE)
+          - pattern: $RES.addHeader($KEY, $VALUE)
+          - pattern: $LOGGER.error($VALUE, ...)
+          - pattern: $LOGGER.warn($VALUE, ...)
+          - pattern: $LOGGER.info($VALUE, ...)
+          - pattern: $LOGGER.debug($VALUE, ...)
+          - pattern: $LOGGER.trace($VALUE, ...)
+          - pattern: $LOGGER.fatal($VALUE, ...)
+          - pattern: $LOGGER.log($VALUE, ...)
+          - pattern: System.out.println($VALUE)
+          - pattern: System.err.println($VALUE)
+
+  - id: header-log-injection-kotlin-hint
+    languages: [kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.receiveText()
+      - pattern: call.receiveParameters()[...]
+      - pattern: call.receive<String>()
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RES.setHeader($KEY, $VALUE)
+          - pattern: $RES.addHeader($KEY, $VALUE)
+          - pattern: call.response.headers.append($KEY, $VALUE)
+          - patterns:
+              - pattern: $LOGGER.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: (?i)^(error|warn|info|debug|trace|fatal|log)$
+
+  - id: header-log-injection-ruby-hint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF in header and log values; encode Server-Sent Events data as one field so input cannot create new fields or events."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header, log, or event stream; reject CR/LF and encode event data as one field.
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[...]
+          - pattern: request.headers[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RESPONSE.headers[$KEY] = $VALUE
+          - patterns:
+              - pattern: $OUTPUT << $VALUE
+              - pattern-inside: |
+                  stream :keep_open do |$OUTPUT|
+                    ...
+                  end
+          - patterns:
+              - pattern: $OUTPUT << $VALUE
+              - pattern-inside: |
+                  connections.each do |$OUTPUT|
+                    ...
+                  end
+          - patterns:
+              - pattern: $LOGGER.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: (?i)^(error|warn|info|debug|trace|fatal|log)$
+          - patterns:
+              - pattern: Rails.logger.$METHOD($VALUE, ...)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: (?i)^(error|warn|info|debug|trace|fatal|log)$
+
+  - id: header-log-injection-php-hint
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - php.web_request_fields
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: header($VALUE)
+          - pattern: error_log($VALUE, ...)
+
+  - id: header-log-injection-c-hint
+    languages: [c]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: curl_slist_append($LIST, $VALUE)
+          - pattern: syslog($LEVEL, $FORMAT, $VALUE, ...)
+
+  - id: header-log-injection-cpp-hint
+    languages: [cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: curl_slist_append($LIST, $VALUE)
+          - pattern: syslog($LEVEL, $FORMAT, $VALUE, ...)
+
+  - id: header-log-injection-csharp-hint
+    languages: [csharp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[$KEY]
+          - pattern: Request.Form[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Response.Headers.Add($KEY, $VALUE)
+          - pattern: Response.Headers[$KEY] = $VALUE
+          - pattern: $LOGGER.$METHOD($VALUE, ...)
+
+  - id: header-log-injection-swift-hint
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: [CWE-113, CWE-117]
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
+      references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
+    message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    pattern-sources:
+      - pattern-either:
+          - pattern: CommandLine.arguments[$INDEX]
+          - pattern: $REQ.queryParameters[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: '$RESPONSE.setValue($VALUE, forHTTPHeaderField: $KEY)'
+          - pattern: print($VALUE, ...)
+          - pattern: NSLog($VALUE, ...)
+

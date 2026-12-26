@@ -1,0 +1,15 @@
+# ruleid: kubernetes-container-missing-resource-limits ruleid: kubernetes-container-missing-health-probe
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      seccompProfile: # ruleid: kubernetes-seccomp-unconfined
+        type: Unconfined
+      # ruleid-next-line: container-host-access-enabled
+      hostNetwork: true
+      containers:
+        - name: app
+          securityContext:
+            runAsUser: 0 # ruleid: kubernetes-container-runs-as-root
+            allowPrivilegeEscalation: true # ruleid: kubernetes-privilege-escalation-enabled

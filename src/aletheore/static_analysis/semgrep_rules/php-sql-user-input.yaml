@@ -1,0 +1,46 @@
+rules:
+  - id: php-sql-user-input
+    languages: [php]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-89"
+      confidence: MEDIUM
+      taint_source_models: [php.web_request_fields]
+      taint_sanitizer_models: [php.sql_string_sanitizer]
+      references:
+        - https://www.php.net/manual/en/mysqli.prepare.php
+        - https://www.php.net/manual/en/pdo.prepare.php
+        - https://owasp.org/www-community/attacks/SQL_Injection
+      fix: 'Use prepared statements with bound parameters instead of concatenating request data into SQL.'
+    message: >-
+      Request data from PHP superglobals (`$_GET`, `$_POST`, `$_REQUEST`, or
+      `$_COOKIE`) flows into a `mysqli_query`, `mysql_query`, or PDO
+      `query`/`exec` SQL string without escaping or integer casting. Use a
+      prepared statement with bound parameters (`prepare` + `bind_param` or
+      `execute`) instead of concatenating or interpolating user input into SQL.
+      Note that escaping helpers like `mysqli_real_escape_string` only protect
+      quoted string literals and are not safe in unquoted SQL contexts.
+    mode: taint
+    pattern-sinks:
+      - patterns:
+          - pattern: $FUNC($CONN, $SQL, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: '(?i)^\\?(mysqli_query|mysqli_real_query|mysqli_multi_query)$'
+          - focus-metavariable: $SQL
+      - patterns:
+          - pattern: $FUNC($SQL, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: '(?i)^\\?mysql_query$'
+          - focus-metavariable: $SQL
+      - patterns:
+          - pattern-either:
+              - pattern: $OBJ->query($SQL, ...)
+              - pattern: $OBJ->exec($SQL, ...)
+          - focus-metavariable: $SQL
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"

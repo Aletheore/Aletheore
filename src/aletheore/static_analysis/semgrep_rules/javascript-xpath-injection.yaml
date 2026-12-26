@@ -1,0 +1,19 @@
+rules:
+  - id: javascript-xpath-injection
+    languages: [javascript, typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      taint_source_models: [javascript.browser_url_input]
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep XPath expressions fixed and select nodes through safe variables or structured DOM APIs instead of concatenating URL input."
+    message: Browser URL data reaches an XPath expression; keep the expression server-controlled and bind variable values safely.
+    pattern-sinks:
+      - patterns:
+          - pattern: $DOCUMENT.evaluate($EXPRESSION, ...)
+          - focus-metavariable: $EXPRESSION
