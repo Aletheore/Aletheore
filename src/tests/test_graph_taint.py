@@ -15886,6 +15886,70 @@ def test_c_cpp_native_graph_tracks_http_request_source_to_sql(tmp_path, suffix, 
     assert finding["path"] == f"helper{suffix}"
 
 
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        (
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            True,
+        ),
+        (
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", "https://trusted.example"); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            False,
+        ),
+        (
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response, struct MHD_Response *other) { '
+            'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
+            'MHD_add_response_header(other, "Access-Control-Allow-Credentials", "true"); }\n',
+            False,
+        ),
+        (
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *query = MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "Origin"); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", query); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            False,
+        ),
+    ],
+)
+def test_c_graph_tracks_credentialed_cors_origin_reflection(tmp_path, source, expected):
+    repo = _c_repo(tmp_path, ".c", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+
+    cors = [item for item in findings if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    if expected:
+        assert cors[0]["cwe"] == ["CWE-942"]
+        assert cors[0]["evidence_type"] == "internal_graph_taint_candidate"
+    assert skipped == []
+
+
+def test_c_cpp_graph_cors_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _c_repo(
+        tmp_path,
+        ".c",
+        'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+        'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
+        'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
+        'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+        "",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert finding["cwe"] == ["CWE-942"]
+    assert result["dataflow_paths"][0]["category"] == "request-input-to-cors-origin-reflection"
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

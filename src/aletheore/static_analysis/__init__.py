@@ -594,6 +594,8 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "c-cpp-graph-external-input-path-traversal"
                         else "external-input-to-sql-injection"
                         if finding.get("rule_id") == "c-cpp-graph-cross-file-sql-injection"
+                        else "request-input-to-cors-origin-reflection"
+                        if finding.get("rule_id") == "c-cpp-graph-cors-origin-reflection"
                         else "external-input-to-xxe"
                         if finding.get("rule_id") == "c-cpp-graph-xxe"
                         else "external-input-to-log-injection"
@@ -831,6 +833,7 @@ def annotate_route_reachable_findings(
                             "php-graph-cors-origin-reflection",
                             "ruby-graph-cors-origin-reflection",
                             "rust-graph-cors-origin-reflection",
+                            "c-cpp-graph-cors-origin-reflection",
                         }
                         else "request-input-to-header-log-injection"
                         if finding.get("rule_id") in {

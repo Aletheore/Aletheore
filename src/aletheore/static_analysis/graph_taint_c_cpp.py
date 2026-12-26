@@ -3754,6 +3754,73 @@ def _c_header_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     return False
 
 
+def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
+    """Match libmicrohttpd Origin reflection with credentials on one response.
+
+    This intentionally requires the concrete libmicrohttpd header API and an
+    explicit Origin lookup in the same function. It avoids turning arbitrary
+    external input or a header on another response into a CORS finding.
+    """
+    source = function["source"]
+    called = re.sub(r"\s+", "", _text(source, call.child_by_field_name("function")))
+    if called.rsplit("::", 1)[-1] != "MHD_add_response_header":
+        return False
+    args = _arguments(call)
+    if len(args) < 3:
+        return False
+
+    def literal(node) -> str:
+        return _text(source, node).strip().strip("\"'").lower()
+
+    if literal(args[1]) != "access-control-allow-origin":
+        return False
+
+    origin_names: set[str] = set()
+    for assignment in function["assignments"]:
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        if right is None:
+            continue
+        expression = _text(source, right)
+        if not re.search(
+            r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
+            expression,
+            re.IGNORECASE,
+        ):
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
+        ident = _decl_identifier(left)
+        if ident is not None:
+            origin_names.add(_text(source, ident))
+
+    value = args[2]
+    direct_origin = bool(re.search(
+        r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
+        _text(source, value),
+        re.IGNORECASE,
+    ))
+    if not direct_origin and (not origin_names or not _contains(value, source, origin_names & tainted)):
+        return False
+
+    response = _text(source, args[0]).strip()
+    if not response:
+        return False
+    for other in function["calls"]:
+        if other.start_byte == call.start_byte:
+            continue
+        other_name = re.sub(r"\s+", "", _text(source, other.child_by_field_name("function")))
+        if other_name.rsplit("::", 1)[-1] != "MHD_add_response_header":
+            continue
+        other_args = _arguments(other)
+        if (
+            len(other_args) >= 3
+            and _text(source, other_args[0]).strip() == response
+            and literal(other_args[1]) == "access-control-allow-credentials"
+            and literal(other_args[2]) == "true"
+        ):
+            return True
+    return False
+
+
 def _c_cpp_html_candidates(
     call_graph: CallGraph,
     unique: dict[tuple[str, str], dict],
@@ -4015,7 +4082,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         log_flow = _log_sink_tainted(current, sink, tainted)
                         sensitive_log_flow = _sensitive_log_sink_tainted(current, sink, sensitive_names)
                         header_flow = _c_header_sink_tainted(current, sink, tainted)
-                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not xxe and not log_flow and not header_flow and not sensitive_log_flow:
+                        cors_flow = _c_cors_origin_sink_tainted(current, sink, tainted)
+                    if not vulnerable and not ssrf and not command and not path_flow and not sql and not xxe and not log_flow and not header_flow and not sensitive_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
                     rule_id = (
@@ -4024,6 +4092,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         "c-cpp-graph-cross-file-command-injection" if command else
                         "c-cpp-graph-external-input-path-traversal" if path_flow else
                         "c-cpp-graph-cross-file-sql-injection" if sql else
+                        "c-cpp-graph-cors-origin-reflection" if cors_flow else
                         "c-cpp-graph-xxe" if xxe else
                         "c-cpp-graph-header-injection" if header_flow else
                         "c-cpp-graph-log-injection" if log_flow else
@@ -4049,15 +4118,16 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if command else "External input may reach a C/C++ filesystem path through resolved calls"
                             if path_flow else "External input may reach a C/C++ SQL text argument through resolved calls"
                             if sql else "External XML input may reach a libxml2 parser with DTD or entity processing enabled"
-                            if xxe else "External input may reach a CGI response header through resolved C/C++ calls"
+                            if xxe else "The request Origin may be reflected into a credentialed CORS response"
+                            if cors_flow else "External input may reach a CGI response header through resolved C/C++ calls"
                             if header_flow else "External input may reach a C/C++ log message through resolved calls"
                             if log_flow else "External input may reach an unbounded C/C++ buffer operation through resolved calls"
                             if cwe != "CWE-134" else "External input may control a C/C++ format string through resolved calls"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow and not log_flow else "CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-611" if xxe else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
+                        "cwe": ["CWE-532" if sensitive_log_flow and not log_flow else "CWE-918" if ssrf else "CWE-78" if command else "CWE-22" if path_flow else "CWE-89" if sql else "CWE-942" if cors_flow else "CWE-611" if xxe else "CWE-113" if header_flow else "CWE-117" if log_flow else (cwe or "CWE-120")],
                         "confidence": "LOW", "hint": True,
-                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or xxe or log_flow or header_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
+                        "evidence_type": "internal_graph_taint_candidate" if ssrf or command or path_flow or sql or xxe or log_flow or header_flow or cors_flow or cwe == "CWE-134" else "internal_graph_memory_candidate",
                         "request_input_flow": True, "path": current["path"], "line": line,
                         "message": (
                             "Sensitive external data reaches a C/C++ log sink through Aletheore's resolved call graph; redact credentials and avoid logging request bodies."
@@ -4067,7 +4137,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
                             if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
                             if sql else "External XML input reaches a libxml2 parser with DTD or entity processing enabled; disable those options or use XML_PARSE_NO_XXE."
-                            if xxe else "External C/C++ input reaches a CGI response header through Aletheore's resolved call graph; reject or encode CR and LF before writing header values."
+                            if xxe else "The request Origin is reflected into Access-Control-Allow-Origin while credentials are enabled on the same libmicrohttpd response; validate Origin against an explicit allowlist."
+                            if cors_flow else "External C/C++ input reaches a CGI response header through Aletheore's resolved call graph; reject or encode CR and LF before writing header values."
                             if header_flow else "External C/C++ input reaches a C/C++ log message through Aletheore's resolved call graph; remove or encode CR and LF before logging untrusted values."
                             if log_flow else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
                             if cwe != "CWE-134" else "External C/C++ input may control a printf-family format string through Aletheore's resolved call graph; use a fixed format such as %s."
