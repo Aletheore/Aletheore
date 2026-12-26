@@ -2283,3 +2283,58 @@ end
     unique = {c["name"]: c["unique"] for c in schema["tables"][0]["columns"]}
     assert not unique["email"]
     assert any("remove_unique_constraint" in u["statement"] for u in schema["unsupported"])
+
+
+def test_unresolved_interpolations_in_lists_batch_execute_and_explicit_overrides_report_unsupported(tmp_path):
+    repo = write_files(tmp_path, {
+        "app/migrations/0001_initial.py": """
+from django.db import migrations, models
+
+class Migration(migrations.Migration):
+    operations = [
+        migrations.CreateModel(name=f"Dyn{suffix}", fields=[("id", models.AutoField(primary_key=True))]),
+        migrations.CreateModel(
+            name="Post",
+            fields=[
+                ("id", models.AutoField(primary_key=True)),
+                ("author", models.ForeignKey("User", to_field=f"slug_{suffix}", on_delete=models.CASCADE)),
+                ("legacy", models.CharField(max_length=10, db_column=f"col_{suffix}")),
+            ],
+        ),
+        migrations.RunSQL(["CREATE TABLE a (id INT)", f"DROP TABLE {name}"]),
+    ]
+""",
+        "alembic/versions/0001_init.py": """
+from alembic import op
+import sqlalchemy as sa
+
+revision = "abc123"
+down_revision = None
+
+def upgrade():
+    op.create_table(f"tbl_{suffix}", sa.Column("id", sa.Integer))
+    with op.batch_alter_table("a") as batch_op:
+        batch_op.execute(f"ALTER TABLE {name} ADD COLUMN x INT")
+""",
+        "db/migrate/20260102000000_b.rb": """class B < ActiveRecord::Migration[7.0]
+  def change
+    create_table :reviews do |t|
+      t.references :reviewer, foreign_key: { to_table: "users_#{suffix}" }
+    end
+  end
+end
+""",
+    })
+    schema = extract_schema(repo, ["app/migrations", "alembic/versions", "db/migrate"])
+    assert schema["relations"] == []
+    assert any(t["name"] == "a" for t in schema["tables"])
+    django_events, _ = extract_django_migrations(repo, ["app/migrations"])
+    assert any(e["kind"] == "raw_sql" and "CREATE TABLE a" in e["sql"] for e in django_events)
+    stmts = "\n".join(u["statement"] for u in schema["unsupported"])
+    assert "CreateModel" in stmts
+    assert "RunSQL" in stmts
+    assert "to_field" in stmts
+    assert "db_column" in stmts
+    assert "op.create_table" in stmts
+    assert "batch_op.execute" in stmts
+    assert "to_table" in stmts
