@@ -32,8 +32,14 @@ _SEVERITY_MAP = {"HIGH": "critical", "MEDIUM": "major", "LOW": "minor"}
 _FIRST_INT_RE = re.compile(r"\d+")
 
 
-def _first_line_number(raw: str) -> int:
-    match = _FIRST_INT_RE.search(raw or "")
+def _first_line_number(raw: object) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return 0
+    if isinstance(raw, int):
+        return raw if raw >= 0 else 0
+    if not isinstance(raw, str):
+        return 0
+    match = _FIRST_INT_RE.search(raw)
     return int(match.group()) if match else 0
 
 
@@ -107,9 +113,26 @@ def check_gosec(repo_path: Path, timeout: int | None = None) -> dict:
             "findings": [],
         }
 
+    if not isinstance(payload, dict):
+        return {
+            "checked": False,
+            "reason": f"gosec produced a non-object report: {type(payload).__name__}",
+            "findings": [],
+        }
+
+    issues = payload.get("Issues")
+    if issues is None:
+        issues = []
+    if not isinstance(issues, list):
+        return {"checked": False, "reason": "gosec produced a report whose issue list is not a list", "findings": []}
+
     findings = []
-    for item in payload.get("Issues", []):
+    for item in issues:
+        if not isinstance(item, dict):
+            continue
         raw_file = item.get("file", "")
+        if not isinstance(raw_file, str):
+            raw_file = ""
         # gosec's "file" is an absolute path (confirmed live) - relativize
         # so paths line up with every other tool's `path` field and with
         # the diff-scoping this evidence feeds elsewhere in the pipeline.
@@ -121,7 +144,7 @@ def check_gosec(repo_path: Path, timeout: int | None = None) -> dict:
         # joinable regardless of the scanning host's OS.
         try:
             rel_path = Path(raw_file).resolve().relative_to(repo_path.resolve()).as_posix()
-        except ValueError:
+        except (ValueError, OSError, RuntimeError):
             rel_path = raw_file
         findings.append(
             {

@@ -184,3 +184,42 @@ def test_check_gosec_does_not_report_a_crash_as_a_clean_scan(tmp_path):
         assert result["findings"] == []
         assert "without any output" in result["reason"]
         assert "panic: runtime error" in result["reason"]
+
+
+def test_check_gosec_rejects_non_object_report_and_handles_malformed_issues(tmp_path):
+    (tmp_path / "main.go").write_text("package main\n")
+
+    with patch("aletheore.static_analysis.gosec_scanner.shutil.which", return_value="/usr/bin/gosec"), \
+         patch("aletheore.static_analysis.gosec_scanner.subprocess.run", return_value=_mock_run(0, stdout="[]")):
+        bad = check_gosec(tmp_path)
+    assert bad["checked"] is False
+    assert "non-object report" in bad["reason"]
+
+    null_issues = _mock_run(0, stdout=json.dumps({"Issues": None}))
+    with patch("aletheore.static_analysis.gosec_scanner.shutil.which", return_value="/usr/bin/gosec"), \
+         patch("aletheore.static_analysis.gosec_scanner.subprocess.run", return_value=null_issues):
+        res_null = check_gosec(tmp_path)
+    assert res_null["checked"] is True
+    assert res_null["findings"] == []
+
+    mixed = _mock_run(1, stdout=json.dumps({"Issues": [
+        None,
+        "bad",
+        {"severity": "HIGH", "rule_id": "G101", "details": "d", "file": str(tmp_path / "main.go"), "line": 42},
+        {"severity": "LOW", "rule_id": "G102", "details": "d2", "file": "bad\x00path", "line": True},
+    ]}))
+    with patch("aletheore.static_analysis.gosec_scanner.shutil.which", return_value="/usr/bin/gosec"), \
+         patch("aletheore.static_analysis.gosec_scanner.subprocess.run", return_value=mixed):
+        res_mixed = check_gosec(tmp_path)
+    assert res_mixed["checked"] is True
+    assert len(res_mixed["findings"]) == 2
+    assert res_mixed["findings"][0]["line"] == 42
+    assert res_mixed["findings"][1]["line"] == 0
+
+
+def test_check_gosec_does_not_call_a_malformed_issue_list_a_clean_scan(tmp_path):
+    (tmp_path / "main.go").write_text("package main\n")
+    with patch("aletheore.static_analysis.gosec_scanner.shutil.which", return_value="/usr/bin/gosec"), \
+         patch("aletheore.static_analysis.gosec_scanner.subprocess.run", return_value=_mock_run(0, stdout='{"Issues": "oops"}')):
+        result = check_gosec(tmp_path)
+    assert result["checked"] is False
