@@ -36,6 +36,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_header_log_sanitizer,
     is_html_sanitizer,
     is_ldap_filter_sanitizer,
+    is_path_containment_guard,
     is_structured_json_source,
     is_sensitive_request_source,
     request_source_text,
@@ -644,6 +645,7 @@ def _ruby_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
         return any(
             not (path.type == "call" and _ruby_is_path_sanitizer(path, function.source))
             and (_ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+            and not _ruby_path_is_proven_contained(function, path, call, tainted)
             for path in paths
         )
     if method not in {"read", "binread", "open", "write", "binwrite", "delete", "unlink", "chmod", "chown"}:
@@ -657,8 +659,114 @@ def _ruby_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(
         not (path.type == "call" and _ruby_is_path_sanitizer(path, function.source))
         and (_ruby_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        and not _ruby_path_is_proven_contained(function, path, call, tainted)
         for path in paths
     )
+
+
+def _ruby_path_is_proven_contained(function: _Function, sink_path, sink, tainted: set[str]) -> bool:
+    """Prove a realpathed Ruby candidate is under a realpathed fixed root."""
+    if sink_path.type != "identifier" or not is_path_containment_guard("ruby", "realpath"):
+        return False
+    source = function.source
+    candidate_name = _text(source, sink_path)
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return False
+
+    def call_is(node, receiver: str, method: str) -> bool:
+        return (
+            node is not None and node.type == "call"
+            and _text(source, node.child_by_field_name("receiver")) == receiver
+            and _ruby_call_name(node, source).casefold() == method.casefold()
+        )
+
+    def direct_statement(node, block):
+        current = node
+        while current is not None and current.parent != block:
+            current = current.parent
+        return current if current is not None and current.parent == block else None
+
+    assignments = [node for node in _walk(body) if node.type == "assignment"]
+    for candidate_assignment in assignments:
+        left = candidate_assignment.child_by_field_name("left")
+        right = candidate_assignment.child_by_field_name("right")
+        if (
+            left is None or left.type != "identifier" or _text(source, left) != candidate_name
+            or not call_is(right, "::File", "realpath")
+        ):
+            continue
+        if not is_path_containment_guard("ruby", "join"):
+            continue
+        candidate_args = _ruby_arguments(right)
+        join_call = candidate_args[0] if len(candidate_args) == 1 else None
+        if not call_is(join_call, "::File", "join"):
+            continue
+        join_args = _ruby_arguments(join_call)
+        if len(join_args) < 2 or join_args[0].type != "identifier":
+            continue
+        root_name = _text(source, join_args[0])
+        if not any(_ruby_is_source(arg, source) or _contains_identifier(arg, source, tainted) for arg in join_args[1:]):
+            continue
+
+        root_assignments = []
+        for assignment in assignments:
+            root_left = assignment.child_by_field_name("left")
+            root_right = assignment.child_by_field_name("right")
+            if (
+                root_left is None or root_left.type != "identifier" or _text(source, root_left) != root_name
+                or not call_is(root_right, "::File", "realpath")
+            ):
+                continue
+            root_args = _ruby_arguments(root_right)
+            if len(root_args) == 1 and root_args[0].type == "string" and re.match(r'^"/(?:[^"\\]|\\.)*"$', _text(source, root_args[0])):
+                root_assignments.append(assignment)
+        prior_roots = [item for item in root_assignments if item.start_byte < candidate_assignment.start_byte]
+        if not prior_roots:
+            continue
+        root_assignment = max(prior_roots, key=lambda item: item.start_byte)
+
+        for guard in (item for item in _walk(body) if item.type == "if"):
+            condition = guard.child_by_field_name("condition")
+            consequence = guard.child_by_field_name("consequence")
+            if condition is None or consequence is None or not call_is(condition, candidate_name, "start_with?"):
+                continue
+            if not is_path_containment_guard("ruby", "start_with?"):
+                continue
+            guard_args = _ruby_arguments(condition)
+            if len(guard_args) != 1 or guard_args[0].type != "binary":
+                continue
+            prefix = guard_args[0]
+            prefix_left, prefix_right = prefix.child_by_field_name("left"), prefix.child_by_field_name("right")
+            if (
+                prefix_left is None or prefix_left.type != "identifier" or _text(source, prefix_left) != root_name
+                or prefix_right is None or _text(source, prefix_right) != "::File::SEPARATOR"
+            ):
+                continue
+            if not (consequence.start_byte <= sink.start_byte < consequence.end_byte):
+                continue
+            if not (
+                direct_statement(root_assignment, body)
+                and direct_statement(candidate_assignment, body)
+                and root_assignment.end_byte <= candidate_assignment.start_byte < guard.start_byte
+            ):
+                continue
+            changed = False
+            for assignment in assignments:
+                if not root_assignment.start_byte < assignment.start_byte < sink.start_byte:
+                    continue
+                changed_left = assignment.child_by_field_name("left")
+                if changed_left is None or changed_left.type != "identifier":
+                    continue
+                changed_name = _text(source, changed_left)
+                if changed_name == root_name or (
+                    changed_name == candidate_name and assignment.start_byte > candidate_assignment.start_byte
+                ):
+                    changed = True
+                    break
+            if not changed:
+                return True
+    return False
 
 
 def _ruby_event_stream_writes(function: _Function):

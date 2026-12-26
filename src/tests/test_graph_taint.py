@@ -12272,6 +12272,66 @@ def test_ruby_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_pa
     assert finding["cwe"] == ["CWE-22"]
 
 
+@pytest.mark.parametrize(
+    ("separator", "root_overwrite", "candidate_overwrite", "expected"),
+    [
+        ("::File::SEPARATOR", "", "", False),
+        ('""', "", "", True),
+        ("::File::SEPARATOR", "root = name", "", True),
+        ("::File::SEPARATOR", "", "candidate = name", True),
+    ],
+)
+def test_ruby_graph_realpath_prefix_proof_requires_exact_stable_values(
+    tmp_path, separator, root_overwrite, candidate_overwrite, expected,
+):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(name)\n    root = ::File.realpath("/srv/files")\n'
+        f'    {root_overwrite}\n'
+        '    candidate = ::File.realpath(::File.join(root, name))\n'
+        f'    if candidate.start_with?(root + {separator})\n      {candidate_overwrite}\n'
+        '      ::File.read(candidate)\n    end\n  end\nend\n',
+        "",
+    )
+    endpoints = [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{name}"}]
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    path_findings = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    path_flows = [item for item in evidence["dataflow_paths"] if item.get("category") == "request-input-to-path-traversal"]
+    assert bool(path_findings) is expected
+    assert bool(path_flows) is expected
+    assert evidence["tools_skipped"] == []
+
+
+def test_ruby_cross_file_realpath_prefix_proof_keeps_safe_cli_flow_quiet(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
+        'class Storage\n  def self.read(name)\n'
+        '    root = ::File.realpath("/srv/files")\n'
+        '    candidate = ::File.realpath(::File.join(root, name))\n'
+        '    if candidate.start_with?(root + ::File::SEPARATOR)\n'
+        '      ::File.read(candidate)\n    end\n  end\nend\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
+        repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    assert not [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    assert not [item for item in evidence["dataflow_paths"] if item.get("category") == "request-input-to-path-traversal"]
+    assert evidence["tools_skipped"] == []
+
+
 def test_ruby_graph_taint_does_not_treat_file_basename_as_safe_containment(tmp_path):
     repo = _ruby_repo(
         tmp_path,

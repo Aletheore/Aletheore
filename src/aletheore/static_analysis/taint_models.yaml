@@ -1509,6 +1509,7 @@ runtime_models:
     rails: ['\bparams\b', '\brequest\s*\.\s*(?:query_parameters|request_parameters)\b']
     sinatra: ['\b(?:params|request\s*\.\s*(?:GET|POST))\b']
     structured-json-sources: ['^\s*params\s*$', '^\s*request\s*\.\s*request_parameters\s*$', '^\s*params\s*\[\s*(?::\s*)?["\x27]?(?:filter|query|selector|criteria|conditions)["\x27]?\s*\]\s*$', '^\s*request\s*\.\s*request_parameters\s*\[\s*(?::\s*)?["\x27]?(?:filter|query|selector|criteria|conditions)["\x27]?\s*\]\s*$']
+    path-containment-guards: [realpath, join, "start_with?", SEPARATOR]
     ldap-filter-sanitizers: [Net::LDAP::Filter.escape]
     html-sanitizers: [CGI.escapeHTML, ERB::Util.html_escape, Rack::Utils.escape_html]
     header-log-sanitizers: [delete, gsub, tr]
