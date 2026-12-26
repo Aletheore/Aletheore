@@ -90,6 +90,56 @@ def _if_parts(node):
     return (condition, consequence) if condition is not None and consequence is not None else (None, None)
 
 
+def _terminates(node) -> bool:
+    if node.type in {"return_statement", "throw_statement", "break_statement", "continue_statement"}:
+        return True
+    if node.type in {"block", "statement_list"}:
+        return bool(node.named_children) and _terminates(node.named_children[-1])
+    return False
+
+
+def _rejects_check_failure(language: str, condition, initializer, source: bytes) -> bool:
+    if language == "python":
+        return condition.type == "not_operator"
+    if language in {"c", "cpp"}:
+        for node in _walk(condition):
+            if node.type != "binary_expression":
+                continue
+            operator = node.child_by_field_name("operator")
+            right = node.child_by_field_name("right")
+            if operator is None or right is None:
+                continue
+            if _text(source, operator) == "!=" and _text(source, right).strip() in {"0", "-1"}:
+                return True
+            if _text(source, operator) == "==" and _text(source, right).strip() == "-1":
+                return True
+    if language == "go" and initializer is not None:
+        operator = next((node for node in _walk(condition) if node.type == "binary_expression"), None)
+        left = initializer.child_by_field_name("left")
+        right = initializer.child_by_field_name("right")
+        if operator is None or left is None or right is None:
+            return False
+        operator_name = operator.child_by_field_name("operator")
+        if operator_name is None or _text(source, operator_name) != "!=":
+            return False
+        names = re.findall(r"\b[A-Za-z_]\w*\b", _text(source, left))
+        condition_text = _text(source, condition)
+        return bool(names) and names[-1] in condition_text and re.search(r"!=\s*nil\b", condition_text)
+    return False
+
+
+def _following_statement(node):
+    parent = node.parent
+    if parent is None:
+        return None
+    siblings = parent.named_children
+    try:
+        index = next(index for index, sibling in enumerate(siblings) if sibling == node)
+    except StopIteration:
+        return None
+    return siblings[index + 1] if index + 1 < len(siblings) else None
+
+
 def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
     source = read_bytes_or_none(path)
     if source is None:
@@ -120,11 +170,28 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         }
         if not checked:
             continue
-        for call in _walk(consequence):
+        sink_calls = [
+            call for call in _walk(consequence)
+            if call.type in _CALL_NODES and _sink_path(language, call, source) in checked
+        ]
+        following_use = False
+        initializer = statement.child_by_field_name("initializer")
+        if (
+            not sink_calls and _terminates(consequence)
+            and _rejects_check_failure(language, condition, initializer, source)
+        ):
+            following = _following_statement(statement)
+            if following is not None:
+                sink_calls = [
+                    call for call in _walk(following)
+                    if call.type in _CALL_NODES and _sink_path(language, call, source) in checked
+                ]
+                following_use = bool(sink_calls)
+        for call in sink_calls:
             if call.type not in _CALL_NODES:
                 continue
             used = _sink_path(language, call, source)
-            if used is None or used not in checked:
+            if used is None:
                 continue
             rule_id = {
                 "python": "python-check-then-use-race",
@@ -132,7 +199,7 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
                 "c": "c-check-then-use-race",
                 "cpp": "c-check-then-use-race",
             }[language]
-            location = call if language == "python" else statement
+            location = call if language == "python" or following_use else statement
             findings.append({
                 "tool": "aletheore_toctou",
                 "rule_id": rule_id,

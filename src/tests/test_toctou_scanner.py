@@ -94,3 +94,24 @@ def test_native_toctou_and_semgrep_same_site_merge(tmp_path: Path, filename, sou
     finding, = merged
     assert finding["tool"] == "aletheore_toctou"
     assert finding["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+@pytest.mark.parametrize(
+    "filename,source,expected",
+    [
+        ("app.py", "import os\ndef read(path):\n    if not os.path.exists(path): return\n    return open(path).read()\n", True),
+        ("app.py", "import os\ndef read(path):\n    if os.path.exists(path): return\n    return open(path).read()\n", False),
+        ("app.py", "import os\ndef read(path):\n    if not os.path.exists(path): return\n    path = other\n    return open(path).read()\n", False),
+        ("app.go", "package app\nfunc read(path string) { if _, err := os.Stat(path); err != nil { return }; os.Open(path) }\n", True),
+        ("app.go", "package app\nfunc read(path string) { if _, err := os.Stat(path); err == nil { return }; os.Open(path) }\n", False),
+        ("app.c", 'int f(char *path) { if (access(path, F_OK) != 0) return 0; return fopen(path, "r") != 0; }\n', True),
+        ("app.cpp", 'int f(char *path) { if (access(path, F_OK) == 0) return 0; return fopen(path, "r") != 0; }\n', False),
+    ],
+)
+def test_native_toctou_recognizes_fail_fast_check_then_use(tmp_path: Path, filename, source, expected):
+    (tmp_path / filename).write_text(source, encoding="utf-8")
+
+    result = check_toctou_paths(tmp_path)
+
+    assert bool(result["findings"]) is expected, result
+    assert result["tools_skipped"] == []
