@@ -706,7 +706,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             data = tomllib.loads(cargo_lock.read_text(encoding="utf-8", errors="ignore"))
         except tomllib.TOMLDecodeError:
             data = {}
-        packages = list_or_empty(data.get("package"))
+        packages = [pkg for pkg in list_or_empty(data.get("package")) if _has_name_and_version(pkg)]
         if packages:
             # Only crates.io packages may be queried as crates.io. Cargo writes no
             # source for the workspace's own crates and path dependencies, and
@@ -715,7 +715,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             return [
                 (pkg["name"], pkg["version"], "crates.io")
                 for pkg in packages
-                if _has_name_and_version(pkg) and pkg.get("source") in _CRATES_IO_SOURCES
+                if isinstance(pkg.get("source"), str) and pkg["source"] in _CRATES_IO_SOURCES
             ]
 
     cargo_toml = repo_path / "Cargo.toml"

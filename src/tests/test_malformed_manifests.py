@@ -40,7 +40,9 @@ _TOML_CASES = [
 ] + [
     ("Cargo.toml", body)
     for body in ('package = "x"', 'dependencies = "x"', 'dependencies = ["x"]', 'dev-dependencies = "x"', "[dependencies]\na = 1")
-] + [("Cargo.lock", body) for body in ('package = "x"', 'package = ["x"]', "package = 3", "[[package]]\nname = 1\nversion = 1")]
+] + [("Cargo.lock", body) for body in ('package = "x"', 'package = ["x"]', "package = 3", "[[package]]\nname = 1\nversion = 1",
+    '[[package]]\nname = "a"\nversion = "1.0.0"\nsource = ["x"]', '[[package]]\nname = "a"\nversion = "1.0.0"\nsource = {x = 1}',
+)]
 
 
 @pytest.mark.parametrize(("name", "body"), _JSON_CASES + _TOML_CASES)
@@ -54,8 +56,7 @@ def test_a_manifest_with_an_unexpected_shape_declares_nothing(tmp_path, name, bo
     detect_monorepo(tmp_path)
     _python_console_script_entry_points(tmp_path)
 
-    # What is returned goes into registry URLs and OSV queries.
-    assert all(isinstance(part, str) for pin in pins for part in pin)
+    assert pins == []
 
 
 @pytest.mark.parametrize(
@@ -89,3 +90,10 @@ def test_a_compose_file_without_a_services_mapping_lists_none(tmp_path, body):
     (tmp_path / "docker-compose.yml").write_text(body)
 
     assert detect_infrastructure(tmp_path)["docker_compose_services"] == []
+
+
+def test_cargo_toml_is_read_when_no_lockfile_entry_is_usable(tmp_path):
+    (tmp_path / "Cargo.lock").write_text("[[package]]\nname = 1\nversion = 1\n", encoding="utf-8")
+    (tmp_path / "Cargo.toml").write_text('[dependencies]\nserde = "1.0.0"\n', encoding="utf-8")
+
+    assert collect_pins(tmp_path)[0] == [("serde", "1.0.0", "crates.io")]
