@@ -17,6 +17,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Changed: the dead-code scan no longer reports a file that nothing imports when a resolved call reaches it from a file in use; such files are listed under `reachable_by_call`. A finding whose only callers are inferred stays, and names one ([#1537](https://github.com/Aletheore/Aletheore/issues/1537)).
 - Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
 - Fixed: a `requirements.txt` saved as UTF-16, as `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes it, is read as pip reads it. Its packages used to turn into one-letter names, so vulnerability, license and unused-dependency checks never saw them. A UTF-8 byte order mark no longer hides the first package.
+- Fixed: a manifest that parses but has an unexpected shape, such as `"dependencies": "models"` in `package.json` or an empty `services:` in `docker-compose.yml`, no longer stops the scan.
 - Fixed: Shield reads a UTF-16 requirements file the same way. The packages it declares count as declared, and an `--index-url` or `--extra-index-url` line in a file whose name starts with `requirements` marks the private index.
 
 ## 0.19.1 - 2026-12-24

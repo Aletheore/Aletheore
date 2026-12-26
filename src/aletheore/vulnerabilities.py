@@ -12,7 +12,7 @@ from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
-from aletheore.safe_io import decode_requirements
+from aletheore.safe_io import decode_requirements, dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
@@ -163,7 +163,11 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     except tomllib.TOMLDecodeError:
         return pins
 
-    for dependency in data.get("project", {}).get("dependencies", []):
+    project = dict_or_empty(data.get("project"))
+    tool = dict_or_empty(data.get("tool"))
+    poetry = dict_or_empty(tool.get("poetry"))
+
+    for dependency in list_or_empty(project.get("dependencies")):
         if not isinstance(dependency, str):
             continue
         pin = _parse_pep508_dependency(dependency)
@@ -183,7 +187,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # only under a dev/test extras group (`pytest-xdist==1.0` with a
     # real, published CVE) was invisible to CVE scanning entirely,
     # regardless of how out of date or risky it actually was.
-    optional_deps = data.get("project", {}).get("optional-dependencies", {})
+    optional_deps = project.get("optional-dependencies", {})
     if isinstance(optional_deps, dict):
         for group in optional_deps.values():
             if not isinstance(group, list):
@@ -200,7 +204,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # skipped because the group it names is read on its own.
     dependency_groups = data.get("dependency-groups", {})
     groups = list(dependency_groups.values()) if isinstance(dependency_groups, dict) else []
-    groups.append(data.get("tool", {}).get("uv", {}).get("dev-dependencies", []))
+    groups.append(dict_or_empty(tool.get("uv")).get("dev-dependencies"))
     for group in groups:
         if not isinstance(group, list):
             continue
@@ -211,7 +215,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             if pin:
                 pins.append(pin)
 
-    poetry_deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
+    poetry_deps = dict_or_empty(poetry.get("dependencies"))
     for name, value in poetry_deps.items():
         if name.lower() == "python":
             continue
@@ -219,7 +223,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pin:
             pins.append(pin)
 
-    poetry_dev_deps = data.get("tool", {}).get("poetry", {}).get("dev-dependencies", {})
+    poetry_dev_deps = dict_or_empty(poetry.get("dev-dependencies"))
     for name, value in poetry_dev_deps.items():
         if name.lower() == "python":
             continue
@@ -227,7 +231,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pin:
             pins.append(pin)
 
-    poetry_groups = data.get("tool", {}).get("poetry", {}).get("group", {})
+    poetry_groups = poetry.get("group", {})
     if isinstance(poetry_groups, dict):
         for group_config in poetry_groups.values():
             if not isinstance(group_config, dict):
@@ -422,8 +426,11 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             lock_data = json.loads(package_lock.read_text(encoding="utf-8", errors="ignore"))
         except json.JSONDecodeError:
             lock_data = {}
+        lock_data = dict_or_empty(lock_data)
         pins = []
-        for path, details in lock_data.get("packages", {}).items():
+        for path, details in dict_or_empty(lock_data.get("packages")).items():
+            if not isinstance(details, dict):
+                continue
             if not path.startswith("node_modules/"):
                 continue
             # A non-hoisted transitive dependency is keyed by its full nested
@@ -434,6 +441,8 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             # and npm records the real name in the entry's own "name".
             name = details.get("name") or path.rsplit("node_modules/", 1)[1]
             version = details.get("version")
+            if not isinstance(name, str) or not isinstance(version, str):
+                continue
             if name and version and not _is_npm_non_registry_source(details.get("resolved")):
                 pins.append((name, version, "npm"))
         if not pins:
@@ -685,6 +694,11 @@ _CRATES_IO_SOURCES = frozenset({
 })
 
 
+def _has_name_and_version(package: object) -> bool:
+    """Whether a lock file's package entry can be read as a pin."""
+    return isinstance(package, dict) and isinstance(package.get("name"), str) and isinstance(package.get("version"), str)
+
+
 def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     cargo_lock = repo_path / "Cargo.lock"
     if cargo_lock.exists():
@@ -692,7 +706,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             data = tomllib.loads(cargo_lock.read_text(encoding="utf-8", errors="ignore"))
         except tomllib.TOMLDecodeError:
             data = {}
-        packages = data.get("package", [])
+        packages = list_or_empty(data.get("package"))
         if packages:
             # Only crates.io packages may be queried as crates.io. Cargo writes no
             # source for the workspace's own crates and path dependencies, and
@@ -701,7 +715,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             return [
                 (pkg["name"], pkg["version"], "crates.io")
                 for pkg in packages
-                if "name" in pkg and "version" in pkg and pkg.get("source") in _CRATES_IO_SOURCES
+                if _has_name_and_version(pkg) and pkg.get("source") in _CRATES_IO_SOURCES
             ]
 
     cargo_toml = repo_path / "Cargo.toml"
@@ -713,7 +727,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         return []
     pins = []
     for section in ("dependencies", "dev-dependencies"):
-        for name, value in data.get(section, {}).items():
+        for name, value in dict_or_empty(data.get(section)).items():
             version = None
             if isinstance(value, str):
                 version = value
@@ -826,19 +840,21 @@ def _parse_swift_package_resolved_pins(repo_path: Path) -> list[tuple[str, str, 
     # has them at the top level - confirmed against a real, current
     # Package.resolved (vapor/penny-bot, schema v3). v1 also names a pin with
     # "package" instead of "identity"; the location is what identifies it.
+    data = dict_or_empty(data)
     raw_pins = data.get("pins")
     if raw_pins is None:
-        raw_pins = data.get("object", {}).get("pins", [])
+        raw_pins = dict_or_empty(data.get("object")).get("pins")
     pins = []
-    for pin in raw_pins:
+    for pin in list_or_empty(raw_pins):
+        if not isinstance(pin, dict):
+            continue
         location = pin.get("location") or pin.get("repositoryURL")
-        state = pin.get("state") or {}
-        version = state.get("version")
+        version = dict_or_empty(pin.get("state")).get("version")
         # A branch/revision-pinned dependency (no released version, e.g.
         # DiscordBM tracking "main" in penny-bot's own real Package.resolved)
         # has nothing a CVE advisory's SEMVER range could ever match against
         # - skipped rather than guessed at.
-        if not location or not version:
+        if not location or not version or not isinstance(location, str) or not isinstance(version, str):
             continue
         osv_name = _swift_package_url_to_osv_name(location)
         if osv_name:
@@ -1009,12 +1025,13 @@ def _parse_composer_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             data = json.loads(composer_lock.read_text(encoding="utf-8", errors="ignore"))
         except json.JSONDecodeError:
             data = {}
+        data = dict_or_empty(data)
         pins = [
             (pkg["name"], pkg["version"].lstrip("v"), "Packagist")
             # packages-dev holds the dev-only locked tree (phpunit & co.); a
             # vulnerable dev dependency is still a real finding.
-            for pkg in [*data.get("packages", []), *data.get("packages-dev", [])]
-            if "name" in pkg and "version" in pkg
+            for pkg in [*list_or_empty(data.get("packages")), *list_or_empty(data.get("packages-dev"))]
+            if _has_name_and_version(pkg)
         ]
         if pins:
             return pins
@@ -1027,8 +1044,9 @@ def _parse_composer_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     except json.JSONDecodeError:
         return []
     pins = []
-    for name, version in {**data.get("require", {}), **data.get("require-dev", {})}.items():
-        if name.lower() == "php":
+    data = dict_or_empty(data)
+    for name, version in {**dict_or_empty(data.get("require")), **dict_or_empty(data.get("require-dev"))}.items():
+        if name.lower() == "php" or not isinstance(version, str):
             continue
         cleaned = _clean_range_version(version)
         if cleaned:
@@ -1085,10 +1103,10 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         except json.JSONDecodeError:
             data = {}
         pins = []
-        for framework_deps in data.get("dependencies", {}).values():
-            for name, details in framework_deps.items():
-                resolved = details.get("resolved")
-                if resolved:
+        for framework_deps in dict_or_empty(dict_or_empty(data).get("dependencies")).values():
+            for name, details in dict_or_empty(framework_deps).items():
+                resolved = dict_or_empty(details).get("resolved")
+                if resolved and isinstance(resolved, str):
                     pins.append((name, resolved, "NuGet"))
         if pins:
             return pins

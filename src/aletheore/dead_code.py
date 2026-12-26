@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from aletheore.call_edges.store import stored_edges
-from aletheore.safe_io import decode_requirements, read_text_lenient
+from aletheore.safe_io import decode_requirements, dict_or_empty, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.scanner.graph import _infer_swift_targets
@@ -1409,7 +1409,7 @@ def _python_console_script_entry_points(repo_path: Path) -> set[str]:
             if isinstance(table, dict):
                 targets.extend(value for value in table.values() if isinstance(value, str))
 
-    poetry_scripts = data.get("tool", {}).get("poetry", {}).get("scripts", {})
+    poetry_scripts = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry")).get("scripts")
     if isinstance(poetry_scripts, dict):
         for value in poetry_scripts.values():
             if isinstance(value, str):

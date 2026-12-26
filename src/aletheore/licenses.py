@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 
 import certifi
 
+from aletheore.safe_io import dict_or_empty
 from aletheore.user_paths import user_home
 from aletheore.vulnerabilities import (
     _pin_info_fields,
@@ -227,7 +228,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
         except tomllib.TOMLDecodeError:
             data = {}
-        license_field = data.get("project", {}).get("license")
+        license_field = dict_or_empty(data.get("project")).get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -238,7 +239,7 @@ def detect_repo_license(repo_path: Path) -> dict:
                 "category": categorize_license(license_field["text"]),
                 "detected_from": f"pyproject.toml: {license_field['text']}",
             }
-        poetry_license = data.get("tool", {}).get("poetry", {}).get("license")
+        poetry_license = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry")).get("license")
         if isinstance(poetry_license, str) and poetry_license.strip():
             value = poetry_license.strip()
             return {
@@ -268,7 +269,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = json.loads(package_json.read_text(encoding="utf-8", errors="ignore"))
         except json.JSONDecodeError:
             data = {}
-        license_field = data.get("license")
+        license_field = dict_or_empty(data).get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -292,7 +293,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = tomllib.loads(cargo_toml.read_text(encoding="utf-8", errors="ignore"))
         except tomllib.TOMLDecodeError:
             data = {}
-        license_field = data.get("package", {}).get("license")
+        license_field = dict_or_empty(data.get("package")).get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -305,7 +306,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = json.loads(composer_json.read_text(encoding="utf-8", errors="ignore"))
         except json.JSONDecodeError:
             data = {}
-        license_field = data.get("license")
+        license_field = dict_or_empty(data).get("license")
         # Composer's schema allows a bare string or a dual/multi-license
         # array ("license": ["MIT", "GPL-2.0"]) - the same real "you may
         # comply under whichever you prefer" choice an SPDX "OR"
