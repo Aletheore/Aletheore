@@ -8987,3 +8987,16 @@ Java, while generated fixed names remain quiet. The full native graph-taint
 suite passed (**1,416 tests**); deterministic rule fixtures passed (**15
 tests**); shared taint model and native archive scanner tests passed (**143
 tests**). Ruff and `git diff --check` passed.
+
+
+### Surface PyPI vulnerable-import reachability in the CLI (2026-12-26)
+
+The dependency scanner already matches PyPI advisories that include OSV
+`ecosystem_specific.imports` against direct imported calls and the route/CLI
+reachability graph. The CLI summary omitted those three result states, so a
+vulnerable import could be analyzed but absent from the reachability totals.
+The summary now reports reachable vulnerable APIs, unresolved affected API
+calls, and absence of a listed affected API call separately from ordinary
+package-call reachability. Scan and audit help text now describes PyPI
+affected-import analysis accurately. The SCA reachability and CLI gap suites
+passed (**184 tests**); Ruff and `git diff --check` passed.

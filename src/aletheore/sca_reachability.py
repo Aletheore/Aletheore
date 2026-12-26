@@ -1,13 +1,13 @@
 """Attach conservative package/symbol reachability evidence to SCA findings.
 
-OSV's Go database and RustSec advisories can name affected symbols. For those
-advisories, this module matches direct imported calls and uses Aletheore's own
-call graph to check whether the caller is reachable from a Go/Rust CLI entry
-point or a mapped route. For npm, PyPI, Cargo advisories without function
-metadata, Maven, NuGet, Packagist, RubyGems, and SwiftPM, it
-matches direct imported package calls and supported CLI entrypoints against
-Aletheore's route and call graphs. Outside Go and Rust advisory-provided symbol data,
-this establishes package-call reachability, not use of a vulnerable symbol.
+Go vulnerability records, RustSec advisories, and PyPI OSV records can name
+affected symbols or imports. For those advisories, this module matches direct
+imported calls and uses Aletheore's own call graph to check whether the caller
+is reachable from a supported CLI entry point or mapped route. For npm,
+Cargo advisories without function metadata, Maven, NuGet, Packagist, RubyGems,
+and SwiftPM, it matches direct imported package calls and supported CLI
+entrypoints against Aletheore's route and call graphs. Package-call
+reachability does not establish use of an advisory-vulnerable symbol.
 Reachability never suppresses the package advisory finding.
 """
 

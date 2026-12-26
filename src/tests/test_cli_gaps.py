@@ -19,8 +19,8 @@ def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
     for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
         assert language in result.output
     assert "compatible Joern toolchain" in result.output
-    assert "Go and RustSec affected-symbol reachability" in result.output
-    assert "npm/Cargo/PyPI/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability" in result.output
+    assert "Go/RustSec affected-symbol and PyPI affected-import reachability" in result.output
+    assert "npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability" in result.output
     assert "package-call reachability are added when supported" in result.output
     assert "other ecosystems show unknown reachability" in result.output
 
@@ -37,6 +37,9 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
             {"ecosystem": "crates.io", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "crates.io", "reachability": {"status": "vulnerable_symbol_reachable"}},
             {"ecosystem": "PyPI", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "vulnerable_symbol_reachable"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "vulnerable_symbol_call_unresolved"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "no_static_affected_symbol_call"}},
             {"ecosystem": "Maven", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "NuGet", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "Packagist", "reachability": {"status": "package_call_reachable"}},
@@ -49,7 +52,8 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
         "SCA reachability: go 1 reachable, 1 no static reference found, 1 unknown; "
         "npm 1 route-reachable package calls, 1 no direct package call found, 1 unknown; "
         "crates.io 1 route-reachable affected functions, 1 route-reachable package calls; "
-        "pypi 1 route-reachable package calls; "
+        "pypi 1 route-reachable affected functions, 1 affected API calls with unresolved reachability, "
+        "1 no listed affected API call found, 1 route-reachable package calls; "
         "maven 1 route-reachable package calls; "
         "nuget 1 route-reachable package calls; "
         "packagist 1 route-reachable package calls; "
