@@ -1,7 +1,7 @@
 // Shared Chrome/Chromium lookup for the site E2E scripts (#2136).
 // This is the exact logic previously copy-pasted into e2e-nav.mjs and
 // e2e-frames.mjs; e2e-companion.mjs and e2e-mobile-graph.mjs now use it too.
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 
 export function chromeCandidates(env = process.env, platform = process.platform) {
@@ -26,7 +26,16 @@ export function chromeCandidates(env = process.env, platform = process.platform)
   return [...fromEnv, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
 }
 
-export function findChromeExecutable({ env = process.env, platform = process.platform, pathExists = existsSync } = {}) {
+// A directory exists but cannot be launched, so it must not end the search.
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function findChromeExecutable({ env = process.env, platform = process.platform, pathExists = isFile } = {}) {
   const found = chromeCandidates(env, platform).find((candidate) => pathExists(candidate));
   if (!found) {
     throw new Error("Could not find Chrome or Chromium; set CHROME, CHROME_BIN, or CHROME_PATH.");

@@ -150,3 +150,11 @@ spec:
     assert result['declaration_sites'] == []
     assert result['declaration_coverage']['unresolved_env_from'] == [
         {'source':'pod.yaml', 'line':8, 'kind':'Secret', 'name':'external-secret'}]
+
+
+def test_chained_java_getenv_calls_do_not_duplicate_read_sites(tmp_path):
+    (tmp_path / "App.java").write_text(
+        'class App { String run() { return System.getenv("TOKEN").trim().toLowerCase(); } }\n'
+    )
+    reads = detect_env_reads(tmp_path)["reads"]
+    assert [(r["source"], r["name"], r["symbol"]) for r in reads] == [("App.java", "TOKEN", "run")]

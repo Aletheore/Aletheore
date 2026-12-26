@@ -465,3 +465,12 @@ def test_rust_or_else_with_a_function_path_or_error_parameter_is_a_handler(tmp_p
 def test_rust_let_else_on_ok_is_a_handler(tmp_path):
     got = _rust_handlers(tmp_path, "fn f() {\n  let Ok(v) = g() else { return; };\n  let Some(w) = h() else { return; };\n}\n")
     assert got == [["(any)"]]
+
+
+def test_python_missing_class_name_and_non_utf8_bytes_do_not_crash(tmp_path):
+    _write(tmp_path, "broken.py", "class :\n    pass\ndef ok():\n    raise ValueError()\n")
+    (tmp_path / "latin1.cpp").write_bytes(b"void f() { throw MyErr\xe9(); }\n")
+    res = map_error_handling(tmp_path)
+    assert res["checked"] is True
+    assert any(s["file"] == "broken.py" and s["error_type"] == "ValueError" for s in res["raise_sites"])
+    assert any(s["file"] == "latin1.cpp" for s in res["raise_sites"])

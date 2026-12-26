@@ -39,6 +39,7 @@ _TEST_PATH = re.compile(
     r"|[A-Za-z0-9]Tests?\.(?:cs|java|kt|kts|php|scala|swift)$|(^|/)[\w.\-]*Tests?/"
 )
 _DUNDER = re.compile(r"^__\w+__$")
+_LEADING_DOTS = re.compile(r"^(?:\.*/)+")  # `./`, `../` and `/`, but not the dot of `.github/`
 _PATH_TOKEN = re.compile(r"[\w./-]+\.(?:py|go|js|mjs|cjs|ts|tsx|jsx|java|rb|rs|php|cs|kt|swift|c|cc|cpp|h)\b")
 
 
@@ -188,9 +189,11 @@ def locate(
             if low in rel.lower():
                 scores[rel].score += weight * PATH_NAME_BONUS
     for mention in mentioned:
-        tail = mention.lstrip("./")
+        tail = _LEADING_DOTS.sub("", mention)
+        if not tail:
+            continue
         for rel in by_path:
-            if rel.endswith(tail):
+            if rel == tail or rel.endswith("/" + tail):
                 scores[rel].score += PATH_MENTION_BONUS
                 scores[rel].path_hit = True
 

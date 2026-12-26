@@ -996,7 +996,9 @@ def _merge_schema_events(
                 kept = {c["name"] for c in event["columns"]}
                 indexes[:] = [i for i in indexes if i["table"] != event["table"]]
                 relations[:] = [
-                    r for r in relations if r["from_table"] != event["table"] or r["from_column"] in kept
+                    r for r in relations
+                    if (r["from_table"] != event["table"] or r["from_column"] in kept)
+                    and (r["to_table"] != event["table"] or r["to_column"] in kept)
                 ]
             tables[event["table"]] = {
                 "name": event["table"], "columns": event["columns"],
@@ -1033,7 +1035,11 @@ def _merge_schema_events(
         elif kind == "add_relation":
             if event.get("replace"):
                 ends = (event["table"], event["relation"]["from_column"])
-                relations[:] = [r for r in relations if (r["from_table"], r["from_column"]) != ends]
+                # Two keys on one column in the same file are both real.
+                relations[:] = [
+                    r for r in relations
+                    if (r["from_table"], r["from_column"]) != ends or r.get("file") == event["file"]
+                ]
             relations.append({"from_table": event["table"], **event["relation"]})
         elif kind == "create_index":
             indexes.append(
@@ -1102,6 +1108,11 @@ def _merge_schema_events(
             table = tables.get(event["table"])
             if table is not None:
                 table.setdefault("checks", []).append(event["check"])
+        elif kind == "remove_check":
+            table = tables.get(event["table"])
+            if table is not None:
+                field = "name" if event["name"] else "expression"
+                table["checks"] = [c for c in table.get("checks", []) if c[field] != event[field]]
         elif kind == "remove_relation":
             matched = [r for r in relations if r.get("name") == event["name"]]
             if matched:

@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
+from aletheore.safe_io import decode_requirements
 from aletheore.user_paths import user_home
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
@@ -135,7 +136,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if resolved in visited or not resolved.is_file():
             return
         visited.add(resolved)
-        for line in resolved.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in decode_requirements(resolved.read_bytes()).splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue

@@ -193,3 +193,35 @@ def test_calls_matching_lists_a_repeated_edge_once_and_filters_by_symbol(tmp_pat
     assert len(both) == 1 and both[0]["callee"] == "g"
     assert st.calls_matching("b.py", "g", "callers") == both and st.calls_matching("b.py", "h", "callers") == []
     assert len(st.calls_matching("a.py", None, "callees")) == 1
+
+
+def test_ref_summary_falls_back_to_src_symbol_name_when_src_name_empty(tmp_path):
+    syms = [S("a.py", "Caller"), S("b.py", "Target")]
+    ref = EdgeRow("a.py::Caller", "b.py::Target", "b.py", "Target", "type_ref", "exact", 1, 0, src_name="")
+    st = make(tmp_path, syms, [ref])
+    r = queries.explain(st, st.symbol("b.py::Target"))
+    assert r["referenced_by"]["rows"] == [
+        {
+            "id": "a.py::Caller",
+            "path": "a.py",
+            "name": "Caller",
+            "confidence": "exact",
+            "line": 1,
+            "kind": "type_ref",
+        }
+    ]
+
+
+def test_neighbors_keeps_strongest_confidence_across_duplicate_edges(tmp_path):
+    syms = [S("a.py", "a"), S("b.py", "b")]
+    edges = [
+        E("a.py::a", "b.py::b", conf="exact", line=1),
+        E("a.py::a", "b.py::b", conf="inferred", line=2),
+        EdgeRow("b.py::b", "a.py::a", "a.py", "a", "calls", "inferred", 5, 0),
+        EdgeRow("b.py::b", "a.py::a", "a.py", "a", "calls", "resolved", 6, 0),
+    ]
+    st = make(tmp_path, syms, edges)
+    down = queries.neighbors(st, "a.py::a", 1, "down")
+    assert down["levels"][0]["nodes"] == [{"id": "b.py::b", "confidence": "exact"}]
+    up = queries.neighbors(st, "a.py::a", 1, "up")
+    assert up["levels"][0]["nodes"] == [{"id": "b.py::b", "confidence": "resolved"}]

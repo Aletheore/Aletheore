@@ -5,6 +5,7 @@ from aletheore.repo_config import (
     DEFAULT_CONFIG,
     DISABLEABLE_CHECKS,
     SEVERITY_LEVELS,
+    config_scip_paths,
     is_ignored,
     load_repo_config,
     parse_repo_config,
@@ -331,3 +332,49 @@ def test_config_schema_rejects_typos_and_allows_schema_key():
     with_schema = json.dumps({"$schema": "https://aletheore.com/schemas/aletheore-config.schema.json"})
     assert _validate_against_schema(json.loads(with_schema), schema) == []
     assert validate_repo_config_text(with_schema) == []
+
+
+def test_returned_configs_do_not_share_mutable_defaults(tmp_path: Path):
+    parsed = parse_repo_config(None)
+    parsed["ignored_paths"].append("mutated/**")
+    parsed["layer_markers"]["custom"] = 9
+    parsed["exact_edges"]["index"].append("bad.scip")
+
+    loaded = load_repo_config(tmp_path)
+    assert loaded["ignored_paths"] == []
+    assert loaded["layer_markers"] == {}
+    assert loaded["exact_edges"]["index"] == []
+
+
+def test_parse_and_validate_reject_non_positive_and_non_finite_cluster_resolution():
+    for bad in ("0", "-1.5", "NaN", "Infinity", "-Infinity", "1" + "0" * 309, "-1" + "0" * 309):
+        raw = f'{{"cluster_resolution": {bad}}}'
+        assert parse_repo_config(raw)["cluster_resolution"] == 1.0
+        problems = validate_repo_config_text(raw)
+        assert problems and any("cluster_resolution" in p for p in problems)
+
+
+def test_config_scip_paths_rejects_repo_root_and_outside_paths(tmp_path: Path, monkeypatch):
+    (tmp_path / ".aletheore.json").write_text(
+        json.dumps({"exact_edges": {"index": ["", ".", "sub/index.scip", "../escape.scip", "bad\x00entry.scip"]}}),
+        encoding="utf-8",
+    )
+    inside, problems = config_scip_paths(tmp_path)
+    assert inside == [(tmp_path / "sub" / "index.scip").resolve()]
+    assert len(problems) == 4
+
+    real_resolve = Path.resolve
+
+    def flaky_resolve(self, *args, **kwargs):
+        if self.name == "broken.scip":
+            raise OSError("symlink loop")
+        return real_resolve(self, *args, **kwargs)
+
+    (tmp_path / ".aletheore.json").write_text(
+        json.dumps({"exact_edges": {"index": ["broken.scip"]}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "resolve", flaky_resolve)
+    inside2, problems2 = config_scip_paths(tmp_path)
+    assert inside2 == []
+    assert len(problems2) == 1

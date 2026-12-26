@@ -138,7 +138,7 @@ def test_check_vulnerabilities_degrades_gracefully_when_a_manifest_read_fails(tm
     (repo / "requirements.txt").write_text("fastapi==0.100.0\n")
 
     with patch(
-        "aletheore.vulnerabilities.Path.read_text",
+        "aletheore.vulnerabilities.Path.read_bytes",
         side_effect=OSError("simulated: path too long"),
     ):
         result = check_vulnerabilities(repo)
@@ -2833,6 +2833,19 @@ def test_parse_pip_pins_follows_requirements_includes(tmp_path):
     assert "ignored-pkg" not in names
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_parse_pip_pins_reads_requirements_with_a_byte_order_mark(tmp_path, encoding):
+    """PowerShell 5.1 writes `pip freeze > requirements.txt` as UTF-16, and pip reads that file."""
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    mark = "\ufeff" if encoding in ("utf-16-le", "utf-16-be") else ""
+    text = f"{mark}flask==2.0.0\r\n-r base.txt\r\n"
+    (tmp_path / "requirements.txt").write_bytes(text.encode(encoding))
+    (tmp_path / "base.txt").write_bytes(f"{mark}requests==2.19.0\r\n".encode(encoding))
+
+    assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI"), ("requests", "2.19.0", "PyPI")]
+
+
 def test_parse_pip_pins_skips_bare_urls_and_paths(tmp_path):
     from aletheore.vulnerabilities import _parse_pip_pins
 
@@ -2868,3 +2881,29 @@ def test_parse_pip_pins_handles_include_cycles_and_outside_repo(tmp_path):
     pins = _parse_pip_pins(repo)
     names = {p[0] for p in pins}
     assert names == {"pkg-a", "pkg-b"}
+
+
+def test_parse_pip_pins_survives_a_file_rewritten_while_it_is_read(tmp_path, monkeypatch):
+    """The byte order mark and the text must come from the same read."""
+    import io
+
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_bytes("flask==2.0.0\r\n".encode("utf-16"))
+    real_open = io.open
+
+    def open_then_rewrite(file, mode="r", *args, **kwargs):
+        handle = real_open(file, mode, *args, **kwargs)
+        if str(file).endswith("requirements.txt") and "r" in mode:
+            data = handle.read()
+            handle.close()
+            with real_open(file, "wb") as out:
+                out.write(b"flask==2.0.0\n")
+            return io.BytesIO(data) if "b" in mode else io.TextIOWrapper(
+                io.BytesIO(data), encoding=kwargs.get("encoding") or args[1], errors="ignore")
+        return handle
+
+    monkeypatch.setattr(io, "open", open_then_rewrite)
+
+    assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI")]

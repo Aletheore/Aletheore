@@ -229,10 +229,13 @@ def _py_text(node: Node, source: bytes) -> str:
 def _py_string_text(node: Node, source: bytes) -> str | None:
     if node.type != "string":
         return None
-    content = next((c for c in node.children if c.type == "string_content"), None)
-    if content is None:
-        return ""
-    return source[content.start_byte : content.end_byte].decode(errors="replace")
+    if any(c.type == "interpolation" for c in node.children):
+        return None
+    return "".join(
+        source[c.start_byte : c.end_byte].decode(errors="replace")
+        for c in node.children
+        if c.type == "string_content"
+    )
 
 
 def _py_call_name(call: Node, source: bytes) -> str | None:
@@ -1373,12 +1376,26 @@ def _rb_text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode(errors="replace")
 
 
+_RB_ESCAPES = {'\\"': '"', "\\'": "'", "\\\\": "\\", "\\n": "\n", "\\t": "\t"}
+
+
 def _rb_symbol_text(node: Node, source: bytes) -> str | None:
     if node.type == "simple_symbol":
         return _rb_text(node, source).lstrip(":")
     if node.type == "string":
-        content = next((c for c in node.children if c.type == "string_content"), None)
-        return source[content.start_byte : content.end_byte].decode(errors="replace") if content else ""
+        if any(c.type == "interpolation" for c in node.children):
+            return None
+        parts = []
+        for child in node.children:
+            text = source[child.start_byte : child.end_byte].decode(errors="replace")
+            if child.type == "string_content":
+                parts.append(text)
+            elif child.type == "escape_sequence":
+                # Only the plain ones are decoded; guessing at any other would change the name being read.
+                if text not in _RB_ESCAPES:
+                    return None
+                parts.append(_RB_ESCAPES[text])
+        return "".join(parts)
     return None
 
 
@@ -1605,14 +1622,18 @@ def _rails_foreign_key_events(
             return unread("its column could not be worked out")
     keys = _rb_symbol_list(key_kw, source) if key_kw is not None else ["id"]
     if not columns or len(columns) != len(keys):
+        if column_kw is not None and not columns:
+            return unread(f"its column could not be read: {_rb_text(column_kw, source)}")
         return unread("its columns could not be read")
     on_delete_kw = _rb_kwarg(args, "on_delete", source)
     on_delete = _rb_symbol_text(on_delete_kw, source) if on_delete_kw is not None else None
+    name_kw = _rb_kwarg(args, "name", source)
+    name = _rb_symbol_text(name_kw, source) if name_kw is not None else None
     return [
         {"kind": "add_relation", "table": table, "file": rel_path, "line": line,
          "relation": {"from_column": column, "to_table": to_table, "to_column": key,
                       "on_delete": on_delete.upper() if on_delete else None,
-                      "file": rel_path, "line": line}}
+                      "file": rel_path, "line": line, **({"name": name} if name else {})}}
         for column, key in zip(columns, keys)
     ]
 
@@ -1934,6 +1955,17 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
                  "check": {"name": _rb_symbol_text(name_kw, source) if name_kw is not None else None,
                            "column": None, "expression": expression, "file": rel_path, "line": line}}]
 
+    if method == "remove_check_constraint":
+        table = _rb_symbol_text(positional[0], source) if positional else None
+        name_kw = _rb_kwarg(args, "name", source)
+        name = _rb_symbol_text(name_kw, source) if name_kw is not None else None
+        expression = _rb_symbol_text(positional[1], source) if len(positional) > 1 else None
+        if not table or not (name or expression):
+            return [{"kind": "unsupported", "file": rel_path, "line": line,
+                     "statement": f"remove_check_constraint: which check could not be read"}]
+        return [{"kind": "remove_check", "table": table, "name": name, "expression": expression,
+                 "file": rel_path, "line": line}]
+
     if method == "remove_column":
         if len(positional) < 2:
             return []
@@ -2228,7 +2260,7 @@ def extract_rails_migrations(
     events: list[dict] = []
     sources: list[str] = []
     directories = [d for d in migration_directories if d == "db/migrate" or d.endswith("/db/migrate")]
-    if "db/migrate" not in directories:
+    if not any(repo_path / d == repo_path / "db/migrate" for d in directories):
         # Applications can delete every old migration and keep only schema.rb.
         directories.append("db/migrate")
     for directory in directories:

@@ -24,6 +24,7 @@
     "callees",
     "dataclasses",
     "getattr",
+    "ifdef",
     "jbuilder",
     "rescan",
     "clikt",

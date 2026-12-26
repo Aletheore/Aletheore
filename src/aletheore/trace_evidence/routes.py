@@ -102,6 +102,39 @@ class Shape:
         return sum(1 for s in self.segments if s[0] in ("lit", "pat"))
 
 
+def _split_template_parts(text: str) -> list[str]:
+    """Split `text` on `/` outside regex character classes (`[...]`)."""
+    parts: list[str] = []
+    start = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == "]":
+                    break
+                j += 1
+            if j < n and text[j] == "]":
+                i = j + 1
+                continue
+        if ch == "/":
+            if i > start:
+                parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    if n > start:
+        parts.append(text[start:])
+    return parts
+
+
 def parse_template(template: str, *, preserve_middle_rest: bool = False) -> Shape | None:
     """None when the text is not a route template this module understands (a non-string value)."""
     if not isinstance(template, str):
@@ -113,7 +146,7 @@ def parse_template(template: str, *, preserve_middle_rest: bool = False) -> Shap
     if text.endswith("$"):
         text = text[:-1]
     segments = []
-    parts = [p for p in text.split("/") if p != ""]
+    parts = _split_template_parts(text)
     for i, part in enumerate(parts):
         if not re.fullmatch(r":\w+\(.*\)[?*+]?", part) and not _NAMED_REGEX.fullmatch(part) and not _HONO_PARAM.fullmatch(part):  # these keep their own regex; others may be re_path remnants
             part = part.replace("[^/]+", "{}").replace("[^/]*", "{}").replace("\\d+", "{}")

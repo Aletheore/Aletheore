@@ -44,9 +44,16 @@ def set_hook_deadline(moment: float | None) -> None:
 
 def bounded_budget(budget_s: float) -> float:
     """`budget_s`, shortened to what is left before the hook's hard stop."""
+    if budget_s != budget_s or budget_s <= 0.0:
+        return 0.0
     if _hook_deadline is None:
         return budget_s
-    return max(0.0, min(budget_s, _hook_deadline - time.monotonic()))
+    if _hook_deadline != _hook_deadline:
+        return 0.0
+    remaining = _hook_deadline - time.monotonic()
+    if remaining != remaining or remaining <= 0.0:
+        return 0.0
+    return remaining if remaining < budget_s else budget_s
 _RETRY_REPLACE = os.name == "nt"
 
 
