@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import shutil
@@ -69,8 +70,9 @@ def _report_task_info(repo_path: Path) -> dict | None:
 def _wait_for_ce_task(host_url: str, task_id: str, token: str) -> str:
     deadline = time.monotonic() + _CE_TASK_POLL_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        payload = _api_get(host_url, f"/api/ce/task?id={task_id}", token, timeout=30)
-        status = payload.get("task", {}).get("status", "")
+        query = urllib.parse.urlencode({"id": task_id})
+        payload = _api_get(host_url, f"/api/ce/task?{query}", token, timeout=30)
+        status = (payload.get("task") or {}).get("status", "")
         if status in ("SUCCESS", "FAILED", "CANCELED"):
             return status
         time.sleep(_CE_TASK_POLL_INTERVAL_SECONDS)
@@ -102,9 +104,9 @@ def _fetch_issues(host_url: str, project_key: str, token: str) -> list[dict]:
             token,
             timeout=30,
         )
-        page_issues = payload.get("issues", [])
+        page_issues = payload.get("issues") or []
         issues.extend(page_issues)
-        total = payload.get("paging", {}).get("total", len(issues))
+        total = (payload.get("paging") or {}).get("total", len(issues))
         if len(issues) >= total or not page_issues:
             break
         page += 1
@@ -180,7 +182,7 @@ def check_sonarqube(
 
     try:
         status = _wait_for_ce_task(host_url, task_info["ceTaskId"], token)
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, OSError, json.JSONDecodeError, http.client.HTTPException) as exc:
         return {"checked": False, "reason": f"SonarQube server unreachable while polling: {exc}", "findings": []}
 
     if status != "SUCCESS":
@@ -192,12 +194,12 @@ def check_sonarqube(
 
     try:
         raw_issues = _fetch_issues(host_url, project_key, token)
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, OSError, json.JSONDecodeError, http.client.HTTPException) as exc:
         return {"checked": False, "reason": f"SonarQube issue fetch failed: {exc}", "findings": []}
 
     findings = []
     for issue in raw_issues:
-        component = issue.get("component", "")
+        component = issue.get("component") or ""
         # SonarQube's component id is "<projectKey>:<relative/path>" -
         # split on the first colon after the project key rather than
         # assuming no other colon ever appears in a path (unlikely on
