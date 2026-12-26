@@ -1670,3 +1670,83 @@ class PlainController implements \Countable
     assert eps["/b"]["handler"] == "App\\Controller\\B@c"
     assert eps["/odd"]["handler"] == "[$controller,'c']"
     assert "parent" in eps["/user/list"]["note"]
+
+
+def _huma_routes(tmp_path, code: str, filename: str = "main.go"):
+    (tmp_path / filename).write_text(code)
+    return [
+        (e["method"], e["path"], e["handler"], e["unresolved"], e["note"])
+        for e in map_api_endpoints(tmp_path)["endpoints"]
+        if e["framework"] == "huma"
+    ]
+
+
+def test_huma_shorthand_and_register_and_groups(tmp_path):
+    got = _huma_routes(tmp_path, """package main
+import (
+    "context"
+    "net/http"
+    "github.com/danielgtaylor/huma/v2"
+    "github.com/danielgtaylor/huma/v2/mcp"
+)
+func setup(api huma.API) {
+    huma.Get(api, "/health", health)
+    huma.Post(api, "/items", func(ctx context.Context, in *struct{}) (*struct{}, error) {
+        return nil, nil
+    })
+    v1 := huma.NewGroup(api, "/v1")
+    users := huma.NewGroup(v1, "/users", "/v2")
+    huma.Delete(v1, "/items/{id}", deleteItem)
+    huma.Register(users, huma.Operation{
+        OperationID: "get-user",
+        Method:      http.MethodGet,
+        Path:        "/{id}",
+    }, getUser)
+    huma.Register(api, mcp.WithTool(huma.Operation{
+        OperationID: "reset",
+        Method:      "post",
+        Path:        "/admin/reset",
+    }, mcp.WithName("admin_reset")), reset)
+}
+""")
+    assert got == [
+        ("GET", "/health", "health", False, None),
+        ("POST", "/items", "<inline handler>", False, None),
+        ("DELETE", "/v1/items/{id}", "deleteItem", False, None),
+        ("GET", "/v1/users/v2/{id}", "getUser", False, None),
+        ("POST", "/admin/reset", "reset", False, None),
+    ]
+
+
+def test_huma_alias_and_unresolved_group_and_method(tmp_path):
+    got = _huma_routes(tmp_path, """package main
+import (
+    h "github.com/danielgtaylor/huma/v2"
+)
+func setup(api h.API, prefix string, method string) {
+    dyn := h.NewGroup(api, prefix)
+    h.Get(dyn, "/things", listThings)
+    h.Register(api, h.Operation{
+        Method: method,
+        Path:   "/dynamic-method",
+    }, dynHandler)
+}
+""")
+    assert got == [
+        ("GET", "/things", "listThings", True, "group prefix is not a string literal"),
+        (None, "/dynamic-method", "dynHandler", True, "the Method is not a net/http constant or a string literal"),
+    ]
+
+
+def test_huma_adapter_only_import_is_ignored(tmp_path):
+    got = _huma_routes(tmp_path, """package main
+import (
+    "github.com/danielgtaylor/huma/v2/adapters/humachi"
+)
+func setup(api interface{}) {
+    _ = humachi.New
+    huma.Get(api, "/not-huma", handler)
+}
+""")
+    assert got == []
+

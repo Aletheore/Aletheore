@@ -2527,6 +2527,210 @@ def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[di
     return entries
 
 
+_HUMA_VERBS = {
+    "Get": "GET",
+    "Post": "POST",
+    "Put": "PUT",
+    "Delete": "DELETE",
+    "Patch": "PATCH",
+    "Head": "HEAD",
+    "Options": "OPTIONS",
+}
+
+
+def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Routes of Huma (github.com/danielgtaylor/huma): shorthand calls like `huma.Get(api, "/x", h)` and
+    `huma.Register(api, huma.Operation{Method: ..., Path: ...}, h)` (including wrappers such as
+    `mcp.WithTool(huma.Operation{...})`), composed with `huma.NewGroup(api, "/prefix")` bindings."""
+
+    def text(node: Node) -> str:
+        return source[node.start_byte : node.end_byte].decode(errors="replace")
+
+    def literal(node: Node | None) -> str | None:
+        if node is None or node.type not in _GO_STRING_LITERALS:
+            return None
+        return _go_string_literal_text(node, source)
+
+    huma_alias = None
+    for n in _walk_tree(root):
+        if n.type != "import_spec":
+            continue
+        path_node = n.child_by_field_name("path")
+        imp = literal(path_node)
+        if imp is None:
+            continue
+        if re.fullmatch(r"github\.com/danielgtaylor/huma(?:/v\d+)?", imp):
+            name = n.child_by_field_name("name")
+            huma_alias = text(name) if name is not None else "huma"
+            break
+    if huma_alias is None:
+        return []
+
+    def is_huma_call(node: Node, func_names: set[str] | None = None) -> tuple[str, list[Node]] | None:
+        if node.type != "call_expression":
+            return None
+        func = node.child_by_field_name("function")
+        if func is None or func.type != "selector_expression":
+            return None
+        operand = func.child_by_field_name("operand")
+        field = func.child_by_field_name("field")
+        args = node.child_by_field_name("arguments")
+        if operand is None or field is None or args is None:
+            return None
+        if text(operand) != huma_alias:
+            return None
+        fname = text(field)
+        if func_names is not None and fname not in func_names:
+            return None
+        return fname, args.named_children
+
+    def resolve_prefix(bindings: dict[tuple[int, str], tuple[str, bool]], node: Node, var_name: str) -> tuple[str, bool]:
+        for scope_id in _go_scope_chain(node, root):
+            if (scope_id, var_name) in bindings:
+                return bindings[(scope_id, var_name)]
+        return ("", False)
+
+    def join_paths(prefix: str, path: str) -> str:
+        if not prefix:
+            return path
+        if not path or path == "/":
+            return prefix if prefix.startswith("/") else "/" + prefix
+        return "/" + "/".join(part for part in f"{prefix}/{path}".split("/") if part)
+
+    def handler_name(node: Node | None) -> str:
+        if node is None:
+            return "unknown"
+        if node.type in ("identifier", "selector_expression"):
+            return text(node)
+        if node.type == "func_literal":
+            return "<inline handler>"
+        return "unknown"
+
+    def find_operation_literal(node: Node) -> Node | None:
+        """Find a `huma.Operation{...}` composite literal inside an argument expression."""
+        if node.type == "composite_literal":
+            type_node = node.child_by_field_name("type")
+            if type_node is not None and text(type_node) == f"{huma_alias}.Operation":
+                return node
+        for child in node.named_children:
+            if child.type in ("composite_literal", "unary_expression", "parenthesized_expression", "call_expression", "argument_list"):
+                found = find_operation_literal(child)
+                if found is not None:
+                    return found
+        return None
+
+    # Forward pass to collect `grp := huma.NewGroup(api, "/v1", ...)` bindings.
+    # Each binding maps (scope_id, var_name) -> (prefix, is_unresolved).
+    group_bindings: dict[tuple[int, str], tuple[str, bool]] = {}
+    for n in _walk_tree(root):
+        if n.type != "short_var_declaration":
+            continue
+        left = n.child_by_field_name("left")
+        right = n.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        left_names = left.named_children
+        right_exprs = right.named_children
+        if len(left_names) != 1 or left_names[0].type != "identifier" or len(right_exprs) != 1:
+            continue
+        call = is_huma_call(right_exprs[0], {"NewGroup"})
+        if call is None:
+            continue
+        _, args = call
+        if not args:
+            continue
+        base_prefix, base_unresolved = ("", False)
+        if args[0].type == "identifier":
+            base_prefix, base_unresolved = resolve_prefix(group_bindings, n, text(args[0]))
+        parts: list[str] = []
+        unresolved = base_unresolved
+        for arg in args[1:]:
+            val = literal(arg)
+            if val is None:
+                unresolved = True
+            elif val.strip("/"):
+                parts.append(val.strip("/"))
+        joined = base_prefix
+        for part in parts:
+            joined = join_paths(joined, part)
+        scope_id = _go_scope_chain(n, root)[0]
+        group_bindings[(scope_id, text(left_names[0]))] = (joined, unresolved)
+
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        call = is_huma_call(n)
+        if call is None:
+            continue
+        fname, args = call
+        if fname in _HUMA_VERBS and len(args) >= 3:
+            path = literal(args[1])
+            if path is None:
+                continue
+            prefix, prefix_unresolved = ("", False)
+            if args[0].type == "identifier":
+                prefix, prefix_unresolved = resolve_prefix(group_bindings, n, text(args[0]))
+            notes = ["group prefix is not a string literal"] if prefix_unresolved else []
+            entries.append(
+                {
+                    "method": _HUMA_VERBS[fname],
+                    "path": join_paths(prefix, path),
+                    "framework": "huma",
+                    "file": rel_path,
+                    "line": n.start_point[0] + 1,
+                    "handler": handler_name(args[2]),
+                    "unresolved": bool(notes),
+                    "note": "; ".join(notes) or None,
+                }
+            )
+        elif fname == "Register" and len(args) >= 3:
+            op_node = find_operation_literal(args[1])
+            if op_node is None:
+                continue
+            body = op_node.child_by_field_name("body")
+            if body is None:
+                continue
+            fields: dict[str, Node] = {}
+            for keyed in body.named_children:
+                if keyed.type != "keyed_element":
+                    continue
+                key = keyed.child_by_field_name("key")
+                value = keyed.child_by_field_name("value")
+                if key is not None and value is not None and value.named_children:
+                    fields[text(key)] = value.named_children[0]
+            path = literal(fields.get("Path"))
+            if path is None:
+                continue
+            method_node = fields.get("Method")
+            method: str | None = None
+            if method_node is not None:
+                method = _go_http_method(method_node, source)
+                if method is None:
+                    lit = literal(method_node)
+                    if lit:
+                        method = lit.upper()
+            prefix, prefix_unresolved = ("", False)
+            if args[0].type == "identifier":
+                prefix, prefix_unresolved = resolve_prefix(group_bindings, n, text(args[0]))
+            notes: list[str] = []
+            if prefix_unresolved:
+                notes.append("group prefix is not a string literal")
+            if method is None:
+                notes.append("the Method is not a net/http constant or a string literal")
+            entries.append(
+                {
+                    "method": method,
+                    "path": join_paths(prefix, path),
+                    "framework": "huma",
+                    "file": rel_path,
+                    "line": n.start_point[0] + 1,
+                    "handler": handler_name(args[2]),
+                    "unresolved": bool(notes),
+                    "note": "; ".join(notes) or None,
+                }
+            )
+    return entries
+
+
 def _extract_gin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
     group_prefixes = _gin_group_prefix_bindings(root, source)
@@ -6974,6 +7178,8 @@ def map_api_endpoints(
                 ))
             if b"go-zero/rest" in source:
                 endpoints.extend(_extract_go_zero_routes(tree.root_node, source, rel_path))
+            if b"danielgtaylor/huma" in source:
+                endpoints.extend(_extract_huma_routes(tree.root_node, source, rel_path))
         elif suffix == ".rs":
             source = read_bytes_or_none(path)
             if source is None:

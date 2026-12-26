@@ -623,6 +623,29 @@ reader got the same rule.- **Only routes were added.** Comparing every listed ro
 - **Not read: a method in a variable.** logchef's 3 calls, and the calls in httpsms and ovumcy-web, are wrappers that pass
   `[]string{method}` with the method and often the path as variables; the grep gives them no method, and neither does the scanner.Not read: Gin's `Match([]string{..}, path, h)`, which goes through the Gin reader, and Echo's own `echo.GET` constant.
 
+### Huma (Go)
+`danielgtaylor/huma` (`github.com/danielgtaylor/huma`, v1 and v2) returned 0 routes before. `_extract_huma_routes` in
+`src/aletheore/endpoints.py` reads shorthand calls (`huma.Get`, `Post`, `Put`, `Delete`, `Patch`, `Head`, `Options`),
+`huma.Register(api, huma.Operation{Method: ..., Path: ...}, handler)` (including wrapped calls such as
+`mcp.WithTool(huma.Operation{...})`), renamed imports, and `huma.NewGroup` prefix bindings (marking non-literal group
+prefixes or non-literal `Method` values as `unresolved`). Adapter-only imports (e.g. `adapters/humachi`) are ignored.
+
+`danielgtaylor/huma` (`examples/`) was read while writing the reader; `codetheuri/Tusk`, `karbowiak/notdawa`, and
+`jellydn/huma-demo` were scored once before any of their code was read:
+
+| Project | Role | Before | After | Unresolved | Naive grep | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| danielgtaylor/huma (`examples/`) | dev | 0 | 14 | 0 | 14 | includes 2 `mcp.WithTool(huma.Operation{...})` calls |
+| codetheuri/Tusk | unseen | 0 | 18 | 0 | 18 | exact match |
+| jellydn/huma-demo | unseen | 0 | 4 | 0 | 4 | exact match |
+| karbowiak/notdawa | unseen | 0 | 24 | 0 | 29 | the 5 extra grep hits pass a variable `Path: path` (3 are local helper closures `list`, `auto`, `rev`), correctly not guessed |
+
+Reproduce:
+
+```sh
+python benchmarks/endpoint-realworld/rules_evidence.py huma
+```
+
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework
 feature. Scores came from a frozen copy of the scanner taken after the last fix, not the live tree.
