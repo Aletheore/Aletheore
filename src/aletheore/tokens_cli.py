@@ -54,8 +54,9 @@ def audit(
 ) -> None:
     project = _project_dir(path, project)
     try:
-        if compare and compare not in tp.PROFILES:
-            raise tp.ProfileError(f"unknown profile {compare!r}; choose one of {', '.join(tp.PROFILES)}")
+        compare_profiles = tuple(p for p in tp.PROFILES if p != "off")
+        if compare and compare not in compare_profiles:
+            raise tp.ProfileError(f"unknown profile {compare!r}; choose one of {', '.join(compare_profiles)}")
         n = 2 if compare else 1
         if not _confirm(f"This sends {n} tiny `claude` request(s), about {n} cent(s) in total.", yes):
             raise typer.Exit(1)
