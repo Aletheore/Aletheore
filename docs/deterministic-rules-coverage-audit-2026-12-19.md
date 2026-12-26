@@ -9150,3 +9150,13 @@ Semgrep rule on the dashboard asset skipped it by the documented path scope and
 reported **0 findings, 0 errors, and 0 fixpoint timeouts**. This split preserves
 browser XSS coverage in Aletheore's graph engine while keeping the Semgrep rule
 focused on server request-to-HTML flows.
+
+### PostgreSQL concurrent and partitioned-table index DDL (2026-12-26)
+
+The SQL schema/index scanner now recognizes PostgreSQL `CREATE INDEX
+CONCURRENTLY`, `IF NOT EXISTS`, and `ON ONLY` forms, including a concurrent
+unique index. A regression checks that filters on columns covered by these
+indexes stay quiet instead of being reported as missing indexes. The full
+schema-index scanner suite passed (**54 tests**). This extends DDL parsing; it
+does not make an index recommendation equivalent to a database planner or
+execution-plan analysis.

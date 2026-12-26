@@ -26,7 +26,8 @@ _QUALIFIED_IDENT = rf"{_IDENT}(?:\s*\.\s*{_IDENT})*"
 _CREATE_TABLE_START = re.compile(rf"\bCREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({_QUALIFIED_IDENT})\s*\(", re.I)
 _CREATE_INDEX = re.compile(
     rf"\bCREATE\s+(?:(?:UNIQUE|FULLTEXT|SPATIAL)\s+)?(?:(?:CLUSTERED|NONCLUSTERED)\s+)?"
-    rf"INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?{_QUALIFIED_IDENT}\s+ON\s+({_QUALIFIED_IDENT})"
+    rf"INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?{_QUALIFIED_IDENT}\s+"
+    rf"ON\s+(?:ONLY\s+)?({_QUALIFIED_IDENT})"
     rf"(?:\s+USING\s+{_IDENT})?\s*\(",
     re.I | re.S,
 )

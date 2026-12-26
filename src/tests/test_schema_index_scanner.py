@@ -188,6 +188,22 @@ def test_understands_postgres_and_sql_server_index_ddl_forms(tmp_path):
     assert check_schema_indexes(tmp_path)["findings"] == []
 
 
+def test_understands_postgres_concurrent_and_partitioned_index_ddl(tmp_path):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE accounting.events (id BIGINT, tenant_id BIGINT, state TEXT);\n"
+        "CREATE INDEX CONCURRENTLY events_tenant_state "
+        "ON ONLY accounting.events USING btree (tenant_id, state);\n"
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS events_id_unique "
+        "ON ONLY accounting.events (id);\n"
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT id FROM accounting.events WHERE tenant_id = 7 AND state = 'open';\n"
+        "SELECT id FROM accounting.events WHERE id = 7;\n"
+    )
+
+    assert check_schema_indexes(tmp_path)["findings"] == []
+
+
 def test_understands_sqlite_create_index_ddl(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, action TEXT);\n"
