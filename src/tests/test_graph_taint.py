@@ -10668,6 +10668,35 @@ def test_php_graph_tracks_structured_request_json_to_typed_mongodb_query(tmp_pat
     assert finding["flow_source"] == {"file": "Controller.php", "line": 6}
 
 
+@pytest.mark.parametrize(
+    "filter_expression",
+    ["request()->all()", "json_decode(request()->getContent(), true)"],
+)
+def test_php_graph_tracks_laravel_request_helper_to_typed_mongodb_query(tmp_path, filter_expression):
+    repo = _php_repo(
+        tmp_path,
+        "use MongoDB\\Collection;\n"
+        "class Controller {\n"
+        "  private Collection $users;\n"
+        "  public function handler() {\n"
+        f"    $filter = {filter_expression};\n"
+        "    return $this->users->find($filter);\n"
+        "  }\n"
+        "}\n",
+        "",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/users", "framework": "laravel"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "php-graph-cross-file-nosql-injection"]
+    assert finding["cwe"] == ["CWE-943"]
+    assert finding["flow_source"] == {"file": "Controller.php", "line": 6}
+
+
 def test_php_graph_tracks_structured_json_across_files_into_mongodb_and_cli(tmp_path):
     repo = _php_repo(
         tmp_path,

@@ -32,10 +32,11 @@ confidence hints; the fixtures do not establish held-out precision or complete
 source/sanitizer models.
 
 The native PHP graph also models structured request JSON reaching typed
-`MongoDB\Collection` query methods, including a resolved cross-file call and
-CLI dataflow output. Scalar request values and untyped/non-MongoDB receivers
-have quiet controls. This remains a bounded candidate model; it does not claim
-full PHP MongoDB API coverage or held-out precision.
+`MongoDB\Collection` query methods, including Laravel `request()->all()` and
+`request()->getContent()` sources, a resolved cross-file call, and CLI dataflow
+output. Scalar request values and untyped/non-MongoDB receivers have quiet
+controls. This remains a bounded candidate model; it does not claim full PHP
+MongoDB API coverage or held-out precision.
 
 The machine does have Joern 4.0.631 installed at
 `/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`

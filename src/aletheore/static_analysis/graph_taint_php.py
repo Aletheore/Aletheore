@@ -243,7 +243,10 @@ def _php_is_structured_source(node, source: bytes) -> bool:
     text = _text(source, node)
     if re.fullmatch(r"\s*\$_(?:POST|REQUEST)\s*", text, re.IGNORECASE):
         return True
-    if re.fullmatch(r"\s*\$[A-Za-z_]\w*\s*->\s*(?:all|toArray)\s*\([^()]*\)\s*", text, re.IGNORECASE):
+    if re.fullmatch(
+        r"\s*(?:\$[A-Za-z_]\w*|request\s*\(\s*\))\s*->\s*(?:all|toArray)\s*\([^()]*\)\s*",
+        text, re.IGNORECASE,
+    ):
         return _php_is_source(node, source)
     if node.type not in _PHP_CALLS:
         return False
