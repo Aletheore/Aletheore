@@ -1701,7 +1701,7 @@ def load(url):
 ''')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users','api.py',1), ep('POST','/users','api.py',2)]})
     assert {(m['client'],m['method']) for m in result['matches']} == {('httpx.get','GET'),('requests.request','POST')}
-    assert result['coverage']['unresolved_calls'] == [{'file':'client.py','line':5,'column':2,'symbol':'load','reason':'dynamic or unsupported URL'}]
+    assert result['coverage']['unresolved_calls'] == [{'file':'client.py','line':5,'column':2,'symbol':'load','reason':'dynamic or unsupported URL','method':'GET','client':'httpx.get'}]
 
 
 def test_go_constants_and_typed_http_clients_are_candidates(tmp_path):

@@ -1199,6 +1199,7 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "coverage": (find_coverage_for_file, True),
     "endpoints": (find_endpoints, False),
     "http-clients": (find_http_clients, False),
+    "client-calls": (find_http_clients, False),
     "cluster": (find_cluster, True),
     "layer-violations": (find_layer_violations, False),
     "dead-code": (find_dead_code_evidence, False),

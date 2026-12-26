@@ -1307,7 +1307,7 @@ scan no longer finds. The mapping is measured against 12 instrumented sample app
 
 ### HTTP clients and routes
 
-Run `aletheore query http-clients` or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
+Run `aletheore query client-calls` (an alias for `aletheore query http-clients`) or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
 
 A scan matches HTTP calls with literal or partly resolved paths in JavaScript/TypeScript (`fetch`, Axios, common Angular HTTP client forms and Redux Toolkit Query), Python Requests and HTTPX, Go's `net/http`, common Ruby, Rust, PHP, C#, Java, Kotlin and Swift clients, C/C++ URL configuration, Vue/Svelte script blocks, and literal HTML form actions to mapped routes by method and path. Template segments such as `/users/${id}` can match route parameters. The `repository.http_clients` evidence section retains calls, static-match candidates, ambiguity and coverage. Query strings and fragments are omitted. The `aletheore impact` command and `aletheore_change_impact` MCP tool include candidates for affected endpoints.
 
