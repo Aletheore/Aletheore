@@ -11,6 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import certifi
 import yaml
 
 from aletheore.subprocess_utils import command_argv
@@ -767,6 +768,19 @@ def _run_semgrep_payload(
     project_root: Path | None = None,
 ) -> tuple[dict | None, str | None]:
     command = _semgrep_command(binary, configs, targets, repo_path, project_root)
+    # Semgrep's OCaml TLS stack can start with an empty trust store on macOS
+    # and some minimal containers even when Python's certifi bundle is
+    # installed. It fails before local-only rules run, so registry fallback
+    # cannot recover. Give it the same maintained CA bundle used by the rest
+    # of this package unless the caller explicitly selected a trust store.
+    environment = os.environ.copy()
+    if not environment.get("SSL_CERT_FILE") and not environment.get("SSL_CERT_DIR"):
+        environment["SSL_CERT_FILE"] = certifi.where()
+    # Semgrep's default ~/.semgrep/semgrep.log may be unwritable in hosted
+    # workers and sandboxed developer environments. Keep diagnostics on stderr
+    # and structured JSON; respect an explicit log destination from the caller.
+    if not environment.get("SEMGREP_LOG_FILE"):
+        environment["SEMGREP_LOG_FILE"] = os.devnull
     try:
         result = subprocess.run(
             command_argv(*command, cwd=repo_path),  # nosec B603 - absolute tool, validated argv; unsupported batch launchers rejected
@@ -776,6 +790,7 @@ def _run_semgrep_payload(
             errors="replace",
             timeout=timeout,
             cwd=repo_path,
+            env=environment,
         )
     except subprocess.TimeoutExpired:
         return None, f"semgrep timed out after {timeout}s"

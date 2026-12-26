@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import certifi
 import pytest
 
 from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
@@ -207,6 +208,37 @@ def test_check_semgrep_resolves_which_to_an_absolute_path(tmp_path):
     called_cmd = mock_run.call_args[0][0]
     assert os.path.isabs(called_cmd[0])
     assert called_cmd[0] != "relative/semgrep"
+
+
+def test_semgrep_subprocess_gets_certifi_bundle_when_system_trust_is_unset(tmp_path, monkeypatch):
+    import certifi
+    from aletheore.static_analysis.semgrep_scanner import _run_semgrep_payload
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    result = _mock_run(0, stdout=json.dumps({"results": []}))
+
+    with patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=result) as mock_run:
+        payload, error = _run_semgrep_payload("semgrep", ["auto"], [str(tmp_path)], tmp_path, 5)
+
+    assert error is None and payload["results"] == []
+    assert mock_run.call_args.kwargs["env"]["SSL_CERT_FILE"] == certifi.where()
+    assert mock_run.call_args.kwargs["env"]["SEMGREP_LOG_FILE"] == os.devnull
+
+
+def test_semgrep_subprocess_preserves_an_explicit_trust_store(tmp_path, monkeypatch):
+    from aletheore.static_analysis.semgrep_scanner import _run_semgrep_payload
+
+    monkeypatch.setenv("SSL_CERT_FILE", "/custom/trust-bundle.pem")
+    monkeypatch.setenv("SEMGREP_LOG_FILE", "/custom/semgrep.log")
+    result = _mock_run(0, stdout=json.dumps({"results": []}))
+
+    with patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=result) as mock_run:
+        payload, error = _run_semgrep_payload("semgrep", ["auto"], [str(tmp_path)], tmp_path, 5)
+
+    assert error is None and payload["results"] == []
+    assert mock_run.call_args.kwargs["env"]["SSL_CERT_FILE"] == "/custom/trust-bundle.pem"
+    assert mock_run.call_args.kwargs["env"]["SEMGREP_LOG_FILE"] == "/custom/semgrep.log"
 
 
 def test_check_semgrep_normalizes_a_real_finding_shape(tmp_path):
@@ -1734,6 +1766,7 @@ def test_semgrep_scans_source_larger_than_default_target_limit(tmp_path):
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         env={
             **os.environ,
+                "SSL_CERT_FILE": certifi.where(),
             "SEMGREP_LOG_FILE": str(tmp_path / "semgrep.log"),
             "SEMGREP_SETTINGS_FILE": str(tmp_path / "semgrep-settings.yaml"),
             "SEMGREP_VERSION_CACHE_PATH": str(tmp_path / "semgrep-version-cache"),

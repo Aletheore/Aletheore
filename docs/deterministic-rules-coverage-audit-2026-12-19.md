@@ -9178,3 +9178,24 @@ findings.
 The Kotlin graph selection passed (**46 tests**) and the full marked-line
 Semgrep fixture replay passed (**1 test**). This adds typed Spring JDBC sink
 coverage; it does not cover every Spring wrapper or custom query abstraction.
+
+### Semgrep startup trust and log paths (2026-12-26)
+
+On this macOS runner Semgrep's OCaml TLS stack exited before scanning with
+`ca-certs: empty trust anchors` when no trust-store environment was set. Its
+default `~/.semgrep/semgrep.log` also failed under the sandbox because that
+location was not writable. The scanner subprocess now supplies Python's
+certifi bundle when neither `SSL_CERT_FILE` nor `SSL_CERT_DIR` is configured,
+uses `/dev/null` for Semgrep's otherwise-unwritable default log path, and
+preserves explicit caller values for both. The full Semgrep scanner suite
+passed (**85 tests**), and the full marked-line deterministic-rule replay
+passed (**1 test**).
+
+The cached XWiki rendering repository then completed the normal CLI scan in
+**129.6 seconds** over **94.8 KLOC**. Semgrep's local catalog ran after its
+registry config failed; the run reported partial Java parsing for archetype
+template files. The benchmark's single recorded CWE-95 location was not
+matched, and **10 security-type findings** were unmatched against the one
+recorded issue. These unmatched hits are not verified false positives, and
+this one-repository result is not a precision estimate. The XWiki eval
+injection remains a concrete SAST recall gap for follow-up.
