@@ -241,6 +241,27 @@ def test_compression_round_trips_exactly_and_saves_space_on_a_recorded_sample():
         env._maybe_decompress(bomb)  # a decompression bomb is refused
     with pytest.raises(zlib.error):
         env._maybe_decompress(env._Z_MARK + b"not zlib at all")
+    trailing = env._Z_MARK + zlib.compress(b"ok") + b"extra"
+    with pytest.raises(ValueError, match="too large or damaged"):
+        env._maybe_decompress(trailing)
+
+
+def test_corrupt_compressed_payload_inside_signed_envelope_returns_none(cast):
+    from aletheore.council import envelope as env
+
+    d = draft()
+    tag = env.thread_tag(cast.key, d.thread_id)
+    outer_id = env.opaque_event_id(cast.key, d.client_event_id)
+    dev = cast.meg.device_id
+    cls = env.envelope_class(d.type, d.body)
+    fields = env._fields(d.room_id, outer_id, d.sender_participant, dev, cls, 1, tag)
+    bad_payload = env._Z_MARK + b"not zlib at all"
+    nonce, ct = crypto.aead_encrypt(crypto.derive_key(cast.key, env._EVENT_KEY_CONTEXT), bad_payload, fields)
+    sig = cast.meg.sign(env._signed(fields, nonce, ct))
+    body = {"v": env.VERSION, "epoch": 1, "class": cls, "dev": dev, "nonce": nonce.hex(), "ct": env._b64(ct), "sig": sig.hex()}
+    event = as_event(EventDraft(d.room_id, outer_id, tag, EventType.ENVELOPE, d.sender_participant, None, None, body))
+    assert inspect_event(event, cast.keyring, cast.members, "hosty") == (None, "rejected")
+    assert open_event(event, cast.keyring, cast.members, "hosty") is None
 
 
 def test_a_long_sealed_message_is_smaller_on_the_wire_and_opens_to_exactly_what_was_sent(cast):
