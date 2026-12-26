@@ -15658,7 +15658,7 @@ cleanup(sys + CLEANUP_OFFSET); APPEND_LATER system(sys); } return 0; }
     )
     repo = _c_repo(tmp_path, ".c", source, "")
 
-    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
 
     command_findings = [finding for finding in findings if finding["cwe"] == ["CWE-78"]]
     assert bool(command_findings) is expected_command_finding
