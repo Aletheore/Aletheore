@@ -8738,3 +8738,6 @@ deterministic Semgrep suite.
   CLI dataflow checks require resolved helper hops with complete argument
   bindings. Findings remain LOW/INFO candidates; this does not prove response
   emission or branch-sensitive allowlist dominance.
+- Validation: all C/C++ returned-Origin cases passed (**4 passed**); the full
+  graph-taint suite passed (**1,316 passed**). Ruff, Python compilation, and
+  `git diff --check` passed.
