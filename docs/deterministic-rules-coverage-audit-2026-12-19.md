@@ -9115,3 +9115,19 @@ control. The full native graph and shared taint-model suites passed (**1,626
 tests**); Ruff and Python compilation passed. This checks the modeled typed
 Mongo collection methods and source forms; other Mongo APIs and custom query
 wrappers remain outside this native model.
+
+
+### Spring request-bound Java and Kotlin taint sources (2026-12-26)
+
+The shared runtime models now treat Spring `@CookieValue`, `@MatrixVariable`,
+`@RequestPart`, and `@ModelAttribute` handler parameters as request sources in
+Java and Kotlin. The Semgrep models include the supported Java annotation forms
+and Kotlin parameter patterns. Native graph tests prove Java request-part and
+Kotlin model-attribute input reaching dynamic SQL; safe parameterized SQL
+controls remain covered by the existing graph fixtures.
+
+The focused shared-model selection passed (**38 cases**), the two new native
+graph flow tests passed, and the deterministic rule marked-line replay passed
+(**1 test**). Ruff and `git diff --check` passed. This adds the named Spring
+parameter annotations; it does not claim complete Spring binder or custom
+argument-resolver coverage.
