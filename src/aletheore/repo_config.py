@@ -2,7 +2,9 @@ import copy
 import fnmatch
 import json
 import math
-from pathlib import Path
+import re
+from collections.abc import Callable
+from pathlib import Path, PurePath
 
 DISABLEABLE_CHECKS = {"vulnerabilities", "licenses", "endpoints", "secrets_history", "schema", "static_analysis"}
 SEVERITY_LEVELS = ("critical", "high", "medium", "low")
@@ -304,6 +306,30 @@ def _segments_match(pattern_segments: list[str], candidate_segments: list[str]) 
         return result
 
     return match(0, 0)
+
+
+_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+_MAX_GLOB_VARIANTS = 64
+
+
+def path_glob_matcher(glob: str) -> Callable[[str], bool]:
+    """A test for whether a repo-relative path matches `glob`, for globs a person or an agent types.
+
+    `**` crosses directories at any depth, none included, so `src/**/*.py` is every Python file under src. (PurePath.match
+    reads `**` as exactly one directory before Python 3.13, which left files out without saying so.) A directory means
+    everything below it, `{a,b}` is expanded, and `app/[id]/*` also matches a directory really named `[id]`. Whatever
+    PurePath.match accepts still matches: `src/*.py` finds `web/src/d.py` too."""
+    variants = [glob.strip().removeprefix("./")]
+    expanded: list[str] = []
+    while variants:
+        variant = variants.pop()
+        braces = _BRACES.search(variant)
+        if braces is None or len(variants) + len(expanded) >= _MAX_GLOB_VARIANTS:
+            expanded.append(variant)
+            continue
+        variants.extend(variant[:braces.start()] + option + variant[braces.end():] for option in braces.group(1).split(","))
+    patterns = [p for variant in expanded for p in {variant, variant.replace("[", "[[]")} if p.strip("/")]
+    return lambda rel_path: is_ignored(rel_path, patterns) or any(PurePath(rel_path).match(p) for p in patterns)
 
 
 def is_ignored(rel_path: str, patterns: list[str]) -> bool:

@@ -2754,3 +2754,13 @@ async def test_mcp_target_tools_return_error_or_empty_on_unknown_target(tmp_path
     body = tool_result_body(result)
     assert body is not None
     assert "Traceback (most recent call last)" not in str(body)
+
+
+def test_search_path_glob_reaches_every_depth(tmp_path):
+    from aletheore.mcp_server import _search_files
+
+    for name in ("src/a.py", "src/x/b.py", "src/x/y/c.py", "other/d.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("needle\n")
+    found = _search_files(tmp_path, "needle", False, "src/**/*.py")["matches"]
+    assert sorted(m["path"] for m in found) == ["src/a.py", "src/x/b.py", "src/x/y/c.py"]
