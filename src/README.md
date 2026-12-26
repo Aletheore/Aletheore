@@ -814,6 +814,7 @@ aletheore query hotspots --path .                     # files with the most git 
 aletheore query database --path .                     # detected ORMs, connection strings, migrations
 aletheore query infrastructure --path .                # detected Docker/CI/IaC config
 aletheore query environment-variables --path .
+aletheore query column-use users.email --path .
 aletheore query evidence-for-endpoint "GET /users/:id" --path .
 aletheore query observed --path .                     # what ingested OpenTelemetry traces reached (see ingest-traces)
 aletheore query observed "GET /users/7" --path .      # one endpoint, as a template or a concrete path
@@ -1111,7 +1112,7 @@ commit crashed: files that differ from it are downgraded, which also covers the 
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
 can still show the old line number.
 
-### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
+### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--check-columns] [--json]`
 
 What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
 (`Class.method` works), or `--diff` for the working tree against `HEAD` (untracked files included), or `--diff --base main`
@@ -1134,6 +1135,8 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
+- **dropped columns** (diff input, only with `--check-columns`): code that still uses a database column the change drops or renames. It is off by
+  default because only 10 of 33 reports were real problems when measured. Details: [`docs/column-use.md`](../docs/column-use.md).
 - **risk**: two separate signals, because they predict different things and blending them was worse for both.
   - **The level** (low, medium, high, plus the raw file risk score) answers "does this code tend to get fixed again?". It is the
     riskiest changed file's churn-and-size score (medium from 0.6, high from 0.9), raised by *severity floors*: an incompatible
@@ -1308,6 +1311,12 @@ replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` 
 scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
 [`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
 
+### Which code uses a database column
+
+Run `aletheore query column-use users.nick` or call the `aletheore_column_use` MCP tool to list the lines that use a column, in Django, SQLAlchemy,
+Rails and Laravel code. `used` holds queries on the model, objects of it and relations to it; `possible` holds lines where only a variable's name
+fits. It reads the migrations and the code on disk, so it needs no scan. What it cannot see is in [`docs/column-use.md`](../docs/column-use.md).
+
 ### HTTP clients and routes
 
 Run `aletheore query client-calls` (an alias for `aletheore query http-clients`) or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
@@ -1403,6 +1412,7 @@ when started with `--agent`:
   source. Says so when a file changed after the last scan and its line ranges may be off.
 - `aletheore_change_impact(target, diff_base, depth=3, limit=200)` — what a change reaches: callers, affected endpoints, tests, signature
   changes, risk and what the call graph could not see (same as `aletheore impact`). `diff_base` is `"working"` or a ref.
+- `aletheore_column_use(column)` — the code that uses a database column, given as `TABLE.COLUMN` (same as `aletheore query column-use`).
 - `aletheore_verify_citations(report_text)` — checks every `file:line` citation in a report
   against this repo's real evidence and real file line counts, same check as `aletheore verify`.
 - `aletheore_runtime_error(trace, commit="")` — maps a pasted stack trace to this repo's functions, with a confidence per frame

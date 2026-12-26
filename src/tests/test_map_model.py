@@ -457,3 +457,27 @@ def test_first_rescan_bootstraps_from_the_previous_snapshot(tmp_path):
     save_snapshot(old, tmp_path)
     (tmp_path / ".aletheore" / "map-layout.json").unlink()              # a repo scanned before layouts were saved
     assert prior_for(tmp_path, new) == _prior(old)
+
+
+def test_concurrent_save_layout_calls_do_not_race(tmp_path):
+    import threading
+    from aletheore.map_layout import load_layout, save_layout
+
+    ev = _chain_ev()
+    errors = []
+
+    def worker():
+        try:
+            for _ in range(25):
+                save_layout(ev, tmp_path)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+
+    assert errors == []
+    assert load_layout(tmp_path) == _prior(ev)

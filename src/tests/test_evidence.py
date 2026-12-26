@@ -39,9 +39,9 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_25_0():
+def test_evidence_version_is_0_26_0():
     # Optional HTTP unresolved-call metadata (docs/AIR-SCHEMA.md migration rules).
-    assert EVIDENCE_VERSION == "0.25.0"
+    assert EVIDENCE_VERSION == "0.26.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
@@ -59,7 +59,8 @@ def test_evidence_from_the_previous_additive_minor_is_still_readable():
     assert is_evidence_version_compatible("0.22.0") is True
     assert is_evidence_version_compatible("0.23.0") is True
     assert is_evidence_version_compatible("0.24.0") is True
-    assert is_evidence_version_compatible("0.26.0") is False
+    assert is_evidence_version_compatible("0.25.0") is True
+    assert is_evidence_version_compatible("0.27.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):

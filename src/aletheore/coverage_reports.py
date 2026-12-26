@@ -423,6 +423,13 @@ def _builder(
     return _ReportBuilder(repo_root, report_cwd, max_files, max_locations)
 
 
+# Function, MC/DC and call-graph records; only line and branch data are used.
+_LCOV_IGNORED_RECORDS = tuple(
+    f"{key}:"
+    for key in ("FN", "FNDA", "FNF", "FNH", "FNL", "FNA", "FNM", "MCDC", "MCF", "MCH", "FNC", "FNCF", "FNCH")
+)
+
+
 def parse_lcov(
     report_path: str | Path,
     repo_root: str | Path,
@@ -577,7 +584,7 @@ def parse_lcov(
                     if key in target:
                         raise CoverageReportError(f"{path}:{line_number}: duplicate {key} summary")
                     target[key] = number
-                elif line.startswith(("FN:", "FNDA:", "FNF:", "FNH:")):
+                elif line.startswith(_LCOV_IGNORED_RECORDS):
                     continue
                 else:
                     raise CoverageReportError(f"{path}:{line_number}: unsupported LCOV record {line.split(':', 1)[0]}")

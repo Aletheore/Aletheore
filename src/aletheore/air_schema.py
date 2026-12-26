@@ -305,6 +305,8 @@ AIR_JSON_SCHEMA: dict = {
                         "edges": _ANY_LIST,
                         "truncated": _BOOL,
                         "stats": _ANY_OBJECT,
+                        # The scan the calls were read in, when a quick rescan kept an earlier scan's call graph.
+                        "carried_from": _STR,
                     },
                     required=["checked"],
                 ),

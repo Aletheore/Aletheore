@@ -99,7 +99,7 @@ _FORBIDDEN_NAMES = {".gitattributes", ".lfsconfig", ".gitmodules"}
 def _check_new_commits(repo: Path, ref: str) -> None:
     """Refuse symlinks, submodules and git config-like files in the commits a peer sent: they can make git or a
     reviewer's tools read or run things outside the working tree once the branch is merged."""
-    out = _git(repo, "-c", "core.quotepath=false", "log", "--raw", "--no-renames", "-z", "--format=", ref, "--not", "--branches").stdout
+    out = _git(repo, "-c", "core.quotepath=false", "log", "-m", "--raw", "--no-renames", "-z", "--format=", ref, "--not", "--branches").stdout
     tokens = out.split("\0")
     i = 0
     while i < len(tokens):

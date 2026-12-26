@@ -14,9 +14,9 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from aletheore.call_edges.store import language_for
+from aletheore.call_edges.store import carried_note, language_for
 from aletheore.fuzzy import close_matches
-from aletheore.git_exec import git_executable
+from aletheore.git_exec import git_executable, git_grep_commands
 from aletheore.scope_filter import normalize_under
 from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 
@@ -66,7 +66,7 @@ _GIT_GREP_Z_LINE = re.compile(r"(\d+)[:\0](.*)", re.DOTALL)
 
 
 def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]] | None:
-    """(path, line, text) for every whole-word occurrence git tracks; None if git itself could not be used.
+    """(path, line, text) for every whole-word occurrence in the files git does not ignore; None if git itself could not be used.
 
     `-z` NUL-delimits the pathname field, so a colon inside the path itself (legal on POSIX filesystems) can no
     longer be mistaken for the field separator. git versions differ on whether the line-number/text separator
@@ -76,19 +76,17 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
         git = git_executable(absolute_path_only=True)
     except FileNotFoundError:
         return None
-    try:
-        result = subprocess.run(
-            [git, "grep", "-n", "-w", "-I", "-F", "-z", "-e", symbol],
-            cwd=repo_path,
-            capture_output=True,
-            timeout=_GIT_GREP_TIMEOUT_S,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode not in (0, 1):
-        return None
+    stdout = b""
+    for command in git_grep_commands(git, ["-n", "-w", "-I", "-F", "-z"], symbol):
+        try:
+            result = subprocess.run(command, cwd=repo_path, capture_output=True, timeout=_GIT_GREP_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode not in (0, 1):
+            return None
+        stdout += result.stdout
     out = []
-    for raw in result.stdout.decode("utf-8", errors="replace").split("\n"):
+    for raw in stdout.decode("utf-8", errors="replace").split("\n"):
         if not raw:
             continue
         path, sep, rest = raw.partition("\0")
@@ -97,7 +95,7 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
         match = _GIT_GREP_Z_LINE.match(rest)
         if match:
             out.append((path, int(match.group(1)), match.group(2).rstrip("\r")))
-    return out
+    return list(dict.fromkeys(out))  # the second run lists tracked files again
 
 
 def _plain_scan_usages(repo_path: Path, evidence: dict, symbol: str) -> list[tuple[str, int, str]]:
@@ -409,6 +407,7 @@ def usages_data(
                 "truncated": bool(call_graph.get("truncated")),
                 "source": edge_source,
                 "failed_languages": list(call_graph.get("failed_languages") or []),
+                "carried_from": call_graph.get("carried_from"),
                 "by_language": {k: v for k, v in by_language.items() if k in ok_languages},
             },
         },
@@ -520,6 +519,7 @@ def usages_report(
         "that need a receiver's type to resolve, and renamed imports may not be resolved; they appear under the "
         f"textual matches (found by {search_method}), which also include comments, strings and docstrings, "
         f"and any unrelated symbol that happens to share this exact name in another scope. {fresh[0].upper()}{fresh[1:]}."
+        + (f" Note: {carried}." if (carried := carried_note(evidence)) else "")
         + (" References (a base class, a type annotation, a function or class handed on as a value) come from the same "
            "scan's code graph index and are listed apart from calls." if any(g.get("references") is not None for g in groups) else "")
     )

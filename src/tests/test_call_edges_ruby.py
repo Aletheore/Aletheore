@@ -106,3 +106,10 @@ def test_module_function_before_the_def_and_def_on_a_later_class(tmp_path):
     p = _pairs(g)
     assert ("User.go", "a.rb", "helper") in p
     assert ("User.go", "a.rb", "bar") in p
+
+
+def test_implicit_self_call_as_chain_receiver_is_resolved(tmp_path):
+    g = _graph(tmp_path, {"a.rb": (
+        "class Foo\n  def helper; @x; end\n  def run\n    helper.go\n  end\nend\n"
+    )})
+    assert ("Foo.run", "a.rb", "helper") in _pairs(g)

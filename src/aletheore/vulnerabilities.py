@@ -67,6 +67,12 @@ def _clean_range_version(version: str) -> str | None:
 
 
 def _parse_pep508_dependency(dependency: str) -> tuple[str, str, str] | None:
+    # Strip an inline comment first: the version is looked for in what is left,
+    # so "requests  # was ==2.0.0" is unpinned rather than pinned to 2.0.0, and a
+    # ";" inside a comment does not cut the declaration short. A comment needs
+    # whitespace before its "#", which leaves the fragment of a direct URL
+    # ("pkg @ https://example.com/pkg.whl#sha256=...") in place.
+    dependency = re.split(r"(?<=\s)#", dependency, maxsplit=1)[0]
     dependency = dependency.split(";", 1)[0].strip()
     name_match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]+\])?", dependency)
     # requirements.txt may list a bare URL or path instead of a package:
@@ -1747,7 +1753,11 @@ def _query_one_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dic
     )
     # B310: the URL is the fixed https OSV endpoint above, never a file: or custom scheme
     with urllib.request.urlopen(request, timeout=timeout, context=_tls_context()) as response:  # nosec B310
-        return json.loads(response.read())["results"]
+        payload = json.loads(response.read())
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list):
+        raise ValueError("response has no results list")
+    return results
 
 
 def _fetch_vuln_detail(vuln_id: str, timeout: int) -> dict:
@@ -1841,6 +1851,12 @@ def check_vulnerabilities(
             return {
                 "checked": False,
                 "reason": f"OSV.dev unreachable or timed out: {exc}",
+                "findings": [],
+            }
+        except ValueError as exc:
+            return {
+                "checked": False,
+                "reason": f"OSV.dev reply could not be read: {exc}",
                 "findings": [],
             }
         for index, (name, version, ecosystem), result in zip(

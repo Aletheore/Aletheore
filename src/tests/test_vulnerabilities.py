@@ -125,6 +125,26 @@ def test_check_vulnerabilities_degrades_gracefully_on_network_failure(tmp_path):
     assert result["findings"] == []
 
 
+@pytest.mark.parametrize("body", [b"<html>login</html>", b"{}", b"[]", b'{"results": null}'])
+def test_check_vulnerabilities_degrades_gracefully_on_unreadable_reply(tmp_path, body):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("fastapi==0.100.0\n")
+    cache_path = tmp_path / "cache.json"
+    response = MagicMock()
+    response.read.return_value = body
+    response.__enter__.return_value = response
+    response.__exit__.return_value = False
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", return_value=response):
+        result = check_vulnerabilities(repo, cache_path=cache_path)
+
+    assert result["checked"] is False
+    assert "could not be read" in result["reason"]
+    assert result["findings"] == []
+    assert not cache_path.exists()
+
+
 def test_check_vulnerabilities_degrades_gracefully_when_a_manifest_read_fails(tmp_path):
     # Real gap found via audit: none of the _parse_*_pins() functions guard
     # their own read_text() against a manifest disappearing between its
@@ -920,6 +940,26 @@ def test_parse_pep508_dependency_keeps_unpinned_marker_qualified_dependency():
     assert _parse_pep508_dependency(
         'requests>=2.0; python_version < "3.10"'
     ) == ("requests", "2.0", "PyPI")
+
+
+def test_parse_pep508_dependency_ignores_the_version_in_an_inline_comment():
+    # The version used to be looked for in the whole line, comment included, so
+    # a note about a version the project does not use became its pin and the
+    # vulnerability and license checks looked that version up.
+    from aletheore.vulnerabilities import _parse_pep508_dependency
+
+    assert _parse_pep508_dependency("requests  # was ==2.0.0") == ("requests", "*", "PyPI")
+    assert _parse_pep508_dependency("requests<3  # fixed in >=2.31.0") == ("requests", "*", "PyPI")
+    assert _parse_pep508_dependency("django==4.2.1  # ok") == ("django", "4.2.1", "PyPI")
+    # A ";" in the comment does not cut the declaration short, and a marker
+    # before the comment still does.
+    assert _parse_pep508_dependency("django==4.2.1  # pinned; see #123") == ("django", "4.2.1", "PyPI")
+    assert _parse_pep508_dependency(
+        'requests>=2.0; python_version < "3.10"  # old runners'
+    ) == ("requests", "2.0", "PyPI")
+    # A comment needs whitespace before its "#": the fragment of a direct URL
+    # is part of the URL, and such a line is still not a package declaration.
+    assert _parse_pep508_dependency("https://example.com/pkg.whl#sha256=abc") is None
 
 
 def test_parse_pip_pins_reads_poetry_dependencies(tmp_path):

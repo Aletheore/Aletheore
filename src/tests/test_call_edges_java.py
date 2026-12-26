@@ -101,3 +101,12 @@ def test_a_known_argument_type_rules_out_overloads_when_another_argument_is_unkn
     })
     # `"k"` is a String, so put(int, int) cannot be the one; the first of the two that remain is named, as inferred.
     assert [(e.callee, e.confidence, e.callee_line) for e in g.edges if e.caller == "U.f" and e.callee.startswith("W.")] == [("W.put", "inferred", 4)]
+
+
+def test_malformed_package_declaration_does_not_abort_java_extraction(tmp_path):
+    g = _graph(tmp_path, {
+        "Broken.java": "package ;\npublic class Broken {}\n",
+        "p/A.java": "package p;\npublic class A { void f() {} void g() { f(); } }\n",
+    })
+    assert g.failed_languages == []
+    assert ("A.g", "p/A.java", "A.f") in {(e.caller, e.callee_file, e.callee) for e in g.edges}

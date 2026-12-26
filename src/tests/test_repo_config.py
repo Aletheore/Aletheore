@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from aletheore.repo_config import (
     DEFAULT_CONFIG,
     DISABLEABLE_CHECKS,
@@ -378,3 +380,43 @@ def test_config_scip_paths_rejects_repo_root_and_outside_paths(tmp_path: Path, m
     inside2, problems2 = config_scip_paths(tmp_path)
     assert inside2 == []
     assert len(problems2) == 1
+
+
+GLOB_FILES = ["root.py", "src/a.py", "src/x/b.py", "src/x/y/c.py", "src/x/n.txt", "web/src/d.py", "app/[id]/page.py"]
+
+
+@pytest.mark.parametrize(("glob", "expected"), [
+    ("*.py", {"root.py", "src/a.py", "src/x/b.py", "src/x/y/c.py", "web/src/d.py", "app/[id]/page.py"}),
+    ("**/*.py", {"root.py", "src/a.py", "src/x/b.py", "src/x/y/c.py", "web/src/d.py", "app/[id]/page.py"}),
+    ("src/**/*.py", {"src/a.py", "src/x/b.py", "src/x/y/c.py"}),
+    ("./src/**/*.py", {"src/a.py", "src/x/b.py", "src/x/y/c.py"}),
+    ("/src/a.py", {"src/a.py"}),
+    ("src/x/**", {"src/x/b.py", "src/x/y/c.py", "src/x/n.txt"}),
+    ("src/x/", {"src/x/b.py", "src/x/y/c.py", "src/x/n.txt"}),
+    ("src/x/*.{py,txt}", {"src/x/b.py", "src/x/n.txt"}),
+    ("app/[id]/*.py", {"app/[id]/page.py"}),
+    ("[rs]*.py", {"root.py"}),
+])
+def test_path_glob_matches_at_every_depth(glob, expected):
+    from aletheore.repo_config import path_glob_matcher
+
+    matches = path_glob_matcher(glob)
+    assert {path for path in GLOB_FILES if matches(path)} == expected
+
+
+def test_a_path_glob_with_many_brace_groups_stays_bounded():
+    import re
+
+    import pytest
+
+    from aletheore.repo_config import path_glob_matcher
+
+    with pytest.raises(re.error):  # bounded, and not silently half expanded
+        path_glob_matcher("{a,b}" * 40)
+
+
+def test_path_glob_keeps_a_literal_brace_name_and_expands_past_the_old_limit():
+    from aletheore.repo_config import path_glob_matcher
+
+    assert path_glob_matcher("src/{a,b}.py")("src/{a,b}.py")
+    assert path_glob_matcher("{a,b}" * 7 + ".py")("aaaaaaa.py")

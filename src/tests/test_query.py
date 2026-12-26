@@ -1084,3 +1084,51 @@ def test_find_unimported_modules_totals_stay_exact_when_the_list_is_capped():
     result = find_unimported_modules(_unimported_evidence(extra), "big")
     assert result["unimported_total"] == 250
     assert len(result["unimported"]) < 250 and result["unimported_truncated"] is True
+
+
+def _path_form_evidence(root):
+    evidence = {
+        "repo_path": str(root),
+        "repository": {"modules": [
+            {"path": "pkg/a.py", "imports": ["pkg/b.py"], "imported_by": ["pkg/b.py"], "symbols": {
+                "functions": [{"name": "fa", "start_line": 1, "end_line": 2}], "classes": []}},
+            {"path": "pkg/b.py", "imports": ["pkg/a.py"], "imported_by": ["pkg/a.py"], "symbols": {
+                "functions": [{"name": "fb", "start_line": 1, "end_line": 2}], "classes": []}},
+            {"path": "pkg/lone.py", "imports": [], "imported_by": [], "symbols": {"functions": [], "classes": []}},
+        ]},
+        "git": {"available": True, "ownership": [], "file_ownership": {"pkg/a.py": [{"email": "a@example.com"}]}},
+        "security": {"secrets": {"findings": [{"path": "pkg/a.py", "line": 2}]}},
+        "architecture": {"layer_violations": {"violations": [{"from": "pkg/a.py", "to": "x.py", "reason": "r"}]}},
+    }
+    (root / "pkg").mkdir()
+    (root / "pkg" / "a.py").write_text("def fa():\n    return fb()\n")
+    (root / "pkg" / "b.py").write_text("def fb():\n    return 1\n")
+    return evidence
+
+
+@pytest.mark.parametrize("form", ["pkg/a.py", "./pkg/a.py", "pkg//a.py", "ABSOLUTE"])
+def test_every_file_query_accepts_dotted_and_absolute_paths(tmp_path, form):
+    from aletheore.query import find_transitive_imports
+
+    evidence = _path_form_evidence(tmp_path)
+    target = str(tmp_path / "pkg" / "a.py") if form == "ABSOLUTE" else form
+    assert find_secrets_for_file(evidence, target) == [{"path": "pkg/a.py", "line": 2}]
+    assert find_ownership(evidence, target) == [{"email": "a@example.com"}]
+    radius = find_blast_radius(evidence, tmp_path, target)
+    assert (radius["target"], radius["affected_total"], radius["transitive_dependents"]) == ("pkg/a.py", 1, [])
+    assert len(radius["layer_violations"]) == 1
+    imports = find_transitive_imports(evidence, target)
+    assert (imports["target"], imports["depends_on_total"]) == ("pkg/a.py", 1)
+    path = find_symbol_path(evidence, tmp_path, target, "fa", "./pkg/b.py", "fb")
+    assert path["hops"] == ["pkg/a.py", "pkg/b.py"] and path["confirmed"] is True
+
+
+@pytest.mark.parametrize("form", ["pkg", "./pkg", "pkg/", "/pkg/", "ABSOLUTE", "."])
+def test_every_scoped_query_accepts_dotted_and_absolute_directories(tmp_path, form):
+    from aletheore.query import find_import_cycles, find_most_imported_modules
+
+    evidence = _path_form_evidence(tmp_path)
+    scope = str(tmp_path / "pkg") if form == "ABSOLUTE" else form
+    assert find_import_cycles(evidence, scope)["has_cycle"] is True
+    assert find_unimported_modules(evidence, scope)["unimported"] == ["pkg/lone.py"]
+    assert len(find_most_imported_modules(evidence, scope)["most_imported"]) == 2

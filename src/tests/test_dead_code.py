@@ -2254,3 +2254,22 @@ def test_unused_dependency_check_recognizes_dotted_pypi_namespace_packages(tmp_p
     ]
     result = find_dead_code(tmp_path, modules, config=None)
     assert [(d["ecosystem"], d["package"]) for d in result["unused_dependencies"]] == [("npm", "chart.js")]
+
+
+def test_unused_dependency_check_distinguishes_sibling_namespaces_and_languages(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "google.cloud.storage==2.16.0\ngoogle.protobuf==4.25.0\nzope.interface==6.0\nruamel.yaml==0.18.6\n"
+    )
+    (tmp_path / "app.py").write_text(
+        "import google.cloud.storage\nimport zope\n"
+    )
+    (tmp_path / "index.js").write_text("import 'ruamel';\n")
+    modules = [
+        {"path": "app.py", "imports": [], "imported_by": []},
+        {"path": "index.js", "imports": [], "imported_by": []},
+    ]
+    result = find_dead_code(tmp_path, modules, config=None)
+    assert sorted((d["ecosystem"], d["package"]) for d in result["unused_dependencies"]) == [
+        ("PyPI", "google.protobuf"),
+        ("PyPI", "ruamel.yaml"),
+    ]

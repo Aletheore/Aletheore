@@ -270,6 +270,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_change_impact",
+        "aletheore_column_use",
         "aletheore_explain",
         "aletheore_runtime_error",
         "aletheore_scan",
@@ -291,7 +292,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 53
+    assert len(names) == 54
     assert "aletheore_answer" not in names
 
 
@@ -2024,6 +2025,14 @@ def test_watching_passes_the_operators_actual_external_grant_through(tmp_path, m
     assert mock_start.call_args.kwargs["allow_hosted"] is True
 
 
+def test_the_watcher_checks_dependencies_only_with_the_network_grant(tmp_path, mcp_watchers):
+    for name, allow in (("a", {"write"}), ("b", {"write", "network"})):
+        repo = make_repo_with_evidence(tmp_path / name)
+        with patch("aletheore.mcp_server.start_background_watch", return_value=None) as mock_start:
+            build_server(repo, allow=frozenset(allow), watch=True)
+        assert mock_start.call_args.kwargs["allow_network"] is ("network" in allow)
+
+
 def test_watching_needs_the_write_effect_and_says_why_it_is_off(tmp_path, mcp_watchers, capsys):
     repo = make_repo_with_evidence(tmp_path)
 
@@ -2619,7 +2628,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
 # aletheore_decisions adds one more tool, 53 in all: 30,271 characters measured with the symbol blast radius description.
 # The decisions target argument is described: 30,332 measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_332
+# aletheore_column_use adds one more, 54 in all: 30,594 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_594
 
 
 async def _full_profile_tools(tmp_path):
@@ -2703,6 +2713,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
     "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_column_use": {"column": "no_table.no_column"},
     "aletheore_explain": {"symbol": "no/such/module.py:nothing"},
     "aletheore_runtime_error": {"trace": "not a stack trace"},
 }
@@ -2751,3 +2762,13 @@ async def test_mcp_target_tools_return_error_or_empty_on_unknown_target(tmp_path
     body = tool_result_body(result)
     assert body is not None
     assert "Traceback (most recent call last)" not in str(body)
+
+
+def test_search_path_glob_reaches_every_depth(tmp_path):
+    from aletheore.mcp_server import _search_files
+
+    for name in ("src/a.py", "src/x/b.py", "src/x/y/c.py", "other/d.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("needle\n")
+    found = _search_files(tmp_path, "needle", False, "src/**/*.py")["matches"]
+    assert sorted(m["path"] for m in found) == ["src/a.py", "src/x/b.py", "src/x/y/c.py"]

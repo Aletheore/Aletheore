@@ -224,7 +224,7 @@ def vet_skill_directory(skill_dir: Path) -> list[VettingFailure]:
 
     skill_md = skill_dir / "SKILL.md"
     try:
-        text = skill_md.read_text(encoding="utf-8")
+        text = skill_md.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
         match = _FRONTMATTER.match(text)
         if match is not None:
             frontmatter = yaml.safe_load(match.group(1))

@@ -51,6 +51,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_ast_pattern": _t("not-graph", "parses source on demand"), "aletheore_find_external_skills": _t("not-graph"),
     "aletheore_find_skill": _t("not-graph"), "aletheore_get_skill": _t("not-graph"), "aletheore_get_skill_file": _t("not-graph"),
     "aletheore_list_skills": _t("not-graph"), "aletheore_search_skills": _t("not-graph"),
+    "aletheore_column_use": _t("not-graph", "reads migrations and source on demand"),
     "aletheore_scan": _t("not-graph", "writes the evidence and the index"), "aletheore_search": _t("not-graph", "literal text search"),
     "aletheore_search_codebase": _t("not-graph", "semantic search over its own store"),
     "aletheore_lsp_references": _t("not-graph", "live language-server analysis"),

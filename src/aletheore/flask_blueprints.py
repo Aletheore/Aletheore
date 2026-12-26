@@ -290,7 +290,11 @@ def extract_add_url_rules(
         methods_node = _kwarg(source, args, "methods")
         unresolved, note = False, None
         if methods_node is not None and methods_node.type in ("list", "tuple"):
-            methods = [m.upper() for m in (_literal(source, i) for i in methods_node.named_children) if m]
+            raw = [_literal(source, i) for i in methods_node.named_children if i.type != "comment"]
+            methods = [m.upper() for m in raw if m]
+            if not raw or any(m is None for m in raw) or not methods:
+                methods = methods or ["GET"]
+                unresolved, note = True, "methods is not a literal list"
         elif methods_node is not None:
             methods, unresolved, note = ["GET"], True, "methods is not a literal list"
         elif cls is not None and cls in classes and classes[cls]:

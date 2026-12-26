@@ -185,3 +185,28 @@ def test_import_refuses_risky_files_and_leaves_no_ref(pair, tmp_path, kind):
     with pytest.raises(TransportError, match="not allowed"):
         import_bundle(b, "alice", BRANCH, tmp_path / "r.bundle", info.sha256)
     assert git(b, "for-each-ref", "refs/council/") == ""
+
+
+def test_import_refuses_risky_files_introduced_in_a_merge_commit(pair, tmp_path):
+    a, b, base = pair
+    git(a, "checkout", "-q", "-b", BRANCH, base)
+    (a / "left.txt").write_text("left\n")
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "left")
+
+    git(a, "checkout", "-q", "-b", "side", base)
+    (a / "right.txt").write_text("right\n")
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "right")
+
+    git(a, "checkout", "-q", BRANCH)
+    git(a, "merge", "--no-commit", "--no-ff", "side")
+    (a / ".gitattributes").write_text("* filter=evil\n")
+    git(a, "add", ".gitattributes")
+    git(a, "commit", "-q", "--no-edit")
+    git(a, "checkout", "-q", "main")
+
+    info = create_bundle(a, BRANCH, base, tmp_path / "merge_risky.bundle")
+    with pytest.raises(TransportError, match="not allowed"):
+        import_bundle(b, "alice", BRANCH, tmp_path / "merge_risky.bundle", info.sha256)
+    assert git(b, "for-each-ref", "refs/council/") == ""

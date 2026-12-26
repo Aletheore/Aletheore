@@ -2,6 +2,7 @@ import codecs
 import json
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
 from aletheore.repo_config import load_repo_config
 from aletheore.vulnerabilities import filter_by_severity
@@ -700,7 +701,8 @@ def _sarif_result(
 ) -> dict:
     result: dict = {"ruleId": rule_id, "level": level, "message": {"text": message}}
     if file_path is not None:
-        location: dict = {"physicalLocation": {"artifactLocation": {"uri": file_path}}}
+        # SARIF wants a URI reference here, which a path with a space, "#" or "%" is not.
+        location: dict = {"physicalLocation": {"artifactLocation": {"uri": quote(file_path)}}}
         if line is not None and line >= 1:
             location["physicalLocation"]["region"] = {"startLine": line}
         result["locations"] = [location]

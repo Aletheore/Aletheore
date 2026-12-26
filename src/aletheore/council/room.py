@@ -124,7 +124,14 @@ class Room:
         return True  # directly for local rooms, through the broker for the rest
 
     def _mcp_config(self, participant: str, agent_id: str) -> Path:
-        path = self.state_dir / "mcp" / self.room_id / f"{agent_id}.json"
+        mcp_root = (self.state_dir / "mcp").resolve()
+        for label, value in (("room_id", self.room_id), ("agent_id", agent_id)):
+            # Only what changes the directory is refused: agent names with spaces or "@" were always allowed.
+            if value in ("", ".", "..") or any(c in value for c in "/\\\0"):
+                raise ValueError(f"unsafe {label}: {value!r}")
+        path = (mcp_root / self.room_id / f"{agent_id}.json").resolve()
+        if path.parent != (mcp_root / self.room_id) or not path.is_relative_to(mcp_root):
+            raise ValueError(f"unsafe MCP config path for {agent_id!r}")
         path.parent.mkdir(parents=True, exist_ok=True)
         servers = {"council": {
             "command": sys.executable, "args": ["-P", "-m", "aletheore.council.mcp_tools"],  # -P: the worker's worktree must not shadow modules

@@ -23,6 +23,20 @@ def _from_absolute_entries() -> str | None:
     return None
 
 
+# Options for a `git grep` whose output is parsed. They override the user's own settings (color.ui=always, grep.column
+# and grep.fullName each change the output).
+GIT_GREP_ARGS = ("-c", "grep.fullName=false", "grep", "--no-color", "--no-column")
+# Files not yet added to git are searched in a second run, minus the ignored ones. Aletheore's own output and installed
+# packages are left out of that run only: a tracked file is the project's, wherever it lives.
+GIT_GREP_PATHS = ("--", ".", *(f":(exclude,glob)**/{name}/**" for name in (".aletheore", "node_modules", ".venv", "venv")))
+
+
+def git_grep_commands(git: str, options: list[str], pattern: str) -> list[list[str]]:
+    """The runs whose combined output is every match: the tracked files, then the files not yet added to git."""
+    base = [git, *GIT_GREP_ARGS, *options]
+    return [[*base, "-e", pattern], [*base, "--untracked", "-e", pattern, *GIT_GREP_PATHS]]
+
+
 def git_executable(*, absolute_path_only: bool = False) -> str:
     """Absolute path of git, for any invocation whose cwd is a repository being analyzed.
 

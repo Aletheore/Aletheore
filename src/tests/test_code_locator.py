@@ -209,3 +209,32 @@ def test_locate_path_mention_keeps_the_dot_of_a_dot_folder_or_file(tmp_path):
         ("/src/app.py", "src/app.py"),
     ):
         assert [c.path for c in locate(f"fix {mention}", repo, modules_for(files)) if c.path_hit] == [path], mention
+
+
+def _locate_repo(tmp_path):
+    files = {f"f{i}.py": f"def filler_{i}():\n    pass\n" for i in range(8)}
+    files["facturación.py"] = "def compute_invoice_total():\n    return 1\n"
+    files["job.py"] = "def run_job():\n    return post_ledger_entry()\n"
+    return make_repo(tmp_path, files), files
+
+
+def test_a_definition_in_a_file_not_yet_added_to_git_is_found(tmp_path):
+    repo, files = _locate_repo(tmp_path)
+    files["ledger.py"] = "def post_ledger_entry():\n    return 1\n"
+    (repo / "ledger.py").write_text(files["ledger.py"])
+    found = locate("post_ledger_entry", repo, modules_for(files), all_words=True, require_confidence=False)
+    assert render_locate(found, repo).startswith("ledger.py::post_ledger_entry")
+
+
+def test_a_file_with_a_non_ascii_name_is_found(tmp_path):
+    repo, files = _locate_repo(tmp_path)
+    found = locate("compute_invoice_total", repo, modules_for(files), all_words=True, require_confidence=False)
+    assert [c.path for c in found] == ["facturación.py"]
+
+
+def test_the_users_git_settings_do_not_change_what_is_found(tmp_path):
+    repo, files = _locate_repo(tmp_path)
+    for name, value in (("color.ui", "always"), ("grep.column", "true"), ("grep.fullName", "true")):
+        subprocess.run(["git", "config", name, value], cwd=repo, check=True)
+    found = locate("run_job", repo, modules_for(files), all_words=True, require_confidence=False)
+    assert [c.path for c in found] == ["job.py"]
