@@ -1358,6 +1358,64 @@ def test_fetch_nuget_license_matches_exact_version():
     assert result == "MIT"
 
 
+def _nuget_registry(pages):
+    """urlopen stand-in for a package whose index only links to its pages, and the URLs asked for."""
+    base = "https://api.nuget.org/v3/registration5-semver1/serilog"
+    asked = []
+
+    def urlopen(request, **_kwargs):
+        asked.append(request.full_url)
+        if request.full_url == f"{base}/index.json":
+            return _mock_response(
+                {"items": [{"@id": f"{base}/page/{i}.json", "lower": low, "upper": up} for i, (low, up, _) in enumerate(pages)]}
+            )
+        number = int(request.full_url.rsplit("/", 1)[1].removesuffix(".json"))
+        return _mock_response(
+            {"items": [{"catalogEntry": {"version": v, "licenseExpression": text}} for v, text in pages[number][2].items()]}
+        )
+
+    return urlopen, asked
+
+
+def test_fetch_nuget_license_reads_the_page_that_holds_the_version():
+    from aletheore.licenses import _fetch_nuget_license
+
+    urlopen, asked = _nuget_registry(
+        [
+            ("0.1.6", "2.9.0", {"2.9.0": "MIT"}),
+            ("2.10.0", "3.1.1", {"2.10.0": "Apache-2.0", "3.1.1": "Apache-2.0"}),
+            ("4.0.0-dev-1", "4.3.0", {"4.3.0": "MIT"}),
+        ]
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=urlopen):
+        result = _fetch_nuget_license("Serilog", "3.1.1", timeout=10)
+
+    assert result == "Apache-2.0"
+    assert [url.rsplit("/", 1)[1] for url in asked] == ["index.json", "1.json"]
+
+
+def test_fetch_nuget_license_finds_a_prerelease_at_the_edge_of_a_page():
+    from aletheore.licenses import _fetch_nuget_license
+
+    urlopen, _ = _nuget_registry(
+        [("1.0.0", "3.0.0-dev-2", {"3.0.0-dev-2": "MIT"}), ("3.0.0-dev-3", "3.1.0", {"3.0.0-dev-3": "Apache-2.0"})]
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=urlopen):
+        assert _fetch_nuget_license("Serilog", "3.0.0-dev-3", timeout=10) == "Apache-2.0"
+
+
+def test_fetch_nuget_license_does_not_follow_a_page_link_to_another_host():
+    from aletheore.licenses import _fetch_nuget_license
+
+    index = {"items": [{"@id": "https://example.com/page.json", "lower": "1.0.0", "upper": "2.0.0"}]}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(index)) as mock_urlopen:
+        assert _fetch_nuget_license("Serilog", "1.5.0", timeout=10) is None
+    assert mock_urlopen.call_count == 1
+
+
 def test_check_dependency_licenses_reports_a_nuget_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
