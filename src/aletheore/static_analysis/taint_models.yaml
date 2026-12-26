@@ -1130,6 +1130,11 @@ models:
           - pattern: $_POST[...]
           - pattern: $_REQUEST[...]
           - pattern: $_COOKIE[...]
+          - pattern: request()->all()
+          - pattern: request()->getContent()
+          - pattern: $REQUEST->all()
+          - pattern: $REQUEST->toArray()
+          - pattern: $REQUEST->getContent()
           - pattern: filter_input(INPUT_GET, ...)
           - pattern: filter_input(INPUT_POST, ...)
           - pattern: filter_input(INPUT_COOKIE, ...)
