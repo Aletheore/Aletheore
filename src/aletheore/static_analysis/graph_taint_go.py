@@ -195,8 +195,8 @@ def _go_functions(repo_path: Path):
     return indexed, skipped
 
 
-def _go_fiber_header_source(node, source: bytes) -> bool:
-    """Recognize Fiber's `Ctx.Get` header source only on a typed handler closure."""
+def _go_fiber_context_source(node, source: bytes) -> bool:
+    """Recognize Fiber request accessors only on a typed Ctx parameter."""
     if node.type != "call_expression" or "github.com/gofiber/fiber" not in source.decode("utf-8", errors="replace"):
         return False
     function = node.child_by_field_name("function")
@@ -204,13 +204,13 @@ def _go_fiber_header_source(node, source: bytes) -> bool:
         return False
     field = function.child_by_field_name("field")
     receiver = function.child_by_field_name("operand")
-    if field is None or _text(source, field) != "Get" or receiver is None:
+    if field is None or _text(source, field) not in {"Get", "BodyRaw", "Body"} or receiver is None:
         return False
     receiver_name = _text(source, receiver)
     ancestor = node.parent
-    while ancestor is not None and ancestor.type not in {"func_literal", "function_literal"}:
-        if ancestor.type in _GO_FUNCTIONS:
-            return False
+    while ancestor is not None and ancestor.type not in {
+        "func_literal", "function_literal", "function_declaration", "method_declaration",
+    }:
         ancestor = ancestor.parent
     parameters = ancestor.child_by_field_name("parameters") if ancestor is not None else None
     if parameters is None:
@@ -230,7 +230,7 @@ def _go_fiber_header_source(node, source: bytes) -> bool:
 
 
 def _go_is_source(node, source: bytes) -> bool:
-    return _go_fiber_header_source(node, source) or request_source_text("go", _text(source, node))
+    return _go_fiber_context_source(node, source) or request_source_text("go", _text(source, node))
 
 
 def _go_request_source_lines(
@@ -698,9 +698,12 @@ def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
                 target = args[0] if args else None
             else:
                 source_flows = (
-                    "encoding/json" in function.source.decode("utf-8", errors="replace")
+                    bool(re.search(r"encoding/(?:json|xml)", function.source.decode("utf-8", errors="replace")))
                     and bool(args)
-                    and _go_flows(fx, args[0], function.source, names)
+                    and (
+                        _go_flows(fx, args[0], function.source, names)
+                        or _go_is_source(args[0], function.source)
+                    )
                 )
                 target = args[1] if len(args) > 1 else None
             if not source_flows or target is None:
@@ -1322,17 +1325,31 @@ def _go_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
 
 
 def _go_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
-    """Detect tainted go-ldap search filters while honoring its filter escaper."""
+    """Detect tainted go-ldap filters and distinguished-name arguments."""
     if "go-ldap/ldap" not in function.source.decode("utf-8", errors="replace"):
         return False
-    if _go_call_name(call, function.source) != "NewSearchRequest":
-        return False
+    name = _go_call_name(call, function.source)
     args = _go_arguments(call)
-    if len(args) <= 6:
+    if name == "NewSearchRequest":
+        if len(args) <= 6:
+            return False
+        base_dn, filter_value = args[0], args[6]
+        # EscapeFilter is only valid for the filter assertion value; it does
+        # not make a distinguished name safe.
+        dn_tainted = _go_is_source(base_dn, function.source) or _contains_identifier(
+            base_dn, function.source, tainted,
+        )
+        filter_tainted = _go_is_source(filter_value, function.source) or _go_ldap_expression_has_unescaped_taint(
+            filter_value, function, tainted, call.start_byte,
+        )
+        return dn_tainted or filter_tainted
+    if name not in {"NewAddRequest", "NewModifyRequest", "NewDelRequest", "NewModifyDNRequest", "NewCompareRequest"}:
         return False
-    filter_value = args[6]
-    return _go_is_source(filter_value, function.source) or _go_ldap_expression_has_unescaped_taint(
-        filter_value, function, tainted, call.start_byte,
+    if not args:
+        return False
+    dn_value = args[0]
+    return _go_is_source(dn_value, function.source) or _contains_identifier(
+        dn_value, function.source, tainted,
     )
 
 
@@ -1848,7 +1865,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             "Request Origin may be reflected into Access-Control-Allow-Origin while credentials are enabled"
                             if cors_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
-                            if ssrf_flow else "Request input may reach a go-ldap search filter through Aletheore's native Go graph"
+                            if ssrf_flow else "Request input may reach a go-ldap filter or distinguished name through Aletheore's native Go graph"
                             if ldap_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
                             if command_flow else "Request input may reach a filesystem operation through the native Go graph"
                             if path_flow else "Request input may reach Go's raw HTML type through a resolved cross-file call path"
@@ -1868,7 +1885,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                             "Request-derived Origin is reflected into Access-Control-Allow-Origin while Access-Control-Allow-Credentials is enabled; validate Origin against an explicit allowlist and return only an approved origin."
                             if cors_flow else
                             "Request-derived Go input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
-                            if ssrf_flow else "Request-derived Go input reaches a go-ldap search filter through Aletheore's resolved call graph; escape assertion values or construct the filter grammar from trusted pieces."
+                            if ssrf_flow else "Request-derived Go input reaches a go-ldap filter or distinguished name through Aletheore's resolved call graph; escape filter assertion values and build distinguished names from validated components."
                             if ldap_flow else "Request-derived Go input reaches shell execution through Aletheore's route-reachable call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Go input reaches a filesystem operation through Aletheore's native Go call graph; constrain it to an approved base directory."
                             if path_flow else "Request-derived Go input reaches template.HTML through Aletheore's resolved cross-file call graph; keep html/template autoescaping or escape input before marking it as trusted HTML."

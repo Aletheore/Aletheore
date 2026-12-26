@@ -8955,6 +8955,36 @@ def test_go_graph_taint_tracks_cross_file_ldap_filters_and_escape_filter(
     assert bool(ldap_findings) is expected
 
 
+@pytest.mark.parametrize(
+    "ldap_call",
+    [
+        'ldap.NewAddRequest(value, nil)',
+        'ldap.NewModifyRequest(value, nil)',
+        'ldap.NewDelRequest(value, nil)',
+        'ldap.NewModifyDNRequest(value, "uid=next", true, nil)',
+        'ldap.NewCompareRequest(value, "uid", "admin")',
+        'ldap.NewSearchRequest(value, 2, 0, 0, 0, false, "(&(uid=admin))", nil, nil)',
+        'ldap.NewAddRequest(ldap.EscapeFilter(value), nil)',
+    ],
+)
+def test_go_graph_taint_detects_ldap_distinguished_name_injection(tmp_path, ldap_call):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        f'func Search(value string) {{ {ldap_call} }}\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users/{value}"}],
+    )
+
+    assert skipped == []
+    ldap_findings = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    assert ldap_findings
+
+
 def test_go_graph_ldap_candidate_is_added_by_route_reachability_integration(tmp_path):
     repo = _go_repo(
         tmp_path,
@@ -9006,6 +9036,28 @@ def test_go_graph_taint_tracks_fiber_handler_closure_header_to_ldap(
     if expected:
         finding, = ldap_findings
         assert finding["flow_source"] == {"file": "api.go", "line": 4}
+
+
+def test_go_graph_taint_tracks_fiber_raw_xml_body_to_ldap_dn(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("encoding/xml"; "github.com/gofiber/fiber/v2"; "example.test/app/db")\n'
+        'type Account struct { Access string }\n'
+        'func Handler(ctx fiber.Ctx) error { var account Account; '
+        'if err := xml.Unmarshal(ctx.BodyRaw(), &account); err != nil { return err }; '
+        'db.Search(account.Access); return nil }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        'func Search(value string) { ldap.NewDelRequest("uid=" + value + ",dc=example,dc=test", nil) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    assert finding["path"] == "db/db.go"
 
 
 @pytest.mark.parametrize(
