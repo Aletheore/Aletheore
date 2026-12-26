@@ -290,3 +290,26 @@ a precision estimate or a promotion result. The focused Kotlin recursion and
 call-edge tests plus the Semgrep scanner suite passed (105 tests) with the
 local CA bundle and writable Semgrep settings paths; Ruff, compilation, and
 whitespace checks passed.
+
+### Follow-up — Case-sensitive test paths for request-stream reads (2026-12-26)
+
+Replayed the current `unbounded-request-stream-read` rule with Semgrep 1.177.0
+on the pinned Symfony HttpFoundation revision
+`80e67440881b53f628a6cb2146af6f3caaacaecd`. Before the path fix, the saved
+population contained five hits: four in `Tests/RequestTest.php` and one in
+production `RequestMatcher/IsJsonRequestMatcher.php`. The deterministic review
+found that all four test hits exercise locally constructed request content;
+the production matcher passes the entire request body to `json_validate`,
+while any server or proxy size cap is external to this source snapshot. Its
+finding remains an unconfirmed LOW/INFO hint.
+
+The generic rule excluded lowercase `tests/` but not conventional capitalized
+`Tests/` (or `Test/`, `Spec/`, and `Specs/`) directories. Those variants are
+now excluded, and the fixture catalog contains an unsafe-looking body read in
+an uppercase `Tests/` directory as a quiet control. A fresh real-Semgrep replay
+now returns only the production matcher hit, with zero scan errors. The
+five-row review ledger is
+[`reviews/unbounded-request-stream-read-symfony-2026-12-26.csv`](reviews/unbounded-request-stream-read-symfony-2026-12-26.csv).
+The complete deterministic fixture/catalog suite passed (14 tests), Ruff and
+`git diff --check` passed. Five hits do not meet the 50-hit review gate and do
+not justify promoting the rule.

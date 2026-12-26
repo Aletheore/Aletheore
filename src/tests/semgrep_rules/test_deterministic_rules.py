@@ -1201,6 +1201,7 @@ CASES = [
     ("unbounded-request-stream-read", "unbounded-stream-read/java.java"),
     ("ruby-unbounded-request-stream-read", "unbounded-stream-read/ruby.rb"),
     ("unbounded-request-stream-read", "unbounded-stream-read/php.php"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/Tests/request-body.php"),
     ("csharp-unbounded-request-stream-read", "unbounded-stream-read/csharp.cs"),
     ("unbounded-request-stream-read", "unbounded-stream-read/kotlin.kt"),
     ("unbounded-request-stream-read", "unbounded-stream-read/rust.rs"),
