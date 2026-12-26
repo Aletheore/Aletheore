@@ -20,6 +20,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Added: `aletheore query decisions FILE` and the `aletheore_decisions` MCP tool list why a file is built the way it is, from ADR files, commit messages that state a reason and `WHY`/`NOTE`/`DECISION` comments, and flag decisions the file has moved on from ([#1545](https://github.com/Aletheore/Aletheore/issues/1545)). No model is called. Extraction accuracy has not been benchmarked.
 - Fixed: Packagist packages get their license for every version. Only the newest version, or one where the license changed, had it, and versions tagged with a `v` (`v6.4.0`) were never found.
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under `#ifdef` now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
+- Fixed: a private key stored on one line, as in a Google service-account JSON file or an `.env` file, is reported. It was marked as a placeholder and left out of the dashboard, map and scan diffs.
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under a preprocessor condition now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
 - Fixed: NuGet packages with many versions, such as Serilog, get their license. The registry splits their version list into pages, which were not read.
 - Fixed: more C++ calls get an edge: through namespace aliases and `using a::b;`, on type aliases, `make_shared`/`make_unique` results, casts, vector elements and lambda parameters, and written `(name)(x)` ([#1530](https://github.com/Aletheore/Aletheore/issues/1530)).
@@ -36,6 +37,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: a Python stack trace whose message goes over several lines, such as a Pydantic `ValidationError`, gives the exception's type. It gave a field name from the message.
 - Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
 - Fixed: a `requirements.txt` saved as UTF-16, as `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes it, is read as pip reads it. Its packages used to turn into one-letter names, so vulnerability, license and unused-dependency checks never saw them. A UTF-8 byte order mark no longer hides the first package.
+- Fixed: a manifest that parses but has an unexpected shape, such as `"dependencies": "models"` in `package.json` or an empty `services:` in `docker-compose.yml`, no longer stops the scan.
 - Fixed: Shield reads a UTF-16 requirements file the same way. The packages it declares count as declared, and an `--index-url` or `--extra-index-url` line in a file whose name starts with `requirements` marks the private index.
 
 ## 0.19.1 - 2026-12-24
