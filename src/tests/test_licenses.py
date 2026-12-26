@@ -127,6 +127,33 @@ def test_categorize_license_and_expression_still_uses_most_restrictive_component
     assert categorize_license("MIT AND Apache-2.0") == "permissive"
 
 
+@pytest.mark.parametrize(
+    ("expression", "category"),
+    [
+        ("(MIT OR Apache-2.0) AND GPL-3.0-only", "copyleft-strong"),
+        ("GPL-3.0-only AND (MIT OR Apache-2.0)", "copyleft-strong"),
+        ("(MIT OR Apache-2.0) AND Unicode-3.0", "permissive"),
+        ("(MIT AND GPL-3.0-only) OR Apache-2.0", "permissive"),
+        # AND binds tighter than OR.
+        ("MIT OR Apache-2.0 AND GPL-3.0-only", "permissive"),
+        ("LGPL-2.1-only AND MIT", "copyleft-weak"),
+        ("((MIT) OR (GPL-2.0-only)) AND (MPL-2.0 OR GPL-3.0-only)", "copyleft-weak"),
+        ("Apache-2.0 WITH LLVM-exception OR GPL-3.0-only", "permissive"),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", "copyleft-strong"),
+        # Every part of an AND applies, so an unrecognised part is not permissive.
+        ("MIT AND LicenseRef-Acme-Commercial", "unknown"),
+        ("GPL-3.0-only AND LicenseRef-Acme-Commercial", "copyleft-strong"),
+    ],
+)
+def test_categorize_license_follows_spdx_expression_structure(expression, category):
+    assert categorize_license(expression) == category
+
+
+@pytest.mark.parametrize("text", ["(MIT", "MIT)", "MIT AND", "OR MIT", "(" * 5000 + "MIT" + ")" * 5000, "MIT AND " * 5000 + "MIT"])
+def test_categorize_license_still_reads_text_that_is_not_a_valid_expression(text):
+    assert categorize_license(text) == "permissive"
+
+
 def test_categorize_license_unknown_for_none_or_unrecognized():
     assert categorize_license(None) == "unknown"
     assert categorize_license("") == "unknown"

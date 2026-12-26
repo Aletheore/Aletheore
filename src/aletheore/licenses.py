@@ -191,9 +191,89 @@ _PERMISSIVENESS_RANK = {
 }
 
 
+# Every part of an "AND" applies, so the strictest part known decides. An unknown part outranks a permissive one:
+# its terms still have to be checked.
+_AND_RANK = {"permissive": 0, "unknown": 1, "copyleft-weak": 2, "copyleft-strong": 3}
+
+_SPDX_TOKEN_RE = re.compile(r"\s*([()]|[A-Za-z0-9.+:-]+)")
+_SPDX_MAX_EXPRESSION_CHARS = 1000
+_SPDX_MAX_NESTING = 20
+
+
+def _spdx_tokens(text: str) -> list[str] | None:
+    text = text.strip()
+    if len(text) > _SPDX_MAX_EXPRESSION_CHARS:
+        return None
+    tokens = []
+    position = 0
+    while position < len(text):
+        match = _SPDX_TOKEN_RE.match(text, position)
+        if match is None:
+            return None
+        tokens.append(match.group(1))
+        position = match.end()
+    return tokens
+
+
+def _categorize_spdx_expression(text: str) -> str | None:
+    """The category of a well-formed SPDX expression with an AND, OR or WITH in it, or None for any other text."""
+    tokens = _spdx_tokens(text)
+    if not tokens or not any(token.upper() in ("AND", "OR", "WITH") for token in tokens):
+        return None
+    tokens.reverse()  # pop() from the end takes the next token
+
+    def next_is(word: str) -> bool:
+        return bool(tokens) and tokens[-1].upper() == word
+
+    def take_id() -> str:
+        if not tokens or tokens[-1].upper() in ("(", ")", "AND", "OR", "WITH"):
+            raise ValueError("expected a license id")
+        return tokens.pop()
+
+    def any_of(depth: int) -> str:
+        categories = [all_of(depth)]
+        while next_is("OR"):
+            tokens.pop()
+            categories.append(all_of(depth))
+        return min(categories, key=lambda category: _PERMISSIVENESS_RANK[category])
+
+    def all_of(depth: int) -> str:
+        categories = [term(depth)]
+        while next_is("AND"):
+            tokens.pop()
+            categories.append(term(depth))
+        return max(categories, key=lambda category: _AND_RANK[category])
+
+    def term(depth: int) -> str:
+        if next_is("("):
+            if depth >= _SPDX_MAX_NESTING:
+                raise ValueError("nested too deeply")
+            tokens.pop()
+            category = any_of(depth + 1)
+            if not next_is(")"):
+                raise ValueError("unbalanced parentheses")
+            tokens.pop()
+            return category
+        category = categorize_license(take_id())
+        if next_is("WITH"):
+            tokens.pop()
+            take_id()  # an exception only adds permissions to the license before it
+        return category
+
+    try:
+        category = any_of(0)
+    except ValueError:
+        return None
+    return None if tokens else category
+
+
 def categorize_license(license_text: str | None) -> str:
     if not license_text:
         return "unknown"
+    category = _categorize_spdx_expression(license_text)
+    if category is not None:
+        return category
+    # Not a well-formed expression ("GPL v3 or MIT License", a license file's text): read it by its words.
     alternatives = _SPDX_OR_SPLIT_RE.split(license_text)
     if len(alternatives) > 1:
         results = [categorize_license(alt) for alt in alternatives]
