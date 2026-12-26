@@ -3763,16 +3763,19 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
     """
     source = function["source"]
     called = re.sub(r"\s+", "", _text(source, call.child_by_field_name("function")))
-    if called.rsplit("::", 1)[-1] != "MHD_add_response_header":
+    mhd_api = called.rsplit("::", 1)[-1] == "MHD_add_response_header"
+    crow_api = called.rsplit(".", 1)[-1] == "add_header"
+    if not mhd_api and not crow_api:
         return False
     args = _arguments(call)
-    if len(args) < 3:
+    if (mhd_api and len(args) < 3) or (crow_api and len(args) < 2):
         return False
 
     def literal(node) -> str:
         return _text(source, node).strip().strip("\"'").lower()
 
-    if literal(args[1]) != "access-control-allow-origin":
+    origin_index, value_index = (1, 2) if mhd_api else (0, 1)
+    if literal(args[origin_index]) != "access-control-allow-origin":
         return False
 
     origin_names: set[str] = set()
@@ -3780,6 +3783,12 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
         r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
         re.IGNORECASE,
     )
+    crow_origin_lookup = re.compile(
+        r"\b(?:req|request)\s*\.\s*get_header_value\s*\(\s*[\"']Origin[\"']\s*\)",
+        re.IGNORECASE,
+    )
+    if crow_api:
+        origin_lookup = crow_origin_lookup
     for assignment in sorted(function["assignments"], key=lambda item: item.start_byte):
         if assignment.start_byte >= call.start_byte:
             break
@@ -3798,26 +3807,29 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
             # taint state at the sink removes aliases overwritten by constants.
             origin_names.add(_text(source, ident))
 
-    value = args[2]
+    value = args[value_index]
     direct_origin = bool(origin_lookup.search(_text(source, value)))
     if not direct_origin and (not origin_names or not _contains(value, source, origin_names & tainted)):
         return False
 
-    response = _text(source, args[0]).strip()
+    response = _text(source, args[0]).strip() if mhd_api else called.rsplit(".", 1)[0]
     if not response:
         return False
     for other in function["calls"]:
         if other.start_byte == call.start_byte:
             continue
         other_name = re.sub(r"\s+", "", _text(source, other.child_by_field_name("function")))
-        if other_name.rsplit("::", 1)[-1] != "MHD_add_response_header":
+        other_mhd = other_name.rsplit("::", 1)[-1] == "MHD_add_response_header"
+        other_crow = other_name.rsplit(".", 1)[-1] == "add_header"
+        if (mhd_api and not other_mhd) or (crow_api and not other_crow):
             continue
         other_args = _arguments(other)
+        header_index, value_index = (1, 2) if other_mhd else (0, 1)
         if (
-            len(other_args) >= 3
-            and _text(source, other_args[0]).strip() == response
-            and literal(other_args[1]) == "access-control-allow-credentials"
-            and literal(other_args[2]) == "true"
+            len(other_args) > value_index
+            and (_text(source, other_args[0]).strip() if other_mhd else other_name.rsplit(".", 1)[0]) == response
+            and literal(other_args[header_index]) == "access-control-allow-credentials"
+            and literal(other_args[value_index]) == "true"
         ):
             return True
     return False

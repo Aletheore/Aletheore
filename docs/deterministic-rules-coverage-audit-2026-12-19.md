@@ -8706,28 +8706,19 @@ deterministic Semgrep suite.
 
 - Aletheore's native C/C++ graph now detects a libmicrohttpd request `Origin`
   flowing into `Access-Control-Allow-Origin` when the same response also sets
-  `Access-Control-Allow-Credentials: true`. It reports CWE-942 as a LOW/INFO
-  candidate and maps the source and sink into CLI
+  `Access-Control-Allow-Credentials: true`. It also recognizes Crow's C++
+  `request.get_header_value("Origin")` source and `response.add_header(...)`
+  sink. The shared C/C++ request-source model includes `get_header_value` so
+  other native taint checks can consume that request input. Findings are
+  CWE-942 LOW/INFO candidates mapped into CLI
   `request-input-to-cors-origin-reflection` dataflow.
 - Positive and quiet controls cover C and C++ syntax, static origins, query
-  parameters, and credentials enabled on a different response object. The
-  focused C/C++ CORS and CLI mapping tests passed (**70 tests**); the full
-  graph-taint suite passed (**1,301 tests**). Python compilation and
-  `git diff --check` passed.
-- This is a same-function libmicrohttpd check. It does not prove that the
-  response is sent, follow helper returns, model other C/C++ web frameworks,
-  or prove branch-sensitive allowlist checks. It remains a review candidate,
-  not a confirmed vulnerability or held-out precision result.
-
-
-### Follow C/C++ CORS Origin aliases (2026-12-26)
-
-- The native libmicrohttpd CORS check now follows same-function local aliases
-  from a request `Origin` value to the response header. It uses the sink's
-  taint state to keep an unconditional fixed-origin overwrite quiet.
-- Added positive two-step alias and fixed-overwrite controls for both C and
-  C++. The focused C/C++ CORS and CLI mapping tests passed (**74 tests**), and
-  the complete graph-taint suite passed (**1,305 tests**). Python compilation
-  and `git diff --check` passed.
-- Conditional alias updates and allowlist dominance are still not proven; the
-  finding remains LOW/INFO.
+  parameters, fixed overwrites, two-step local Origin aliases, and credentials
+  enabled on a different response object. The C/C++ CORS and CLI mapping
+  selection passed (**77 tests**); the full graph-taint suite passed (**1,308
+  tests**); graph and Semgrep taint-model suites passed (**110 tests**).
+  Python compilation and `git diff --check` passed.
+- This remains same-function coverage. It does not prove response emission,
+  follow helper returns, model other C/C++ web frameworks, or prove
+  branch-sensitive allowlist dominance. Findings remain review candidates,
+  not confirmed vulnerabilities or held-out precision results.

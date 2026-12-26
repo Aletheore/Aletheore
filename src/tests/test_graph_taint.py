@@ -15969,6 +15969,30 @@ def test_c_cpp_graph_cors_flow_is_mapped_to_cli_dataflow(tmp_path, suffix, langu
     assert result["dataflow_paths"][0]["category"] == "request-input-to-cors-origin-reflection"
 
 
+@pytest.mark.parametrize(
+    "origin_value,expected",
+    [
+        ('request.get_header_value("Origin")', True),
+        ('request.url_params.get("Origin")', False),
+        ('"https://trusted.example"', False),
+    ],
+)
+def test_cpp_graph_tracks_crow_credentialed_cors_origin_reflection(tmp_path, origin_value, expected):
+    source = (
+        "void handler(const crow::request& request, crow::response& response) { "
+        f"auto origin = {origin_value}; "
+        'response.add_header("Access-Control-Allow-Origin", origin); '
+        'response.add_header("Access-Control-Allow-Credentials", "true"); }\n'
+    )
+    repo = _c_repo(tmp_path, ".cpp", source, "")
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    cors = [item for item in findings if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert bool(cors) is expected
+    assert skipped == []
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
