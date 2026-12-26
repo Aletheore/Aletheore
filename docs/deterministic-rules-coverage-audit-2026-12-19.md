@@ -8933,7 +8933,7 @@ general buffer candidates.
 ### JavaScript YAML alias-limit aliases (2026-12-26)
 
 The JavaScript/TypeScript YAML alias-limit rule now accepts any receiver name
-for `load` and `loadAll` when the call explicitly sets `maxAliases: -1`.
-Fixtures keep both unbounded and finite alias-count cases for JavaScript and
-TypeScript. The complete deterministic rule catalog and marked-line replay
-passed (**15 tests**).
+for `load`, `loadAll`, and `parse` when the call explicitly disables its alias
+limit (`maxAliases: -1` or `maxAliasCount: -1`). Fixtures keep both unbounded
+and finite alias-count cases for JavaScript and TypeScript. The complete
+deterministic rule catalog and marked-line replay passed (**15 tests**).

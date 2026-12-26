@@ -40,3 +40,11 @@ function unsafeAliasesThroughNamedParser(jsYaml, data) {
 function boundedAliasesThroughNamedParser(jsYaml, data) {
   return jsYaml.load(data, { maxAliases: 20 }); // ok: javascript-yaml-alias-bomb
 }
+
+function unsafeParseThroughNamedParser(yamlParser, data) {
+  return yamlParser.parse(data, { maxAliasCount: -1 }); // ruleid: javascript-yaml-alias-bomb
+}
+
+function boundedParseThroughNamedParser(yamlParser, data) {
+  return yamlParser.parse(data, { maxAliasCount: 50 }); // ok: javascript-yaml-alias-bomb
+}

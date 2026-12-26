@@ -37,3 +37,11 @@ function unsafeAliasesThroughNamedParser(jsYaml: { load(data: string, options: {
 function boundedAliasesThroughNamedParser(jsYaml: { load(data: string, options: { maxAliases: number }): unknown }, data: string): unknown {
   return jsYaml.load(data, { maxAliases: 20 }); // ok: javascript-yaml-alias-bomb
 }
+
+function unsafeParseThroughNamedParser(yamlParser: { parse(data: string, options: { maxAliasCount: number }): unknown }, data: string): unknown {
+  return yamlParser.parse(data, { maxAliasCount: -1 }); // ruleid: javascript-yaml-alias-bomb
+}
+
+function boundedParseThroughNamedParser(yamlParser: { parse(data: string, options: { maxAliasCount: number }): unknown }, data: string): unknown {
+  return yamlParser.parse(data, { maxAliasCount: 50 }); // ok: javascript-yaml-alias-bomb
+}
