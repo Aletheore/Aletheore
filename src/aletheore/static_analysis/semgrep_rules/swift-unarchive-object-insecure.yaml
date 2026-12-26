@@ -1,12 +1,12 @@
 rules:
   - id: swift-unarchive-object-insecure
     languages: [swift]
-    severity: ERROR
+    severity: WARNING
     metadata:
       category: security
       cwe:
         "CWE-502"
-      confidence: HIGH
+      confidence: MEDIUM
       references:
         - https://developer.apple.com/documentation/foundation/nskeyedunarchiver/1413894-unarchiveobject
         - https://developer.apple.com/documentation/foundation/nskeyedunarchiver/1410953-unarchiveobject

@@ -8819,3 +8819,9 @@ filters are modeled.
 
 - The Cargo SCA extractor now accepts the OSV Rust advisory form `affected[].ecosystem_specific.functions`, as well as RustSec's nested `affects.functions` and `affected_functions` variants. Entries remain scoped to the exact affected crate and are deduplicated before symbol reachability checks.
 - Added a regression for flat metadata, duplicate symbols, malformed entries, and another crate's function. The source and test files are based on the current PR head. The full SCA reachability test file passed (**145 tests**) in an isolated overlay using current PR-head versions of the changed source and test files. This improves advisory-driven precision when RustSec publishes its documented flat function list.
+
+
+### Deserialization confidence tiers (2026-12-26)
+
+- Pattern-only Python, Java, C#, Ruby, and Swift deserialization checks are now MEDIUM/WARNING candidates. They identify dangerous deserialization APIs without proving that attacker-controlled data reaches them, so they no longer claim HIGH confidence. PHP's standalone syntax rule remains a LOW/INFO hint; its separate request-input taint rule remains intact.
+- Added a catalog regression that checks all five syntax-only rules retain the MEDIUM tier. The existing positive and safe-control fixture gate remains the behavior check; targeted Semgrep validation is recorded after the change.

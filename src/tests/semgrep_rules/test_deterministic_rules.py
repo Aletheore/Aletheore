@@ -2252,6 +2252,27 @@ def test_php_unserialize_syntax_match_is_a_low_confidence_hint():
     assert flow_rule["severity"] == "ERROR"
 
 
+def test_syntax_only_deserialization_rules_are_medium_confidence_candidates():
+    rule_ids = {
+        "python-unsafe-deserialization",
+        "java-unsafe-deserialization",
+        "csharp-unsafe-deserialization",
+        "ruby-unsafe-deserialization",
+        "swift-unarchive-object-insecure",
+    }
+    rules = {
+        rule["id"]: rule
+        for path in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(path.read_text(encoding="utf-8")).get("rules", [])
+    }
+    for rule_id in rule_ids:
+        rule = rules[rule_id]
+        assert rule["severity"] == "WARNING", rule_id
+        assert rule["metadata"]["confidence"] == "MEDIUM", rule_id
+        assert rule["metadata"].get("hint") is not True, rule_id
+
+
+
 @pytest.mark.skipif(shutil.which("semgrep") is None, reason="optional Semgrep binary is not installed")
 def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     scan_fixtures = tmp_path / "fixtures"
