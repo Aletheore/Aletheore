@@ -2974,6 +2974,39 @@ def test_javascript_cross_file_path_relative_guard_requires_node_path_import(tmp
 
 
 @pytest.mark.parametrize(
+    ("overwrite", "expected_path_flow"),
+    [("", False), ("candidate = req.query.name;", True)],
+)
+def test_javascript_path_containment_proof_maps_only_unprotected_flow_to_cli(
+    tmp_path, overwrite, expected_path_flow,
+):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const fs = require("node:fs");\nconst path = require("node:path");\n'
+        'function handler(req) {\n  const root = "/srv/files";\n'
+        '  let candidate = path.resolve(root, req.query.name);\n'
+        '  const relative = path.relative(root, candidate);\n'
+        '  if (relative.startsWith("..") || path.isAbsolute(relative)) return;\n'
+        f'  {overwrite}\n  return fs.readFileSync(candidate);\n}}\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name", "framework": "express"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    path_findings = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    path_flows = [item for item in evidence["dataflow_paths"] if item["category"] == "request-input-to-path-traversal"]
+    assert bool(path_findings) is expected_path_flow
+    assert bool(path_flows) is expected_path_flow
+    assert evidence["tools_skipped"] == []
+
+
+@pytest.mark.parametrize(
     ("extension", "import_statement", "call_expression"),
     [
         (".js", 'import { readFileSync as load } from "node:fs";\n', "load(req.query.name);"),

@@ -8914,8 +8914,8 @@ filters are modeled.
 ### JavaScript and TypeScript Node path containment proof (2026-12-26)
 
 - The native JavaScript/TypeScript graph now suppresses a path candidate only when the sink uses a value produced by the imported Node `path.resolve(root, request_value)`, and a `path.relative(root, candidate)` check rejects both parent-relative and absolute results before a later filesystem sink. The proof requires the same root and candidate values, a terminating guard, and no candidate/root/relative overwrite that invalidates the proof.
-- Added direct and cross-file route regressions for safe `path.relative` guards and unsafe candidate/root/relative overwrites, incomplete checks, mismatched values, and non-terminating response calls.
-- The complete graph-taint suite passed (**1,456 passed**); Ruff and `git diff --check` passed. This is lexical containment only: symlink traversal, filesystem races, and checks hidden in helper methods are not proven safe.
+- Added direct and cross-file route regressions for safe `path.relative` guards and unsafe candidate/root/relative overwrites, incomplete checks, mismatched values, and non-terminating response calls. CLI integration tests confirm that a proven safe flow is omitted and an overwritten candidate remains a CWE-22 dataflow.
+- The complete graph-taint suite passed (**1,458 passed**); Ruff and `git diff --check` passed. This is lexical containment only: symlink traversal, filesystem races, and checks hidden in helper methods are not proven safe.
 
 ### Prove bounded C/C++ copies into local arrays (2026-12-26)
 
