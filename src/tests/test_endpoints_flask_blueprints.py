@@ -199,3 +199,20 @@ def test_literal_handles_combined_string_prefixes_and_rejects_f_strings():
 
     assert lit('rb"/x"') == "/x" and lit("u'/y'") == "/y" and lit('"/z"') == "/z"
     assert lit('rf"/x{a}"') is None and lit('f"/x"') is None
+
+
+def test_add_url_rule_marks_non_literal_methods_list_unresolved_instead_of_dropping_route(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from flask import Flask\n"
+        "app = Flask(__name__)\n"
+        "METHOD = 'POST'\n"
+        "def items(): return []\n"
+        "app.add_url_rule('/items', view_func=items, methods=[METHOD])\n"
+        "def mixed(): return []\n"
+        "app.add_url_rule('/mixed', view_func=mixed, methods=['GET', METHOD])\n"
+    )
+    from aletheore.endpoints import map_api_endpoints
+
+    eps = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "flask"}
+    assert eps["/items"]["unresolved"] is True and eps["/items"]["method"] == "GET"
+    assert eps["/mixed"]["unresolved"] is True and eps["/mixed"]["method"] == "GET"
