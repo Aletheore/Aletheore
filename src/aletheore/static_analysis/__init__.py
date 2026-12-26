@@ -834,6 +834,11 @@ def annotate_route_reachable_findings(
                             "java-graph-cross-file-jndi-injection",
                             "kotlin-graph-cross-file-jndi-injection",
                         }
+                        else "request-input-to-ldap-injection"
+                        if finding.get("rule_id") in {
+                            "java-graph-cross-file-ldap-injection",
+                            "kotlin-graph-cross-file-ldap-injection",
+                        }
                         else "request-input-to-cors-origin-reflection"
                         if finding.get("rule_id") in {
                             "javascript-graph-cors-origin-reflection",

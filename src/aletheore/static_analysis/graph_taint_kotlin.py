@@ -32,6 +32,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
+    is_ldap_filter_sanitizer,
     is_path_containment_guard, is_sensitive_request_source, request_source_text,
 )
 
@@ -252,7 +253,7 @@ def _kotlin_html_tainted_names_at(function: _Function, seeds: set[str], before_b
             continue
         if _kotlin_is_html_sanitized(right, function.source):
             names.discard(name)
-        elif _kotlin_flows(fx, right, function.source, names):
+        elif _kotlin_ldap_expression_has_taint(right, function.source, names):
             names.add(name)
         else:
             names.discard(name)
@@ -649,6 +650,70 @@ def _kotlin_is_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
         return False
     value = arguments[0].named_children[-1] if arguments[0].type == "value_argument" and arguments[0].named_children else arguments[0]
     return _kotlin_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+
+
+def _kotlin_is_ldap_sanitized(node, source: bytes) -> bool:
+    if node is None or node.type != "call_expression":
+        return False
+    function_node = node.child_by_field_name("function") or (node.named_children[0] if node.named_children else None)
+    return function_node is not None and is_ldap_filter_sanitizer("kotlin", _text(source, function_node))
+
+
+def _kotlin_ldap_expression_has_taint(node, source: bytes, tainted: set[str]) -> bool:
+    if _kotlin_is_source(node, source) or _contains_identifier(node, source, tainted):
+        return True
+    expression = _text(source, node)
+    return any(
+        re.search(rf"\$(?:{re.escape(name)}\b|\{{\s*{re.escape(name)}\b)", expression)
+        for name in tainted
+    )
+
+
+def _kotlin_ldap_tainted_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("name")
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        name = _taint_binding_name(left, function.source) if left is not None else None
+        if name is None or right is None:
+            continue
+        if _kotlin_is_ldap_sanitized(right, function.source):
+            names.discard(name)
+        elif _kotlin_flows(fx, right, function.source, names):
+            names.add(name)
+        else:
+            names.discard(name)
+    return names
+
+
+def _kotlin_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if _kotlin_call_name(call, function.source).casefold() != "search":
+        return False
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    if function_node is None:
+        return False
+    qualified = _text(function.source, function_node).casefold()
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    receiver_name = receiver.rsplit(".", 1)[-1]
+    typed_context = bool(re.search(
+        rf"(?i)\b(?:val|var)\s+{re.escape(receiver_name)}\s*:\s*(?:[A-Za-z_]\w*\.)*(?:DirContext|LdapContext)\b",
+        function.source.decode("utf-8", errors="replace"),
+    ))
+    if not typed_context and not any(name in receiver for name in ("dircontext", "ldapcontext", "ldaptemplate")):
+        return False
+    arguments = _kotlin_arguments(call)
+    if len(arguments) < 2:
+        return False
+    expression = arguments[1].named_children[-1] if arguments[1].type == "value_argument" and arguments[1].named_children else arguments[1]
+    return not _kotlin_is_ldap_sanitized(expression, function.source) and _kotlin_ldap_expression_has_taint(
+        expression, function.source, tainted,
+    )
 
 
 def _kotlin_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -1059,6 +1124,7 @@ def _kotlin_models() -> dict[str, ClassModel]:
         ),
         "html": ClassModel("html", _kotlin_html_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_is_html_sanitized),
         "path": ClassModel("path", _kotlin_path_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_path_clean),
+        "ldap": ClassModel("ldap", _kotlin_ldap_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_is_ldap_sanitized),
     }
 
 
@@ -1159,9 +1225,11 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         current, set(sensitive_seed_names), sink.start_byte, fx["sensitive"],
                     )
                     html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
+                    ldap_tainted = _kotlin_ldap_tainted_names_at(current, set(seed_names), sink.start_byte, fx["ldap"])
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _kotlin_is_sql_sink(current, sink, tainted)
                         jndi_flow = cross_file and _kotlin_is_jndi_sink(current, sink, tainted)
+                        ldap_flow = cross_file and _kotlin_is_ldap_sink(current, sink, ldap_tainted)
                         ssrf_flow = cross_file and _kotlin_is_ssrf_sink(current, sink, tainted)
                         command_flow = (cross_file or current.key == root.key) and _kotlin_is_command_sink(
                             current, sink, tainted,
@@ -1180,7 +1248,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     header_log_flow = _kotlin_header_log_sink(current, sink, tainted) if cross_file else None
                     with use_fx(fx["sensitive"]):
                         sensitive_log_flow = _kotlin_sensitive_log_sink(current, sink, sensitive_names)
-                    if not sql_flow and not jndi_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
+                    if not sql_flow and not jndi_flow and not ldap_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _kotlin_arguments(sink)[-1] if cors_flow else None
@@ -1201,6 +1269,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         ("kotlin-graph-cross-file-open-redirect" if cross_file else "kotlin-graph-route-open-redirect") if redirect_flow else
                         "kotlin-graph-cross-file-xxe" if xxe_flow else
                         "kotlin-graph-cross-file-jndi-injection" if jndi_flow else
+                        "kotlin-graph-cross-file-ldap-injection" if ldap_flow else
                         "kotlin-graph-cross-file-header-log-injection" if header_log_flow else
                         ("kotlin-graph-cross-file-sql-injection" if cross_file else "kotlin-graph-route-sql-injection")
                     )
@@ -1226,11 +1295,12 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if xss_flow else "Request input may reach an HTTP redirect destination through the native Kotlin graph"
                             if redirect_flow else "Request input may reach a StAX factory with external entities enabled through a resolved cross-file call path"
                             if xxe_flow else "Request input may reach a JNDI lookup name through the native Kotlin graph"
-                            if jndi_flow else "Request input may reach dynamic SQL through Aletheore's native Kotlin graph"
+                            if jndi_flow else "Request input may reach an LDAP search filter through Aletheore's native Kotlin graph"
+                            if ldap_flow else "Request input may reach dynamic SQL through Aletheore's native Kotlin graph"
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1246,7 +1316,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if xss_flow else "Request-derived Kotlin input reaches an HTTP redirect destination through Aletheore's graph; validate it against a local-path or explicit origin allowlist."
                             if redirect_flow else "Request-derived Kotlin XML reaches a StAX factory with external entities and DTD support enabled; disable both properties before creating the XML reader."
                             if xxe_flow else "Request-derived Kotlin input reaches a JNDI lookup name through Aletheore's native graph; resolve only server-owned names or allowlisted identifiers."
-                            if jndi_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's native graph; bind values as SQL parameters."
+                            if jndi_flow else "Request-derived Kotlin input reaches an LDAP search filter through Aletheore's native graph; escape assertion values and keep filter structure server-controlled."
+                            if ldap_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's native graph; bind values as SQL parameters."
                             if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line},

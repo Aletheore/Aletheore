@@ -14078,6 +14078,40 @@ def test_kotlin_graph_follows_route_input_to_static_jndi_do_lookup(tmp_path):
     assert skipped == []
 
 
+def test_kotlin_graph_follows_route_input_to_cross_file_ldap_filter(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(name: String) { Registry.search(name) } }\n',
+        'object Registry { fun search(name: String) { val ctx: javax.naming.directory.DirContext = TODO(); ctx.search("", "(&(cn=$name))", TODO()) } }\n',
+    )
+
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    modules, _graph, _warnings = build_module_graph(repo)
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/lookup/{name}"}]
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-90"]]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-ldap-injection"
+    assert "LDAP search filter" in finding["message"]
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-ldap-injection"
+
+
+def test_kotlin_graph_keeps_sanitized_ldap_filter_alias_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(name: String) { Registry.search(name) } }\n',
+        'object Registry { fun search(name: String) { val safe = LdapEncoder.filterEncode(name); val ctx: javax.naming.directory.DirContext = TODO(); ctx.search("", "(&(cn=$safe))", TODO()) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/lookup/{name}"}],
+    )
+
+    assert not any(finding.get("rule_id") == "kotlin-graph-cross-file-ldap-injection" for finding in findings)
+    assert skipped == []
+
+
 def test_kotlin_graph_keeps_constant_jndi_lookup_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
