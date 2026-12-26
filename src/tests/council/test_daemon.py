@@ -251,3 +251,14 @@ def test_turn_handles_malformed_round_and_non_string_instruction(world):
     got = [e for e in world["store"].read_after(rid, 0, limit=500) if e.client_event_id == "turn:Q2"]
     assert len(got) == 1 and got[0].type is EventType.CLAIM and got[0].body["round"] == 1
     assert runner.calls == [""]
+
+
+def test_turn_with_an_infinite_round_still_posts(world):
+    rid = world["alice"].room_id
+    d, _runner = daemon(world, "bob", ScriptedRunner(final_text="handled"))
+    world["store"].append(EventDraft(rid, "turn-req:Q3", "q-3", EventType.TASK, "alice", None, None,
+                                     {"op": "debate_turn", "turn_id": "Q3", "participant": "bob", "agent": "claude",
+                                      "round": float("inf"), "instruction": "go"}))
+    d.run_once()
+    got = [e for e in world["store"].read_after(rid, 0, limit=500) if e.client_event_id == "turn:Q3"]
+    assert len(got) == 1 and got[0].body["round"] == 1

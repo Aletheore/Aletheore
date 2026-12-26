@@ -614,7 +614,7 @@ class WorkerDaemon:
         raw_round = body.get("round", 1)
         try:
             round_no = 1 if isinstance(raw_round, bool) or raw_round is None else int(raw_round)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             round_no = 1
         etype = EventType.CLAIM if round_no == 1 else EventType.CHALLENGE
         self.store.append(EventDraft(self.room.room_id, f"turn:{turn_id}", e.thread_id, etype, self.me, agent, None,
