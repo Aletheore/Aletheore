@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import threading
 import time
@@ -127,12 +126,8 @@ class Room:
     def _mcp_config(self, participant: str, agent_id: str) -> Path:
         mcp_root = (self.state_dir / "mcp").resolve()
         for label, value in (("room_id", self.room_id), ("agent_id", agent_id)):
-            if (
-                not value
-                or value in (".", "..")
-                or ".." in value
-                or not re.fullmatch(r"[A-Za-z0-9._-]+", value)
-            ):
+            # Only what changes the directory is refused: agent names with spaces or "@" were always allowed.
+            if value in ("", ".", "..") or any(c in value for c in "/\\\0"):
                 raise ValueError(f"unsafe {label}: {value!r}")
         path = (mcp_root / self.room_id / f"{agent_id}.json").resolve()
         if path.parent != (mcp_root / self.room_id) or not path.is_relative_to(mcp_root):
