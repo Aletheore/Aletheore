@@ -6,8 +6,29 @@ from __future__ import annotations
 import json
 import re
 
+from .engine import parse
 from .model import FunctionFacts
 from .redact import redact_text
+from .spec import spec_for
+from .spots import Hidden
+
+
+_CUT_CARD = "\n  …(card cut to fit the size budget)"
+_CUT_TABLES = "\n  …(tables cut to fit the size budget)"
+
+
+def _fit_budget(text: str, budget_chars: int, note: str) -> str:
+    if len(text) <= budget_chars:
+        return text
+    if budget_chars <= 0:
+        return ""
+    cutoff = budget_chars - len(note)
+    if cutoff <= 0:
+        return text[:budget_chars]
+    prefix = text[:cutoff]
+    if "\n" in prefix:
+        prefix = prefix.rsplit("\n", 1)[0]
+    return prefix + note
 
 
 def _call(c) -> str:
@@ -98,10 +119,7 @@ def render_function(f: FunctionFacts, budget_chars: int = 2000, question: str = 
         lines.append("  note: this function uses dynamic dispatch or reflection; its callees are not fully known")
     if "partial_parse" in f.flags:
         lines.append("  note: part of this function did not parse; facts may be incomplete")
-    text = "\n".join(lines)
-    if len(text) > budget_chars:
-        text = text[: budget_chars - 40].rsplit("\n", 1)[0] + "\n  …(card cut to fit the size budget)"
-    return text
+    return _fit_budget("\n".join(lines), budget_chars, _CUT_CARD)
 
 
 def _short_body(repo, fn: FunctionFacts, max_lines: int = 30, cap: int = 1500) -> str:
@@ -112,7 +130,11 @@ def _short_body(repo, fn: FunctionFacts, max_lines: int = 30, cap: int = 1500) -
     try:
         from pathlib import Path
 
-        rows = (Path(repo) / fn.file).read_text(encoding="utf-8", errors="replace").splitlines()[fn.start_line - 1 : fn.end_line]
+        source = (Path(repo) / fn.file).read_bytes()
+        spec = spec_for(fn.file)
+        if spec is not None:
+            source = Hidden(source, parse(fn.file, source, spec)).source
+        rows = source.decode("utf-8", errors="replace").splitlines()[fn.start_line - 1 : fn.end_line]
     except OSError:
         return ""
     kept = []
@@ -321,8 +343,7 @@ def render_type(t, budget_chars: int = 1800) -> str:
         lines.append(f"  …({t.truncated} more fields not shown)")
     if t.relations:
         lines.append("  relations: " + "; ".join(t.relations))
-    text = "\n".join(lines)
-    return text if len(text) <= budget_chars else text[: budget_chars - 45].rsplit("\n", 1)[0] + "\n  …(card cut to fit the size budget)"
+    return _fit_budget("\n".join(lines), budget_chars, _CUT_CARD)
 
 
 def schema_card(question: str, repo, budget_chars: int = 2400) -> str | None:
@@ -364,5 +385,4 @@ def schema_card(question: str, repo, budget_chars: int = 2400) -> str | None:
         lines.append(f"  {t['name']} ({t.get('file')}:{t.get('line')}): " + ", ".join(cols) + ("; checks: " + "; ".join(map(str, t["checks"])) if t.get("checks") else ""))
     for rel in (schema.get("relations") or [])[:20]:
         lines.append("  relation: " + (json.dumps(rel, separators=(",", ":")) if not isinstance(rel, str) else rel))
-    text = "\n".join(lines)
-    return text if len(text) <= budget_chars else text[: budget_chars - 40].rsplit("\n", 1)[0] + "\n  …(tables cut to fit the size budget)"
+    return _fit_budget("\n".join(lines), budget_chars, _CUT_TABLES)

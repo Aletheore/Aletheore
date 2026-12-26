@@ -64,7 +64,6 @@ def _call_parts(node, source):
 _IDENTIFIER_TYPES = {"identifier", "variable_name", "constant", "name", "simple_identifier", "type_identifier"}
 _ASSIGNED_NAME_FIELDS = ("name", "left", "pattern")
 _ASSIGNED_VALUE_FIELDS = ("value", "right")
-_FILE_CONSTANTS: dict[str, str] = {}   # identifier -> the one string literal it is assigned in the file being read
 
 
 def _string_constants(root, source):
@@ -82,12 +81,12 @@ def _string_constants(root, source):
     return {key: next(iter(values)) for key, values in seen.items() if len(values) == 1 and None not in values}
 
 
-def _literal_topic(node, source):
+def _literal_topic(node, source, constants: dict[str, str]):
     while node is not None and node.type in {"value_argument", "argument", "array_element_initializer", "parenthesized_expression"} and len(node.named_children) == 1:
         node = node.named_children[0]
     value = _literal(node, source)
     if value is None and node is not None and node.type in _IDENTIFIER_TYPES:
-        value = _FILE_CONSTANTS.get(_text(node, source))
+        value = constants.get(_text(node, source))
     if value is None:
         return None
     value = value.strip()
@@ -115,7 +114,7 @@ def _is_context_argument(node, source):
     return text in {"ctx", "context"} or text.startswith(("context.Background(", "context.TODO(", "ctx.")) or text.endswith(("Ctx", "Context"))
 
 
-def _destinations(broker, role, method, args, receiver, source):
+def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str]):
     if len(args) > 1 and _is_context_argument(args[0], source):
         args = args[1:]   # Go passes a context.Context first: `js.Publish(ctx, "subject", data)`
     if not args:
@@ -129,7 +128,7 @@ def _destinations(broker, role, method, args, receiver, source):
         return [value.decode("utf-8", "replace") for _, value in fields]
     if broker == "redis" and method.lower() in {"rediscommand", "redisasynccommand"}:
         for arg in args:
-            command = _literal_topic(arg, source)
+            command = _literal_topic(arg, source, constants)
             match = re.match(r"(?:PUBLISH|SUBSCRIBE|PSUBSCRIBE)\s+([^\s]+)", command or "", re.I)
             if match:
                 return [match.group(1)]
@@ -147,42 +146,42 @@ def _destinations(broker, role, method, args, receiver, source):
             if name is None or value is None or _text(name, source).casefold() not in {"topic", "topics"}:
                 continue
             if value.type in {"array", "array_creation_expression", "list", "list_literal", "tuple_expression"}:
-                values = [item for node in _walk_nodes(value) if (item := _literal_topic(node, source))]
+                values = [item for node in _walk_nodes(value) if (item := _literal_topic(node, source, constants))]
             else:
-                values = [_literal_topic(value, source)]
+                values = [_literal_topic(value, source, constants)]
             return [item for item in values if item]
         if role == "consumer" and method.casefold() in {"kafkaconsumer", "newconsumer", "consumer"}:
             if first.type in {"array", "array_creation_expression", "list", "list_literal", "tuple_expression"}:
-                return [value for node in _walk_nodes(first) if (value := _literal_topic(node, source))]
-            return [_literal_topic(first, source)]
+                return [value for node in _walk_nodes(first) if (value := _literal_topic(node, source, constants))]
+            return [_literal_topic(first, source, constants)]
     if broker == "kafka" and role == "consumer" and method.lower() in {"subscribe", "subscribetopics"}:
         arg_text = b" ".join(arg.text for arg in args)
         if re.search(rb"topics?\s*=", arg_text):
             quoted = re.findall(rb"(['\"])([^'\"]+)\1", arg_text)
             return [value.decode("utf-8", "replace") for _, value in quoted]
         if first.type in {"array", "list", "list_literal", "tuple_expression"}:
-            return [value for item in _walk_nodes(first) if (value := _literal_topic(item, source))]
+            return [value for item in _walk_nodes(first) if (value := _literal_topic(item, source, constants))]
     if broker == "redis" and role == "consumer" and method.lower() in {"subscribe", "psubscribe"}:
         if first.type in {"array", "array_creation_expression", "list", "list_literal"}:
-            return [value for item in _walk_nodes(first) if (value := _literal_topic(item, source))]
+            return [value for item in _walk_nodes(first) if (value := _literal_topic(item, source, constants))]
     if broker == "rabbitmq" and method.lower() in {"basic_publish", "basicpublish"}:
         # First positional arg is exchange, second is routing key in common clients.
         named = re.search(rb"routing_key\s*=\s*(['\"])([^'\"]+)\1", b" ".join(arg.text for arg in args))
         if named:
             return [named.group(2).decode("utf-8", "replace")]
         if len(args) > 1 and args[1].type not in {"keyword_argument", "pair"}:
-            return [_literal_topic(args[1], source)]
+            return [_literal_topic(args[1], source, constants)]
         return []
     if broker == "rabbitmq" and method.lower() in {"basic_consume", "basicconsume"}:
         named = re.search(rb"queue\s*=\s*(['\"])([^'\"]+)\1", b" ".join(arg.text for arg in args))
         if named:
             return [named.group(2).decode("utf-8", "replace")]
-        return [_literal_topic(args[0], source)]
+        return [_literal_topic(args[0], source, constants)]
     if broker == "rabbitmq" and method.lower() in {"publish", "publishwithcontext"}:
-        return [_literal_topic(args[1], source)] if len(args) > 1 else []
+        return [_literal_topic(args[1], source, constants)] if len(args) > 1 else []
     if broker == "rabbitmq" and method.lower() == "queue_declare":
-        return [_literal_topic(args[0], source)]
-    return [_literal_topic(args[0], source)]
+        return [_literal_topic(args[0], source, constants)]
+    return [_literal_topic(args[0], source, constants)]
 
 
 def _link(producers, consumers):
@@ -267,8 +266,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
             continue
         tree = Parser(grammar).parse(source)
-        _FILE_CONSTANTS.clear()
-        _FILE_CONSTANTS.update(_string_constants(tree.root_node, source))
+        constants = _string_constants(tree.root_node, source)
         if tree.root_node.has_error:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "parse errors; partial results"})
         rel = path.relative_to(repo).as_posix()
@@ -281,13 +279,13 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             for broker in brokers:
                 role = _receiver_role(broker, method, receiver)
                 if broker == "redis" and method.lower() in {"rediscommand", "redisasynccommand"}:
-                    commands = [_literal_topic(arg, source) or "" for arg in args]
+                    commands = [_literal_topic(arg, source, constants) or "" for arg in args]
                     role = ("producer" if any(value.upper().startswith("PUBLISH ") for value in commands)
                             else "consumer" if any(value.upper().startswith(("SUBSCRIBE ", "PSUBSCRIBE ")) for value in commands)
                             else None)
                 if role is None:
                     continue
-                destinations = _destinations(broker, role, method, args, receiver, source)
+                destinations = _destinations(broker, role, method, args, receiver, source, constants)
                 if not destinations:
                     unresolved.append({"broker": broker, "file": rel, "line": node.start_point.row + 1,
                                        "operation": method, "reason": "destination is dynamic or unsupported"})

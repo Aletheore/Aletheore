@@ -46,6 +46,12 @@ follow_for_user  (app/api/routes/profiles.py:32-54)
 - **status**: a status code written as a number, or a named constant folded to its number (`HTTP_400_BAD_REQUEST`,
   `HttpStatus.NOT_FOUND`, `http.StatusNotFound`, `StatusCodes.Status409Conflict`, `StatusCode::NOT_FOUND`) when the
   constant is defined once in the repository or is a standard HTTP status name.
+- **settings** (in `--json` and the index, not on a card): what the code sets, whichever way it is written.
+  `client.timeout = 30`, `Client(timeout=30)` and `{timeout: 30}` all have the key `timeout` and the value `30`; nested
+  options are dotted up to three levels (`retry.max`). Plain local values are included, results of calls are not.
+- **statements that check or hand something over**: an `assert` (also Rust's `assert!` family) is a guard; `yield` is a value handed
+  back; a Go channel send or receive and PHP's `echo`, `print`, `include` and `require` are calls. The arguments of Rust macros
+  that take ordinary expressions are read as code.
 - **types**: fields with type, default and constraints (annotations, attributes, struct tags, `Field(...)`), the base
   types, and fields that point at another type (`author: User (ManyToOne)`).
 
@@ -67,6 +73,65 @@ follow_for_user  (app/api/routes/profiles.py:32-54)
 
 The status helper table lives in `src/aletheore/function_facts/spec.py` (`STATUS_HELPERS`).
 
+### Conditions, keyed reads and deletes
+
+Every condition is stored, whether or not its branch leaves: `if` in all its spellings, ternaries, loops, and a `switch`
+with each of its cases. Next to the text as written there is a normal form without formatting, comments, redundant outer
+brackets or trailing commas, so reformatting a condition does not count as changing it. Reads by key (`env["X"]`) and
+deletes (`del cache["k"]`, `unset`, `delete`) are stored too. Cards do not show these; they are there for comparing two versions.
+
+### Comparing two versions
+
+Every record has a hash (`sha`) of its whole text, made after credentials are replaced and without what a formatter changes: line breaks,
+comments, trailing commas, the kind of quote, brackets that change nothing. Text that is cut for a card is still hashed whole.
+`model.compared(function)` gives what two versions are compared by, and `model.paired(old, new)` matches the functions of two versions of a
+file: by name, and where a name is shared (overloads, several callbacks passed to one call) by what they do, then by signature, then in order.
+
+A function without a name is named by where it is written, never by its line: `router.post('/users')`, `f.<returned>`, `<called>`.
+A second one in the same place is `<called>#2`.
+
+A formatter that changes more than layout still shows: sorting imports, or turning a string into a template. Code that the grammar cannot
+parse in one of the two layouts is marked `partial_parse` there, so it differs too.
+
+### Errors
+
+For each error a function raises, returns or catches, the index holds its type and what becomes of it: `raised`, `returned`
+(Go, Rust and C error values), `swallowed` (an empty handler, `pass`, `try?`, `.ok()`), `translated` into another error,
+`rethrown`, `retried` or `handled`. In Go, a dropped result counts as swallowed only when the function called is in the
+repository and returns an error last. Cards do not show these.
+
+### Where a call runs
+
+Each call keeps everything around it, outermost first: `if`, `else`, `case`, `loop`, `transaction`, `lock`, `cleanup`
+(`finally`, `ensure`, `defer`), `try`, `catch` and `spawn`. A callback keeps what is around the call that runs it, when that
+call is one that runs its callback (a loop, a transaction, a lock, a spawn). A callback given to anything else starts afresh.
+Transactions and locks are recognized by name, so one behind a helper with another name is missed. Cards show only the nearest
+`if`, as `[only if ...]`.
+
+A call is also marked `awaited`, `spawned`, `deferred` or `detached`. `detached` means an async function in the repository is
+called as a statement and nobody waits for it (Python, JavaScript, TypeScript, C#). It is not set when the function called is
+unknown.
+
+### Code outside a named function
+
+What runs when a file is loaded is recorded under `<module>`: top-level statements, static blocks and initialized globals.
+It is shown by `aletheore facts <file>` and never offered as the answer to a question. C has none. Code in a property
+accessor, an initializer block, a destructor, an operator or an indexer is an entry of its own: `User.name.get`,
+`Order.<init>`, `Buffer.~Buffer`, `Money.operator +`, `Grid.this[].get`.
+
+### Code inside other files
+
+Facts also cover code that sits inside another kind of file, on the lines it has there:
+
+- `.vue`, `.svelte`: every `<script>` block, and the expressions, conditions, loops and event handlers in the markup.
+- `.erb`, `.jsp`: the code between `<%` and `%>`. Methods in a JSP `<%! %>` block belong to a class named after the page.
+- `.cshtml`, `.razor`: `@{ }`, `@code`, `@functions`, `@if` and the other control blocks, and `@` expressions.
+- `.blade.php`: `{{ }}`, `{!! !!}`, `@php`, and the directives that branch, loop, check access or include.
+- `.ipynb`: code cells. Outputs, other cells and shell or magic lines are left out.
+
+A `<script>` block in a server-side template or a PHP page is read as JavaScript, and its loose code belongs to `<script>`.
+What the server fills in shows as `_`.
+
 ### Values that are not functions or types
 
 Configuration and data are often neither: `val local = AppConfig(port = 9000, jwtConfig = JwtConfig(secret = "..."))`,
@@ -83,23 +148,35 @@ rule gets the one matching line, not a whole config file. It also lists the enum
 functions mention by name.
 
 Credential values are not kept. A string set to something named like a credential (`secret`, `db_password`, `API_TOKEN`),
-a password inside a URL, a bearer token, and any token shape the secrets check knows are stored and shown as `[redacted]`,
-with the name and line kept. This goes by name and shape, so a credential with an unrelated name and no known shape can
-still appear.
+a value handed to a credentials constructor (`new BasicAWSCredentials("...")`), a password inside a URL, a bearer token, and any token shape the secrets check knows are stored and shown as `[redacted]`,
+with the name and line kept. The value may be anywhere in what the name is set to: a fallback (`env("DB_PASSWORD") || "..."`), a
+conversion (`String::from("...")`), an option, a comparison. Text is replaced before it is cut or hashed. A credential told by its place is taken out of the source before anything is read from it: the password in `login("admin", "...")`,
+`"..." == password`, `props.put("password", "...")`, `jwt.sign(x, "...")`, a connection string, `--password=...` in a command, what
+`get_password()` returns.
+
+This goes by name, shape and place, so some can still appear: a credential with an unrelated name and no known shape, a word handed to a call
+that only finds the value (`token = $("input[name=token]").val()`), and, where the place says little (`("password", "...")`, a `switch` on a
+token, `-p...`, a salt, a sentence in a comment), one that does not look random, such as a word made of letters only.
 
 ## What a card does not say
 
 A card never claims more than it knows. Where it leaves something out, it says so:
 
-- `…(N more calls not shown)`: the per-function caps (40 calls, 20 guards, 10 returns, 10 raises, 30 fields, 40 type
-  fields) cut the list.
+- `…(N more calls not shown)`: the per-function caps (40 calls, 30 guards, 10 returns, 10 raises, 30 fields, 40 type
+  fields) cut the list. The index keeps four times as many, and at most 160 settings and 120 conditions, keyed reads and errors each;
+  a function with more is marked `truncated` and says how many of which were left out.
 - `some calls in this function could not be resolved to a definition`: a call whose name is defined in the repository but
   that the call graph could not pin to one definition (ambiguous, untyped or dynamic). Calls to names defined nowhere in
-  the repository are marked external, not unresolved.
+  the repository are marked external, not unresolved, unless the value called was made by a function of the repository.
 - `part of this function did not parse`: tree-sitter reported a syntax error inside the function. The functions around it
   are still extracted, and the file is marked partial.
-- Not extracted at all: values computed at run time, reflection and dynamic dispatch (`getattr`, `send`,
-  `Class.forName`), macros, and generated, minified or very large files (over 1 MB, or very long lines).
+- `this function uses dynamic dispatch or reflection`: it calls something worked out at run time, such as `getattr` with a
+  computed name, `eval`, `handlers[key](...)`, `send(name)`, `Method.invoke` or a C function pointer, or a function it was handed: a parameter (`callback(x)`), a loop
+  variable, a Ruby block. What that runs is not known. A function held by an object that was handed in (`props.onClose()`) is not marked.
+- Not extracted at all: values computed at run time, what a macro expands to, and minified or very large files (over 1 MB, or very long
+  lines). A file that was not read is still listed, with the reason: `too_large`, `minified`, `unreadable` or `failed`. `failed` includes a file
+  whose brackets, quotes or tags would take too long to pair.
+  `aletheore facts FILE` prints it.
 - A status or message that is a constant is folded only when its definition is found; otherwise the name is shown as
   written.
 

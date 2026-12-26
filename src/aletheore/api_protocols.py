@@ -38,10 +38,31 @@ def extract_graphql_operations(text: str, rel_path: str) -> list[dict]:
         return []
     roots = {"Query": "QUERY", "Mutation": "MUTATION", "Subscription": "SUBSCRIPTION"}
     # Respect schema blocks that rename GraphQL's conventional root types.
+    brace_depth = 0
     for i in range(len(tokens) - 1):
-        if tokens[i][0] != "schema":
+        tok = tokens[i][0]
+        if tok == "{":
+            brace_depth += 1
             continue
-        opening = next((j for j in range(i + 1, min(i + 8, len(tokens))) if tokens[j][0] == "{"), None)
+        if tok == "}":
+            brace_depth = max(0, brace_depth - 1)
+            continue
+        if brace_depth != 0 or tok != "schema" or tokens[i + 1][0] not in {"{", "@"}:
+            continue
+        opening = None
+        cursor = i + 1
+        while cursor < min(i + 80, len(tokens)):
+            cand = tokens[cursor][0]
+            if cand == "{":
+                opening = cursor
+                break
+            if cand == "(":
+                end_args = _matching(tokens, cursor, "(", ")")
+                cursor = (end_args if end_args is not None else cursor) + 1
+                continue
+            if cand in {"type", "input", "interface", "enum", "union", "scalar", "directive", "extend"}:
+                break
+            cursor += 1
         closing = _matching(tokens, opening, "{", "}") if opening is not None else None
         if closing is None:
             continue

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from aletheore import tree_walk
 from aletheore.repo_config import is_ignored, load_repo_config
-from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths
+from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, visible_key
 
 # Exact file names the dependency parsers read (a directory holding any of
 # them is a manifest directory), plus the two suffix families.
@@ -84,41 +84,27 @@ def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, s
     skipping vendored, build, dependency and ignored paths."""
     visible = git_visible_paths(repo_path)
     found: dict[str, set[str]] = {}
-
-    def note(rel_dir: str, name: str) -> None:
-        if matches(name):
-            found.setdefault(rel_dir, set()).add(name)
-
-    def dir_skipped(rel_dir_parts: list[str]) -> bool:
-        return any(part in IGNORED_DIRS or part in EXTRA_SKIPPED_DIRS for part in rel_dir_parts)
-
-    if visible is not None:
-        for rel in visible[0]:
-            parent, _, name = rel.rpartition("/")
-            if not matches(name):
-                continue
-            if parent and dir_skipped(parent.split("/")):
-                continue
+    nested = [str(root) for root in _nested_git_roots(repo_path)]
+    root_str = str(repo_path)
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
+        rel_dir = "." if dirpath == root_str else Path(dirpath).relative_to(repo_path).as_posix()
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in IGNORED_DIRS and d not in EXTRA_SKIPPED_DIRS
+            and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
+            and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
+        ]
+        if any(dirpath == r or dirpath.startswith(r + os.sep) for r in nested):
+            dirnames[:] = []
+            continue
+        for filename in filenames:
+            rel = f"{rel_dir}/{filename}" if rel_dir != "." else filename
             if is_ignored(rel, patterns):
                 continue
-            note(parent or ".", name)
-    else:
-        nested = [str(root) for root in _nested_git_roots(repo_path)]
-        root_str = str(repo_path)
-        for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
-            rel_dir = "." if dirpath == root_str else Path(dirpath).relative_to(repo_path).as_posix()
-            dirnames[:] = [
-                d for d in dirnames
-                if d not in IGNORED_DIRS and d not in EXTRA_SKIPPED_DIRS
-                and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
-            ]
-            if any(dirpath == r or dirpath.startswith(r + os.sep) for r in nested):
-                dirnames[:] = []
+            if visible is not None and visible_key(rel) not in visible[0]:
                 continue
-            for filename in filenames:
-                if is_ignored(f"{rel_dir}/{filename}" if rel_dir != "." else filename, patterns):
-                    continue
-                note(rel_dir, filename)
+            if matches(filename):
+                found.setdefault(rel_dir, set()).add(filename)
     return found
 
 

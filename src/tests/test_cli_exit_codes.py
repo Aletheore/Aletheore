@@ -184,6 +184,19 @@ def test_query_missing_path_exits_1(tmp_path):
     assert "does not exist" in result.output
 
 
+def test_query_file_path_exits_1(tmp_path):
+    plain_file = tmp_path / "file.py"
+    plain_file.write_text("x = 1\n", encoding="utf-8")
+    for args in (
+        ["query", "ownership", "--path", str(plain_file)],
+        ["query", "ast-pattern", "(identifier) @x", "--language", "python", "--path", str(plain_file)],
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "not a directory" in result.stderr
+
+
 @pytest.mark.parametrize("args", [["--k", "0"], ["--path", ""]])
 def test_query_invalid_option_value_exits_2(args):
     assert runner.invoke(app, ["query", "ownership", *args]).exit_code == 2
@@ -207,10 +220,12 @@ def test_cycles_exits_0_when_it_finds_a_cycle(tmp_path):
     assert "a.py" in result.output
 
 
-def test_healthcheck_without_base_url_exits_1(tmp_path):
-    result = runner.invoke(app, ["healthcheck", str(tmp_path)])
+@pytest.mark.parametrize("extra_args", [[], ["--json"]])
+def test_healthcheck_without_base_url_exits_1(tmp_path, extra_args):
+    result = runner.invoke(app, ["healthcheck", str(tmp_path), *extra_args])
     assert result.exit_code == 1
-    assert "--base-url is required" in result.output
+    assert result.stdout == ""
+    assert "--base-url is required" in result.stderr
 
 
 def test_healthcheck_base_url_that_is_not_http_exits_1(tmp_path):

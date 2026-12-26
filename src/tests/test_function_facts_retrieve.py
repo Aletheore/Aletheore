@@ -141,3 +141,47 @@ def test_pack_includes_the_handler_of_a_thrown_exception(tmp_path: Path):
     pack = render_pack("What happens when place_order is given an empty cart?", tmp_path)
     assert "handles OrderRejected thrown above" in pack
     assert "422" in pack
+
+
+def test_loose_page_scripts_are_not_an_answer(tmp_path, monkeypatch):
+    from aletheore.call_edges import build_call_graph
+    from aletheore.function_facts import scan
+    from aletheore.function_facts.retrieve import rank
+    from aletheore.function_facts.route_cards import _outside_functions
+    from aletheore.function_facts.store import load
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "a.erb").write_text("<script>\n" + "\n".join(f"payment_step({i});" for i in range(300)) + "\nfunction payment() { charge(); }\n</script>\n")
+    assert scan.refresh(repo, build_call_graph(repo)) is not None
+    assert "<script>" not in {c.function.qualified_name for c in rank("how does the payment step work", repo)}
+    assert [_outside_functions(fn) for fn in load(repo)[0].functions if fn.qualified_name == "<script>"] == [True]
+
+
+def test_render_tiny_and_zero_budgets_never_use_negative_slices():
+    from aletheore.function_facts.model import FieldFacts, TypeFacts
+    from aletheore.function_facts.render import render_type
+
+    fn = FunctionFacts(
+        "app/service.py",
+        "very_long_service_function_name",
+        1,
+        80,
+        "def very_long_service_function_name(alpha, beta, gamma):",
+        calls=tuple(Call(i, f"helper_{i}", "x", "app/service.py", f"helper_{i}", "resolved") for i in range(10, 30)),
+    )
+    for budget in (0, 10, 30, 80):
+        out = render_function(fn, budget_chars=budget)
+        assert len(out) <= budget
+
+    tf = TypeFacts(
+        "app/models.py",
+        "OrderRecord",
+        "class",
+        1,
+        fields=tuple(FieldFacts(f"field_{i}", "str", (), None, i) for i in range(2, 20)),
+        end_line=40,
+    )
+    for budget in (0, 15, 42, 90):
+        out = render_type(tf, budget_chars=budget)
+        assert len(out) <= budget

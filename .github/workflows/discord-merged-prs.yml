@@ -33,6 +33,14 @@ jobs:
             echo "DISCORD_WEBHOOK_URL is not set; skipping."
             exit 0
           fi
+          # A pasted secret often carries a trailing newline or quotes, which curl rejects as a malformed URL.
+          DISCORD_WEBHOOK_URL="$(printf '%s' "${DISCORD_WEBHOOK_URL}" | tr -d "[:space:]\"'")"
+          case "${DISCORD_WEBHOOK_URL}" in
+            https://discord.com/api/webhooks/*|https://discordapp.com/api/webhooks/*|https://ptb.discord.com/api/webhooks/*|https://canary.discord.com/api/webhooks/*) ;;
+            *)
+              echo "::error::DISCORD_WEBHOOK_URL is not a Discord webhook URL. Set the secret again."
+              exit 1 ;;
+          esac
           for sha in $(jq -r '.[]' <<<"${COMMITS}"); do
             gh api "repos/${REPO}/commits/${sha}/pulls" |
               jq -c '.[] | select(.merged_at != null and .user.type != "Bot")

@@ -24,6 +24,7 @@
     "callees",
     "dataclasses",
     "getattr",
+    "ifdef",
     "jbuilder",
     "rescan",
     "clikt",
@@ -412,6 +413,8 @@
     "CRAN",
     "Bioconductor",
     "callees",
-    "Junie"
+    "Junie",
+    "rebar",
+    "noprefix"
   ]
 }

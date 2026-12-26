@@ -320,7 +320,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.19.0
+      - uses: Aletheore/Aletheore@v0.19.1
         with:
           fail-on-new-secrets: true
 ```
@@ -335,7 +335,7 @@ To use the diff in a later step, give the Action an `id` and read its `diff-json
 
 ```yaml
 steps:
-  - uses: Aletheore/Aletheore@v0.19.0
+  - uses: Aletheore/Aletheore@v0.19.1
     id: evidence
     with:
       fail-on-new-vulnerabilities: true
@@ -502,7 +502,6 @@ The hosted application is maintained separately from this public repository.
 <p>
   <a href="https://codecov.io/gh/Aletheore/Aletheore"><img src="https://codecov.io/gh/Aletheore/Aletheore/graph/badge.svg" alt="Coverage"></a>
   <a href="https://securityscorecards.dev/viewer/?uri=github.com/Aletheore/Aletheore"><img src="https://api.securityscorecards.dev/projects/github.com/Aletheore/Aletheore/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&amp;utm_medium=referral&amp;utm_campaign=mcp_health_report"><img src="https://mcpvault.io/badge/aletheore.svg" alt="MCPVault status"></a>
   <a href="https://deepwiki.com/Aletheore/Aletheore"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
 </p>
 

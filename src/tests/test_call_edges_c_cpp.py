@@ -131,3 +131,53 @@ def test_cpp_namespace_qualified_static_call_and_out_of_line_defs_in_earlier_fil
         "m.cpp": "#include \"b.h\"\nnamespace sp { void s() { d::R::instance().sd(); } }\n",
     })
     assert sorted((e.callee, e.callee_file, e.callee_line) for e in g.edges) == [("R::instance", "a-inl.h", 3), ("R::sd", "a-inl.h", 4)]
+
+
+def test_find_calls_matches_cpp_and_rust_scope_qualified_symbols(tmp_path):
+    from aletheore.call_edges.query import find_calls
+
+    ev = {
+        "repository": {
+            "call_graph": {
+                "checked": True,
+                "truncated": False,
+                "files": ["main.cpp", "server.cpp"],
+                "edges": [[0, "App::run", 10, 1, "Server::start", 4, 0]],
+            }
+        }
+    }
+    res_callee = find_calls(tmp_path, "server.cpp", "start", ev)
+    assert res_callee["total_callers"] == 1
+    assert res_callee["callers"][0]["callee"] == "Server::start"
+
+    res_caller = find_calls(tmp_path, "main.cpp", "run", ev)
+    assert res_caller["total_callees"] == 1
+    assert res_caller["callees"][0]["caller"] == "App::run"
+
+
+def _cpp_edges_at(tmp_path, source: str, line: int) -> list[str]:
+    (tmp_path / "a.cpp").write_text(source)
+    g = build_call_graph(tmp_path, ["cpp"])
+    return [e.callee for e in g.edges if e.line == line]
+
+
+_NS = "namespace n {\nstruct S {};\nvoid use(const S&) {}\nvoid take(S*) {}\n}\n"
+
+
+def test_an_unqualified_call_finds_a_function_in_its_argument_namespace(tmp_path):
+    src = _NS + "void f(n::S s) {\n  use(s);\n  take(&s);\n}\n"
+    assert _cpp_edges_at(tmp_path, src, 7) == ["use"]
+    assert _cpp_edges_at(tmp_path, src, 8) == ["take"]
+
+
+def test_a_function_found_by_ordinary_lookup_is_not_replaced_by_the_argument_namespace(tmp_path):
+    src = _NS + "void use(int) {}\nvoid f(n::S s) {\n  use(s);\n}\n"
+    assert _cpp_edges_at(tmp_path, src, 8) == ["use"]
+    g = build_call_graph(tmp_path, ["cpp"])
+    assert [e.callee_line for e in g.edges if e.line == 8] == [6]
+
+
+def test_argument_namespaces_that_both_offer_the_name_link_to_neither(tmp_path):
+    src = ("namespace a {\nstruct A {};\nvoid mix(A, int) {}\n}\nnamespace b {\nstruct B {};\nvoid mix(int, B) {}\n}\n"
+           "void f(a::A x, b::B y) {\n  mix(x, y);\n}\n")
+    assert _cpp_edges_at(tmp_path, src, 10) == []

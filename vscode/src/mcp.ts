@@ -299,12 +299,16 @@ export class McpClient {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
+    let started = false;
     child.on('error', (error: NodeJS.ErrnoException) => {
+      this.exited = true;
       const missing = error.code === 'ENOENT';
       this.failAll(
         missing
           ? new AletheoreNotFoundError(`aletheore was not found at ${this.options.command}`)
-          : new Error(`could not start aletheore: ${error.message}`),
+          : started
+            ? new McpTransportError(`aletheore mcp process error: ${error.message}`)
+            : new Error(`could not start aletheore: ${error.message}`),
       );
     });
     child.on('exit', (code) => {
@@ -336,6 +340,7 @@ export class McpClient {
     if (init.error) {
       throw new McpToolError(init.error.message || 'MCP initialize failed');
     }
+    started = true;
     this.notify('notifications/initialized');
   }
 
@@ -372,7 +377,7 @@ export class McpClient {
     const id = this.nextId++;
     const timeoutMs = this.options.timeoutMs ?? 120_000;
     return new Promise<JsonRpcResponse>((resolve, reject) => {
-      if (!this.alive || !this.child) {
+      if (!this.alive || !this.child || this.child.stdin.destroyed || this.child.stdin.writableEnded) {
         reject(new McpTransportError('aletheore mcp is not running'));
         return;
       }
@@ -381,7 +386,17 @@ export class McpClient {
         reject(new McpTransportError(`${method} timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      try {
+        this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(
+          new McpTransportError(
+            `aletheore mcp write failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
     });
   }
 

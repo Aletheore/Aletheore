@@ -94,6 +94,32 @@ export function activate(context: vscode.ExtensionContext): void {
     show('Tests', model.formatTestsFor(payload));
   });
 
+  register('aletheore.showFacts', async (target) => {
+    if (!hasScan(target.repoPath)) {
+      throw new NoScanError();
+    }
+    const executable = executableFor(target);
+    let payload: model.FunctionFactItem[] = [];
+    try {
+      payload = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Window,
+          title: `Aletheore: loading function facts for ${target.relPath}`,
+        },
+        () => runJson<model.FunctionFactItem[]>(executable, ['facts', target.relPath, '--json'], {
+          cwd: target.repoPath,
+        }),
+      );
+    } catch (error) {
+      // A scanned file with no extracted functions makes `aletheore facts` exit 1
+      // with `no facts for <file>`; treat that as empty rather than an error.
+      if (!(error instanceof AletheoreCliError && error.message.startsWith('no facts for '))) {
+        throw error;
+      }
+    }
+    show(`Function facts (${target.relPath})`, model.formatFacts(payload));
+  });
+
   register('aletheore.showCallers', (target) => showCalls(target, 'callers'));
   register('aletheore.showCallees', (target) => showCalls(target, 'callees'));
   register('aletheore.explainSymbol', (target) => explainSymbol(target));

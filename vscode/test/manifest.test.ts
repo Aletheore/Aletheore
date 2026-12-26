@@ -54,3 +54,12 @@ test('contributes.commands includes showBlastRadius', () => {
     title: 'Aletheore: Show Blast Radius',
   });
 });
+
+test('contributes.commands includes showFacts', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const showFacts = commands.find((item) => item.command === 'aletheore.showFacts');
+  assert.deepEqual(showFacts, {
+    command: 'aletheore.showFacts',
+    title: 'Aletheore: Show Function Facts for This File',
+  });
+});

@@ -8,8 +8,12 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isAbsolute, resolve } from 'node:path';
-import { evaluateGate, median, medianBaseline, parseArgs } from './gate.mjs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { evaluateGate, median, medianBaseline, parseArgs, UsageError } from './gate.mjs';
 
 /** A run object shaped like bench.mjs's output, with only the p50s that matter. */
 const run = (p50s) => ({
@@ -164,4 +168,35 @@ test('parseArgs refuses a run count that would measure nothing', () => {
   assert.throws(() => parseArgs([...base, '--floor-ms', 'NaN']), /--floor-ms must be a number/);
   assert.throws(() => parseArgs([...base, '--repo', '']), /--repo needs a value/);
   assert.throws(() => parseArgs([...base, '--baseline', '   ']), /--baseline needs a value/);
+});
+
+test('parseArgs rejects unknown flags, --flag=value, and --write-baseline with a value', () => {
+  const base = ['--repo', '/tmp/repo', '--label', 'x', '--baseline', '/tmp/b.json'];
+  assert.throws(
+    () => parseArgs([...base, '--run', '5']),
+    (error) => error instanceof UsageError && /unknown flag --run;/.test(error.message),
+  );
+  assert.throws(
+    () => parseArgs([...base, '--run=5']),
+    (error) => error instanceof UsageError && /unknown flag --run=5;/.test(error.message),
+  );
+  assert.throws(
+    () => parseArgs([...base, '--runs=5']),
+    (error) => error instanceof UsageError && /pass the value as the next argument \(--runs 5\)/.test(error.message),
+  );
+  assert.throws(
+    () => parseArgs([...base, '--write-baseline=true']),
+    (error) => error instanceof UsageError && /--write-baseline does not take a value/.test(error.message),
+  );
+});
+
+test('gate.mjs still runs and exits 2 on bad args when invoked through a symlinked path', (t) => {
+  const script = fileURLToPath(new URL('./gate.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'bench-gate-link-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const linkedDir = join(dir, 'linked-bench');
+  symlinkSync(dirname(script), linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const run = spawnSync(process.execPath, [resolve(linkedDir, 'gate.mjs'), '--run', '2'], { encoding: 'utf8' });
+  assert.equal(run.status, 2, `symlinked invocation exited ${run.status}: ${run.stderr}`);
+  assert.match(run.stderr, /UsageError: unknown flag --run;/);
 });

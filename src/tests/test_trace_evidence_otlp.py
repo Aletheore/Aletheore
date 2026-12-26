@@ -215,3 +215,14 @@ def test_protobuf_parent_ids_and_exception_type_are_decoded_without_payload(tmp_
     (decoded,) = read_spans([path])
     assert (decoded.trace_id, decoded.span_id, decoded.parent_span_id) == ("a" * 32, "b" * 16, "c" * 16)
     assert decoded.exception_types == ["ValueError"]
+
+
+def test_multiline_otlp_json_with_utf8_bom_is_decoded(tmp_path):
+    f = tmp_path / "pretty_bom.json"
+    pretty = json.dumps(_export([_span({"http.method": S("GET"), "http.route": S("/ok")})]), indent=2)
+    f.write_bytes(b"\xef\xbb\xbf" + pretty.encode("utf-8"))
+    report = ReadReport()
+    spans = list(read_spans([f], report))
+    assert len(spans) == 1
+    assert spans[0].method == "GET" and spans[0].route == "/ok"
+    assert report.unreadable_files == []

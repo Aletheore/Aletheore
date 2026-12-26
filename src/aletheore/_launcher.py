@@ -29,7 +29,7 @@ def configure_stdio() -> None:
 def main() -> None:
     configure_stdio()
     argv = sys.argv[1:]
-    if len(argv) >= 2 and argv[0] in ("hallbook", "skill-hub") and argv[1] == "suggest" and "--help" not in argv[2:]:
+    if len(argv) >= 2 and argv[0] in ("hallbook", "skill-hub") and argv[1] == "suggest" and not {"--help", "-h"}.intersection(argv[2:]):
         from aletheore.hallbook_hook import main as hook_main
 
         raise SystemExit(hook_main(argv[2:]))

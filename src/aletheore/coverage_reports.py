@@ -8,6 +8,7 @@ integrated independently from scan and index changes.
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -318,14 +319,16 @@ def _absolute_parts(path: str) -> tuple[bool, tuple[str, ...]]:
 
 
 def _root_relative(parts: tuple[str, ...], root_parts: tuple[str, ...]) -> str | None:
-    if len(parts) < len(root_parts):
+    if not root_parts or not parts:
         return None
     lowered_parts = tuple(part.casefold() for part in parts)
     lowered_root = tuple(part.casefold() for part in root_parts)
-    for start in range(len(parts) - len(root_parts), -1, -1):
-        if lowered_parts[start : start + len(root_parts)] == lowered_root:
-            suffix = parts[start + len(root_parts) :]
-            return posixpath.normpath("/".join(suffix) or ".")
+    for width in range(min(len(parts), len(root_parts)), 0, -1):
+        suffix_root = lowered_root[-width:]
+        for start in range(len(parts) - width, -1, -1):
+            if lowered_parts[start : start + width] == suffix_root:
+                suffix = parts[start + width :]
+                return posixpath.normpath("/".join(suffix) or ".")
     return None
 
 
@@ -357,13 +360,13 @@ def normalize_source_path(
     raw_absolute, raw_parts = _absolute_parts(raw)
 
     if raw_absolute:
-        if not _WINDOWS_DRIVE.match(raw) and not raw.startswith("//"):  # a UNC path would be fetched over the network
+        if not raw.startswith("//") and (not _WINDOWS_DRIVE.match(raw) or os.name == "nt"):  # a UNC path would be fetched over the network
             try:
                 relative = Path(raw).resolve(strict=False).relative_to(root).as_posix()
                 return relative or "."
             except (OSError, ValueError):
                 pass
-        relative = _root_relative(raw_parts, root_parts[-1:])
+        relative = _root_relative(raw_parts, root_parts)
         if relative is not None:
             return relative
 
@@ -377,7 +380,7 @@ def normalize_source_path(
                     raise ValueError("network path")
                 cwd_relative = Path(cwd_text).resolve(strict=False).relative_to(root).as_posix()
             except (OSError, ValueError):
-                cwd_relative = _root_relative(cwd_parts, root_parts[-1:])
+                cwd_relative = _root_relative(cwd_parts, root_parts)
                 if cwd_relative is None and cwd_parts and root_parts and cwd_parts[-1].casefold() == root_parts[-1].casefold():
                     cwd_relative = "."
         else:

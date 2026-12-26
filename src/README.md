@@ -4,7 +4,7 @@
 
 # Aletheore
 
-<!-- mcp-name: io.github.aletheore/aletheore -->
+<!-- mcp-name: io.github.Aletheore/aletheore -->
 
 Evidence-grounded repository intelligence: a deterministic scanner (tree-sitter + git log, no
 LLM, fully unit-tested) reads a repository and writes `.aletheore/air.json` — languages, module
@@ -976,6 +976,23 @@ tests/test_checkout.py
   `coverage`. With `--since` it prints `changed`, `files`, `unscanned`, `tests` (each with `for`, the changed files it
   covers) and `suite`.
 
+### `aletheore coverage-diff [path] [--base REF] [--coverage PATH] [--fail-under N] [--json]`
+
+Which added or changed lines did no test run? Reads a coverage report you already produced and the git diff: the working
+tree against `HEAD`, or `BASE...HEAD` with `--base`. It does not run tests and needs no scan.
+
+```bash
+pytest --cov --cov-report=lcov:lcov.info
+aletheore coverage-diff --base main --fail-under 80
+```
+
+- Only lines the report measured count, so comments and blank lines never count against a change.
+- Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
+  so read that list.
+- With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
+- A file edited after the report was written is listed too: its line numbers may no longer match.
+- Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
 ### `aletheore watch [path] [--debounce SECONDS] [--yes]`
 
 Keeps the evidence current while you work: re-scans whenever source files change, and refreshes the search index if one
@@ -1221,7 +1238,19 @@ Depth 2 (1):
 - **`--json`** prints one object with `symbol`, `direction` (`up`, `down` or `both`), `depth` and `levels`; each level has
   `depth`, `total`, `nodes` (`id` and `confidence`) and `left_out`.
 
-### `aletheore ingest-traces <files...> [--path <repo>]`
+### `aletheore facts <target> [path] [--json]`
+
+Prints per-function facts (signature, decorators, ordered calls resolved against the call graph, early-exit guards, returns, raises with HTTP statuses, and `self`/`this` field accesses) extracted deterministically during `aletheore scan`. `<target>` can be a repository-relative file path or a function name (`Class.method` or `method`), and `--path` is an alias for `[path]`.
+
+```bash
+aletheore facts shop/cart.py
+aletheore facts Cart.total --json
+```
+
+- **`--json`** prints a JSON array of `FunctionFacts` entries (`file`, `qualified_name`, `start_line`, `end_line`, `signature`, `decorators`, `docstring`, `calls`, `guards`, `returns`, `raises`, `fields`, `flags`, `omitted`).
+- See [the function-facts guide](../docs/function-facts.md) for language coverage, credential redaction, and `ALETHEORE_NO_FUNCTION_FACTS=1`.
+
+### `aletheore ingest-traces <files...> [--path <repo>] [--listen PORT] [--json]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
 handler ever called?" has an answer from evidence. It needs a prior `aletheore scan` of the repository the traces came

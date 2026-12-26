@@ -56,6 +56,7 @@ in alphabetical order. Each entry links to the file or section that explains it 
   ownership, secrets, vulnerabilities and so on), stored in the AIR. Every later feature cites
   evidence instead of guessing. See [`aletheore scan`](../src/README.md#aletheore-scan-path) and
   [`AIR-SCHEMA.md`](AIR-SCHEMA.md).
+- **Function facts** — deterministic per-function records (signatures, calls, guards, returns, raises, and field accesses) plus type and config records extracted during `aletheore scan` and queried with `aletheore facts`, `aletheore_explain`, or `aletheore_ask`. See [function-facts.md](function-facts.md).
 - **Hallbook** — the bundled catalog of coding-agent skills, searched with
   `aletheore hallbook search`. Each skill has its own instructions and license. See the tools
   table under [What you can use](../README.md#what-you-can-use) in the README.

@@ -221,10 +221,13 @@ def _py_text(node: Node, source: bytes) -> str:
 def _py_string_text(node: Node, source: bytes) -> str | None:
     if node.type != "string":
         return None
-    content = next((c for c in node.children if c.type == "string_content"), None)
-    if content is None:
-        return ""
-    return source[content.start_byte : content.end_byte].decode(errors="replace")
+    if any(c.type == "interpolation" for c in node.children):
+        return None
+    return "".join(
+        source[c.start_byte : c.end_byte].decode(errors="replace")
+        for c in node.children
+        if c.type == "string_content"
+    )
 
 
 def _py_call_name(call: Node, source: bytes) -> str | None:
@@ -1365,12 +1368,26 @@ def _rb_text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode(errors="replace")
 
 
+_RB_ESCAPES = {'\\"': '"', "\\'": "'", "\\\\": "\\", "\\n": "\n", "\\t": "\t"}
+
+
 def _rb_symbol_text(node: Node, source: bytes) -> str | None:
     if node.type == "simple_symbol":
         return _rb_text(node, source).lstrip(":")
     if node.type == "string":
-        content = next((c for c in node.children if c.type == "string_content"), None)
-        return source[content.start_byte : content.end_byte].decode(errors="replace") if content else ""
+        if any(c.type == "interpolation" for c in node.children):
+            return None
+        parts = []
+        for child in node.children:
+            text = source[child.start_byte : child.end_byte].decode(errors="replace")
+            if child.type == "string_content":
+                parts.append(text)
+            elif child.type == "escape_sequence":
+                # Only the plain ones are decoded; guessing at any other would change the name being read.
+                if text not in _RB_ESCAPES:
+                    return None
+                parts.append(_RB_ESCAPES[text])
+        return "".join(parts)
     return None
 
 
@@ -1581,6 +1598,9 @@ def _rails_block_side_event(
         # Same crude-but-consistent singularization the top-level
         # add_foreign_key handler already uses for this same default.
         from_column = _rb_symbol_text(col_kw, source) if col_kw else f"{to_table[:-1]}_id"
+        if from_column is None:
+            return {"kind": "unsupported", "file": rel_path, "line": line,
+                    "statement": f"t.foreign_key with an unresolved column: {_rb_text(col_kw, source)}"}
         on_delete_kw = _rb_kwarg(args, "on_delete", source)
         on_delete = _rb_symbol_text(on_delete_kw, source) if on_delete_kw else None
         return {
@@ -1810,6 +1830,9 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
             return []
         col_kw = _rb_kwarg(args, "column", source)
         from_column = _rb_symbol_text(col_kw, source) if col_kw else f"{to_table[:-1]}_id"
+        if from_column is None:
+            return [{"kind": "unsupported", "file": rel_path, "line": line,
+                     "statement": f"add_foreign_key with an unresolved column: {_rb_text(col_kw, source)}"}]
         on_delete_kw = _rb_kwarg(args, "on_delete", source)
         on_delete = _rb_symbol_text(on_delete_kw, source) if on_delete_kw else None
         return [{"kind": "add_relation", "table": from_table, "file": rel_path, "line": line,

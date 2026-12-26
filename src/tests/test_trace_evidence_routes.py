@@ -144,3 +144,10 @@ def test_many_adjacent_parameters_do_not_backtrack():
     assert time.monotonic() - start < 2
     assert routes._segment("{a}" * 40 + "z") == ("param", "")
     assert routes._segment("x" * 500) == ("param", "")
+
+
+def test_regex_character_classes_with_slash_stay_one_segment():
+    assert _m(r"^users/[^/]+/posts$", "/users/42/posts")
+    assert _m(r"/users/{id:[^/]+}/posts", "/users/42/posts")
+    assert _m(r"/users/:id([^/]*)/posts", "/users/42/posts")
+    assert parse_template(r"^users/[^/]+/posts$").segments == (("lit", "users"), ("param", ""), ("lit", "posts"))

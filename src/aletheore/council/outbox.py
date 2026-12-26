@@ -87,6 +87,7 @@ class OutboxStore:
 
     def __init__(self, inner, path: str | Path, clock: Callable[[], float] = time.time) -> None:
         self._inner, self.outbox, self.clock = inner, Outbox(path), clock
+        self._flush_lock = threading.RLock()
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -99,33 +100,35 @@ class OutboxStore:
                      event_id=f"queued-{d.client_event_id}", seq=0, created_at=stamp)
 
     def append(self, draft: EventDraft) -> Event:
-        if self.outbox.pending():  # earlier messages are still waiting: this one goes behind them, so order is kept
-            self.outbox.add(draft, self.clock())
-            self.flush()
-            return self._provisional(draft)
-        try:
-            return self._inner.append(draft)
-        except (ConnectionError, TimeoutError):
-            self.outbox.add(draft, self.clock())
-            return self._provisional(draft)
+        with self._flush_lock:
+            if self.outbox.pending():  # earlier messages are still waiting: this one goes behind them, so order is kept
+                self.outbox.add(draft, self.clock())
+                self.flush()
+                return self._provisional(draft)
+            try:
+                return self._inner.append(draft)
+            except (ConnectionError, TimeoutError):
+                self.outbox.add(draft, self.clock())
+                return self._provisional(draft)
 
     def queued(self, room_id: str | None = None) -> list[EventDraft]:
         return self.outbox.pending(room_id)
 
     def flush(self) -> tuple[int, int]:
         """Send what is waiting, oldest first. Stops at the first send that cannot reach the host. Returns (sent, refused)."""
-        sent = refused = 0
-        while True:
-            draft = self.outbox.first()
-            if draft is None:
-                return sent, refused
-            try:
-                self._inner.append(draft)
-            except (ConnectionError, TimeoutError):
-                return sent, refused
-            except (PermissionError, ValueError, KeyError, LookupError) as exc:
-                self.outbox.reject_first(str(exc) or type(exc).__name__)  # kept with its reason, and the queue moves on
-                refused += 1
-                continue
-            self.outbox.pop_first()
-            sent += 1
+        with self._flush_lock:
+            sent = refused = 0
+            while True:
+                draft = self.outbox.first()
+                if draft is None:
+                    return sent, refused
+                try:
+                    self._inner.append(draft)
+                except (ConnectionError, TimeoutError):
+                    return sent, refused
+                except (PermissionError, ValueError, KeyError, LookupError) as exc:
+                    self.outbox.reject_first(str(exc) or type(exc).__name__)  # kept with its reason, and the queue moves on
+                    refused += 1
+                    continue
+                self.outbox.pop_first()
+                sent += 1

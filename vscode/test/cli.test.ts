@@ -14,6 +14,7 @@ import {
   killTree,
   resolveExecutable,
   runJson,
+  runText,
   UntrustedWorkspaceError,
 } from '../src/cli';
 
@@ -66,6 +67,88 @@ test('killTree on a process that already exited resolves without throwing', { sk
   await killTree(cli, 50);
 });
 
+async function waitForExit(pid: number, timeoutMs = 2_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+        return true;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return false;
+}
+
+test('killTree terminates child and grandchild processes on win32', { skip: process.platform !== 'win32' }, async () => {
+  const script =
+    'const { spawn } = require("node:child_process");'
+    + 'const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });'
+    + 'console.log(grand.pid);'
+    + 'setInterval(() => {}, 1000);';
+  const cli = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  let grandchildPid: number | undefined;
+  try {
+    const line = await new Promise<string>((resolve, reject) => {
+      let buf = '';
+      const onData = (chunk: string) => {
+        buf += chunk;
+        const nl = buf.indexOf('\n');
+        if (nl !== -1) {
+          cleanup();
+          resolve(buf.slice(0, nl).trim());
+        }
+      };
+      const onError = (err: Error) => {
+        cleanup();
+        reject(err);
+      };
+      const onExit = (code: number | null) => {
+        cleanup();
+        reject(new Error(`child exited early (${code})`));
+      };
+      const cleanup = () => {
+        cli.stdout.off('data', onData);
+        cli.off('error', onError);
+        cli.off('exit', onExit);
+      };
+      cli.stdout.setEncoding('utf8');
+      cli.stdout.on('data', onData);
+      cli.once('error', onError);
+      cli.once('exit', onExit);
+    });
+    grandchildPid = Number(line);
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+    assert.doesNotThrow(() => process.kill(grandchildPid!, 0));
+
+    await killTree(cli, 50);
+
+    assert.equal(await waitForExit(cli.pid!), true, 'expected child process to exit');
+    assert.equal(await waitForExit(grandchildPid), true, 'expected grandchild process to exit');
+  } finally {
+    if (grandchildPid !== undefined) {
+      try {
+        process.kill(grandchildPid, 'SIGKILL');
+      } catch {
+        // already exited
+      }
+    }
+    try {
+      cli.kill('SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
+});
+
+test('killTree on a process that already exited resolves without throwing (win32)', { skip: process.platform !== 'win32' }, async () => {
+  const cli = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
+  await new Promise<void>((resolve) => cli.once('exit', () => resolve()));
+  await killTree(cli, 50);
+});
+
 /** A checkout that ran `pip install -e .`: the CLI lives inside the repository. */
 function venvPath(repo: string): string {
   return process.platform === 'win32'
@@ -114,6 +197,21 @@ test('a CLI that prints prose for --json is told to update, naming the flag', as
   );
 });
 
+test('a CLI missing a subcommand is told to update, naming the command', async (t) => {
+  const repo = tempRepo(t);
+  const cli = {
+    command: process.execPath,
+    args: ['-e', "console.error('Usage: aletheore [OPTIONS] COMMAND\\nError: No such command \\x27facts\\x27.'); process.exit(2);"],
+  };
+  await assert.rejects(
+    runJson<unknown>(cli, ['facts', 'a.py', '--json'], { cwd: repo }),
+    (error: unknown) =>
+      error instanceof AletheoreCliError
+      && /does not have the `facts` command/.test(error.message)
+      && /update aletheore/i.test(error.message),
+  );
+});
+
 /**
  * The rule this PR is about: a cloned repository controls both its settings and
  * its `.venv`, so in a workspace the user has not trusted nothing is resolved —
@@ -123,4 +221,34 @@ test('resolveExecutable resolves nothing in a workspace the user has not trusted
   const repo = repoWithVenv(t);
   assert.throws(() => resolveExecutable(repo, '', { trusted: false }), UntrustedWorkspaceError);
   assert.throws(() => resolveExecutable(repo, '/opt/aletheore', { trusted: false }), UntrustedWorkspaceError);
+});
+
+test('runJson and runText preserve multi-byte UTF-8 characters split across chunks', async (t) => {
+  const repo = tempRepo(t);
+  const jsonCli = {
+    command: process.execPath,
+    args: [
+      '-e',
+      "process.stdout.write(Buffer.from([0x7b, 0x22, 0x76, 0x22, 0x3a, 0x22, 0xf0, 0x9f]));"
+        + "setTimeout(() => process.stdout.write(Buffer.from([0x9a, 0x80, 0x22, 0x7d])), 25);",
+    ],
+  };
+  const parsed = await runJson<{ v: string }>(jsonCli, ['scan'], { cwd: repo });
+  assert.deepEqual(parsed, { v: '🚀' });
+
+  const textCli = {
+    command: process.execPath,
+    args: [
+      '-e',
+      "process.stdout.write(Buffer.from([0x63, 0x61, 0x66, 0xc3]));"
+        + "setTimeout(() => process.stdout.write(Buffer.from([0xa9])), 25);",
+    ],
+  };
+  const text = await runText(textCli, ['scan'], { cwd: repo });
+  assert.equal(text, 'café');
+});
+
+test('killTree ignores non-positive child pids safely', async () => {
+  await killTree({ pid: 0, kill: () => { throw new Error('should not kill'); } } as unknown as ReturnType<typeof spawn>);
+  await killTree({ pid: -5, kill: () => { throw new Error('should not kill'); } } as unknown as ReturnType<typeof spawn>);
 });

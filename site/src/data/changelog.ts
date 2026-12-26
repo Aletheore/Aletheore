@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-24",
+    title: "Aletheore 0.19.1: clearer errors from three commands",
+    tags: ["fix"],
+    body: "Aletheore 0.19.1 is on PyPI (pip install --upgrade aletheore). aletheore path --max-hops and aletheore neighbors --depth now reject values below 1, and aletheore facts --path rejects a path that is not a directory and prints its \"not indexed yet\" message to stderr. The troubleshooting guide now covers errors from facts, verify and mcp-install.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-23",
     title: "Aletheore 0.19.0: more lockfiles checked for vulnerabilities, more coding tools set up, and new static analysis rules",
     tags: ["feature", "fix"],

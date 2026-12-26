@@ -1114,3 +1114,29 @@ def test_snapshot_order_treats_a_missing_or_non_string_scanned_at_as_oldest(tmp_
 def test_a_saved_snapshot_is_compact_json(tmp_path):
     path = save_snapshot({"scanned_at": "2026-01-01T00:00:00+00:00", "a": [1, 2]}, tmp_path)
     assert "\n" not in path.read_text(encoding="utf-8")
+
+
+def test_snapshot_sort_key_and_rotate_survive_concurrent_unlink(tmp_path):
+    from pathlib import Path
+    from aletheore.history import _rotate, _snapshot_sort_key
+
+    history = tmp_path / ".aletheore" / "history"
+    history.mkdir(parents=True)
+    missing = history / "vanished.json"
+    assert _snapshot_sort_key(missing) == ("", 0)
+
+    a = _snapshot_with(history, "a.json", '{"scanned_at": "2026-01-01T00:00:00+00:00"}')
+    b = _snapshot_with(history, "b.json", '{"scanned_at": "2026-02-01T00:00:00+00:00"}')
+    # Simulate another process deleting `a` right before _rotate unlinks it.
+    real_unlink = Path.unlink
+
+    def race_unlink(self, *args, **kwargs):
+        if self == a:
+            real_unlink(self)
+        return real_unlink(self, *args, **kwargs)
+
+    from unittest.mock import patch
+
+    with patch.object(Path, "unlink", race_unlink):
+        _rotate(history, keep=1)
+    assert not a.exists() and b.exists()

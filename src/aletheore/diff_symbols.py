@@ -29,7 +29,10 @@ class FileChange:
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_HEADER = re.compile(r'^diff --git "?a/(?P<a>.+?)"? "?b/(?P<b>.+?)"?$')
+_HEADER = re.compile(
+    r'^diff --git (?:"a/(?P<aq>(?:[^"\\]|\\.)+)"|a/(?P<a>.+?)) '
+    r'(?:"b/(?P<bq>(?:[^"\\]|\\.)+)"|b/(?P<b>.+?))$'
+)
 
 
 _ESCAPE = re.compile(r'\\([0-7]{3}|.)', re.DOTALL)
@@ -78,11 +81,9 @@ def _parse_header(line: str) -> tuple[str | None, str | None, bool]:
         return path, path, False
     header = _HEADER.match(line)
     if header:
-        return (
-            _clean_path(header["a"], strip_prefix=False, strip_tab=False),
-            _clean_path(header["b"], strip_prefix=False, strip_tab=False),
-            True,
-        )
+        old = _unquote(header["aq"]) if header["aq"] is not None else header["a"]
+        new = _unquote(header["bq"]) if header["bq"] is not None else header["b"]
+        return old, new, True
     return None, None, False
 
 
@@ -168,6 +169,7 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     if base is not None:
         _check_ref(base)
     done = _git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames",
+                "--no-relative", "--inter-hunk-context=0",      # whatever the user's git config says
                 "--src-prefix=a/", "--dst-prefix=b/",
                 "HEAD" if base is None else f"{base}...HEAD", "--")
     if done.returncode != 0:
@@ -175,11 +177,20 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     return done.stdout
 
 
-def git_changes(repo: Path, base: str | None) -> list[FileChange]:
+def git_prefix(repo: Path) -> str:
+    """Where `repo` sits below the top of its git repository: "" at the top, "pkg/" one level down."""
+    done = _git(repo, "rev-parse", "--show-prefix")
+    if done.returncode != 0:
+        raise DiffError((done.stderr or "not a git repository").strip())
+    return done.stdout.rstrip("\n")
+
+
+def git_changes(repo: Path, base: str | None, untracked_from_top: bool = False) -> list[FileChange]:
     """The parsed diff, plus (for the working tree) untracked files as added: `git diff` cannot see them."""
     changes = parse_unified_diff(git_diff_text(repo, base))
     if base is None:
-        listed = _git(repo, "ls-files", "--others", "--exclude-standard", "-z")
+        listed = _git(repo, "ls-files", "--others", "--exclude-standard",
+                      *(["--full-name"] if untracked_from_top else []), "-z")
         if listed.returncode == 0:
             changes.extend(FileChange(name, None, "added", []) for name in listed.stdout.split("\0") if name)
     return changes

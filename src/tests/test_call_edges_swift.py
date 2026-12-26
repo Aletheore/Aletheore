@@ -182,3 +182,50 @@ def test_a_value_bound_with_try_keeps_its_type_for_later_member_calls(tmp_path):
         "S/A.swift": "struct Foo {\n    init(arguments: [String]) throws {}\n    func run() throws {}\n}\nfunc use() throws {\n    let a = try Foo(arguments: [\"x\"])\n    try a.run()\n    let b = try? Foo(arguments: [])\n    try b?.run()\n}\n",
     })
     assert sorted((e.line, e.callee) for e in g.edges if e.callee == "Foo.run") == [(7, "Foo.run"), (9, "Foo.run")]
+
+
+def _swift_edges(tmp_path, source: str) -> list[tuple[int, str]]:
+    (tmp_path / "a.swift").write_text(source)
+    g = build_call_graph(tmp_path, ["swift"])
+    return sorted((e.line, e.callee) for e in g.edges)
+
+
+_PROTO = "protocol P {\n  func go()\n}\n"
+
+
+def test_a_type_generic_parameter_with_a_bound_types_its_receiver(tmp_path):
+    src = _PROTO + "struct H<V: P> {\n  let v: V\n  func f() {\n    v.go()\n  }\n}\n"
+    assert (7, "P.go") in _swift_edges(tmp_path, src)
+
+
+def test_where_clauses_bound_generic_parameters(tmp_path):
+    src = (_PROTO + "struct H<V> where V: P {\n  let v: V\n  func f() {\n    v.go()\n  }\n}\n"
+           "func g<W>(w: W) where W: P {\n  w.go()\n}\n")
+    edges = _swift_edges(tmp_path, src)
+    assert (7, "P.go") in edges and (11, "P.go") in edges
+
+
+def test_a_where_bound_wins_over_a_repository_type_with_the_parameter_name(tmp_path):
+    src = _PROTO + "struct W {\n  func go() {}\n}\nfunc g<W>(w: W) where W: P {\n  w.go()\n}\n"
+    assert _swift_edges(tmp_path, src) == [(8, "P.go")]
+
+
+def test_a_method_named_each_can_be_called(tmp_path):
+    src = "struct S {\n  func each() {}\n  func go() {}\n  func f() {\n    each()\n    go()\n  }\n}\n"
+    assert _swift_edges(tmp_path, src) == [(5, "S.each"), (6, "S.go")]
+
+
+_BOX = ("struct T {\n  func go() {}\n}\nstruct Box<A, B> {\n  let first: A\n  let second: B\n"
+        "  func get() -> B { return second }\n}\n")
+
+
+def test_a_member_of_a_generic_type_takes_the_declared_type_argument(tmp_path):
+    src = (_BOX + "struct H {\n  let h: Box<Int, T>\n  func f(p: Box<Int, T>) {\n    let l: Box<Int, T> = p\n"
+           "    p.second.go()\n    l.second.go()\n    h.get().go()\n    p.first.go()\n  }\n}\n")
+    assert [e for e in _swift_edges(tmp_path, src) if e[1] == "T.go"] == [(13, "T.go"), (14, "T.go"), (15, "T.go")]
+
+
+def test_a_shadowing_local_drops_the_outer_type_argument(tmp_path):
+    src = (_BOX + "func make() -> Box<Int, Int> { fatalError() }\n"
+           "func f(p: Box<Int, T>) {\n  if true {\n    let p = make()\n    p.second.go()\n  }\n}\n")
+    assert [e for e in _swift_edges(tmp_path, src) if e[1] == "T.go"] == []

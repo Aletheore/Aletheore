@@ -10,7 +10,7 @@ from sentry_sdk.transport import Transport
 from aletheore import sentry_reporting
 from aletheore.council import cli, crash_reports
 
-SECRET = "invite-7Q2M for jane at /Users/jane/plans.md"
+PRIVATE_TEXT = "invite-7Q2M for jane at /Users/jane/plans.md"
 
 
 class Capture(Transport):
@@ -33,8 +33,8 @@ def sent(monkeypatch):
 
 
 def fail():
-    message = SECRET  # noqa: F841 - a local variable must not be sent either
-    raise RuntimeError(SECRET)
+    message = PRIVATE_TEXT  # noqa: F841 - a local variable must not be sent either
+    raise RuntimeError(PRIVATE_TEXT)
 
 
 def error():
@@ -45,8 +45,8 @@ def error():
 
 
 def test_a_report_says_what_failed_and_where_but_holds_no_text(sent):
-    sentry_sdk.add_breadcrumb(message=SECRET)
-    sentry_sdk.set_extra("room", SECRET)
+    sentry_sdk.add_breadcrumb(message=PRIVATE_TEXT)
+    sentry_sdk.set_extra("room", PRIVATE_TEXT)
     assert crash_reports.report(error())
     [event] = sent
     text = json.dumps(event)
@@ -60,13 +60,13 @@ def test_a_report_says_what_failed_and_where_but_holds_no_text(sent):
 def test_an_error_log_line_is_sent_without_its_text(sent):
     import logging
 
-    logging.getLogger("aletheore.council.x").error("could not deliver %s", SECRET)
+    logging.getLogger("aletheore.council.x").error("could not deliver %s", PRIVATE_TEXT)
     [event] = sent
     assert "jane" not in json.dumps(event) and event["logger"] == "aletheore.council.x"
 
 
 def test_a_field_nobody_thought_about_is_left_out():
-    assert "new_field" not in crash_reports.scrub({"event_id": "1", "new_field": SECRET}, {})
+    assert "new_field" not in crash_reports.scrub({"event_id": "1", "new_field": PRIVATE_TEXT}, {})
 
 
 def test_a_scripts_own_absolute_path_is_cut_to_its_name():
