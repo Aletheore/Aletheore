@@ -75,6 +75,7 @@ class _Cls:
     ctor_line: int = 0              # the line a primary constructor starts on; the class line when the header is on one line
     secondary: list = field(default_factory=list)
     tparams: set = field(default_factory=set)
+    tbounds: dict = field(default_factory=dict)    # type parameter -> the node of its declared bound
     ambiguous: bool = False
 
 
@@ -214,6 +215,9 @@ class _Ctx:
                     pn = next((x for x in p.children if x.type == "identifier"), None)
                     if pn is not None:
                         c.tparams.add(_t(src, pn))
+                        bound = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
+                        if bound is not None:
+                            c.tbounds[_t(src, pn)] = bound
                 pc = next((x for x in n.children if x.type == "primary_constructor"), None)
                 if pc is not None:
                     c.ctor_line = pc.start_point[0] + 1
@@ -231,6 +235,8 @@ class _Ctx:
                 for d in (ds.named_children if ds is not None else []):
                     ty = d.named_children[0] if d.named_children else None
                     if ty is not None and ty.type == "constructor_invocation":
+                        ty = next((x for x in ty.children if x.type == "user_type"), None)
+                    elif ty is not None and ty.type == "explicit_delegation":    # `: I by x` still makes it an I
                         ty = next((x for x in ty.children if x.type == "user_type"), None)
                     if ty is not None:
                         c.bases.append((ty, f))
@@ -271,7 +277,7 @@ class _Ctx:
                 if vd is not None:
                     pn = next((x for x in vd.children if x.type == "identifier"), None)
                     ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
-                    init = next((x for x in m.children if x.type == "call_expression"), None)
+                    init = next((x for x in m.children if x.type in ("call_expression", "property_delegate")), None)
                     if pn is not None:
                         c.props[_t(src, pn)] = (ty, init)
             elif t == "secondary_constructor":
@@ -402,9 +408,17 @@ class _Walker:
         if not name or name in self.fun_tparams:
             return None
         first, _, rest = name.partition(".")
-        for c in reversed(chain):
-            if first in c.tparams:
-                return None
+        for i in range(len(chain) - 1, -1, -1):
+            c = chain[i]
+            if first in c.tparams:    # it stands for its bound, or for nothing
+                bound, seen = first, set()
+                while bound in c.tparams and bound not in seen:
+                    seen.add(bound)
+                    node = c.tbounds.get(bound)
+                    bound = _Walker(self.ctx, c.file).type_name(node) or ""
+                if rest or not bound or bound in c.tparams:
+                    return None
+                return _Walker(self.ctx, c.file).resolve_name(bound, c.file, chain[:i + 1], c.pkg)
             cur = c
             cand = c.nested.get(first)
             if cand is None and c.name == first:
@@ -513,6 +527,8 @@ class _Walker:
                 w.pkg = c.pkg
                 guard.add((cfqn, name))
                 try:
+                    if init.type == "property_delegate":
+                        return w.lazy_type(init)
                     return w.type_of(init, _Scope(None), 0)
                 finally:
                     guard.discard((cfqn, name))
@@ -522,6 +538,27 @@ class _Walker:
             if r:
                 return r
         return None
+
+    def lazy_type(self, delegate: Node) -> str | None:
+        """The type of a `by lazy` property: the written type argument, else what the lambda's last call returns."""
+        e = delegate.named_children[0] if delegate.named_children else None
+        if e is None or (self.pkg + "." if self.pkg else "") + "lazy" in self.ctx.top or "lazy" in self.f.imports:
+            return None
+        if e.type == "binary_expression":   # `lazy<T> { ... }` is read by the grammar as `lazy < T > { ... }`
+            left = e.child_by_field_name("left")
+            if left is None or left.type != "binary_expression":
+                return None
+            name, arg = left.child_by_field_name("left"), left.child_by_field_name("right")
+            if name is None or arg is None or arg.type != "identifier" or _t(self.src, name) != "lazy":
+                return None
+            return self.resolve_name(_t(self.src, arg), self.f, self.chain, self.pkg)
+        if e.type != "call_expression" or not e.children or _t(self.src, e.children[0]).split("(")[0] != "lazy":
+            return None
+        lam = next((x for x in e.children if x.type == "annotated_lambda"), None)
+        lit = next((x for x in lam.children if x.type == "lambda_literal"), None) if lam is not None else None
+        last = lit.named_children[-1] if lit is not None and lit.named_children else None
+        # only a call: a bare name could be a local of the lambda, which is not in scope here
+        return self.type_of(last, _Scope(None), 0) if last is not None and last.type == "call_expression" else None
 
     def chain_for(self, c: _Cls):
         out, cur = [], c
