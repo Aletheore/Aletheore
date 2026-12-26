@@ -4196,16 +4196,17 @@ The native C/C++ graph now follows an HTTP `Origin` value returned through
 local helpers into `Access-Control-Allow-Origin` when the same response also
 enables credentials. Query-parameter lookalikes remain quiet. C `strcmp`
 allowlist guards are accepted only when the standard string header is present
-and no local declaration shadows `strcmp`; missing-header and shadowed-function
-controls remain unproven. C++ direct string comparisons are covered separately.
+and no earlier local declaration or macro shadows `strcmp`; missing-header,
+function-shadow, and macro-shadow controls remain unproven. A macro declared
+after the comparison does not invalidate that earlier guard. C++ direct string
+comparisons are covered separately.
 The proof still models only same-file guard dominance and the graph's bounded
 helper summaries; it is not a complete C/C++ interprocedural taint analysis.
 
 The exact PR source passed the complete graph-taint suite (**1,325 tests**) and
 the guard-facts suite (**307 tests**). The latter run includes cross-file
-guard-flow cases and their test harness. Focused returned-Origin, dominance,
-overwrite, bounded-comparison, missing-header, and shadowed-function controls
-also pass.
+guard-flow cases and their test harness. Focused returned-Origin, dominance, overwrite, bounded-comparison, missing-header,
+function-shadow, and macro-shadow controls passed (**15 tests**).
 
 ### C/C++ in-place shell allowlist proof (2026-12-24)
 
