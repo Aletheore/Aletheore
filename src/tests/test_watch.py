@@ -134,7 +134,9 @@ def test_without_git_a_build_folder_counts_as_source_only_inside_a_source_tree(t
 
 @pytest.mark.parametrize("name, relevant", [
     ("requirements.txt", True), ("backend/pyproject.toml", True), ("web/package.json", True), ("go.mod", True),
-    ("App/App.csproj", True), ("node_modules/x/package.json", False), ("package-lock.json", False), ("notes.txt", False),
+    ("App/App.csproj", True), ("node_modules/x/package.json", False), ("package-lock.json", True), ("notes.txt", False),
+    ("requirements/base.txt", True), ("requirements-dev.txt", True), ("gradle/libs.versions.toml", True), ("uv.lock", True),
+    ("dist/requirements.txt", False), ("docs/base.txt", False),
 ])
 def test_an_edit_to_a_dependency_manifest_triggers_a_rescan(tmp_path, name, relevant):
     (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1050,3 +1052,89 @@ def test_an_ignored_file_beside_source_in_a_build_folder_is_not_watched(tmp_path
     assert [p.name for p in _current_mtimes(tmp_path)] == ["tasks.py"]
     (tmp_path / "build" / "new.py").write_text("x = 1\n")  # made after the file list was read
     assert _is_relevant(tmp_path, tmp_path / "build" / "new.py")
+
+
+def test_a_build_folder_made_while_watching_is_watched_unless_git_ignores_it(tmp_path):
+    from aletheore.scanner.detect import git_visible_paths
+    from aletheore.watch import _watchable_top_level_dirs
+
+    _git_files(tmp_path, "app.py", "pkg/mod.py")
+    (tmp_path / ".gitignore").write_text("/dist/\n/out/*\n!/out/keep.py\n")
+    assert git_visible_paths(tmp_path.resolve()) is not None  # git's file list is read before the folders exist
+    for name in ("build/tasks.py", "pkg/release/notes.py", "dist/bundle.js", "out/keep.py", "out/gen.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x = 1\n")
+    assert {p.name for p in _watchable_top_level_dirs(tmp_path)} == {"build", "out", "pkg"}
+    assert _is_relevant(tmp_path, tmp_path / "build/tasks.py")
+    assert _is_relevant(tmp_path, tmp_path / "pkg/release/notes.py")
+    assert _is_relevant(tmp_path, tmp_path / "out/keep.py")
+    assert not _is_relevant(tmp_path, tmp_path / "out/gen.py")
+    assert not _is_relevant(tmp_path, tmp_path / "dist/bundle.js")
+
+
+def test_git_is_asked_once_about_an_ignored_output_folder(tmp_path):
+    import aletheore.scanner.detect as detect
+
+    _git_files(tmp_path, "app.py")
+    (tmp_path / ".gitignore").write_text("dist/\n")
+    (tmp_path / "web" / "dist").mkdir(parents=True)
+    real, asked = subprocess.run, []
+    assert detect.git_visible_paths(tmp_path.resolve()) is not None
+
+    def counting(argv, *args, **kwargs):
+        asked.append(argv)
+        return real(argv, *args, **kwargs)
+
+    with patch("subprocess.run", counting):
+        for n in range(20):
+            assert not _is_relevant(tmp_path, tmp_path / "web" / "dist" / f"chunk{n}.js")
+    assert len(asked) == 1
+
+
+def test_an_edit_to_gitignore_is_noticed_for_output_folders(tmp_path):
+    from types import SimpleNamespace
+
+    _git_files(tmp_path, "app.py")
+    (tmp_path / ".gitignore").write_text("build/\n")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "tasks.py").write_text("x = 1\n")
+    handler = _DebouncedHandler(tmp_path)
+    assert not _is_relevant(tmp_path, tmp_path / "build" / "tasks.py")
+    (tmp_path / ".gitignore").write_text("")
+    handler.on_any_event(SimpleNamespace(is_directory=False, src_path=str(tmp_path / ".gitignore"), dest_path=None))
+    assert _is_relevant(tmp_path, tmp_path / "build" / "tasks.py")
+
+
+def test_files_already_in_a_new_folder_when_its_watch_starts_are_not_missed(tmp_path):
+    handler = _DebouncedHandler(tmp_path)
+    (tmp_path / "fresh" / "node_modules").mkdir(parents=True)
+    handler.add_existing(tmp_path / "fresh")
+    assert handler.take_settled_batch(0) is None
+    (tmp_path / "fresh" / "a.py").write_text("x = 1\n")
+    (tmp_path / "fresh" / "node_modules" / "b.js").write_text("x")
+    handler.add_existing(tmp_path / "fresh")
+    assert {p.name for p in handler.take_settled_batch(0)} == {"a.py"}
+
+
+def _run_watch(repo, **kwargs):
+    messages, stop = [], threading.Event()
+    thread = threading.Thread(target=watch, args=(repo, messages.append),
+                              kwargs={"debounce_seconds": 0.3, "stop": stop, **kwargs}, daemon=True)
+    thread.start()
+    time.sleep(1.0)
+    return messages, stop, thread
+
+
+def test_making_a_build_folder_with_source_rescans_by_itself(tmp_path):
+    from aletheore.evidence import load_evidence
+
+    repo = _git_repo(tmp_path)
+    messages, stop, thread = _run_watch(repo)
+    try:
+        (repo / "build").mkdir()
+        (repo / "build" / "tasks.py").write_text("def made():\n    return 1\n")
+        assert _wait_for(lambda: "evidence updated" in messages, timeout=30), messages
+        assert "build/tasks.py" in {m["path"] for m in load_evidence(repo)["repository"]["modules"]}
+    finally:
+        stop.set()
+        thread.join(timeout=6)

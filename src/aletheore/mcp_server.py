@@ -2149,7 +2149,7 @@ def _watch_report(message: str) -> None:
         pass
 
 
-def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
+def ensure_watcher(repo_path: Path, allow_hosted: bool = True, allow_network: bool = True) -> None:
     """Start the background watcher for this repository if it is not running.
 
     Safe to call repeatedly (after every scan). A start that was refused for a
@@ -2160,7 +2160,8 @@ def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
     just left at its True default here - see build_server's watching setup
     (Strix security review, 2026-10-15: the watcher used to always allow
     hosted embedding on every edit-triggered reindex regardless of whether
-    `external` was denied).
+    `external` was denied). allow_network is the `network` grant, for the
+    dependency checks a manifest or lock file edit runs again.
     """
     with _watchers_lock:
         existing = _watchers.get(repo_path)
@@ -2169,7 +2170,8 @@ def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
         if repo_path in _watch_declined:
             return
         had_evidence = (repo_path / ".aletheore" / "air.json").exists()
-        watcher = start_background_watch(repo_path, _watch_report, allow_hosted=allow_hosted)
+        watcher = start_background_watch(
+            repo_path, _watch_report, allow_hosted=allow_hosted, allow_network=allow_network)
         if watcher is not None:
             _watchers[repo_path] = watcher
         elif had_evidence:
@@ -2396,14 +2398,14 @@ def build_server(
             f"file watching off: it rewrites .aletheore/ and the write effect is not permitted (see {_ALLOW_ENV_VAR})"
         )
 
-    allow_hosted = EFFECT_EXTERNAL in effects
+    grants = {"allow_hosted": EFFECT_EXTERNAL in effects, "allow_network": EFFECT_NETWORK in effects}
 
     if permitted("aletheore_scan"):
         _register_scan_tool(
             mcp_instance,
             repo_path,
             after_scan=(
-                (lambda path: ensure_watcher(path, allow_hosted=allow_hosted)) if watching else None
+                (lambda path: ensure_watcher(path, **grants)) if watching else None
             ),
         )
     if permitted("aletheore_healthcheck"):
@@ -2424,7 +2426,7 @@ def build_server(
         _register_lsp_references_tool(mcp_instance, repo_path)
 
     if watching:
-        ensure_watcher(repo_path, allow_hosted=allow_hosted)
+        ensure_watcher(repo_path, **grants)
 
     if withheld:
         # stderr, not stdout: stdout is the MCP transport. The operator is the

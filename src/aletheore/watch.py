@@ -88,12 +88,25 @@ def _ignored_dirs() -> frozenset[str]:
     return frozenset(IGNORED_DIRS)
 
 
-def _is_watched_name(name: str) -> bool:
-    """A source file the scanner parses, or a manifest it reads (dependencies, frameworks, the packages of a monorepo).
-    Lock files are left out: a rebuild does not check vulnerabilities or licenses, so they would change nothing."""
-    from aletheore.manifests import is_project_manifest
+def _is_watched_file(path: Path) -> bool:
+    """A source file the scanner parses, or a manifest or lock file it reads dependencies from."""
+    from aletheore.manifests import is_dependency_file
 
-    return os.path.splitext(name)[1] in _watched_suffixes() or is_project_manifest(name)
+    return path.suffix in _watched_suffixes() or is_dependency_file(path)
+
+
+@lru_cache(maxsize=4096)
+def _git_ignores(root: Path, rel: str) -> bool:
+    """Whether git ignores this path. Remembered until the next rebuild or .gitignore edit: a bundler can write thousands of
+    files into one ignored folder."""
+    from aletheore.git_exec import git_executable
+
+    try:
+        return subprocess.run(  # nosec B603 - absolute git path, fixed argv
+            [git_executable(), "check-ignore", "-q", "--", rel], cwd=root, capture_output=True, timeout=10
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _skips_dir(repo_path: Path, rel_dir: str, name: str, siblings=None) -> bool:
@@ -101,8 +114,8 @@ def _skips_dir(repo_path: Path, rel_dir: str, name: str, siblings=None) -> bool:
 
     `build`, `out`, `dist` and `release` are build output in most repositories and real source in some. The scan tells
     them apart (is_ignored_dir_name) and drops what .gitignore covers; skipping them all by name here left edits to
-    source it does read unnoticed. The git answer is the cached one the last scan used, so a folder with one of these
-    names that is created later is picked up from the next rebuild on."""
+    source it does read unnoticed. The list of files git sees is the one the last scan read, so git is asked about a folder
+    that is not in it: it may have been created since."""
     if name not in _ignored_dirs():
         return False
     from aletheore.scanner.detect import AMBIGUOUS_OUTPUT_DIRS, git_visible_paths, is_ignored_dir_name, visible_key
@@ -111,7 +124,8 @@ def _skips_dir(repo_path: Path, rel_dir: str, name: str, siblings=None) -> bool:
         return True
     visible = git_visible_paths(repo_path)
     if visible is not None:
-        return visible_key(name if rel_dir == "." else f"{rel_dir}/{name}") not in visible[1]
+        rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+        return visible_key(rel) not in visible[1] and _git_ignores(repo_path, rel)
     if siblings is None:
         try:
             siblings = os.listdir(repo_path / rel_dir)
@@ -132,14 +146,7 @@ def _is_ignored_output_file(root: Path, parts: tuple[str, ...]) -> bool:
     rel = "/".join(parts)
     if visible is None or visible_key(rel) in visible[0]:
         return False
-    from aletheore.git_exec import git_executable
-
-    try:
-        return subprocess.run(  # nosec B603 - absolute git path, fixed argv
-            [git_executable(), "check-ignore", "-q", "--", rel], cwd=root, capture_output=True, timeout=10
-        ).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return _git_ignores(root, rel)
 
 
 def _is_relevant(repo_path: Path, changed: Path) -> bool:
@@ -155,7 +162,7 @@ def _is_relevant(repo_path: Path, changed: Path) -> bool:
     _DebouncedHandler). Path is all this function can judge; _real_changes
     is what catches the rest.
     """
-    if not _is_watched_name(changed.name):
+    if not _is_watched_file(changed):
         return False
     root = repo_path.resolve()
     try:
@@ -194,7 +201,7 @@ def _current_mtimes(repo_path: Path, limit: int | None = None) -> dict[Path, flo
         dirnames[:] = [d for d in dirnames if not _skips_dir(root, rel_dir, d, filenames)]
         for filename in filenames:
             path = Path(dirpath) / filename
-            if not _is_watched_name(filename) or path.is_symlink():
+            if not _is_watched_file(path) or path.is_symlink():
                 continue
             if _is_ignored_output_file(root, path.relative_to(root).parts):
                 continue
@@ -253,7 +260,22 @@ class _DebouncedHandler:
         destination = getattr(event, "dest_path", None)
         if destination:
             candidates.append(Path(str(destination)))
-        relevant = [path for path in candidates if _is_relevant(self.repo_path, path)]
+        if any(path.name == ".gitignore" for path in candidates):
+            _git_ignores.cache_clear()
+        self._add([path for path in candidates if _is_relevant(self.repo_path, path)])
+
+    def add_existing(self, directory: Path) -> None:
+        """Take the files already in a directory whose watch has just started: they were saved before it could see them."""
+        root = self.repo_path.resolve()
+        found: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(directory.resolve(), followlinks=False):
+            rel_dir = Path(dirpath).relative_to(root).as_posix()
+            dirnames[:] = [d for d in dirnames if not _skips_dir(root, rel_dir, d, filenames)]
+            paths = (Path(dirpath) / name for name in filenames)
+            found += [path for path in paths if not path.is_symlink() and _is_relevant(root, path)]
+        self._add(found)
+
+    def _add(self, relevant: list[Path]) -> None:
         if not relevant:
             return
         with self._lock:
@@ -505,7 +527,9 @@ def rebuild(
     _carry_forward_skipped_analysis reuses the last real full scan's
     values for each, so a dashboard or MCP server reading evidence written
     mid-session sees the last known-good state rather than "nothing"
-    until the next full scan recomputes it for real.
+    until the next full scan recomputes it for real. The watch loop checks
+    vulnerabilities and licenses again itself when a manifest or lock file
+    changed (dependency_refresh.py).
 
     The index is only refreshed if one already exists. Building a first
     index means embedding every chunk, which needs a provider and real time;
@@ -564,6 +588,7 @@ def watch(
     announce: str | None = None,
     initial_mtimes: dict[Path, float] | None = None,
     allow_hosted: bool = True,
+    allow_network: bool = True,
 ) -> None:
     """Rebuild evidence whenever watched source files settle after changing.
 
@@ -572,11 +597,14 @@ def watch(
 
     announce replaces the opening line, whose "Ctrl-C to stop" is only true
     for the foreground command. initial_mtimes is a baseline the caller already
-    walked (see _DebouncedHandler).
+    walked (see _DebouncedHandler). allow_network=False keeps the vulnerability and
+    license checks from running again after a dependency change.
     """
     from watchdog.observers import Observer
 
+    from aletheore.dependency_refresh import DependencyRefresher
     from aletheore.evidence import EvidenceWriteError
+    from aletheore.manifests import is_dependency_file
 
     stop = stop or threading.Event()
     # Printed before building the mtime baseline (_DebouncedHandler.__init__
@@ -584,22 +612,24 @@ def watch(
     # something immediately instead of an apparent hang.
     report(announce if announce is not None else f"watching {repo_path} - Ctrl-C to stop")
     handler = _DebouncedHandler(repo_path, known_mtimes=initial_mtimes)
+    dependencies = DependencyRefresher(repo_path, report, stop, allow_network)
     observer = Observer()
     watched: set[Path] = set()
 
     def watch_new_dir() -> None:
         # A top-level directory created after startup is not covered by the
         # non-recursive root watch, so register it as it appears.
-        _reconcile_watches(
-            set(_watchable_top_level_dirs(repo_path)),
-            watched,
-            lambda path: observer.schedule(adapter, str(path), recursive=True),
-        )
+        def start(path: Path) -> None:
+            observer.schedule(adapter, str(path), recursive=True)
+            handler.add_existing(path)
+
+        _reconcile_watches(set(_watchable_top_level_dirs(repo_path)), watched, start)
 
     adapter = _observer_handler(handler, watch_new_dir)
     watched.update(_watchable_top_level_dirs(repo_path))
     _schedule_watches(observer, adapter, repo_path)
     observer.start()
+    dependencies_changed = False
 
     try:
         while not stop.is_set():
@@ -608,9 +638,15 @@ def watch(
                 names = sorted(path.name for path in batch)
                 shown = ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
                 report(f"{len(names)} file(s) changed ({shown})")
+                _git_ignores.cache_clear()
+                # Kept until a rebuild succeeds: one that fails must not lose the change.
+                dependencies_changed = dependencies_changed or any(is_dependency_file(path) for path in batch)
                 try:
                     with EVIDENCE_WRITE_LOCK:
                         rebuild(repo_path, report, allow_hosted=allow_hosted)
+                    if dependencies_changed or dependencies.needs_retry:
+                        dependencies.request()
+                        dependencies_changed = False
                 except EvidenceWriteError as exc:
                     # Read-only .aletheore/: say so once per edit, in the message
                     # the scan command gives, not as a class name and a traceback.
@@ -626,6 +662,7 @@ def watch(
     finally:
         observer.stop()
         observer.join(timeout=5)
+        dependencies.join(timeout=1)
 
 
 # Outcomes of _lock_repo. Kept as plain strings so a test can name them.
@@ -714,12 +751,14 @@ class BackgroundWatcher:
         max_files: int,
         lock_handle,
         allow_hosted: bool = True,
+        allow_network: bool = True,
     ) -> None:
         self.repo_path = repo_path
         self._report = report
         self._debounce_seconds = debounce_seconds
         self._max_files = max_files
         self._allow_hosted = allow_hosted
+        self._allow_network = allow_network
         self._stop = threading.Event()
         self._lock_handle = lock_handle
         self._thread: threading.Thread | None = None
@@ -759,6 +798,7 @@ class BackgroundWatcher:
                 ),
                 initial_mtimes=mtimes,
                 allow_hosted=self._allow_hosted,
+                allow_network=self._allow_network,
             )
         except Exception as exc:  # noqa: BLE001
             # The likely causes are environmental (an exhausted inotify watch
@@ -796,6 +836,7 @@ def start_background_watch(
     debounce_seconds: float = MCP_DEBOUNCE_SECONDS,
     max_files: int = MCP_MAX_WATCHED_FILES,
     allow_hosted: bool = True,
+    allow_network: bool = True,
 ) -> BackgroundWatcher | None:
     """Start keeping this repository's evidence current in the background.
 
@@ -823,7 +864,7 @@ def start_background_watch(
     # _LOCK_UNSUPPORTED falls through with no handle: watch without exclusion.
 
     watcher = BackgroundWatcher(
-        repo_path, report, debounce_seconds, max_files, lock_handle, allow_hosted=allow_hosted
+        repo_path, report, debounce_seconds, max_files, lock_handle, allow_hosted=allow_hosted, allow_network=allow_network
     )
     watcher._thread = threading.Thread(target=watcher._run, name="aletheore-mcp-watch", daemon=True)
     watcher._thread.start()

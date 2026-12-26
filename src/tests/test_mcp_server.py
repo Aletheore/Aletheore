@@ -2025,6 +2025,14 @@ def test_watching_passes_the_operators_actual_external_grant_through(tmp_path, m
     assert mock_start.call_args.kwargs["allow_hosted"] is True
 
 
+def test_the_watcher_checks_dependencies_only_with_the_network_grant(tmp_path, mcp_watchers):
+    for name, allow in (("a", {"write"}), ("b", {"write", "network"})):
+        repo = make_repo_with_evidence(tmp_path / name)
+        with patch("aletheore.mcp_server.start_background_watch", return_value=None) as mock_start:
+            build_server(repo, allow=frozenset(allow), watch=True)
+        assert mock_start.call_args.kwargs["allow_network"] is ("network" in allow)
+
+
 def test_watching_needs_the_write_effect_and_says_why_it_is_off(tmp_path, mcp_watchers, capsys):
     repo = make_repo_with_evidence(tmp_path)
 

@@ -176,3 +176,15 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
 
 def is_project_manifest(name: str) -> bool:
     return name in _PROJECT_MANIFESTS or name.endswith((".csproj", ".gemspec"))
+
+
+def is_dependency_file(path: Path) -> bool:
+    """A file the dependency checks read versions from: any manifest or lock file, and the files a requirements.txt
+    includes, which have no fixed name (requirements/base.txt, requirements-dev.txt)."""
+    name = path.name
+    return (
+        _is_manifest_name(name)
+        or name in ("Project.toml", "gleam.toml", "libs.versions.toml")
+        or name.endswith(".lockfile")
+        or (name.endswith(".txt") and ("requirements" in name or path.parent.name == "requirements"))
+    )
