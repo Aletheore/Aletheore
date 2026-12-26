@@ -42,6 +42,11 @@ _contains_identifier = fx_contains(_contains_identifier_base)
 _RUST_FUNCTIONS = {"function_item"}
 _RUST_SQL_SINKS = {"query", "query_as", "query_one", "query_opt", "execute", "execute_many", "raw", "from_sql"}
 _RUST_HTTP_SINKS = {"get", "post", "put", "patch", "delete"}
+_RUST_NOSQL_METHODS = {
+    "find", "find_one", "count_documents", "distinct", "aggregate", "update_one",
+    "update_many", "replace_one", "delete_one", "delete_many", "find_one_and_update",
+    "find_one_and_replace", "find_one_and_delete",
+}
 
 
 def _walk_rust_scope(node):
@@ -115,7 +120,7 @@ def _rust_scope_key(repo_path: Path, path: Path) -> str:
 
 
 # Extractor types and the modules that export them, per framework crate.
-_RUST_EXTRACTORS = r"(?:Query|Path|Form)"
+_RUST_EXTRACTORS = r"(?:Query|Path|Form|Json)"
 _RUST_EXTRACTOR_MODULES = {"axum": ("axum", ("extract",)), "actix": ("actix_web", ("web", "extract"))}
 _RUST_USE = re.compile(rb"\buse\s+(?:::)?([^;]+);")
 _RUST_COMMENT = re.compile(rb"//[^\n]*|/\*.*?\*/", re.DOTALL)
@@ -361,6 +366,108 @@ def _rust_functions(repo_path: Path):
 
 def _rust_is_source(node, source: bytes) -> bool:
     return request_source_text("rust", _text(source, node))
+
+
+def _rust_is_structured_source(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    if _rust_call_name(node, source) not in {"from_str", "from_slice", "from_document", "from_reader"}:
+        return False
+    return any(_rust_is_source(item, source) for argument in _rust_arguments(node) for item in _walk(argument))
+
+
+def _rust_structured_parameter_sources(function: _Function) -> set[str]:
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is None:
+        return set()
+    names: set[str] = set()
+    for parameter in parameters.named_children:
+        if parameter.type != "parameter":
+            continue
+        pattern = parameter.child_by_field_name("pattern")
+        type_node = parameter.child_by_field_name("type")
+        if pattern is None or type_node is None:
+            continue
+        type_text = _text(function.source, type_node)
+        if not re.search(r"(?:^|::)Json\s*<", type_text) and not re.search(r"\bJson\s*<", type_text):
+            continue
+        # Only open document/map types are modeled as query structure. Typed
+        # application structs and scalar Json<T> values stay ordinary taint.
+        if not re.search(
+            r"(?:^|::|<|,)\s*(?:Document|Value)\b|\b(?:HashMap|BTreeMap)\s*<[^>]*(?:Document|Bson|Value)",
+            type_text,
+        ):
+            continue
+        names.update(_rust_pattern_bindings(pattern, function.source))
+    return names
+
+
+def _rust_structured_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        if assignment.type == "let_declaration":
+            left, right = assignment.child_by_field_name("pattern"), assignment.child_by_field_name("value")
+        else:
+            left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        targets = _rust_store_targets(left, function.source)
+        if (fx.flows(right, names) if fx is not None else (
+            _rust_is_structured_source(right, function.source)
+            or _contains_identifier_base(right, function.source, names)
+        )):
+            names.update(name for name, _strong in targets)
+        elif assignment.type != "compound_assignment_expr":
+            names.difference_update(name for name, _strong in targets)
+    return names
+
+
+def _rust_is_mongodb_collection_receiver(function: _Function, call) -> bool:
+    expression = call.child_by_field_name("function")
+    receiver = expression.child_by_field_name("value") if expression is not None else None
+    if receiver is None:
+        return False
+    receiver_text = _text(function.source, receiver)
+    names = set(re.findall(r"[A-Za-z_]\w*", receiver_text)) - {"self", "Self"}
+    if not names:
+        return False
+    source = function.source.decode("utf-8", errors="replace")
+    type_names = {"mongodb::Collection", "mongodb::sync::Collection"}
+    for match in re.finditer(
+        r"(?m)^\s*use\s+mongodb(?:::(?:sync::)?Collection)(?:\s+as\s+([A-Za-z_]\w*))?\s*;",
+        source,
+    ):
+        type_names.add(match.group(1) or "Collection")
+    for match in re.finditer(r"(?m)^\s*use\s+mongodb(?:::sync)?::\{([^}]+)\}\s*;", source):
+        for imported in match.group(1).split(","):
+            imported = imported.strip()
+            if imported.rsplit("::", 1)[-1].split(" as ", 1)[0].strip() != "Collection":
+                continue
+            type_names.add(imported.split(" as ", 1)[-1].strip() if " as " in imported else "Collection")
+    for name in names:
+        for type_name in type_names:
+            if re.search(rf"\b{re.escape(name)}\s*:\s*{re.escape(type_name)}\s*<", source):
+                return True
+    return False
+
+
+def _rust_is_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
+    method = _rust_call_name(call, function.source)
+    if method not in _RUST_NOSQL_METHODS or not _rust_is_mongodb_collection_receiver(function, call):
+        return False
+    arguments = _rust_arguments(call)
+    if not arguments:
+        return False
+    query = arguments[0]
+    return _rust_is_structured_source(query, function.source) or _contains_identifier_base(
+        query, function.source, structured_names,
+    )
 
 
 def _rust_sensitive_request_source(node, source: bytes) -> bool:
@@ -1135,6 +1242,10 @@ def _rust_is_path_sanitizer(call, source: bytes) -> bool:
 def _rust_models() -> dict[str, ClassModel]:
     return {
         "general": ClassModel("general", _rust_tainted_names_at, _rust_is_source, _contains_identifier_base, _rust_literal_bound),
+        "structured": ClassModel(
+            "structured", _rust_structured_names_at, _rust_is_structured_source,
+            _contains_identifier_base, lambda _node, _source: False,
+        ),
         "sensitive": ClassModel(
             "sensitive", _rust_sensitive_names_at, _rust_sensitive_request_source,
             _contains_identifier_base, _rust_literal_bound,
@@ -1219,13 +1330,18 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
         root_origin_names = _rust_tainted_names_at(
             root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), frozenset(sensitive_parameter_names), flow.returned_source_hops(root, flow_source_file))
+        structured_model = models["structured"]
+        structured_root_names = _rust_structured_parameter_sources(root)
+        structured_root_names = _rust_structured_names_at(
+            root, structured_root_names, None, flow.effects(root, structured_model),
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(structured_root_names), frozenset(root_origin_names), frozenset(sensitive_parameter_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1236,12 +1352,18 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                         current, sink, set(origin_names), fx["request_origin"],
                     )
                     tainted = _rust_tainted_names_at(current, set(seed_names), sink.start_byte, fx["general"])
+                    structured_names = _rust_structured_names_at(
+                        current, set(structured_seed_names), sink.start_byte, fx["structured"],
+                    )
                     sensitive_names = _rust_sensitive_names_at(
                         current, set(sensitive_seed_names), sink.start_byte, fx["sensitive"],
                     )
                     html_tainted = _rust_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _rust_is_sql_sink(current, sink, tainted)
+                        nosql_flow = (cross_file or current.key == root.key) and _rust_is_nosql_sink(
+                            current, sink, structured_names,
+                        )
                         ssrf_flow = cross_file and _rust_is_ssrf_sink(current, sink, tainted)
                         command_flow = (cross_file or current.key == root.key) and _rust_is_command_sink(
                             current, sink, tainted,
@@ -1259,7 +1381,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     header_log_flow = _rust_header_log_sink(current, sink, tainted) if cross_file else None
                     with use_fx(fx["sensitive"]):
                         sensitive_log_flow = _rust_sensitive_log_sink(current, sink, sensitive_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
+                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_args = _rust_arguments(sink) if cors_flow else []
@@ -1272,6 +1394,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     rule_id = (
                         "rust-graph-sensitive-data-in-logs" if sensitive_log_flow else
                         "rust-graph-cors-origin-reflection" if cors_flow else
+                        ("rust-graph-cross-file-nosql-injection" if cross_file else "rust-graph-route-nosql-injection") if nosql_flow else
                         "rust-graph-cross-file-ssrf" if ssrf_flow else
                         ("rust-graph-cross-file-command-injection" if cross_file else "rust-graph-route-command-injection") if command_flow else
                         ("rust-graph-cross-file-path-traversal" if cross_file else "rust-graph-route-path-traversal") if path_flow else
@@ -1286,7 +1409,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     seen.add(identity)
                     guard = guard_annotation(
                         "rust", flow, root, hops, current, sink,
-                        set(tainted | sensitive_names | html_tainted | path_tainted), rule_id,
+                        set(tainted | structured_names | sensitive_names | html_tainted | path_tainted), rule_id,
                     )
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
@@ -1295,6 +1418,8 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if sensitive_log_flow else
                             "Request Origin may be reflected into a credentialed Rust CORS response"
                             if cors_flow else
+                            "Structured request-controlled JSON may reach a typed MongoDB query through Aletheore's native Rust graph"
+                            if nosql_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through a resolved cross-file call path"
                             if command_flow else "Request input may reach a filesystem operation through a resolved cross-file call path"
@@ -1304,7 +1429,7 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-943" if nosql_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1313,6 +1438,8 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                             if sensitive_log_flow else
                             "Request-derived Rust Origin is copied to Access-Control-Allow-Origin while credentials are enabled; validate the Origin against an explicit allowlist."
                             if cors_flow else
+                            "Request-controlled Rust JSON reaches a typed MongoDB filter or pipeline through Aletheore's native call graph; construct filters from server-owned operators and validate scalar fields."
+                            if nosql_flow else
                             "Request-derived Rust input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived Rust input reaches shell execution through Aletheore's resolved cross-file call graph; avoid shell interpreters or pass validated arguments separately."
                             if command_flow else "Request-derived Rust input reaches a filesystem operation through Aletheore's resolved cross-file call graph; constrain it to an approved base directory."
@@ -1332,6 +1459,9 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                 if call is None:
                     continue
                 tainted = _rust_tainted_names_at(current, set(seed_names), call.start_byte, fx["general"])
+                structured_names = _rust_structured_names_at(
+                    current, set(structured_seed_names), call.start_byte, fx["structured"],
+                )
                 sensitive_names = _rust_sensitive_names_at(
                     current, set(sensitive_seed_names), call.start_byte, fx["sensitive"],
                 )
@@ -1341,14 +1471,17 @@ def find_rust_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None
                     current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
                 )
                 transferred = flow.transfer(current, call, target, tainted, models["general"])
+                structured_transferred = flow.transfer(
+                    current, call, target, structured_names, models["structured"],
+                )
                 sensitive_transferred = flow.transfer(
                     current, call, target, sensitive_names, models["sensitive"],
                 )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or path_transferred or origin_transferred or sensitive_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                if transferred or structured_transferred or html_transferred or path_transferred or origin_transferred or sensitive_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Rust graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

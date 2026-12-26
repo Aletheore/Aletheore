@@ -1521,8 +1521,8 @@ runtime_models:
     header-log-sanitizers: [delete, gsub, tr]
   rust:
     common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:request|req)\s*\.\s*headers\s*\(\s*\)', '\b(?:request|req)\s*\.\s*body\s*\(', '\b(?:params|query_params|path_params)\s*\.']
-    actix-parameters: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
-    axum-parameters: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    actix-parameters: ['\b(?:Query|Path|Form|Json)\s*<', '\b(?:query|path|form|json)\s*:\s*(?:Query|Path|Form|Json)\b']
+    axum-parameters: ['\b(?:Query|Path|Form|Json)\s*\(', '\b(?:query|path|form|json)\s*:\s*(?:Query|Path|Form|Json)\b']
     path-containment-guards: [starts_with]
     html-sanitizers: [html_escape::encode_text, ammonia::clean, v_htmlescape::escape]
     header-log-sanitizers: [replace]

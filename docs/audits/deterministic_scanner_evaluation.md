@@ -40,6 +40,12 @@ and a fixed-filter safe control. Scalar request values and untyped/non-MongoDB
 receivers have quiet graph controls. This remains a bounded candidate model; it
 does not claim full PHP MongoDB API coverage or held-out precision.
 
+The native Rust graph now tracks Axum `Json<Document>` request filters through
+resolved helper calls to typed MongoDB `Collection` operations, with CLI
+NoSQL dataflow evidence. Scalar JSON and non-Mongo receivers remain quiet.
+This is a bounded model for open document/map payloads, not a proof that custom
+application structs permit operator injection.
+
 The machine does have Joern 4.0.631 installed at
 `/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`
 binary reports Python, Java, JavaScript, C/C++, Kotlin, PHP, Ruby, Swift, C#,

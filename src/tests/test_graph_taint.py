@@ -13210,6 +13210,65 @@ def test_rust_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "src/db.rs"
 
 
+def test_rust_graph_tracks_axum_json_document_to_cross_file_mongodb_filter_and_cli(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        "use axum::extract::Json;\n"
+        "use mongodb::bson::Document;\n"
+        "use mongodb::Collection;\n"
+        "pub async fn handler(Json(filter): Json<Document>, collection: Collection<Document>) {\n"
+        "    db::find(filter, collection).await;\n"
+        "}\n",
+        "use mongodb::{bson::Document, Collection};\n"
+        "pub async fn find(filter: Document, collection: Collection<Document>) {\n"
+        "    collection.find(filter).await;\n"
+        "}\n",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/users"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "rust-graph-cross-file-nosql-injection"]
+    assert finding["cwe"] == ["CWE-943"]
+    assert finding["path"] == "src/db.rs" and finding["line"] == 3
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-nosql-injection"
+    assert path["source"]["file"] == "src/lib.rs"
+    assert path["sink"]["file"] == "src/db.rs"
+
+
+@pytest.mark.parametrize(
+    ("filter_type", "collection_type", "expected"),
+    [
+        ("String", "Collection<Document>", False),
+        ("Document", "FakeCollection<Document>", False),
+    ],
+)
+def test_rust_graph_keeps_scalar_and_non_mongodb_find_calls_quiet(tmp_path, filter_type, collection_type, expected):
+    repo = _rust_repo(
+        tmp_path,
+        "use axum::extract::Json;\n"
+        "use mongodb::bson::Document;\n"
+        "use mongodb::Collection;\n"
+        f"pub async fn handler(Json(filter): Json<{filter_type}>, collection: {collection_type}) {{\n"
+        "    collection.find(filter).await;\n"
+        "}\n",
+        "",
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert bool([item for item in findings if item["cwe"] == ["CWE-943"]]) is expected
+
+
 def test_rust_graph_taint_tracks_object_field_alias_to_sql(tmp_path):
     repo = _rust_repo(
         tmp_path,
