@@ -689,6 +689,8 @@ def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
 
 
 def _license_cache_key(ecosystem: str, name: str, version: str) -> str:
+    # PyPI answers cached before license_expression was read can name the wrong license.
+    ecosystem = "PyPI-expression" if ecosystem == "PyPI" else ecosystem
     return f"{ecosystem}|{name}|{version}"
 
 
