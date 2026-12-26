@@ -3,6 +3,8 @@ Calls resolve only when the callee's argument labels fit exactly one declaration
 declaration. Closure parameter types, generics and implicit-member expressions are left unresolved."""
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,6 +62,7 @@ class _Type:
     aliased: set = field(default_factory=set)   # names this type redeclares with `typealias`
     ambiguous: bool = False
     has_extension_base: bool = False
+    bounds: dict = field(default_factory=dict)   # generic parameter -> the type it is bound to
 
 
 @dataclass
@@ -139,6 +142,41 @@ def _payload_params(src: bytes, params: Node):
     return out
 
 
+# tree-sitter-swift reads `each(...)` as the start of a parameter pack, which breaks a function named `each`. The
+# stand-in is the same length, so every offset still points into the original source, where names are read from.
+_EACH = re.compile(rb"\beach\b(?=[ \t]*[(<])")
+
+
+def _parse_swift(src: bytes) -> Node:
+    root = _PARSER.parse(src).root_node
+    if root.has_error and _EACH.search(src):
+        retry = _PARSER.parse(_EACH.sub(b"eacx", src)).root_node
+        if not retry.has_error:
+            return retry
+    return root
+
+
+def _generic_bounds(src: bytes, n: Node) -> dict:
+    """Generic parameter -> the type it is bound to, from `<T: P>` and `where T: P`."""
+    out: dict[str, str | None] = {}
+    tps = next((x for x in n.children if x.type == "type_parameters"), None)
+    for tp in (tps.named_children if tps is not None else []):
+        name = next((x for x in tp.named_children if x.type == "type_identifier"), None)
+        bound = next((x for x in tp.named_children if x.type == "user_type"), None)
+        if name is not None and bound is not None:
+            out[_t(src, name)] = _type_text(src, bound)
+    where = next((x for x in n.children if x.type == "type_constraints"), None)
+    for tc in (where.named_children if where is not None else []):
+        ic = next((x for x in tc.named_children if x.type == "inheritance_constraint"), None)
+        if ic is None:
+            continue
+        name = ic.child_by_field_name("constrained_type")
+        bound = next((x for x in ic.named_children if x.type == "user_type"), None)
+        if name is not None and bound is not None:
+            out.setdefault(_t(src, name), _type_text(src, bound))
+    return out
+
+
 def extract_swift(repo: Path, graph: CallGraph) -> None:
     import hashlib
     parsed = []
@@ -149,7 +187,7 @@ def extract_swift(repo: Path, graph: CallGraph) -> None:
             src = path.read_bytes()
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+        root = _parse_swift(src)
         parsed.append(_File(path.relative_to(repo).as_posix(), src, root))
     # byte-identical copies of a file (vendored twins, per-platform duplicates) would make every type they
     # declare ambiguous: resolve each copy against a world that holds only that copy
@@ -204,6 +242,7 @@ class _Ctx:
                     ty.ambiguous = True
                     continue
                 ty = _Type(key, kind, f.rel, nm.start_point[0] + 1, f)
+                ty.bounds = _generic_bounds(src, n)
                 self.types[key] = ty
                 if outer is not None:
                     outer.nested[name] = key
@@ -388,6 +427,10 @@ class _Walker:
         chain = self.chain if chain is None else chain
         if name == "Self" and chain:
             return chain[-1].name
+        for i in range(len(chain) - 1, -1, -1):
+            bound = chain[i].bounds.get(name)
+            if bound and bound != name:
+                return self.resolve(bound, chain[:i])
         for t in reversed(chain):
             cand = f"{t.name}.{name}"
             if cand in self.ctx.types:
@@ -540,13 +583,7 @@ class _Walker:
 
     def bind_params(self, n: Node, env: _Scope) -> None:
         src = self.src
-        bounds: dict[str, str | None] = {}
-        tps = next((x for x in n.children if x.type == "type_parameters"), None)
-        for tp in (tps.named_children if tps is not None else []):
-            name = next((x for x in tp.named_children if x.type == "type_identifier"), None)
-            bound = next((x for x in tp.named_children if x.type == "user_type"), None)
-            if name is not None and bound is not None:
-                bounds[_t(src, name)] = _type_text(src, bound)
+        bounds = _generic_bounds(src, n)
         for c in n.children:
             if c.type == "parameter":
                 names = [x for x in c.children if x.type == "simple_identifier"]
