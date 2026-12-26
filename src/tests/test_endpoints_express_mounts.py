@@ -434,3 +434,20 @@ def test_app_use_with_multiple_routers_applies_prefix_to_every_router(tmp_path):
     assert ("GET", "/api/users") in got
     assert ("GET", "/api/posts") in got
     assert ("GET", "/posts") not in got
+
+
+_TWO = ("const express = require('express');\nconst app = express();\nconst users = express.Router();\n"
+        "const posts = express.Router();\nusers.get('/users', h1);\nposts.get('/posts', h2);\n")
+
+
+def test_app_use_middleware_before_routers_without_a_prefix_stays_resolved(tmp_path):
+    (tmp_path / "app.js").write_text(_TWO + "app.use((req, res, next) => next(), users, posts);\n")
+    got = {e["path"]: e["unresolved"] for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert got == {"/users": False, "/posts": False}
+
+
+def test_app_use_keeps_the_unresolved_marker_when_one_target_cannot_be_followed(tmp_path):
+    (tmp_path / "helpers.js").write_text("module.exports = 1;\n")
+    (tmp_path / "app.js").write_text(_TWO + "const opaque = require('./helpers');\napp.use('/api', opaque, users);\n")
+    got = {(e["path"], e["unresolved"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert ("/api/users", False) in got and ("/api", True) in got
