@@ -278,15 +278,14 @@ MAX_CALLERS = 200  # a name like "get" can match thousands of lines; the panel s
 
 def _exact_callers(evidence: dict, name: str, file: str | None = None) -> dict[tuple[str, int], str]:
     """{(caller file, line): "file::definition"} for calls the scan resolved to one definition (evidence call_graph,
-    confidence 0). Inferred edges (confidence 1) need a type step, so they stay approximate here. With `file`, only
-    calls the scan resolved into that file count, so a call to another file's same-named method is not claimed."""
+    confidence 0 = resolved or 2 = SCIP exact). Inferred edges (confidence 1) stay approximate here."""
     graph = (evidence.get("repository") or {}).get("call_graph") or {}
     files = graph.get("files") or []
     out = {}
     for row in graph.get("edges") or []:
         try:
             caller_file, _caller, line, callee_file, callee, _cline, confidence = row[:7]
-            if confidence != 0:
+            if confidence not in (0, 2):
                 continue
             last = str(callee).rsplit(".", 1)[-1]
             if file is not None and files[callee_file] != file:

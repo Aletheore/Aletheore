@@ -99,53 +99,6 @@ def test_a_move_records_both_ends(tmp_path):
     assert {path.name for path in batch} == {"old.py", "new.py"}
 
 
-def _git_files(repo, *names):
-    from aletheore.scanner.detect import git_visible_paths
-
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    for name in names:
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text("x = 1\n")
-    git_visible_paths.cache_clear()
-
-
-def test_a_source_folder_named_like_build_output_is_watched_as_the_scan_reads_it(tmp_path):
-    from aletheore.watch import _watchable_top_level_dirs
-
-    _git_files(tmp_path, "build/tasks.py", "pkg/release/notes.py", "dist/bundle.js", "src/out/gen.py", "app.py")
-    (tmp_path / ".gitignore").write_text("/dist/\nsrc/out/\n")
-    source, output = ["build/tasks.py", "pkg/release/notes.py"], ["dist/bundle.js", "src/out/gen.py"]
-    assert [_is_relevant(tmp_path, tmp_path / f) for f in source] == [True, True]
-    assert [_is_relevant(tmp_path, tmp_path / f) for f in output] == [False, False]
-    assert {p.name for p in _current_mtimes(tmp_path)} == {"tasks.py", "notes.py", "app.py"}
-    assert {p.name for p in _watchable_top_level_dirs(tmp_path)} == {"build", "pkg", "src"}
-
-
-def test_without_git_a_build_folder_counts_as_source_only_inside_a_source_tree(tmp_path):
-    for name in ("build/out.py", "src/pkg/build/step.py", "src/setup.py", "src/build/lib.py"):
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / name).write_text("x")
-    found = {p.relative_to(tmp_path.resolve()).as_posix() for p in _current_mtimes(tmp_path)}
-    assert found == {"src/pkg/build/step.py", "src/setup.py"}
-    assert _is_relevant(tmp_path, tmp_path / "src/pkg/build/step.py")
-    assert not _is_relevant(tmp_path, tmp_path / "src/build/lib.py")
-    assert not _is_relevant(tmp_path, tmp_path / "build/out.py")
-
-
-@pytest.mark.parametrize("name, relevant", [
-    ("requirements.txt", True), ("backend/pyproject.toml", True), ("web/package.json", True), ("go.mod", True),
-    ("App/App.csproj", True), ("node_modules/x/package.json", False), ("package-lock.json", True), ("notes.txt", False),
-    ("requirements/base.txt", True), ("requirements-dev.txt", True), ("gradle/libs.versions.toml", True), ("uv.lock", True),
-    ("dist/requirements.txt", False), ("docs/base.txt", False),
-])
-def test_an_edit_to_a_dependency_manifest_triggers_a_rescan(tmp_path, name, relevant):
-    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / name).write_text("x")
-    assert _is_relevant(tmp_path, tmp_path / name) is relevant
-    # in the baseline too: a rebuild reads the manifest, and on Linux that read alone is a file event
-    assert ((tmp_path / name).resolve() in _current_mtimes(tmp_path)) is relevant
-
-
 def test_current_mtimes_covers_only_relevant_files(tmp_path):
     """Same relevance rule as _is_relevant, applied to a full walk rather
     than one path at a time."""
@@ -1033,6 +986,165 @@ def test_shield_refresh_leaves_a_tracked_gitignore_unchanged(tmp_path):
     assert (repo / ".gitignore").read_text() == "*.log\n"
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
     assert ".gitignore" not in status
+
+
+def _call_repo(tmp_path):
+    from aletheore.evidence import scan_repository, write_evidence
+
+    repo = tmp_path / "calls"
+    repo.mkdir()
+    (repo / "b.py").write_text("class Box:\n    def get(self):\n        return 1\n\n\ndef fb():\n    return 1\n\n\ndef old():\n    return 2\n")
+    (repo / "a.py").write_text("from b import Box, fb, old\n\n\ndef fa():\n    old()\n    return fb()\n\n\ndef use():\n    box = Box()\n    return box.get()\n")
+    write_evidence(scan_repository(repo, check_vulnerabilities=False, check_licenses=False, check_static_analysis=False), repo)
+    return repo
+
+
+def _impact(repo, target):
+    from aletheore.change_impact import change_impact
+    from aletheore.evidence import load_evidence
+
+    return change_impact(load_evidence(repo), repo, targets=[target])
+
+
+def test_rebuild_keeps_the_call_graph_and_says_when_it_was_read(tmp_path):
+    from aletheore.evidence import load_evidence
+
+    repo = _call_repo(tmp_path)
+    full = load_evidence(repo)
+    (repo / "a.py").write_text((repo / "a.py").read_text() + "# edited\n")
+    for _ in range(2):  # a second rebuild must still name the full scan, not the first rebuild
+        rebuild(repo, lambda _message: None)
+    section = load_evidence(repo)["repository"]["call_graph"]
+    assert section["edges"] == full["repository"]["call_graph"]["edges"]
+    assert section["carried_from"] == full["scanned_at"]
+    result = _impact(repo, "b.py:fb")
+    assert [c["symbol"] for c in result["callers"]["callers"]] == ["fa"]
+    assert any(full["scanned_at"] in limit for limit in result["limits"])
+
+
+def test_carried_calls_follow_functions_that_moved(tmp_path):
+    repo = _call_repo(tmp_path)
+    (repo / "b.py").write_text("# one\n# two\n# three\n" + (repo / "b.py").read_text())
+    rebuild(repo, lambda _message: None)
+    # a method is found by the line it is defined on, so this fails when the lines are left behind
+    assert [c["symbol"] for c in _impact(repo, "b.py:get")["callers"]["callers"]] == ["use"]
+
+
+def test_carried_calls_to_or_from_code_that_is_gone_are_dropped(tmp_path):
+    from aletheore.call_edges.store import stored_edges
+    from aletheore.evidence import load_evidence
+
+    repo = _call_repo(tmp_path)
+    (repo / "b.py").write_text((repo / "b.py").read_text().replace("def old()", "def renamed()"))
+    rebuild(repo, lambda _message: None)
+    callees = {e["callee"] for e in stored_edges(load_evidence(repo)["repository"]["call_graph"])}
+    assert "fb" in callees and "old" not in callees
+    (repo / "a.py").unlink()
+    rebuild(repo, lambda _message: None)
+    assert stored_edges(load_evidence(repo)["repository"]["call_graph"]) == []
+
+
+def test_a_full_scan_replaces_a_carried_call_graph(tmp_path):
+    from aletheore.evidence import scan_repository
+
+    repo = _call_repo(tmp_path)
+    rebuild(repo, lambda _message: None)
+    fresh = scan_repository(repo, check_vulnerabilities=False, check_licenses=False, check_static_analysis=False)
+    assert "carried_from" not in fresh["repository"]["call_graph"]
+
+
+def test_usages_tests_for_and_calls_say_the_calls_are_older(tmp_path):
+    from aletheore.call_edges.query import find_calls
+    from aletheore.evidence import load_evidence
+    from aletheore.tests_for import tests_for_report
+    from aletheore.usages import usages_report
+
+    repo = _call_repo(tmp_path)
+    (repo / "test_b.py").write_text("from b import fb\n\n\ndef test_fb():\n    assert fb() == 1\n")
+    rebuild(repo, lambda _message: None)
+    evidence = load_evidence(repo)
+    note = "calls are from the full scan of"
+    assert note in usages_report(evidence, repo, "fb")
+    assert note in tests_for_report(evidence, repo, "b.py")
+    assert note in find_calls(repo, "b.py", "fb", evidence)["note"]
+
+
+def _module(*symbols):
+    functions = [{"name": n, "start_line": s, "end_line": e} for n, s, e in symbols if n[0].islower()]
+    classes = [{"name": n, "start_line": s, "end_line": e} for n, s, e in symbols if n[0].isupper()]
+    return {"path": "a.py", "symbols": {"functions": functions, "classes": classes}}
+
+
+def _section(*edges):
+    return {"checked": True, "files": ["a.py"], "edges": [[0, a, line, 0, b, bl, 0] for a, line, b, bl in edges],
+            "stats": {"by_language": {"python": {"edges": len(edges)}}}}
+
+
+def test_carried_calls_do_not_move_onto_a_same_named_method_of_another_class():
+    from aletheore.call_edges.store import carry_forward
+
+    before = _module(("A", 1, 3), ("get", 2, 3), ("B", 4, 6), ("get", 5, 6), ("f", 7, 8))
+    after = _module(("B", 1, 3), ("get", 2, 3), ("f", 4, 5))
+    out = carry_forward(_section(("f", 8, "A.get", 2), ("f", 8, "B.get", 5)), None, [before], [after])
+    assert [e[4] for e in out["edges"]] == ["B.get"]
+    assert out["stats"]["by_language"]["python"]["edges"] == 1
+
+
+def test_carried_call_follows_its_line_inside_an_edited_function(tmp_path):
+    from aletheore.call_edges.store import carry_forward
+
+    (tmp_path / "a.py").write_text("def fb():\n    pass\n\ndef fa():\n    pass\n    return fb()\n")
+    before = _module(("fb", 1, 2), ("fa", 4, 5))
+    after = _module(("fb", 1, 2), ("fa", 4, 6))
+    out = carry_forward(_section(("fa", 5, "fb", 1)), None, [before], [after], tmp_path)
+    assert [e[2] for e in out["edges"]] == [6]
+
+
+def _git_files(repo, *names):
+    from aletheore.scanner.detect import git_visible_paths
+
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    for name in names:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x = 1\n")
+    git_visible_paths.cache_clear()
+
+
+def test_a_source_folder_named_like_build_output_is_watched_as_the_scan_reads_it(tmp_path):
+    from aletheore.watch import _watchable_top_level_dirs
+
+    _git_files(tmp_path, "build/tasks.py", "pkg/release/notes.py", "dist/bundle.js", "src/out/gen.py", "app.py")
+    (tmp_path / ".gitignore").write_text("/dist/\nsrc/out/\n")
+    source, output = ["build/tasks.py", "pkg/release/notes.py"], ["dist/bundle.js", "src/out/gen.py"]
+    assert [_is_relevant(tmp_path, tmp_path / f) for f in source] == [True, True]
+    assert [_is_relevant(tmp_path, tmp_path / f) for f in output] == [False, False]
+    assert {p.name for p in _current_mtimes(tmp_path)} == {"tasks.py", "notes.py", "app.py"}
+    assert {p.name for p in _watchable_top_level_dirs(tmp_path)} == {"build", "pkg", "src"}
+
+
+def test_without_git_a_build_folder_counts_as_source_only_inside_a_source_tree(tmp_path):
+    for name in ("build/out.py", "src/pkg/build/step.py", "src/setup.py", "src/build/lib.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    found = {p.relative_to(tmp_path.resolve()).as_posix() for p in _current_mtimes(tmp_path)}
+    assert found == {"src/pkg/build/step.py", "src/setup.py"}
+    assert _is_relevant(tmp_path, tmp_path / "src/pkg/build/step.py")
+    assert not _is_relevant(tmp_path, tmp_path / "src/build/lib.py")
+    assert not _is_relevant(tmp_path, tmp_path / "build/out.py")
+
+
+@pytest.mark.parametrize("name, relevant", [
+    ("requirements.txt", True), ("backend/pyproject.toml", True), ("web/package.json", True), ("go.mod", True),
+    ("App/App.csproj", True), ("node_modules/x/package.json", False), ("package-lock.json", True), ("notes.txt", False),
+    ("requirements/base.txt", True), ("requirements-dev.txt", True), ("gradle/libs.versions.toml", True), ("uv.lock", True),
+    ("dist/requirements.txt", False), ("docs/base.txt", False),
+])
+def test_an_edit_to_a_dependency_manifest_triggers_a_rescan(tmp_path, name, relevant):
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("x")
+    assert _is_relevant(tmp_path, tmp_path / name) is relevant
+    # in the baseline too: a rebuild reads the manifest, and on Linux that read alone is a file event
+    assert ((tmp_path / name).resolve() in _current_mtimes(tmp_path)) is relevant
 
 
 def test_an_ignored_file_beside_source_in_a_build_folder_is_not_watched(tmp_path):

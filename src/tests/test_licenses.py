@@ -75,6 +75,20 @@ def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"
 
 
+def test_categorize_license_recognizes_versions_written_without_a_separator():
+    for text in ("GPLv3", "GPLv2+", "GNU GPLv3", "AGPLv3"):
+        assert categorize_license(text) == "copyleft-strong", text
+    for text in ("LGPLv3+", "MPLv2"):
+        assert categorize_license(text) == "copyleft-weak", text
+    for text in ("Apache2", "BSD3"):
+        assert categorize_license(text) == "permissive", text
+
+
+def test_categorize_license_version_suffix_does_not_loosen_word_boundaries():
+    assert categorize_license("example") == "unknown"
+    assert categorize_license("BUSL-1.1") == "unknown"
+
+
 def test_categorize_license_recognizes_agpl_before_generic_gpl_match():
     # "agpl" contains "gpl" as a literal substring - this only passes if AGPL is
     # checked before the generic GPL fallback, not incidentally.
@@ -857,6 +871,46 @@ def test_check_dependency_licenses_falls_back_to_classifiers_when_license_field_
     assert result["findings"][0]["category"] == "copyleft-strong"
 
 
+def test_check_dependency_licenses_prefers_pypi_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("pep639pkg==1.0.0\n")
+
+    response = _mock_response(
+        {
+            "info": {
+                "license_expression": "GPL-3.0-only",
+                "license": "MIT",
+                "classifiers": [],
+            }
+        }
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL-3.0-only"
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_ignores_an_empty_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("legacylicense==1.0.0\n")
+
+    response = _mock_response(
+        {"info": {"license_expression": "", "license": "GPL v3", "classifiers": []}}
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL v3"
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
 def test_check_dependency_licenses_degrades_gracefully_when_one_lookup_fails(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1546,3 +1600,10 @@ def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerr
     assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
         ("Pub", "http", None, "unknown")
     ]
+
+
+def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
+    from aletheore.licenses import _categorize_license_file_text
+
+    assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
+    assert categorize_license("GPLv3") == "copyleft-strong"

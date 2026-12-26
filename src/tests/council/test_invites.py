@@ -342,3 +342,21 @@ def test_the_wrong_host_refusal_names_the_common_cause_but_still_says_do_not_joi
     message = str(caught.value)
     assert "Do not join" in message
     assert "same COUNCIL_HOME" in message and "new link" in message
+
+
+def test_check_server_proves_host_closes_ephemeral_httpx_client(monkeypatch):
+    import httpx
+    from aletheore.council.invites import check_server_proves_host
+
+    created = []
+    transport = httpx.MockTransport(lambda req: httpx.Response(404))
+
+    class TrackingClient(httpx.Client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(httpx, "Client", TrackingClient)
+    assert check_server_proves_host("http://council.test", "dev_" + "a" * 24) is False
+    assert len(created) == 1 and created[0].is_closed is True

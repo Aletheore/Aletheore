@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: `impact`, `usages`, `tests-for` and the MCP calls and change-impact tools keep their callers after an edit during `aletheore watch` or an MCP session. The first automatic rescan used to drop the call graph, so a function with callers was shown with none until the next full scan. The calls now stay from that full scan, follow functions that moved, and the answer says how old they are.
 - Added: `aletheore query column-use TABLE.COLUMN` and the `aletheore_column_use` MCP tool list the code that uses a database column, in Django, SQLAlchemy, Rails and Laravel. On eight apps not used to write the rules, 98 of 99 sampled lines were right. See `docs/column-use.md`.
 - Added: `aletheore impact --diff --check-columns` lists code that still uses a column the change drops or renames. Off by default: 10 of 33 reports were real problems when measured.
 - Fixed: the database map no longer keeps a Django foreign key column after the field is removed or renamed, and reads more of the ways Rails and Laravel migrations drop columns. The rollback half of an SQL migration is no longer applied.
@@ -41,6 +42,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: a `requirements.txt` saved as UTF-16, as `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes it, is read as pip reads it. Its packages used to turn into one-letter names, so vulnerability, license and unused-dependency checks never saw them. A UTF-8 byte order mark no longer hides the first package.
 - Fixed: a manifest that parses but has an unexpected shape, such as `"dependencies": "models"` in `package.json` or an empty `services:` in `docker-compose.yml`, no longer stops the scan.
 - Fixed: Shield reads a UTF-16 requirements file the same way. The packages it declares count as declared, and an `--index-url` or `--extra-index-url` line in a file whose name starts with `requirements` marks the private index.
+- Fixed: frameworks, AI libraries and database ORMs are found in every package of a monorepo, such as `backend/requirements.txt` or `apps/web/package.json`. Only manifests in the root folder were read. Manifests under `examples/`, `tests/` and `docs/` are not counted.
 
 ## 0.19.1 - 2026-12-24
 

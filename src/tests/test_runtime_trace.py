@@ -20,6 +20,11 @@ JAVA_TRACE = """java.lang.NullPointerException: user is null
 \tat java.base/java.lang.Thread.run(Thread.java:1583)
 """
 
+KOTLIN_TRACE = """Exception in thread "main" java.lang.IllegalStateException: x
+\tat com.a.MainKt.run$lambda-0(Main.kt:5)
+\tat com.a.MainKt.main(Main.kt:9)
+"""
+
 GO_TRACE = """panic: runtime error: index out of range [3] with length 3
 
 goroutine 1 [running]:
@@ -58,6 +63,16 @@ def test_java_stack():
     innermost = result["frames"][-1]
     assert (innermost["file"], innermost["line"]) == ("UserService.java", 58)
     assert innermost["function"] == "com.example.UserService.load"
+
+
+def test_kotlin_lambda_with_a_hyphen_is_kept():
+    result = parse_stack_trace(KOTLIN_TRACE)
+
+    assert len(result["frames"]) == 2
+    innermost = result["frames"][-1]
+    assert (innermost["file"], innermost["line"]) == ("Main.kt", 5)
+    assert innermost["function"] == "com.a.MainKt.run$lambda-0"
+    assert result["frames"][0]["function"] == "com.a.MainKt.main"
 
 
 def test_go_panic():

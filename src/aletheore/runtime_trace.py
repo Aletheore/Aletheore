@@ -26,7 +26,7 @@ class _NodeMatcher:
 
 
 _NODE = _NodeMatcher()
-_JAVA = re.compile(r"^\s*at (?P<fn>[\w$.<>/]+)\((?P<file>[\w$.\-]+\.(?:java|kt|scala|groovy)):(?P<line>\d+)\)")
+_JAVA = re.compile(r"^\s*at (?P<fn>[\w$.<>/-]+)\((?P<file>[\w$.\-]+\.(?:java|kt|scala|groovy)):(?P<line>\d+)\)")
 _GO_FILE = re.compile(r"^\s+(?P<file>(?:[A-Za-z]:)?[^\s:]+\.go):(?P<line>\d+)")
 _GO_FUNC = re.compile(r"^[^\s\[].*\)$")
 _GO_GOROUTINE = re.compile(r"^goroutine \d+ (?:gp=\S+ m=\S+ mp=\S+ )?\[(?P<state>[^\]]*)\]:")
