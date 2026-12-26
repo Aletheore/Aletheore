@@ -145,6 +145,17 @@ def test_attachments_show_in_the_stream_as_file_lines():
     assert "match this" in msg.text and "ui.png" in msg.text and "200 KB" in msg.text
 
 
+def test_malformed_attachment_size_defaults_to_one_kb():
+    events = base_events() + [ev(4, EventType.QUESTION, "bob", {"text": "look", "kind": "prompt",
+                              "attachments": [
+                                  {"name": "a.png", "size": "bad"},
+                                  {"name": "b.png", "size": None},
+                                  {"name": "c.png", "size": True},
+                              ]}, thread="p-2")]
+    msg = next(i for i in build_stream(events, project(events, host="alice"), NOW) if i.kind == "message")
+    assert "a.png (1 KB)" in msg.text and "b.png (1 KB)" in msg.text and "c.png (1 KB)" in msg.text
+
+
 def test_room_outcomes_show_in_the_stream():
     events = base_events() + [ev(4, EventType.SYSTEM, "alice", {"subtype": "room_done", "outcome": "done", "summary": "cache written and reviewed"}, agent="planner"),
                               ev(5, EventType.SYSTEM, "alice", {"subtype": "conductor_stopped"})]

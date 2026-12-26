@@ -95,6 +95,15 @@ def _notice(e: Event, age: str, text: str, muted: bool = True) -> StreamItem:
     return StreamItem(e.seq, "notice", e.sender_participant, e.sender_agent, "", text, age, e.thread_id, muted)
 
 
+def _size_kb(raw: object) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return 1
+    try:
+        return max(1, int(raw) // 1024)
+    except (ValueError, TypeError):
+        return 1
+
+
 def build_stream(events: list[Event], state: RoomState, now: datetime) -> list[StreamItem]:
     items: list[StreamItem] = []
     for e in events:
@@ -102,7 +111,7 @@ def build_stream(events: list[Event], state: RoomState, now: datetime) -> list[S
         b = e.body if isinstance(e.body, dict) else {}
         if e.type in _MESSAGE_TYPES and not (e.type is EventType.PROPOSAL and isinstance(b.get("plan_id"), str)):
             text = clean_text(b.get("text", ""))
-            files = [f"[image] {clean_text(a.get('name', 'image'))[:60]} ({max(1, int(a.get('size', 0)) // 1024)} KB)"
+            files = [f"[image] {clean_text(a.get('name', 'image'))[:60]} ({_size_kb(a.get('size', 0))} KB)"
                      for a in b.get("attachments", []) if isinstance(a, dict)][:4] if isinstance(b.get("attachments"), list) else []
             if files:
                 text = (text + "\n" if text else "") + "\n".join(files)
