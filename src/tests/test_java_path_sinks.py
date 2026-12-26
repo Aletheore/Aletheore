@@ -24,6 +24,12 @@ def _scan(tmp_path: Path, body: str):
     'java.nio.file.Files.createSymbolicLink(java.nio.file.Path.of(fileName), java.nio.file.Path.of("/safe/target"));',
     'java.nio.file.Files.createSymbolicLink(java.nio.file.Path.of("/safe/link"), java.nio.file.Path.of(fileName));',
     'new java.io.File("/safe/source").renameTo(new java.io.File(fileName));',
+    'java.nio.file.Files.isSameFile(java.nio.file.Path.of(fileName), java.nio.file.Path.of("/safe/reference"));',
+    'java.nio.file.Files.isSameFile(java.nio.file.Path.of("/safe/reference"), java.nio.file.Path.of(fileName));',
+    'java.nio.file.Files.mismatch(java.nio.file.Path.of(fileName), java.nio.file.Path.of("/safe/reference"));',
+    'java.nio.file.Files.mismatch(java.nio.file.Path.of("/safe/reference"), java.nio.file.Path.of(fileName));',
+    'java.nio.file.Files.readAttributes(java.nio.file.Path.of(fileName), java.nio.file.attribute.BasicFileAttributes.class);',
+    'java.nio.file.Files.walk(java.nio.file.Path.of(fileName));',
 ])
 def test_java_multi_path_file_operations_include_all_tainted_paths(tmp_path, operation):
     findings, skipped = _scan(tmp_path, operation)

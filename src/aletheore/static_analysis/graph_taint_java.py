@@ -1225,13 +1225,20 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
         "readallbytes", "readstring", "newinputstream", "newbufferedreader",
         "newoutputstream", "write", "delete", "deleteifexists", "exists",
         "isregularfile", "isdirectory", "move", "copy", "createlink",
-        "createsymboliclink",
+        "createsymboliclink", "issamefile", "mismatch", "readattributes",
+        "getattribute", "setattribute", "getlastmodifiedtime", "setlastmodifiedtime",
+        "isreadable", "iswritable", "isexecutable", "issymboliclink", "ishidden",
+        "notexists", "size", "getowner", "newdirectoryStream", "newbytechannel",
+        "newbufferedwriter", "readalllines", "lines", "list", "walk", "find",
+        "probecontenttype",
     }:
         return False
     arguments = _java_arguments(call, function.source)
     if not arguments:
         return False
-    paths = arguments[:2] if name in {"move", "createlink", "createsymboliclink"} else arguments[1:2] if name == "copy" else arguments[:1]
+    paths = arguments[:2] if name in {
+        "move", "createlink", "createsymboliclink", "issamefile", "mismatch",
+    } else arguments[1:2] if name == "copy" else arguments[:1]
     if name == "copy" and arguments:
         source_path = arguments[0]
         source_is_path = False

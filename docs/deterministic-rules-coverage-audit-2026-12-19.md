@@ -8871,3 +8871,10 @@ filters are modeled.
 - The native Java path graph now checks both path arguments to `Files.createLink` and `Files.createSymbolicLink`, and checks the destination passed to `File.renameTo`. It also recognizes `java.io.File.getName()` as a basename sanitizer only when the receiver is a JDK `File`.
 - Added five unsafe route-flow regressions for both arguments to the NIO link APIs and the rename destination, plus a safe basename control. The six focused tests passed (**6 passed**) using the current PR-head Java graph implementation and current model/branch helper files.
 - Other Java filesystem overloads and symlink race behavior remain outside this static path model.
+
+
+### Java Files metadata, comparison, and directory sinks (2026-12-26)
+
+- Extended the native Java path graph to cover common one-path metadata/read operations (`readAttributes`, `getAttribute`, size, owner, readability, directory streams, walks, and related methods) and both arguments to `Files.isSameFile` and `Files.mismatch`.
+- Added six route-taint cases for both sides of the comparison APIs and representative metadata/directory operations. Together with the link and rename cases, the dedicated Java path suite passed (**12 passed**) using current PR-head graph code plus current model and branch helper files.
+- This remains static path access analysis; wrapper-based containment proofs and symlink race behavior are not fully modeled.
