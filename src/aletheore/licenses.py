@@ -572,8 +572,15 @@ def _fetch_packagist_license(name: str, version: str, timeout: int) -> str | Non
     request = urllib.request.Request(f"https://repo.packagist.org/p2/{name}.json")
     with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
         data = json.loads(response.read())
-    for entry in data.get("packages", {}).get(name, []):
-        if entry.get("version") == version:
+    # Composer's minified format: each entry holds only what differs from the one before it, and "__unset" removes
+    # a field. Most entries therefore have no "license" of their own.
+    minified = data.get("minified") == "composer/2.0"
+    entry: dict = {}
+    for listed in data.get("packages", {}).get(name, []):
+        entry = {**entry, **listed} if minified else listed
+        entry = {key: value for key, value in entry.items() if value != "__unset"}
+        # Pins come without the "v" of a tag like "v6.4.0" (see _parse_composer_pins).
+        if entry.get("version", "").lstrip("v") == version.lstrip("v"):
             licenses = entry.get("license") or []
             # Same fix as _fetch_rubygems_license above, for the
             # identical dual/multi-license array shape Packagist's own

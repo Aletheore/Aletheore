@@ -1214,6 +1214,50 @@ def test_fetch_packagist_license_joins_a_dual_license_array_as_an_or_expression(
     assert categorize_license(result) == "permissive"
 
 
+def test_fetch_packagist_license_expands_minified_metadata():
+    # Packagist's p2 files list newest first and leave out every field equal to the entry above; "__unset" removes one.
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {
+        "minified": "composer/2.0",
+        "packages": {
+            "monolog/monolog": [
+                {"version": "3.14.0", "license": ["MIT"]},
+                {"version": "3.5.0"},
+                {"version": "2.0.0", "license": ["GPL-3.0-only"]},
+                {"version": "1.0.0", "license": "__unset"},
+            ]
+        },
+    }
+
+    def lookup(version):
+        with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+            return _fetch_packagist_license("monolog/monolog", version, timeout=10)
+
+    assert lookup("3.5.0") == "MIT"
+    assert lookup("2.0.0") == "GPL-3.0-only"
+    assert lookup("1.0.0") is None
+
+
+def test_fetch_packagist_license_does_not_carry_a_license_over_in_full_metadata():
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {"packages": {"a/b": [{"version": "2.0.0", "license": ["MIT"]}, {"version": "1.0.0"}]}}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+        assert _fetch_packagist_license("a/b", "1.0.0", timeout=10) is None
+
+
+def test_fetch_packagist_license_matches_a_tag_that_starts_with_v():
+    # composer.lock pins are stored without the "v" that symfony and many others put in their tags.
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {"packages": {"symfony/console": [{"version": "v6.4.0", "license": ["MIT"]}]}}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+        assert _fetch_packagist_license("symfony/console", "6.4.0", timeout=10) == "MIT"
+
+
 def test_check_dependency_licenses_reports_a_php_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
