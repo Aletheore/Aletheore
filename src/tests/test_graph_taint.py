@@ -14915,6 +14915,30 @@ def test_cpp_graph_memory_taint_keeps_namespaced_stdio_with_bounded_output_quiet
     assert skipped == []
 
 
+@pytest.mark.parametrize("reader", [
+    "read(0, input, sizeof(input));",
+    "recv(0, input, sizeof(input), 0);",
+    "std::fgets(input, sizeof(input), stdin);",
+    "std::fread(input, 1, sizeof(input), stdin);",
+    "std::cin.read(input, sizeof(input));",
+])
+def test_cpp_graph_memory_taint_follows_stream_input_to_cross_file_unsafe_copy(tmp_path, reader):
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        '#include <cstdio>\n#include <iostream>\n#include <sys/socket.h>\n#include <unistd.h>\n'
+        'void copy_input(const char *); int main() { char input[64]; '
+        f'{reader} copy_input(input); return 0; }}\n',
+        '#include <cstring>\nvoid copy_input(const char *value) { char output[8]; strcpy(output, value); }\n',
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
+    assert finding["cwe"] == ["CWE-120"]
+    assert finding["path"] == "helper.cpp"
+
+
 def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",
