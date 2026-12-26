@@ -1,7 +1,10 @@
 import json
+import time
 import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from aletheore.licenses import categorize_license, check_dependency_licenses, detect_repo_license
 
@@ -676,6 +679,62 @@ def test_check_dependency_licenses_second_scan_skips_network_call_entirely(tmp_p
 
     mock_urlopen.assert_not_called()
     assert second == first
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.URLError("offline"),
+        TimeoutError("slow"),
+        urllib.error.HTTPError("https://pypi.org", 503, "Service Unavailable", {}, None),
+        urllib.error.HTTPError("https://pypi.org", 429, "Too Many Requests", {}, None),
+    ],
+)
+def test_check_dependency_licenses_does_not_cache_a_failed_lookup(tmp_path, failure):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n")
+    cache_path = tmp_path / "cache.json"
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=failure):
+        offline = check_dependency_licenses(repo, cache_path=cache_path)
+    assert [f["category"] for f in offline["findings"]] == ["unknown"]
+
+    response = _mock_response({"info": {"license": "Apache 2.0", "classifiers": []}})
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        online = check_dependency_licenses(repo, cache_path=cache_path)
+    assert online["findings"] == []
+
+
+def test_check_dependency_licenses_remembers_a_package_the_registry_does_not_have(tmp_path):
+    # A 404 is an answer (a private package), so it is not asked again on every scan.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("acme-internal==1.0.0\n")
+    cache_path = tmp_path / "cache.json"
+    not_found = urllib.error.HTTPError("https://pypi.org", 404, "Not Found", {}, None)
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=not_found) as mock_urlopen:
+        check_dependency_licenses(repo, cache_path=cache_path)
+        check_dependency_licenses(repo, cache_path=cache_path)
+
+    assert mock_urlopen.call_count == 1
+
+
+def test_check_dependency_licenses_asks_again_after_a_day_when_no_license_was_found(tmp_path):
+    # Caches written before failures were left out hold them as "no license", for up to 30 days.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n")
+    cache_path = tmp_path / "cache.json"
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    cache_path.write_text(json.dumps({"PyPI|requests|2.31.0": {"license": None, "cached_at": two_days_ago}}))
+
+    response = _mock_response({"info": {"license": "Apache 2.0", "classifiers": []}})
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo, cache_path=cache_path)
+
+    assert result["findings"] == []
 
 
 def test_check_dependency_licenses_different_repo_reuses_the_same_global_cache(tmp_path):

@@ -56,6 +56,9 @@ LICENSE_INLINE_FALLBACK_BUDGET_SECONDS = 60
 # timescale.
 DEFAULT_LICENSE_CACHE_PATH = user_home() / ".cache" / "aletheore" / "license-cache.json"
 _LICENSE_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
+# "No license found" is kept for a day only. It can change (corrected metadata, a lookup this version does better),
+# and caches written by older versions hold failed lookups in the same form.
+_NO_LICENSE_CACHE_TTL_SECONDS = 24 * 60 * 60
 
 # Same reasoning as vulnerabilities.py: certifi's CA bundle explicitly, since a
 # python.org macOS install commonly has no default CA bundle configured.
@@ -664,6 +667,10 @@ _LICENSE_FETCHERS = {
 }
 
 
+class _LicenseLookupFailed(Exception):
+    """The registry could not be asked, which says nothing about the package and must not be cached."""
+
+
 def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
     name, version, ecosystem = pin
     fetcher = _LICENSE_FETCHERS.get(ecosystem)
@@ -671,18 +678,22 @@ def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
         return None
     try:
         return fetcher(name, version, timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            return None  # the registry does not have it: a private or removed package
+        raise _LicenseLookupFailed from exc
     except (
         urllib.error.URLError,
         TimeoutError,
         OSError,
         json.JSONDecodeError,
         ElementTree.ParseError,
-    ):
+    ) as exc:
         # A single package's registry lookup failing (network hiccup, the
         # package removed, a malformed response) isn't the same as the whole
         # check being unreachable - it's reported as an "unknown" finding
         # rather than silently dropped or failing everything else.
-        return None
+        raise _LicenseLookupFailed from exc
 
 
 def _license_cache_key(ecosystem: str, name: str, version: str) -> str:
@@ -715,10 +726,15 @@ def _fetch_one_license_cached(
     name, version, ecosystem = pin
     key = _license_cache_key(ecosystem, name, version)
     cached = cache.get(key)
-    if cached is not None and time.time() - cached.get("cached_at", 0) < _LICENSE_CACHE_TTL_SECONDS:
-        return cached.get("license")
+    if cached is not None:
+        ttl = _LICENSE_CACHE_TTL_SECONDS if cached.get("license") else _NO_LICENSE_CACHE_TTL_SECONDS
+        if time.time() - cached.get("cached_at", 0) < ttl:
+            return cached.get("license")
 
-    license_text = _fetch_one_license(pin, timeout)
+    try:
+        license_text = _fetch_one_license(pin, timeout)
+    except _LicenseLookupFailed:
+        return None
     # A plain `cache[key] = ...` here (distinct key per pin, atomic under
     # the GIL) used to be enough on its own - but check_dependency_licenses
     # abandons any worker still stuck past LICENSE_FETCH_WALL_CLOCK_TIMEOUT_
