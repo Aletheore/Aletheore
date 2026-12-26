@@ -5,6 +5,9 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: crash reports could show your user name in a file path when an error was logged rather than raised, or when the home directory in use was not the one the code is installed under. Every text field is now cleaned, absolute code paths are left out, and so are the commands and web requests Aletheore made. Reports also no longer let Sentry look up an approximate city from the sender's network address.
+- Added: `council` and `aletheore council` report their own crashes, under the same `aletheore config crash-reporting off` switch. A report holds the error type, where in the code it happened and version numbers; the error's text is left out because it could quote a message or an invitation. The tunnel registry can do the same when `COUNCIL_REGISTRY_SENTRY_DSN` is set.
+- Added: the VS Code extension reports its own unexpected errors, with no file paths, symbols or code. `aletheore.crashReporting`, VS Code's telemetry setting and the CLI's switch each turn it off.
 - Fixed: more Go calls get an edge: on channel receives, type-switch cases, named slice types and the results of function-typed fields ([#1344](https://github.com/Aletheore/Aletheore/issues/1344)).
 - Fixed: a license lookup that failed (offline, rate limited, registry down) is tried again on the next scan. It was saved as "unknown" for 30 days.
 - Added: `aletheore query decisions FILE` and the `aletheore_decisions` MCP tool list why a file is built the way it is, from ADR files, commit messages that state a reason and `WHY`/`NOTE`/`DECISION` comments, and flag decisions the file has moved on from ([#1545](https://github.com/Aletheore/Aletheore/issues/1545)). No model is called. Extraction accuracy has not been benchmarked.

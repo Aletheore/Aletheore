@@ -96,6 +96,9 @@ def build_broker_server(url: str, token: str) -> MCPServer:
 
 
 def main() -> None:
+    from aletheore.sentry_reporting import start_council_reporting
+
+    start_council_reporting()
     if os.environ.get("COUNCIL_BROKER_URL"):  # a run started by Council: tools go through its localhost broker
         build_broker_server(os.environ["COUNCIL_BROKER_URL"], os.environ["COUNCIL_BROKER_TOKEN"]).run("stdio")
         return
