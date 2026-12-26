@@ -1532,6 +1532,7 @@ runtime_models:
     kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
     vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
     vapor-parameters: ['@(?:Query|Path|Body|Header)\b']
+    path-containment-guards: [resolvingSymlinksInPath, standardizedFileURL, hasPrefix]
     html-sanitizers: [SwiftSoup.clean]
     header-log-sanitizers: [replacingOccurrences]
   c_cpp:

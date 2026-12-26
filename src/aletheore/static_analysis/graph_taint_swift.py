@@ -31,7 +31,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
+    is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_path_containment_guard,
     is_sensitive_request_source, request_source_text,
 )
 
@@ -494,7 +494,125 @@ def _swift_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     }:
         return False
     args = _swift_arguments(call)
-    return any(_swift_is_source(arg, function.source) or _swift_contains(arg, function.source, tainted) for arg in args)
+    return any(
+        (_swift_is_source(arg, function.source) or _swift_contains(arg, function.source, tainted))
+        and not _swift_path_is_proven_contained(function, arg, call, tainted)
+        for arg in args
+    )
+
+
+def _swift_path_is_proven_contained(function: _Function, sink_path, sink, tainted: set[str]) -> bool:
+    """Prove a resolved Swift URL path stays beneath a resolved root path."""
+    sink_path = _swift_argument_value(sink_path)
+    if sink_path.type != "simple_identifier" or not is_path_containment_guard("swift", "resolvingSymlinksInPath"):
+        return False
+    source = function.source
+    candidate_name = _text(source, sink_path)
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return False
+
+    def path_expression(node):
+        text = re.sub(r"\s+", "", _text(source, node))
+        return (
+            text.startswith("Foundation.URL(fileURLWithPath:")
+            and text.endswith(").resolvingSymlinksInPath().standardizedFileURL.path")
+            and text.count("Foundation.URL(fileURLWithPath:") == 1
+        )
+
+    def url_call(node):
+        return next(
+            (
+                item for item in _walk(node)
+                if item.type == "call_expression"
+                and _text(source, _swift_called_expression(item)) == "Foundation.URL"
+            ),
+            None,
+        )
+
+    def direct_statement(node, block):
+        current = node
+        while current is not None and current.parent != block:
+            current = current.parent
+        return current if current is not None and current.parent == block else None
+
+    def assignment_name(node):
+        if node.type == "property_declaration":
+            pattern = node.child_by_field_name("name")
+            names = _swift_pattern_names(pattern, source) if pattern is not None else []
+            return names[0] if len(names) == 1 else None
+        if node.type == "assignment":
+            target, _result = _swift_assignment_parts(node, source)
+            inner = target.named_children[0] if target is not None and target.type == "directly_assignable_expression" and target.named_children else target
+            return _text(source, inner) if inner is not None and inner.type == "simple_identifier" else None
+        return None
+
+    assignments = [node for node in _walk_swift_scope(body) if node.type in {"property_declaration", "assignment"}]
+    for candidate_assignment in assignments:
+        if assignment_name(candidate_assignment) != candidate_name:
+            continue
+        candidate_value = candidate_assignment.child_by_field_name("value")
+        if candidate_value is None or not path_expression(candidate_value):
+            continue
+        candidate_url = url_call(candidate_value)
+        candidate_args = _swift_arguments(candidate_url) if candidate_url is not None else []
+        if len(candidate_args) != 1:
+            continue
+        candidate_input = _swift_argument_value(candidate_args[0])
+        if not (_swift_is_source(candidate_input, source) or _swift_contains(candidate_input, source, tainted)):
+            continue
+        for root_assignment in assignments:
+            if root_assignment.start_byte >= candidate_assignment.start_byte:
+                continue
+            root_value = root_assignment.child_by_field_name("value")
+            root_name = assignment_name(root_assignment)
+            if root_name is None or root_value is None or not path_expression(root_value):
+                continue
+            root_url = url_call(root_value)
+            root_args = _swift_arguments(root_url) if root_url is not None else []
+            if len(root_args) != 1:
+                continue
+            root_input = _swift_argument_value(root_args[0])
+            root_literal = _text(source, root_input)
+            if root_input.type != "line_string_literal" or not re.match(r'^"/(?:[^"\\]|\\.)*"$', root_literal):
+                continue
+
+            for guard in (item for item in _walk_swift_scope(body) if item.type == "if_statement"):
+                condition = guard.child_by_field_name("condition")
+                children = guard.named_children
+                guard_body = children[-1] if len(children) == 2 else None
+                if condition is None or guard_body is None or guard_body.type != "statements":
+                    continue
+                if condition.type != "call_expression" or _swift_call_name(condition, source) != "hasPrefix":
+                    continue
+                if not is_path_containment_guard("swift", "hasPrefix"):
+                    continue
+                called = _swift_called_expression(condition)
+                if called is None or _text(source, called) != f"{candidate_name}.hasPrefix":
+                    continue
+                guard_args = _swift_arguments(condition)
+                prefix = _text(source, _swift_argument_value(guard_args[0])) if len(guard_args) == 1 else ""
+                if re.sub(r"\s+", "", prefix) != f'{root_name}+"/"':
+                    continue
+                if not (guard_body.start_byte <= sink.start_byte < guard_body.end_byte):
+                    continue
+                if not (
+                    direct_statement(root_assignment, body)
+                    and direct_statement(candidate_assignment, body)
+                    and root_assignment.end_byte <= candidate_assignment.start_byte < guard.start_byte
+                ):
+                    continue
+                changed = False
+                for assignment in assignments:
+                    if not root_assignment.start_byte < assignment.start_byte < sink.start_byte:
+                        continue
+                    name = assignment_name(assignment)
+                    if name == root_name or (name == candidate_name and assignment.start_byte > candidate_assignment.start_byte):
+                        changed = True
+                        break
+                if not changed:
+                    return True
+    return False
 
 
 def _swift_edge_call(function: _Function, edge: CallEdge):

@@ -14837,6 +14837,66 @@ def test_swift_route_local_path_flow_and_file_name_candidate(tmp_path):
     assert safe_skipped == []
 
 
+@pytest.mark.parametrize(
+    ("separator", "root_overwrite", "candidate_overwrite", "expected"),
+    [
+        ('"/"', "", "", False),
+        ('""', "", "", True),
+        ('"/"', "rootPath = fileName;", "", True),
+        ('"/"', "", "candidate = fileName;", True),
+    ],
+)
+def test_swift_graph_resolved_path_prefix_proof_requires_exact_stable_values(
+    tmp_path, separator, root_overwrite, candidate_overwrite, expected,
+):
+    repo = _swift_repo(
+        tmp_path,
+        'import Foundation\nstruct Controller { func handler(fileName: String) { '
+        'var rootPath = Foundation.URL(fileURLWithPath: "/srv/files").resolvingSymlinksInPath().standardizedFileURL.path; '
+        f'{root_overwrite} '
+        'var candidate = Foundation.URL(fileURLWithPath: fileName).resolvingSymlinksInPath().standardizedFileURL.path; '
+        f'if candidate.hasPrefix(rootPath + {separator}) {{ {candidate_overwrite} '
+        'Foundation.FileManager.default.contents(atPath: candidate) } } }\n',
+        "",
+    )
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}]
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]),
+    )
+
+    path_findings = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    path_flows = [item for item in evidence["dataflow_paths"] if item.get("category") == "request-input-to-path-traversal"]
+    assert bool(path_findings) is expected
+    assert bool(path_flows) is expected
+    assert evidence["tools_skipped"] == []
+
+
+def test_swift_cross_file_resolved_path_prefix_proof_keeps_safe_cli_flow_quiet(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Foundation\nstruct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
+        'import Foundation\nstruct Storage { static func read(name: String) { '
+        'let rootPath = Foundation.URL(fileURLWithPath: "/srv/files").resolvingSymlinksInPath().standardizedFileURL.path; '
+        'let candidate = Foundation.URL(fileURLWithPath: name).resolvingSymlinksInPath().standardizedFileURL.path; '
+        'if candidate.hasPrefix(rootPath + "/") { Foundation.FileManager.default.contents(atPath: candidate) } } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
+        repo, build_call_graph(repo, ["swift"]),
+    )
+
+    assert not [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    assert not [item for item in evidence["dataflow_paths"] if item.get("category") == "request-input-to-path-traversal"]
+    assert evidence["tools_skipped"] == []
+
+
 def _c_repo(tmp_path: Path, suffix: str, main: str, helper: str) -> Path:
     (tmp_path / f"main{suffix}").write_text(main, encoding="utf-8")
     (tmp_path / f"helper{suffix}").write_text(helper, encoding="utf-8")

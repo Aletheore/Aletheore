@@ -8928,6 +8928,11 @@ filters are modeled.
 - The native C# route graph now suppresses a path candidate only when the exact sink variable comes from fully-qualified `System.IO.Path.GetFullPath(System.IO.Path.Combine(root, request_value))`, the root comes from a normalized absolute literal, and a terminating rejection checks the same candidate against `root + System.IO.Path.DirectorySeparatorChar` using `System.StringComparison.Ordinal`.
 - CLI regressions keep path flows for candidate/root overwrites, a prefix-only guard, case-insensitive comparison, and non-terminating rejection. The full graph-taint suite passed (**1,472 passed**); Ruff, Python compilation, and `git diff --check` passed. The proof is lexical and does not establish symlink confinement or race-free check/use behavior.
 
+### Swift resolved URL path containment proof (2026-12-26)
+
+- The Swift native graph now suppresses a file path candidate only when both the candidate and fixed absolute root are built as `Foundation.URL` paths, resolve symlinks, and standardize before comparison. The exact candidate must reach the file operation inside a `hasPrefix(root + "/")` branch.
+- Route and cross-file CLI regressions cover the safe flow, prefix-only comparison, and root/candidate overwrites. The full graph-taint suite passed (**1,477 passed**); Ruff, Python compilation, and `git diff --check` passed. Unlike the lexical `GetFullPath` and `path.resolve` proofs, this supported form resolves symlinks before comparison; concurrent filesystem changes between the guard and use remain outside the proof.
+
 ### Prove bounded C/C++ copies into local arrays (2026-12-26)
 
 The native C/C++ graph no longer treats a tainted memcpy, memmove, or bcopy as
