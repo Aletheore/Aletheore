@@ -230,7 +230,7 @@ def _call_name(call, source: bytes) -> str:
 
 
 def _c_cpp_is_path_sanitizer(call, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _arguments(call):

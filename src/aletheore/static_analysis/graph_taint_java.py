@@ -1892,7 +1892,7 @@ def _java_is_declared_receiver_type(
 
 
 def _java_is_path_sanitizer(source: bytes, call) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _java_is_jdk_http_request_builder_name(function: _Function, receiver_name: str, call) -> bool:

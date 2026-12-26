@@ -763,7 +763,7 @@ def _go_call_name(call, source: bytes) -> str:
 
 
 def _go_is_path_sanitizer(call, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _go_edge_call(function: _Function, edge: CallEdge):

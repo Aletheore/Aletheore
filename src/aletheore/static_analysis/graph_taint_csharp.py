@@ -1295,7 +1295,7 @@ def _csharp_path_clean(node, source: bytes) -> bool:
 
 
 def _csharp_is_path_sanitizer(node, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _csharp_models() -> dict[str, ClassModel]:

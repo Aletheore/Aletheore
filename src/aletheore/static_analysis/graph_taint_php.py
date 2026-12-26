@@ -313,7 +313,7 @@ def _php_call_name(call, source: bytes) -> str:
 
 
 def _php_is_path_sanitizer(call, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _php_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:

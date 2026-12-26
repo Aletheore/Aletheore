@@ -17661,8 +17661,8 @@ def test_python_graph_taint_does_not_share_route_parameters_between_qualified_ha
 @pytest.mark.parametrize(
     ("suffix", "language", "scanf_name", "system_name", "include"),
     [
-        (".c", "c", "scanf", "system", "#include <stdio.h>\\n#include <stdlib.h>\\n"),
-        (".cpp", "cpp", "std::scanf", "std::system", "#include <cstdio>\\n#include <cstdlib>\\n"),
+        (".c", "c", "scanf", "system", "#include <stdio.h>\n#include <stdlib.h>\n"),
+        (".cpp", "cpp", "std::scanf", "std::system", "#include <cstdio>\n#include <cstdlib>\n"),
     ],
 )
 @pytest.mark.parametrize(

@@ -915,7 +915,7 @@ def _swift_path_clean(node, source: bytes) -> bool:
 
 
 def _swift_is_path_sanitizer(node, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _swift_models() -> dict[str, ClassModel]:

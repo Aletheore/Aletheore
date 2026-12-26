@@ -1019,7 +1019,7 @@ def _kotlin_path_clean(node, source: bytes) -> bool:
 
 
 def _kotlin_is_path_sanitizer(node, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _kotlin_models() -> dict[str, ClassModel]:

@@ -1129,7 +1129,7 @@ def _rust_path_clean(node, source: bytes) -> bool:
 
 
 def _rust_is_path_sanitizer(call, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
 
 def _rust_models() -> dict[str, ClassModel]:

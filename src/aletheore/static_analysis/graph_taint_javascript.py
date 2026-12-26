@@ -1059,8 +1059,9 @@ def _js_call_parts(call, source: bytes):
 
 
 def _js_is_path_sanitizer(call, source: bytes) -> bool:
-    """A basename does not prove path containment for "." or "..".
+    """A basename does not prove path containment for `.` or `..`."""
     return False
+
 
 def _js_return_expressions(function: _Function):
     body = function.node.child_by_field_name("body")

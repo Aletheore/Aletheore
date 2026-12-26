@@ -39,14 +39,14 @@ def test_java_multi_path_file_operations_include_all_tainted_paths(tmp_path, ope
     assert matches[0]["rule_id"] == "java-graph-route-path-traversal"
 
 
-def test_java_file_rename_basename_control_stays_quiet(tmp_path):
+def test_java_file_rename_basename_remains_a_path_candidate(tmp_path):
     body = (
         'new java.io.File("/safe/source").renameTo('
         'new java.io.File(new java.io.File(fileName).getName()));'
     )
     findings, skipped = _scan(tmp_path, body)
     assert skipped == []
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert [item for item in findings if item.get("cwe") == ["CWE-22"]]
 
 def test_java_normalized_resolve_with_throwing_containment_guard_is_safe(tmp_path):
     body = (
