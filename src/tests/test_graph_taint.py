@@ -16699,6 +16699,36 @@ def test_c_cpp_graph_tracks_untrusted_strncat_source_and_count(
     assert bool(candidates) is expected, (findings, skipped)
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "format_call", "include", "declaration"),
+    [
+        (".c", "c", 'snprintf(output, {count}, "%s", "fixed")', "#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\n", ""),
+        (".cpp", "cpp", 'std::snprintf(output, {count}, "%s", "fixed")', "#include <cstdio>\n#include <cstdlib>\n#include <unistd.h>\n", ""),
+        (".c", "c", 'vsnprintf(output, {count}, "%s", args)', "#include <stdio.h>\n#include <stdarg.h>\n#include <stdlib.h>\n#include <unistd.h>\n", "va_list args; "),
+        (".cpp", "cpp", 'std::vsnprintf(output, {count}, "%s", args)', "#include <cstdio>\n#include <cstdarg>\n#include <cstdlib>\n#include <unistd.h>\n", "va_list args; "),
+    ],
+)
+@pytest.mark.parametrize(("count", "expected"), [("(size_t)atoi(count_input)", True), ("sizeof(output)", False)])
+def test_c_cpp_graph_tracks_untrusted_snprintf_size_but_not_fixed_capacity(
+    tmp_path, suffix, language, format_call, include, declaration, count, expected,
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + f"int main(void) {{ char output[8]; char count_input[16]; {declaration} "
+        f"read(0, count_input, sizeof(count_input)); {format_call.format(count=count)}; return 0; }}\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    candidates = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+    ]
+    assert bool(candidates) is expected, (findings, skipped)
+
+
 def test_c_graph_memory_flags_direct_gets_into_local_buffer(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",
