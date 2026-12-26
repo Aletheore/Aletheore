@@ -8773,3 +8773,24 @@ deterministic Semgrep suite.
 - Eight positive and negative guard cases cover libmicrohttpd C and Crow C++.
   The full graph-taint and guard-facts suites passed (**1,631 tests**); Ruff,
   Python compilation, and `git diff --check` passed.
+
+
+### Verify Python framework parameter sources at high-risk sinks (2026-12-26)
+
+The native Python graph now has regression coverage for framework-bound
+parameters across more than SQL sinks. Flask `<path:name>` and FastAPI
+`Path(...)` route values reach a cross-file file read and produce a CWE-22
+candidate. An implicit FastAPI scalar parameter reaches an outbound HTTP URL
+and produces an SSRF candidate; a `Depends(...)` parameter remains quiet.
+These cases exercise Aletheore's route graph and call graph with positive and
+safe controls. The four focused graph-taint cases passed. They verify the
+existing shared framework source model; they do not measure held-out
+precision or establish that every framework parameter is modeled.
+
+The PyPI SCA path also consumes OSV/PyPA affected import attributes, resolves
+Python import aliases, and asks Aletheore's route and verified CLI call graph
+whether the affected symbol is called. The complete focused SCA reachability
+and vulnerability test files passed (**123** and **139 tests**,
+respectively), including a cross-file affected-symbol flow and advisory-detail
+ingestion case. Package-level reachability remains the fallback when advisory
+symbol metadata is absent.
