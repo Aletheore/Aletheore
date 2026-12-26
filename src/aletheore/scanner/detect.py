@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import stat
 import sys
 import tomllib
@@ -207,6 +208,17 @@ POLICY_DOC_MARKERS = {
 }
 
 
+_REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
+                               r"(?=\s*(?:$|[\[<>=!~;@(#,\\])|\s+-)")
+
+
+def _requirement_name(requirement: str) -> str | None:
+    """The package a requirement names, normalized as pip does (`Llama_Index[x]~=1` -> `llama-index`), or None for a
+    line that names none (`-r base.txt`, `./local`)."""
+    match = _REQUIREMENT_NAME.match(requirement)
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else None
+
+
 def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
     results = []
 
@@ -216,8 +228,9 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            package_name = line.split("==")[0].split(">=")[0].split("<=")[0].strip().lower()
-            results.append((package_name, line, "requirements.txt"))
+            package_name = _requirement_name(line)
+            if package_name:
+                results.append((package_name, line, "requirements.txt"))
 
     pyproject = repo_path / "pyproject.toml"
     if pyproject.exists():
@@ -229,11 +242,9 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
         for dep in list_or_empty(dict_or_empty(data.get("project")).get("dependencies")):
             if not isinstance(dep, str):
                 continue
-            package_name = (
-                dep.split("==")[0].split(">=")[0].split("<=")[0].split("~=")[0]
-                .split("[")[0].split(";")[0].strip().lower()
-            )
-            results.append((package_name, dep, "pyproject.toml"))
+            package_name = _requirement_name(dep)
+            if package_name:
+                results.append((package_name, dep, "pyproject.toml"))
 
         poetry = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry"))
         poetry_deps = dict_or_empty(poetry.get("dependencies"))
@@ -241,7 +252,7 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
             if name.lower() == "python":
                 continue
             version = spec.get("version", "") if isinstance(spec, dict) else spec
-            results.append((name.lower(), f"{name} {version}".strip(), "pyproject.toml"))
+            results.append((_requirement_name(name) or name.lower(), f"{name} {version}".strip(), "pyproject.toml"))
 
     return results
 
@@ -954,6 +965,8 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
             if not stripped or stripped.startswith("#"):
                 continue
             name = stripped.split("=", 1)[0].strip()
+            if name.startswith("export "):  # dotenv files may be written to be sourced by a shell
+                name = name[len("export "):].strip()
             if name and all(c.isalnum() or c == "_" for c in name):
                 results.append({"name": name, "source": source})
     # Stable sort by source only (not name too) - which file gets visited

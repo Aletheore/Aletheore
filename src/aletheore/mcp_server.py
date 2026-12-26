@@ -13,7 +13,7 @@ import sys
 import threading
 from collections.abc import Callable
 from typing import Any
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
@@ -54,7 +54,7 @@ from aletheore.query import (
     list_clusters,
     list_modules,
 )
-from aletheore.repo_config import load_repo_config
+from aletheore.repo_config import load_repo_config, path_glob_matcher
 from aletheore.secrets import iter_all_files
 from aletheore.search_index import (
     EmbeddingProviderUnavailableError,
@@ -568,10 +568,11 @@ def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | N
     truncated = False
     total_chars = 0
     ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    glob_matches = path_glob_matcher(path_glob) if path_glob is not None else None
 
     for path in iter_all_files(repo_path, ignored_paths):
         rel_path = path.relative_to(repo_path).as_posix()
-        if path_glob is not None and not PurePath(rel_path).match(path_glob):
+        if glob_matches is not None and not glob_matches(rel_path):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -1504,6 +1505,11 @@ def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             return _error_result({"error": "pattern must not be empty or whitespace-only"})
         if path_glob is not None and not path_glob.strip():
             return _error_result({"error": "path_glob must not be empty"})
+        if path_glob is not None:
+            try:
+                path_glob_matcher(path_glob)
+            except re.error as exc:
+                return _error_result({"error": f"invalid path_glob: {exc}"})
         if not regex:
             return _toon_result(_search_files(repo_path, pattern, regex, path_glob))
 

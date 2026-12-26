@@ -773,3 +773,34 @@ def test_affected_tests_counts_a_mocha_test_as_a_test(tmp_path: Path):
     evidence = _ev({"lib/app.js": ["test/app.js"], "test/app.js": []})
     result = affected_tests(evidence, tmp_path, [Seed("lib/app.js", "start", "start", "symbol", None)], {"callers": []})
     assert [c["file"] for c in result["candidates"]] == ["test/app.js"]
+
+
+@pytest.mark.parametrize(("source", "test"), [
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTest.java"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTests.java"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/TestUserService.java"),
+    ("src/main/java/a/UserService.java", "src/test/kotlin/a/UserServiceTest.kt"),
+    ("Shop/Cart.cs", "Shop.Tests/CartTests.cs"),
+    ("src/Cart.php", "tests/CartTest.php"),
+    ("Sources/Cart.swift", "Tests/CartTests.swift"),
+    ("app/models/user.rb", "spec/models/user_spec.rb"),
+    ("pkg/util.py", "tests/util_tests.py"),
+    ("src/foo.ts", "src/__tests__/foo.ts"),
+])
+def test_each_languages_naming_convention_finds_the_test(tmp_path, source, test):
+    from aletheore.tests_for import tests_for_data
+
+    modules = [{"path": p, "imports": [], "imported_by": []} for p in (source, test, "x/Unrelated" + Path(test).suffix)]
+    data = tests_for_data({"repository": {"modules": modules}, "scanned_at": "2026-01-01T00:00:00+00:00"}, tmp_path, source)
+    assert data["likely"] == [test]
+
+
+@pytest.mark.parametrize(("source", "test"), [
+    ("src/Cart.php", "Shop.Tests/CartTests.cs"),  # another language's class of the same name
+    ("Shop/Cart.cs", "Shop.Tests/ShoppingCartTests.cs"),
+    ("Shop/Cart.cs", "Shop.Tests/CartTestsBase.cs"),
+])
+def test_a_similar_name_is_not_a_naming_match(tmp_path, source, test):
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention(source, test) is False

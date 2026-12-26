@@ -44,6 +44,14 @@ logger = logging.getLogger("aletheore.citation_verifier")
 # doesn't actually produce is not something this can silently guess at.
 _CITATION_PATTERN = re.compile(r"`?([\w./-]+\.[A-Za-z0-9]+):(\d+)(?:-(\d+))?`?")
 
+# A backticked citation whose path has a framework's route characters: `app/(shop)/[slug]/page.tsx:3`,
+# `src/routes/+page.svelte:1`, `routes/$id.tsx:9`. _CITATION_PATTERN starts after the last such character, so it read
+# these as `/page.tsx`, a path outside the repository. Brackets around the whole citation, `(src/a.py:1)`, do not
+# match: a digit must come right before the closing backtick, and a path does not open with an unclosed bracket.
+_ROUTE_FILE_PATTERN = re.compile(
+    r"`((?=[^`]*[\[\](){}@+$~])(?:[\w.@+$~-]|\[[^\]\s`]*\]|\([^)\s`]*\)|\{[^}\s`]*\}|/(?!/))+\.[A-Za-z0-9]+):(\d+)(?:-(\d+))?`"
+)
+
 # Citations whose path is absolute or climbs out of the repository, extension
 # or not (`/etc/passwd:2`, `../../etc/passwd:1`). They can never be valid, and
 # silently dropping them hid the attempt, so they are extracted to be reported.
@@ -148,6 +156,16 @@ def _extensionless_citation_pattern(known_paths: set[str]) -> re.Pattern | None:
     return re.compile(rf"`?(?<![\w./-])({alternation}):(\d+)(?:-(\d+))?`?")
 
 
+def _unusual_path_pattern(known_paths: set[str]) -> re.Pattern | None:
+    """Matches citations of real files whose names hold characters _CITATION_PATTERN stops at (a space, brackets, `+`,
+    `@`, `$`). Built from the scan's own inventory, like _extensionless_citation_pattern, so prose cannot match."""
+    targets = [p for p in known_paths if re.search(r"[^\w./-]", p)]
+    if not targets:
+        return None
+    alternation = "|".join(re.escape(p) for p in sorted(targets, key=len, reverse=True))
+    return re.compile(rf"`?(?<![\w./+@$~-])(?:\./)?({alternation}):(\d+)(?:-(\d+))?`?")
+
+
 def extract_citations(report_text: str, known_paths: set[str] | None = None) -> list[dict]:
     """Pulls `file:line` citations out of report prose.
 
@@ -157,8 +175,37 @@ def extract_citations(report_text: str, known_paths: set[str] | None = None) -> 
     """
     found: list[tuple[int, dict]] = []
     seen: set[tuple[str, int, int | None]] = set()
+
+    def record(start: int, raw_path: str, line_str: str, end_str: str | None) -> None:
+        file_path = normalize_citation_path(raw_path)
+        end_line = int(end_str) if end_str is not None else None
+        key = (file_path, int(line_str), end_line)
+        if key in seen:
+            return
+        seen.add(key)
+        citation: dict = {"file": file_path, "line": int(line_str)}
+        if end_line is not None:
+            citation["end_line"] = end_line
+        if is_outside_repo(file_path):
+            citation["reason"] = OUTSIDE_REPO_REASON
+        found.append((start, citation))
+
     report_text = _URL_PATTERN.sub(lambda m: " " * len(m.group(0)), report_text)
     report_text = _BACKSLASH_PATH_PATTERN.sub(lambda m: m.group(1).replace("\\", "/") + ":", report_text)
+
+    # Longest reading first: what these match is blanked, so the narrower patterns cannot also read the tail of the
+    # path (`/page.tsx:3`) as a citation of its own.
+    def record_and_blank(match: re.Match) -> str:
+        path = match.group(1)
+        if match.re is _ROUTE_FILE_PATTERN and "/" not in path:
+            return match.group(0)  # `user@example.com:22`, not a route file: leave it to the patterns below
+        record(match.start(), *match.groups())
+        return " " * len(match.group(0))
+
+    unusual = _unusual_path_pattern(known_paths) if known_paths else None
+    if unusual is not None:
+        report_text = unusual.sub(record_and_blank, report_text)
+    report_text = _ROUTE_FILE_PATTERN.sub(record_and_blank, report_text)
 
     patterns = [_CITATION_PATTERN, _ESCAPING_PATTERN]
     if known_paths:
@@ -168,22 +215,10 @@ def extract_citations(report_text: str, known_paths: set[str] | None = None) -> 
 
     for pattern in patterns:
         for match in pattern.finditer(report_text):
-            raw_path, line_str, *rest = match.groups()
-            end_str = rest[0] if rest else None
+            raw_path, line_str, end_str = match.groups()
             if pattern is _CITATION_PATTERN and _looks_like_host(raw_path, known_paths):
                 continue
-            file_path = normalize_citation_path(raw_path)
-            end_line = int(end_str) if end_str is not None else None
-            key = (file_path, int(line_str), end_line)
-            if key in seen:
-                continue
-            seen.add(key)
-            citation: dict = {"file": file_path, "line": int(line_str)}
-            if end_line is not None:
-                citation["end_line"] = end_line
-            if is_outside_repo(file_path):
-                citation["reason"] = OUTSIDE_REPO_REASON
-            found.append((match.start(), citation))
+            record(match.start(), raw_path, line_str, end_str)
     # Each pattern is scanned on its own, so put the citations back in the order the report lists them.
     return [citation for _, citation in sorted(found, key=lambda item: item[0])]
 

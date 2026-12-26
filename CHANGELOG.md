@@ -5,6 +5,15 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: the MCP `aletheore_search` tool's `path_glob` reads `**` as any number of folders. `src/**/*.py` searched only files exactly one folder below `src`, without saying the rest was left out. `{a,b}`, a folder name and paths with brackets such as `app/[id]/*` work too.
+- Fixed: file and folder arguments written as `./src/app.py` or as an absolute path work in every query. `query secrets` and `query ownership` answered that there was nothing, and blast radius, symbol path and import cycle answers were wrong.
+- Fixed: `aletheore locate` and `usages` find code in files not yet added to git, and no longer lose their results when git is set to `color.ui=always`.
+- Fixed: hotspots, ownership and churn include files with non-ASCII names. Existing data is rebuilt once on the next scan.
+- Fixed: `aletheore verify` accepts citations of files such as `app/(auth)/login/page.tsx`, `src/routes/+page.svelte` and `routes/$id.tsx`. They were reported as unverified, some as outside the repository.
+- Fixed: `tests-for` matches tests named after a class in Java, Kotlin, C#, PHP and Swift (`UserServiceTest.java`, `CartTests.cs`), and `user_spec.rb`, `util_tests.py` and Jest's `__tests__/foo.ts`.
+- Fixed: framework, AI and database detection reads requirements such as `django~=4.2`, `uvicorn[standard]==0.30` and `openai<2`, and `.env.example` lines that start with `export`.
+- Fixed: error-handling evidence no longer lists a variable (`raise e`, `throw e`) as an error type, and finds TypeScript abstract classes, Kotlin objects, Ruby `Mod::Error` and `Class.new(StandardError)`, Python exception groups, C++ `throw T{...}` and Rust `anyhow::bail!`.
+- Fixed: `diff --format sarif` writes file locations as valid URIs when a path has a space, `#` or `%`.
 - Fixed: `impact`, `usages`, `tests-for` and the MCP calls and change-impact tools keep their callers after an edit during `aletheore watch` or an MCP session. The first automatic rescan used to drop the call graph, so a function with callers was shown with none until the next full scan. The calls now stay from that full scan, follow functions that moved, and the answer says how old they are.
 - Added: `aletheore query column-use TABLE.COLUMN` and the `aletheore_column_use` MCP tool list the code that uses a database column, in Django, SQLAlchemy, Rails and Laravel. On eight apps not used to write the rules, 98 of 99 sampled lines were right. See `docs/column-use.md`.
 - Added: `aletheore impact --diff --check-columns` lists code that still uses a column the change drops or renames. Off by default: 10 of 33 reports were real problems when measured.
