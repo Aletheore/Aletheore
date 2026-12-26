@@ -1,4 +1,64 @@
-from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
+from pathlib import Path
+
+from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings, java_raw_html_printer_findings
+
+
+def test_java_raw_html_printer_flags_public_unmodified_parameter_forward(tmp_path):
+    (tmp_path / "XHTMLWikiPrinter.java").write_text(
+        "class XHTMLWikiPrinter extends XMLWikiPrinter {\n"
+        "  @Override public void printRaw(String raw) {\n"
+        "    super.printRaw(raw);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "SafeHTMLPrinter.java").write_text(
+        "class SafeHTMLPrinter extends XMLWikiPrinter {\n"
+        "  @Override public void printRaw(String raw) {\n"
+        "    raw = escapeMacroClosingSyntax(raw);\n"
+        "    super.printRaw(raw);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "XMLPrinter.java").write_text(
+        "class XMLPrinter extends BasePrinter {\n"
+        "  @Override public void printRaw(String raw) { super.printRaw(raw); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "TrimHTMLPrinter.java").write_text(
+        "class TrimHTMLPrinter extends XMLWikiPrinter {\n"
+        "  @Override public void printRaw(String raw) {\n"
+        "    raw = raw.trim();\n"
+        "    super.printRaw(raw);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ConditionalHTMLPrinter.java").write_text(
+        "class ConditionalHTMLPrinter extends XMLWikiPrinter {\n"
+        "  @Override public void printRaw(String raw) {\n"
+        "    if (shouldEscape()) raw = escapeMacroClosingSyntax(raw);\n"
+        "    super.printRaw(raw);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings = java_raw_html_printer_findings(tmp_path)
+
+    assert {
+        (Path(item["path"]).name, item["start"]["line"])
+        for item in findings
+    } == {
+        ("XHTMLWikiPrinter.java", 3),
+        ("TrimHTMLPrinter.java", 4),
+        ("ConditionalHTMLPrinter.java", 4),
+    }
+    assert all(item["check_id"] == "java-raw-html-printer-parameter" for item in findings)
+    assert all(item["extra"]["metadata"]["cwe"] == "CWE-95" for item in findings)
+    assert all(item["extra"]["metadata"]["confidence"] == "MEDIUM" for item in findings)
 
 
 def _repo(tmp_path, helper_body: str) -> None:

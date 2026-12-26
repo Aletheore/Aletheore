@@ -241,6 +241,35 @@ def test_semgrep_subprocess_preserves_an_explicit_trust_store(tmp_path, monkeypa
     assert mock_run.call_args.kwargs["env"]["SEMGREP_LOG_FILE"] == "/custom/semgrep.log"
 
 
+def test_native_java_raw_printer_candidate_keeps_its_origin_and_tier(tmp_path, monkeypatch):
+    import aletheore.static_analysis.semgrep_scanner as semgrep_scanner
+    from aletheore.finding_tiers import finding_tier
+
+    (tmp_path / "XHTMLWikiPrinter.java").write_text(
+        "class XHTMLWikiPrinter extends XMLWikiPrinter {\n"
+        "  public void printRaw(String raw) { super.printRaw(raw); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(semgrep_scanner.shutil, "which", lambda _name: "/usr/bin/semgrep")
+    monkeypatch.setattr(semgrep_scanner, "_prepare_semgrep_cache", lambda *_args: None)
+    monkeypatch.setattr(
+        semgrep_scanner,
+        "_run_semgrep_payload",
+        lambda *_args, **_kwargs: ({"results": [], "errors": []}, None),
+    )
+
+    result = semgrep_scanner.check_semgrep(tmp_path)
+
+    finding, = [item for item in result["findings"] if item["rule_id"] == "java-raw-html-printer-parameter"]
+    assert finding["tool"] == "aletheore_graph"
+    assert finding["evidence_type"] == "dangerous_api_variable_input"
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["cwe"] == ["CWE-95"]
+    assert finding.get("hint") is not True
+    assert finding_tier(finding) == "MEDIUM"
+
+
 def test_check_semgrep_normalizes_a_real_finding_shape(tmp_path):
     # Real shape confirmed live tonight against a real registry finding -
     # not a guessed schema.

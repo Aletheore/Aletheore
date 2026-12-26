@@ -8,6 +8,7 @@ import tree_sitter_java
 from tree_sitter import Language, Node, Parser
 
 from aletheore.call_edges import build_call_graph
+from aletheore.scanner.graph import _iter_source_files
 from .java_constant_branch import (
     _assignment_pairs,
     _ancestors,
@@ -20,6 +21,7 @@ from .java_constant_branch import (
     _identifier,
     _is_tainted_expression,
     _method_parameters,
+    _owner_class,
     _text,
     _UNKNOWN,
     _walk,
@@ -27,6 +29,7 @@ from .java_constant_branch import (
 
 _JAVA_WRITER_METHODS = {"print", "println", "write", "append", "printf", "format"}
 _JAVA_HTML_SANITIZERS = {"forHtml", "htmlEscape", "escapeHtml", "escapeHtml4", "encodeForHTML"}
+_JAVA_RAW_RENDERING_SANITIZERS = _JAVA_HTML_SANITIZERS | {"escapeMacroClosingSyntax", "escapeWikiMacroTerminator"}
 # List methods whose last argument is the item that goes into the list.
 _LIST_ITEM_METHODS = {"add", "set", "addAll", "addFirst", "addLast", "offer", "offerFirst", "offerLast", "push"}
 # List methods that change a list without putting a new item in it.
@@ -629,4 +632,115 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                     "metadata": {"category": "security", "confidence": "MEDIUM", "cwe": "CWE-79", "hint": True},
                 },
             }
+    return list(findings.values())
+
+
+def java_raw_html_printer_findings(repo_path: Path) -> list[dict]:
+    """Find public HTML-printer overrides that forward a String parameter raw.
+
+    This is a dangerous-API candidate, not a route-to-sink proof: callers may
+    supply markup that closes an enclosing rendering macro. Keep the check
+    narrow to public ``printRaw(String)`` overrides in HTML-named classes and
+    suppress a direct parameter forward only when the latest prior assignment
+    calls an explicitly modeled HTML or wiki-macro sanitizer.
+    """
+    root = Path(repo_path).resolve()
+    parser = Parser(Language(tree_sitter_java.language()))
+    findings: dict[tuple[str, int], dict] = {}
+    for candidate in _iter_source_files(root):
+        path = Path(candidate)
+        if path.suffix != ".java":
+            continue
+        try:
+            source = path.read_bytes()
+            tree = parser.parse(source)
+        except (OSError, ValueError):
+            continue
+        if tree.root_node.has_error:
+            continue
+        relative = path.relative_to(root).as_posix()
+        for method in _walk(tree.root_node):
+            if method.type != "method_declaration" or _identifier(method.child_by_field_name("name")) != "printRaw":
+                continue
+            owner, _owner_node = _owner_class(method)
+            if owner is None or "html" not in owner.casefold():
+                continue
+            modifiers = next((child for child in method.named_children if child.type == "modifiers"), None)
+            if modifiers is None or "public" not in _text(source, modifiers).split():
+                continue
+            parameters = method.child_by_field_name("parameters")
+            if parameters is None:
+                continue
+            string_parameters = {
+                _identifier(parameter.child_by_field_name("name"))
+                for parameter in parameters.named_children
+                if parameter.type == "formal_parameter"
+                and _text(source, parameter.child_by_field_name("type")).rsplit(".", 1)[-1] == "String"
+            }
+            string_parameters.discard(None)
+            if not string_parameters:
+                continue
+            body = method.child_by_field_name("body")
+            if body is None:
+                continue
+            assignments = [
+                node for node in _walk(body)
+                if node.type == "assignment_expression"
+            ]
+            for call in _walk(body):
+                if call.type != "method_invocation" or _identifier(call.child_by_field_name("name")) != "printRaw":
+                    continue
+                receiver = call.child_by_field_name("object")
+                if receiver is None or _text(source, receiver) != "super":
+                    continue
+                arguments = call.child_by_field_name("arguments")
+                values = arguments.named_children if arguments is not None else []
+                if len(values) != 1:
+                    continue
+                parameter = _identifier(values[0])
+                if parameter not in string_parameters:
+                    continue
+                prior_assignments = [
+                    node for node in assignments
+                    if node.start_byte < call.start_byte
+                    and _identifier(node.child_by_field_name("left")) == parameter
+                ]
+                latest = max(prior_assignments, key=lambda node: node.start_byte) if prior_assignments else None
+                value = latest.child_by_field_name("right") if latest is not None else None
+                sanitizer = (
+                    _identifier(value.child_by_field_name("name"))
+                    if value is not None and value.type == "method_invocation" else None
+                )
+                conditional_assignment = latest is not None and any(
+                    ancestor.type in {
+                        "if_statement", "switch_statement", "switch_expression", "for_statement",
+                        "enhanced_for_statement", "while_statement", "do_statement", "try_statement",
+                        "catch_clause", "ternary_expression", "lambda_expression",
+                    }
+                    for ancestor in _ancestors(latest)
+                )
+                if sanitizer in _JAVA_RAW_RENDERING_SANITIZERS and not conditional_assignment:
+                    continue
+                line = call.start_point.row + 1
+                findings[(relative, line)] = {
+                    "check_id": "java-raw-html-printer-parameter",
+                    "path": str(path),
+                    "start": {"line": line, "col": call.start_point.column + 1},
+                    "end": {"line": line, "col": call.end_point.column + 1},
+                    "extra": {
+                        "severity": "WARNING",
+                        "message": (
+                            "A public HTML printer forwards its raw String parameter directly to a superclass raw-output "
+                            "method. If callers can supply wiki markup, a closing macro may escape the enclosing output context."
+                        ),
+                        "metadata": {
+                            "category": "security",
+                            "confidence": "MEDIUM",
+                            "cwe": "CWE-95",
+                            "evidence_type": "dangerous_api_variable_input",
+                            "fix": "Escape closing macro syntax and dangerous trailing prefixes before forwarding raw content.",
+                            "references": ["https://github.com/xwiki/xwiki-rendering/security/advisories/GHSA-26vp-8gxg-v4pg"],
+                        },
+                    },
+                }
     return list(findings.values())

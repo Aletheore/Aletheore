@@ -63,6 +63,7 @@ SEMGREP_TIMEOUT_THRESHOLD = 3
 # look, not a settled taxonomy - revisit if it misranks real findings once
 # results start flowing through PR review.
 _SEVERITY_MAP = {"ERROR": "critical", "WARNING": "major", "INFO": "minor"}
+_NATIVE_GRAPH_RULE_IDS = {"java-raw-html-printer-parameter"}
 
 # Semgrep rule metadata.category is a free-text field maintained per-rule by
 # rule authors, not a closed enum - this covers the values actually seen in
@@ -1501,6 +1502,26 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         except Exception:  # noqa: BLE001 - graph enrichment cannot fail the Semgrep scan
             logger.debug("Java call-graph XSS enrichment skipped", exc_info=True)
 
+    if _repo_has_java_files(repo_path):
+        try:
+            from aletheore.static_analysis.java_graph_taint import java_raw_html_printer_findings
+
+            existing_raw_printer = {
+                (
+                    _relative_path(str(item.get("path") or ""), repo_path),
+                    (item.get("start") or {}).get("line"),
+                )
+                for item in payload.get("results") or []
+                if isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-raw-html-printer-parameter"
+            }
+            payload.setdefault("results", []).extend(
+                item for item in java_raw_html_printer_findings(repo_path)
+                if (_relative_path(item["path"], repo_path), item["start"]["line"]) not in existing_raw_printer
+            )
+        except Exception:  # noqa: BLE001 - a native Java AST candidate cannot fail the Semgrep scan
+            logger.debug("Java raw HTML printer scan skipped", exc_info=True)
+
     findings = []
     inline_test_spans_by_path: dict[str, list[tuple[int, int]]] = {}
     # Semgrep can report one sink from both the registry and a local rule.
@@ -1526,7 +1547,7 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         relative_path = _relative_path(item.get("path", ""), repo_path)
         line = (item.get("start") or {}).get("line", 0)
         finding = {
-            "tool": "semgrep",
+            "tool": "aletheore_graph" if normalized_rule_id in _NATIVE_GRAPH_RULE_IDS else "semgrep",
             "rule_id": normalized_rule_id,
             "severity": _SEVERITY_MAP.get(severity, "minor"),
             "type": _CATEGORY_TYPE_MAP.get(category, "bug"),
@@ -1538,6 +1559,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         if type(start_column) is int and start_column > 0:
             finding["column"] = start_column
         rule_evidence = custom_rule_metadata.get(normalized_rule_id, {}).get("evidence_type")
+        if not rule_evidence and normalized_rule_id in _NATIVE_GRAPH_RULE_IDS:
+            rule_evidence = metadata.get("evidence_type")
         if rule_evidence:
             finding["evidence_type"] = rule_evidence
         if custom_rule_metadata.get(normalized_rule_id, {}).get("request_input_flow"):

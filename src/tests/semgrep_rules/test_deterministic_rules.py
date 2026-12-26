@@ -1314,6 +1314,7 @@ CASES = [
     ("php-xss-taint", "xss/php.php"),
     ("php-xss-taint", "xss/php-safe.php"),
     ("java-xss-taint", "xss/java.java"),
+    ("java-raw-html-printer-parameter", "java-raw-html-printer/java.java"),
     ("java-xss-taint", "xss/java-safe.java"),
     ("java-xss-taint", "xss/java-servlet-sources.java"),
     ("java-xss-taint", "xss/java-list-flow.java"),
@@ -2345,9 +2346,10 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     payload["results"] = filter_go_ssrf_non_http_get_findings(payload["results"], scan_fixtures)
     # Keep cross-file proof results after local-only filters: a stronger graph
     # source-to-sink proof must not be erased by a weaker single-file pass.
-    from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
+    from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings, java_raw_html_printer_findings
 
     payload["results"].extend(java_graph_xss_findings(scan_fixtures))
+    payload["results"].extend(java_raw_html_printer_findings(scan_fixtures))
     from aletheore.static_analysis.jwt_expiry_scanner import check_jwt_expiry_comments
 
     payload["results"].extend(
@@ -2447,6 +2449,9 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
             re.MULTILINE,
         )
     }
+    # Native AST candidates participate in the same marked-line precision
+    # gate even though they are not materialized as Semgrep YAML rules.
+    declared_rule_ids.add("java-raw-html-printer-parameter")
     fixture_rule_ids = set(fixtures_by_rule)
     expected_rule_ids = {rule_id for rule_id, _, _ in expected}
     assert fixture_rule_ids == declared_rule_ids, (

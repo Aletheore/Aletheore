@@ -9197,5 +9197,26 @@ registry config failed; the run reported partial Java parsing for archetype
 template files. The benchmark's single recorded CWE-95 location was not
 matched, and **10 security-type findings** were unmatched against the one
 recorded issue. These unmatched hits are not verified false positives, and
-this one-repository result is not a precision estimate. The XWiki eval
-injection remains a concrete SAST recall gap for follow-up.
+this one-repository result is not a precision estimate. The miss was then
+addressed by the native Java AST candidate documented below.
+
+### Java raw HTML printer forwarding candidate (2026-12-26)
+
+The native Java AST pass now reports a public HTML-class `printRaw(String)`
+override when it forwards the same unmodified parameter to `super.printRaw`.
+The candidate stays quiet for a non-HTML printer and when the parameter is
+reassigned to an escaped value before the superclass call. It reports through
+`aletheore_graph` as a MEDIUM `dangerous_api_variable_input` candidate with
+CWE-95; it does not claim a route-to-sink proof or cover other raw-rendering
+APIs. The shape comes from the XWiki fix, which escapes the `{{/html}}`
+terminator and dangerous trailing prefixes before forwarding raw output
+([upstream fix](https://github.com/xwiki/xwiki-rendering/commit/92bc8095ed3acce15ab200c8525e1623b4898be5),
+[advisory](https://github.com/xwiki/xwiki-rendering/security/advisories/GHSA-26vp-8gxg-v4pg)).
+
+The complete Semgrep scanner and Java graph suites passed (**120 tests**),
+and the full marked-line rule replay passed (**1 test**). A second full scan
+of the cached XWiki repository matched its recorded CWE-95 location at line
+221 (**1/1 recall** for that repository's single recorded issue). Ten other
+security-type findings remained unmatched; the benchmark does not prove they
+are false positives, and this single tuning repository is not precision
+evidence.
