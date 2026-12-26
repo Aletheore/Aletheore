@@ -9082,17 +9082,19 @@ and [CA3005 LDAP injection guidance](https://learn.microsoft.com/en-us/dotnet/fu
 The C# native route graph now checks raw request-derived `BsonDocument.Parse`
 filters passed to typed MongoDB collection `Find`, `CountDocuments`, `Distinct`,
 `UpdateOne`/`UpdateMany`, `ReplaceOne`, `DeleteOne`/`DeleteMany`, and
-`FindOneAnd*` methods, including session overloads. It checks the method's
-filter position specifically: raw request-derived replacement or update
-documents do not become CWE-943 findings by themselves, and typed filter
-builder values remain quiet. The flow continues to map to the CLI's
+`FindOneAnd*` methods, including session overloads. It also follows raw BSON
+pipeline documents passed to `Aggregate` and typed fluent `Match` or
+`AppendStage` calls, including a locally stored `Aggregate()` result. It checks
+the method's query position specifically: raw request-derived replacement or
+update documents do not become CWE-943 findings by themselves, and typed
+filter builder values remain quiet. The flow continues to map to the CLI's
 `request-input-to-nosql-injection` category.
 
-Fourteen focused C# graph cases passed across direct and helper-return flows,
+Twenty focused C# graph cases passed across direct and helper-return flows,
 typed-builder controls, safe overwrite behavior, MongoDB operation variants,
-session overloads, and a raw replacement-document control. This remains a
-bounded raw-BSON filter model; aggregation pipelines, custom wrappers, and
-other MongoDB APIs are not covered by this change. MongoDB documents that
+session overloads, fluent and stored aggregation pipelines, and a raw
+replacement-document control. This remains a bounded raw-BSON query model;
+custom wrappers and other MongoDB APIs are not covered by this change. MongoDB documents that
 builder values are not themselves a sanitization layer: [C# driver update
 guide](https://www.mongodb.com/docs/drivers/csharp/current/crud/update-one/).
 

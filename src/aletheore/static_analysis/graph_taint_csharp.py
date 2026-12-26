@@ -728,12 +728,14 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None)
     Requiring both the MongoDB driver collection type and a tainted
     ``BsonDocument.Parse`` call keeps unrelated methods and values supplied
     through the driver's typed filter builders quiet. Query-bearing positions
-    include reads, update filters, replacement filters, deletes, and counts.
+    include reads, update filters, replacement filters, deletes, counts, and
+    aggregation pipeline documents.
     Replacement and update documents are not query filters and are excluded
     from this CWE-943 check.
     """
     if _csharp_name(call, function.source) not in {
-        "Find", "FindAsync",
+        "Find", "FindAsync", "Aggregate", "AggregateAsync",
+        "Match", "AppendStage",
         "CountDocuments", "CountDocumentsAsync", "Distinct", "DistinctAsync",
         "UpdateOne", "UpdateOneAsync", "UpdateMany", "UpdateManyAsync",
         "ReplaceOne", "ReplaceOneAsync", "DeleteOne", "DeleteOneAsync",
@@ -746,17 +748,22 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None)
     receiver = member.child_by_field_name("expression") if member is not None else None
     if receiver is None:
         return False
-    receiver_name = _text(function.source, receiver).rsplit(".", 1)[-1]
-    collection_type = rf"\b(?:IMongoCollection|MongoCollection)\s*<[^;{{}}]*>\s+{re.escape(receiver_name)}\b"
-    if not re.search(r"(?m)^\s*using\s+MongoDB\.Driver\s*;", source) or not re.search(collection_type, source):
+    if not re.search(r"(?m)^\s*using\s+MongoDB\.Driver\s*;", source):
+        return False
+    method_name = _csharp_name(call, function.source)
+    if method_name in {"Match", "AppendStage"}:
+        if not _csharp_is_mongodb_aggregate_receiver(function, receiver):
+            return False
+    elif not _csharp_is_mongodb_collection_receiver(function, receiver):
         return False
     arguments = _csharp_arguments(call)
     if not arguments:
         return False
-    method_name = _csharp_name(call, function.source)
     declared_types = _csharp_declared_types(function)
     has_session = declared_types.get(_text(function.source, arguments[0]), "").rsplit(".", 1)[-1] == "IClientSessionHandle"
-    if method_name in {"Distinct", "DistinctAsync"}:
+    if method_name in {"Match", "AppendStage", "Aggregate", "AggregateAsync"}:
+        query_index = 1 if method_name in {"Aggregate", "AggregateAsync"} and has_session else 0
+    elif method_name in {"Distinct", "DistinctAsync"}:
         query_index = 2 if has_session else 1
     else:
         query_index = 1 if has_session else 0
@@ -819,6 +826,43 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None)
                 entry = returned_bson_calls.get(candidate.start_byte)
                 if entry is not None and _csharp_returns_raw_bson(entry.target, entry.summary.params):
                     return True
+    return False
+
+
+def _csharp_is_mongodb_collection_receiver(function: _Function, receiver) -> bool:
+    receiver_name = _text(function.source, receiver).rsplit(".", 1)[-1]
+    collection_type = rf"\b(?:IMongoCollection|MongoCollection)\s*<[^;{{}}]*>\s+{re.escape(receiver_name)}\b"
+    return bool(re.search(collection_type, function.source.decode("utf-8", errors="replace")))
+
+
+def _csharp_is_mongodb_aggregate_receiver(function: _Function, receiver) -> bool:
+    source = function.source
+    receiver_text = _text(source, receiver)
+    receiver_name = receiver_text.rsplit(".", 1)[-1]
+    declared = _csharp_declared_types(function)
+    declared_type = declared.get(receiver_name, "").split("<", 1)[0].rsplit(".", 1)[-1]
+    if declared_type in {"IAggregateFluent", "IOrderedAggregateFluent", "AggregateFluent"}:
+        return True
+
+    def is_aggregate_call(node) -> bool:
+        if node is None or node.type != "invocation_expression":
+            return False
+        name, collection = _csharp_call_parts(node, source)
+        return name == "Aggregate" and collection is not None and _csharp_is_mongodb_collection_receiver(function, collection)
+
+    if is_aggregate_call(receiver):
+        return True
+    for node in _walk(function.node):
+        if node.type != "variable_declarator":
+            continue
+        name_node = node.child_by_field_name("name")
+        if name_node is None or _text(source, name_node) != receiver_name:
+            continue
+        value = node.child_by_field_name("value") or next(
+            (item for item in node.named_children if item != name_node), None,
+        )
+        if is_aggregate_call(value):
+            return True
     return False
 
 

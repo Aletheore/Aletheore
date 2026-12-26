@@ -7481,6 +7481,71 @@ def test_csharp_graph_tracks_raw_bson_filter_into_mongodb_collection_query(
 
 
 @pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            'var pipeline = new[] { BsonDocument.Parse(request.Query["stage"]) }; '
+            "return items.Aggregate(pipeline).ToList();",
+            True,
+        ),
+        (
+            'return items.Aggregate().Match(BsonDocument.Parse(request.Query["filter"])).ToList();',
+            True,
+        ),
+        (
+            'var pipeline = items.Aggregate(); '
+            'return pipeline.Match(BsonDocument.Parse(request.Query["filter"])).ToList();',
+            True,
+        ),
+        (
+            'IAggregateFluent<BsonDocument> pipeline = items.Aggregate(); '
+            'return pipeline.AppendStage(BsonDocument.Parse(request.Query["stage"])).ToList();',
+            True,
+        ),
+        (
+            'SearchCache cache = GetCache(); '
+            'return cache.Match(BsonDocument.Parse(request.Query["filter"]));',
+            False,
+        ),
+        (
+            'return items.Aggregate().Match( '
+            'Builders<BsonDocument>.Filter.Eq("name", request.Query["name"])).ToList();',
+            False,
+        ),
+    ],
+)
+def test_csharp_graph_tracks_raw_bson_into_typed_mongodb_aggregation(tmp_path, body, expected):
+    (tmp_path / "Controller.cs").write_text(
+        "using Microsoft.AspNetCore.Http;\n"
+        "using MongoDB.Bson;\n"
+        "using MongoDB.Driver;\n"
+        "class Controller {\n"
+        "  IMongoCollection<BsonDocument> items;\n"
+        "  public object Handler(HttpRequest request) {\n"
+        f"    {body}\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    route = [{
+        "file": "Controller.cs", "handler": "Controller.Handler", "path": "/items",
+        "framework": "aspnet",
+    }]
+
+    annotate_route_reachable_findings(
+        result, [], route, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    candidates = [item for item in result["findings"] if item["rule_id"] == "csharp-graph-nosql-injection"]
+    assert bool(candidates) is expected
+    if expected:
+        assert all(item["cwe"] == ["CWE-943"] for item in candidates)
+        assert all(item["confidence"] == "LOW" and item["hint"] is True for item in candidates)
+        assert result["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
+
+
+@pytest.mark.parametrize(
     ("helper_return", "expected"),
     [
         ("BsonDocument.Parse(input)", True),
