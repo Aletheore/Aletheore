@@ -157,7 +157,7 @@ _VERSION_SUFFIX_MARKERS = frozenset(
 )
 
 
-def _contains_marker(text: str, marker: str) -> bool:
+def _contains_marker(text: str, marker: str, versions: bool = True) -> bool:
     # A bare substring check breaks on real license *text* (as opposed to a short
     # SPDX-style string like "MPL-2.0", which is what these markers are also used
     # against): "mpl" matched literally inside the word "example" (e-x-a-mpl-e) in
@@ -166,7 +166,7 @@ def _contains_marker(text: str, marker: str) -> bool:
     # matches "MPL-2.0" (bounded by a hyphen) correctly while rejecting "example"
     # (no boundary mid-word), and costs nothing for the already-safe longer
     # markers like "general public license".
-    suffix = r"(?:v?\d+)?" if marker in _VERSION_SUFFIX_MARKERS else ""
+    suffix = r"(?:v?\d+)?" if versions and marker in _VERSION_SUFFIX_MARKERS else ""
     return re.search(r"\b" + re.escape(marker) + suffix + r"\b", text) is not None
 
 
@@ -277,7 +277,7 @@ def _categorize_spdx_expression(text: str) -> str | None:
     return None if tokens else category
 
 
-def categorize_license(license_text: str | None) -> str:
+def categorize_license(license_text: str | None, versions: bool = True) -> str:
     if not license_text:
         return "unknown"
     category = _categorize_spdx_expression(license_text)
@@ -286,18 +286,18 @@ def categorize_license(license_text: str | None) -> str:
     # Not a well-formed expression ("GPL v3 or MIT License", a license file's text): read it by its words.
     alternatives = _SPDX_OR_SPLIT_RE.split(license_text)
     if len(alternatives) > 1:
-        results = [categorize_license(alt) for alt in alternatives]
+        results = [categorize_license(alt, versions) for alt in alternatives]
         return min(results, key=lambda category: _PERMISSIVENESS_RANK[category])
     text = license_text.lower()
-    if any(_contains_marker(text, marker) for marker in _AGPL_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _AGPL_MARKERS):
         return "copyleft-strong"
-    if any(_contains_marker(text, marker) for marker in _LGPL_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _LGPL_MARKERS):
         return "copyleft-weak"
-    if any(_contains_marker(text, marker) for marker in _GPL_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _GPL_MARKERS):
         return "copyleft-strong"
-    if any(_contains_marker(text, marker) for marker in _WEAK_COPYLEFT_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _WEAK_COPYLEFT_MARKERS):
         return "copyleft-weak"
-    if any(_contains_marker(text, marker) for marker in _PERMISSIVE_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _PERMISSIVE_MARKERS):
         return "permissive"
     return "unknown"
 
@@ -310,7 +310,8 @@ def _categorize_license_file_text(text: str) -> str:
     # in the test for it) - reusing the same keyword categorizer on just that
     # opening slice is simpler than a second, license-file-specific vocabulary
     # and catches the same common cases.
-    return categorize_license(text[:2000])
+    # A body mentions other licenses in passing ("compatible with GPLv2"), so no attached versions here.
+    return categorize_license(text[:2000], versions=False)
 
 
 def detect_repo_license(repo_path: Path) -> dict:

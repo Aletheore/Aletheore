@@ -1560,3 +1560,10 @@ def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerr
     assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
         ("Pub", "http", None, "unknown")
     ]
+
+
+def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
+    from aletheore.licenses import _categorize_license_file_text
+
+    assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
+    assert categorize_license("GPLv3") == "copyleft-strong"
