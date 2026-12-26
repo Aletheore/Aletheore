@@ -1,0 +1,19 @@
+rules:
+  - id: javascript-swallowed-exception
+    languages: [javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-390"
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/390.html
+      fix: "This catch block discards the failure. Handle the expected error, add context, or rethrow it so callers can respond correctly."
+    message: >
+      This catch block appears to ignore the failure. Confirm the fallback is
+      intentional; otherwise handle the error, add context, or rethrow it.
+    pattern-either:
+      - pattern: |
+          try { ... } catch ($ERR) { }
+      - pattern: |
+          try { ... } catch { }

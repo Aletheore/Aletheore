@@ -1,0 +1,19 @@
+rules:
+  - id: rust-xss-taint
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      taint_source_models: [rust.cli_and_query_input]
+      taint_sanitizer_models: [rust.html_sanitizer]
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Sanitize untrusted values before placing them in an Actix HTML response."
+    message: Request data reaches an Actix HTML response; sanitize it for the HTML context.
+    pattern-sinks:
+      - pattern: HttpResponse::Ok().content_type("text/html").body($DATA)

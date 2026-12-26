@@ -1,7 +1,6 @@
 """Static links from generated protocol client calls to contract operations."""
 from __future__ import annotations
 
-import posixpath
 import re
 import posixpath
 from pathlib import Path
@@ -10,7 +9,6 @@ from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.api_protocols import _matching, _tokens
 
-_MAX_BYTES = 2 * 1024 * 1024
 _MAX_FILES = 50_000
 _MAX_LINKS = 50_000
 _RECEIVER = re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?:\.|->)\s*([A-Za-z_$][\w$]*)\s*(?:Async)?\s*\(")
@@ -361,9 +359,6 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         candidates_seen += 1
         rel = path.relative_to(repo).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                skipped.append({"file": rel, "reason": "file too large"})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None
@@ -607,49 +602,43 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
     calls, links, skipped, unresolved_imports = [], [], [], []
     documents_seen, operations_seen, truncated = 0, 0, False
     source_files = list(_iter_source_files(repo, ignored_paths))
-    graphql_sources = {}
-    for candidate in source_files:
-        if candidate.suffix.casefold() not in _GRAPHQL_SUFFIXES:
-            continue
-        rel = candidate.relative_to(repo).as_posix()
-        try:
-            if candidate.stat().st_size <= _MAX_BYTES:
-                data = read_bytes_or_none(candidate)
-                if data is not None:
-                    graphql_sources[rel] = data.decode("utf-8", "replace")
-        except OSError:
-            pass
-
-    source_set = set(graphql_sources)
+    graphql_paths: dict[str, Path] = {}
+    source_paths: dict[str, Path] = {}
+    graphql_imports: dict[str, list[str]] = {}
     fragment_candidates = {}
     source_fragment_candidates = {}
-    # Make standalone GraphQL documents importable from JS/TS modules too.
-    source_texts = dict(graphql_sources)
-    for relative, document_text in graphql_sources.items():
-        for name, definition in _graphql_fragment_definitions(document_text).items():
-            fragment_candidates.setdefault(name, []).append(definition)
-            source_fragment_candidates.setdefault(relative, {}).setdefault(name, []).append(definition)
-    # GraphQL documents are often kept in gql templates beside application
-    # source rather than in standalone .graphql files. Include those documents
-    # in the same uniqueness index so imported fragment spreads can resolve.
+    source_reexports: dict[str, list[tuple[str | None, str]]] = {}
+    source_imports: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {}
     for candidate in source_files:
-        if candidate.suffix.casefold() in _GRAPHQL_SUFFIXES:
-            continue
-        try:
-            if candidate.stat().st_size > _MAX_BYTES:
-                continue
-            data = read_bytes_or_none(candidate)
-        except OSError:
-            data = None
-        if data is None:
-            continue
-        text = data.decode('utf-8', 'replace')
         rel = candidate.relative_to(repo).as_posix()
-        source_texts[rel] = text
-        for document, _, _ in _graphql_documents(text, candidate.suffix.casefold()):
+        try:
+            data = read_bytes_or_none(candidate)
+            if data is None:
+                continue
+            text = data.decode("utf-8", "replace")
+        except OSError:
+            continue
+        if candidate.suffix.casefold() in _GRAPHQL_SUFFIXES:
+            graphql_paths[rel] = candidate
+            graphql_imports[rel] = _GRAPHQL_IMPORT.findall(text)
+            documents = (text,)
+        else:
+            source_paths[rel] = candidate
+            source_reexports[rel] = [
+                *((members, reference) for members, reference in _GRAPHQL_JS_REEXPORT.findall(text)),
+                *((None, reference) for reference in _GRAPHQL_JS_EXPORT_ALL.findall(text)),
+            ]
+            source_imports[rel] = (
+                _GRAPHQL_JS_IMPORT.findall(text),
+                _GRAPHQL_JS_DEFAULT_IMPORT.findall(text),
+            )
+            documents = (document for document, _, _ in _graphql_documents(text, candidate.suffix.casefold()))
+        for document in documents:
             for name, definition in _graphql_fragment_definitions(document).items():
                 fragment_candidates.setdefault(name, []).append(definition)
                 source_fragment_candidates.setdefault(rel, {}).setdefault(name, []).append(definition)
+    source_set = set(graphql_paths)
+    available_sources = source_set | set(source_paths)
     global_fragments = {name: definitions[0] for name, definitions in fragment_candidates.items() if len(definitions) == 1}
     ambiguous_fragments = {name for name, definitions in fragment_candidates.items() if len(definitions) > 1}
     source_fragments = {
@@ -681,13 +670,16 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                 return None
             options = [base] if Path(base).suffix else [base + ext for ext in extensions]
             options.extend(f'{base}/index{ext}' for ext in extensions)
-            return next((item for item in options if item in source_texts), None)
+            return next((item for item in options if item in available_sources), None)
 
-        source_text = source_texts.get(relative, '')
-        for match in _GRAPHQL_JS_REEXPORT.finditer(source_text):
-            members, reference = match.groups()
+        for members, reference in source_reexports.get(relative, ()):
             target = local_target(reference)
             if target is None:
+                continue
+            if members is None:
+                item = resolve_source_fragment(target, name, visiting | {key}, budget)
+                if item is not None:
+                    found.append(item)
                 continue
             for member in members.split(','):
                 parsed = re.fullmatch(r'\s*([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*', member)
@@ -695,16 +687,10 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                     item = resolve_source_fragment(target, parsed.group(1), visiting | {key}, budget)
                     if item is not None:
                         found.append(item)
-        for match in _GRAPHQL_JS_EXPORT_ALL.finditer(source_text):
-            target = local_target(match.group(1))
-            if target is not None:
-                item = resolve_source_fragment(target, name, visiting | {key}, budget)
-                if item is not None:
-                    found.append(item)
         unique = {repr(item): item for item in found}
         return next(iter(unique.values())) if len(unique) == 1 else None
 
-    def imported_source_fragments(relative, source_text):
+    def imported_source_fragments(relative):
         """Resolve named local JS/TS imports through local barrel re-exports."""
         fragments = {}
         extensions = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts',
@@ -717,10 +703,10 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                 return None
             options = [base] if Path(base).suffix else [base + ext for ext in extensions]
             options.extend(f'{base}/index{ext}' for ext in extensions)
-            return next((item for item in options if item in source_texts), None)
+            return next((item for item in options if item in available_sources), None)
 
-        for match in _GRAPHQL_JS_IMPORT.finditer(source_text):
-            module, reference = match.groups()
+        named_imports, default_imports = source_imports.get(relative, ([], []))
+        for module, reference in named_imports:
             target = resolve_import_target(reference)
             if target is None:
                 continue
@@ -731,8 +717,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                     definition = resolve_source_fragment(target, original)
                     if definition is not None:
                         fragments[local] = definition
-        for match in _GRAPHQL_JS_DEFAULT_IMPORT.finditer(source_text):
-            local, reference = match.groups()
+        for local, reference in default_imports:
             target = resolve_import_target(reference)
             if target is None:
                 continue
@@ -748,8 +733,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
     def imported_fragments(relative, visiting=frozenset(), budget=None):
         budget = [0] if budget is None else budget
         fragments = {}
-        text = graphql_sources.get(relative, "")
-        for reference in _GRAPHQL_IMPORT.findall(text):
+        for reference in graphql_imports.get(relative, ()):
             if reference.startswith(("/", "\\")) or "\\" in reference:
                 unresolved_imports.append({"file": relative, "reference": reference, "reason": "import must be repository-relative"})
                 continue
@@ -770,17 +754,13 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                 unresolved_imports.append({"file": relative, "reference": reference, "reason": "fragment import limit reached"})
                 break
             fragments.update(imported_fragments(target, visiting | {target}, budget))
-            fragments.update(_graphql_fragment_definitions(graphql_sources[target]))
+            fragments.update(source_fragments.get(target, {}))
         return fragments
 
     for path in source_files:
         suffix = path.suffix.casefold()
         rel = path.relative_to(repo).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                if suffix in _GRAPHQL_SUFFIXES:
-                    skipped.append({"file": rel, "reason": "file too large"})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None
@@ -793,7 +773,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
         if suffix in _GRAPHQL_SUFFIXES:
             imported.update(imported_fragments(rel, frozenset({rel})))
         else:
-            imported.update(imported_source_fragments(rel, text))
+            imported.update(imported_source_fragments(rel))
         for document, line_offset, source_kind in _graphql_documents(text, suffix):
             documents_seen += 1
             unresolved_spreads = []

@@ -30,6 +30,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from aletheore.council.accounts import AccountError, AccountService
 from aletheore.council.bundle_store import OBJECT_MAGIC, OBJECT_MIN, OBJECT_SLACK, ROOM_RE
 from aletheore.council.identity import PublicIdentity, safety_words
+from aletheore.council.http_body import read_request_body_limited
 from aletheore.council.envelope import HostOnlyError, check_envelope
 from aletheore.council.protocol import (
     MAX_BODY_BYTES,
@@ -279,7 +280,7 @@ def create_app(
 
     if accounts is not None:
         async def json_body(request: Request, limit: int = 8192) -> dict:
-            raw = await request.body()
+            raw = await read_request_body_limited(request, limit, "request too large")
             if len(raw) > limit:
                 raise HTTPException(status_code=413, detail="request too large")
             try:
@@ -545,9 +546,7 @@ def create_app(
         via_session = bool(getattr(request.state, "via_session", False))
         if not ROOM_RE.match(room_id) or room_id in (".", ".."):
             raise HTTPException(status_code=422, detail="invalid room id")
-        raw_body = await request.body()
-        if len(raw_body) > 4096:
-            raise HTTPException(status_code=413, detail="request too large")
+        raw_body = await read_request_body_limited(request, 4096, "request too large")
         try:
             body = json.loads(raw_body)
         except (ValueError, RecursionError):
@@ -595,7 +594,7 @@ def create_app(
     async def add_member(room_id: str, request: Request) -> dict:
         await run_in_threadpool(room_for, room_id, await awho(request), True)
         try:
-            body = json.loads(await request.body())
+            body = json.loads(await read_request_body_limited(request, 4096, "request too large"))
         except (ValueError, RecursionError):
             raise HTTPException(status_code=422, detail="body must be JSON")
         who_to = body.get("participant") if isinstance(body, dict) else None
@@ -650,12 +649,7 @@ def create_app(
         info = await run_in_threadpool(room_info_for, room_id, me)
         host, encrypted = info.host, info.crypto == "e2e-v1"
         limit = (MAX_ENVELOPE_BYTES if encrypted else MAX_BODY_BYTES) + 4096
-        declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > limit:
-            raise HTTPException(status_code=413, detail="event too large")
-        raw_bytes = await request.body()
-        if len(raw_bytes) > limit:
-            raise HTTPException(status_code=413, detail="event too large")
+        raw_bytes = await read_request_body_limited(request, limit, "event too large")
         try:
             raw = json.loads(raw_bytes)
         except (ValueError, RecursionError):

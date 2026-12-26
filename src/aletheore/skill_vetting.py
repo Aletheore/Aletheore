@@ -39,6 +39,7 @@ from pathlib import Path
 
 import yaml
 
+from aletheore import safe_yaml
 from aletheore.secrets import find_secrets
 
 ALLOWED_LICENSES = frozenset({"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"})
@@ -227,7 +228,7 @@ def vet_skill_directory(skill_dir: Path) -> list[VettingFailure]:
         text = skill_md.read_text(encoding="utf-8")
         match = _FRONTMATTER.match(text)
         if match is not None:
-            frontmatter = yaml.safe_load(match.group(1))
+            frontmatter = safe_yaml.safe_load(match.group(1))
             body = match.group(2)
             if isinstance(frontmatter, dict):
                 license_id = frontmatter.get("license")

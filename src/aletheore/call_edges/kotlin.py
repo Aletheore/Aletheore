@@ -1202,6 +1202,9 @@ class _Walker:
     def callee(self, call: Node, env: _Scope, depth: int = 0):
         src = self.src
         c0 = call.children[0] if call.children else None
+        if c0 is not None and c0.type == "unary_expression" and _t(src, c0).lstrip().startswith("!") and c0.named_children \
+                and c0.named_children[-1].type == "identifier":
+            c0 = c0.named_children[-1]  # the grammar reads `!f(x)` as `(!f)(x)`: the callee is still `f`
         va = next((x for x in call.children if x.type == "value_arguments"), None)
         nargs = len(va.named_children) if va is not None else 0
         if any(x.type == "annotated_lambda" for x in call.children):

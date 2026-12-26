@@ -77,6 +77,19 @@ from aletheore.evidence import (
 from aletheore.git_exec import git_executable
 from aletheore.git_intel.analyzer import GIT_ANALYSIS_RESOURCE_EXIT_CODE, GitAnalysisError
 from aletheore.healthcheck import is_healthy_status, run_healthcheck, save_healthcheck
+from aletheore.dast import (
+    MAX_DAST_TIMEOUT_SECONDS,
+    load_access_rules,
+    load_openapi_endpoints,
+    load_request_bodies,
+    merge_endpoints,
+    run_dast,
+    save_dast,
+    save_dast_sarif,
+)
+from aletheore.nuclei_import import import_nuclei_jsonl
+from aletheore.dynamic_template_runner import run_dynamic_template_scan
+from aletheore.prowler_import import import_prowler_ocsf
 from aletheore.evidence_diff import real_new_secrets, vulnerability_check_skipped_in
 from aletheore.history import compute_diff, list_snapshots, save_snapshot, to_sarif
 from aletheore.managed_audit_client import ManagedAuditError, run_managed_audit_request
@@ -444,6 +457,7 @@ def _print_query_result(result: object) -> None:
 
 _COMMAND_SUMMARIES = [
     ("scan", "run the scanner, write evidence, no LLM call"),
+    ("dast", "run bounded dynamic checks against an authorized web or API target"),
     ("demo", "take a guided tour of scans, queries and coding-agent evidence"),
     ("audit", "scan, then have a coding agent write a grounded report"),
     ("index", "build the semantic search index used by 'query search-codebase' and 'query answer'"),
@@ -487,19 +501,22 @@ _PICKER_ONLY_SUMMARIES = [
     ("config", "manage local CLI preferences, such as crash reporting"),
     ("skill-hub", "alias for the Hallbook skills command group"),
     ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
-    ("query-dataflow", "show imported source-to-sink paths, optionally filtered by file or line"),
+    ("query-dataflow", "show scan-graph and imported source-to-sink paths, optionally filtered by file or line"),
+    ("dataflow-edges", "show argument-to-parameter and return-to-caller edges across resolved calls"),
     ("intent", "show blame-linked commit and ADR context for current symbols"),
     ("messaging", "show statically matched message producer and consumer destinations"),
     ("service-graph", "map dependencies between already-scanned repositories"),
+    ("cloud-report", "import a bounded, redacted cloud-posture report"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
+        ["scan", "dast", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "cloud-report"],
         ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "coverage-diff"],
     ),
-    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
@@ -711,8 +728,17 @@ def _scan(
     scip_paths: list[Path] | None = None,
     trust_repo_indexes: bool = False,
     scip_auto: bool | None = None,
+    check_language_tools: bool = False,
+    prowler_report_path: str | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
+    cloud_posture = None
+    if prowler_report_path is not None:
+        try:
+            cloud_posture = import_prowler_ocsf(Path(prowler_report_path).expanduser().resolve())
+        except (OSError, ValueError, RuntimeError) as exc:
+            _stderr_console.print(_markup('[bold red]error:[/bold red] cloud-posture report: {}', exc))
+            return 1, {}, repo
     (
         resolved_vulnerabilities, resolved_git_history, resolved_licenses,
         resolved_endpoints, resolved_schema, resolved_static_analysis,
@@ -756,9 +782,12 @@ def _scan(
                 repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
                 resolved_static_analysis, resolved_bearer, resolved_joern, progress, edit_gitignore, [*(scip_paths or []), *auto_paths],
                 trust_repo_indexes, resolved_infrastructure,
+                check_language_tools=check_language_tools,
             )
         if coverage_evidence is not None:
             evidence["coverage"] = coverage_evidence
+        if cloud_posture is not None:
+            evidence.setdefault("security", {})["cloud_posture"] = cloud_posture
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
@@ -775,14 +804,160 @@ def _scan(
         )
         return 1, {}, repo
     result_lines = [f"Evidence written to {evidence_path}", f"Snapshot saved to {snapshot_path}"]
+    reachability_line = _sca_reachability_summary(evidence)
+    if reachability_line:
+        result_lines.append(reachability_line)
+    result_lines.extend(_static_analysis_result_lines(evidence))
     if evidence.get("security", {}).get("secrets", {}).get("history_scan_timed_out"):
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
     result_lines.extend(_scip_result_lines(evidence))
+    if cloud_posture is not None:
+        result_lines.append(
+            f"Cloud posture report: {cloud_posture['summary']['failed_checks_imported']} failed check(s) imported as hints"
+        )
     result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _sca_reachability_summary(evidence: dict) -> str | None:
+    """Show graph-backed SCA usage counts in the normal scan CLI."""
+    findings = (
+        evidence.get("security", {})
+        .get("dependency_vulnerabilities", {})
+        .get("findings", [])
+    )
+    if not isinstance(findings, list):
+        return None
+    supported_order = ("go", "npm", "crates.io", "pypi", "maven", "nuget", "packagist", "rubygems", "swifturl")
+    supported_ecosystems = set(supported_order)
+    groups: dict[str, list[str]] = {}
+    for item in findings:
+        if not isinstance(item, dict) or not isinstance(item.get("reachability"), dict):
+            continue
+        ecosystem = str(item.get("ecosystem") or "unknown").casefold()
+        status = str(item["reachability"].get("status") or "unknown")
+        groups.setdefault(ecosystem, []).append(status)
+    if not groups:
+        return None
+    labels_by_ecosystem = {
+        "go": (
+            ("reachable", "reachable"),
+            ("conditionally_reachable", "conditionally reachable"),
+            ("referenced_unresolved", "referenced; reachability unresolved"),
+            ("no_static_reference", "no static reference found"),
+            ("unknown", "unknown"),
+        ),
+        "npm": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "crates.io": (
+            ("vulnerable_symbol_reachable", "route-reachable affected functions"),
+            ("vulnerable_symbol_unresolved", "affected function calls with unresolved reachability"),
+            ("no_static_vulnerable_symbol_call", "no listed affected function call found"),
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "pypi": (
+            ("vulnerable_symbol_reachable", "route-reachable affected functions"),
+            ("vulnerable_symbol_call_unresolved", "affected API calls with unresolved reachability"),
+            ("no_static_affected_symbol_call", "no listed affected API call found"),
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "maven": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "nuget": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no exact-namespace package call found"),
+            ("unknown", "unknown"),
+        ),
+        "packagist": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct autoloaded package call found"),
+            ("unknown", "unknown"),
+        ),
+        "rubygems": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct package call found"),
+            ("unknown", "unknown"),
+        ),
+        "swifturl": (
+            ("package_call_reachable", "route-reachable package calls"),
+            ("package_call_unresolved", "package calls with unresolved route reachability"),
+            ("no_static_package_call", "no direct module-qualified package call found"),
+            ("unknown", "unknown"),
+        ),
+    }
+    parts = []
+    for ecosystem in supported_order:
+        statuses = groups.get(ecosystem, [])
+        if not statuses:
+            continue
+        counts = {status: statuses.count(status) for status, _ in labels_by_ecosystem[ecosystem]}
+        summary = ", ".join(
+            f"{counts[key]} {label}" for key, label in labels_by_ecosystem[ecosystem] if counts[key]
+        )
+        parts.append(f"{ecosystem} {summary}")
+    for ecosystem in sorted(set(groups) - supported_ecosystems):
+        unknown = groups[ecosystem].count("unknown")
+        if unknown:
+            parts.append(f"{ecosystem} {unknown} unknown (no reachability adapter)")
+    return f"SCA reachability: {'; '.join(parts)} (advisory findings retained)"
+
+
+def _static_analysis_result_lines(evidence: dict) -> list[str]:
+    """Show finding tiers and concrete scanner omissions in the normal scan CLI."""
+    security = evidence.get("security") if isinstance(evidence, dict) else None
+    static = security.get("static_analysis") if isinstance(security, dict) else None
+    if not isinstance(static, dict) or static.get("checked") is not True:
+        return []
+    tier_counts = static.get("tier_counts")
+    tier_counts = tier_counts if isinstance(tier_counts, dict) else {}
+    counts = {
+        tier: value if type(value) is int and value >= 0 else 0
+        for tier, value in (
+            ("HIGH", tier_counts.get("HIGH")),
+            ("MEDIUM", tier_counts.get("MEDIUM")),
+            ("INFO", tier_counts.get("INFO")),
+        )
+    }
+    raw_skipped = static.get("tools_skipped")
+    skipped = raw_skipped if isinstance(raw_skipped, list) else []
+    skip_label = f"; {len(skipped)} scanner skip(s)" if skipped else ""
+    raw_guarded = static.get("guarded_flows")
+    guarded_count = len(raw_guarded) if isinstance(raw_guarded, list) else 0
+    guarded_label = f"; {guarded_count} proven-safe flow(s)" if guarded_count else ""
+    lines = [
+        f"Static analysis: {counts['HIGH']} HIGH, {counts['MEDIUM']} MEDIUM, "
+        f"{counts['INFO']} INFO{skip_label}{guarded_label}"
+    ]
+    for item in skipped[:3]:
+        if isinstance(item, dict):
+            tool = str(item.get("tool") or "scanner")[:80]
+            reason = str(item.get("reason") or "coverage unavailable")[:300]
+            lines.append(f"Skipped: {tool}: {reason}")
+        else:
+            lines.append(f"Skipped: {str(item)[:300]}")
+    if len(skipped) > 3:
+        lines.append(f"{len(skipped) - 3} more scanner skip(s); see .aletheore/air.json")
+    return lines
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
@@ -808,7 +983,8 @@ def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tup
 
 
 def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
-                          edit_gitignore, scip_paths, trust_repo_indexes=False, infrastructure=False):
+                          edit_gitignore, scip_paths, trust_repo_indexes=False, infrastructure=False,
+                          check_language_tools=False):
     return scan_repository(
         repo,
         check_vulnerabilities=vulnerabilities,
@@ -820,6 +996,7 @@ def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoint
         run_bearer=bearer,
         run_joern=joern,
         run_infrastructure=infrastructure,
+        run_language_tools=check_language_tools,
         progress=progress or _make_progress_printer(),
         edit_gitignore=edit_gitignore,
         scip_paths=scip_paths,
@@ -905,6 +1082,7 @@ def _audit(
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
     check_infrastructure: bool | None = None,
+    prowler_report_path: str | None = None,
 ) -> int:
     if forced_agent is not None:
         # Fail before the (slow) scan, not after it: a mistyped or missing agent
@@ -924,6 +1102,7 @@ def _audit(
         repo_path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
         check_infrastructure=check_infrastructure,
+        prowler_report_path=prowler_report_path,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -994,6 +1173,7 @@ def _managed_audit(
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
     check_infrastructure: bool | None = None,
+    prowler_report_path: str | None = None,
 ) -> int:
     resolved_token = token or get_api_key(
         "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
@@ -1013,6 +1193,7 @@ def _managed_audit(
         check_bearer,
         check_joern,
         check_infrastructure=check_infrastructure,
+        prowler_report_path=prowler_report_path,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -1642,6 +1823,209 @@ def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
     return 0
 
 
+def _dast(
+    repo_path: str,
+    base_url: str,
+    timeout: float,
+    openapi_spec: str | None = None,
+    header_options: list[str] | None = None,
+    output_format: str = "json",
+    output_path: str | None = None,
+    crawl: bool = False,
+    max_pages: int = 50,
+    max_depth: int = 2,
+    allow_write_methods: bool = False,
+    request_bodies_path: str | None = None,
+    role_header_options: list[str] | None = None,
+    access_rules_path: str | None = None,
+    render_javascript: bool = False,
+    nuclei_report_path: str | None = None,
+    run_template_checks: bool = False,
+    template_scan_timeout: int = 90,
+) -> int:
+    repo = Path(repo_path).resolve()
+    if output_format not in {"json", "sarif"}:
+        print("error: --format must be 'json' or 'sarif'", file=sys.stderr)
+        return 1
+    if allow_write_methods != (request_bodies_path is not None):
+        print("error: --allow-write-methods and --request-bodies must be supplied together", file=sys.stderr)
+        return 1
+    request_bodies = None
+    if request_bodies_path is not None:
+        try:
+            request_bodies = load_request_bodies(Path(request_bodies_path).expanduser().resolve())
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    if bool(role_header_options) != (access_rules_path is not None):
+        print("error: --role-header and --access-rules must be supplied together", file=sys.stderr)
+        return 1
+    role_headers: dict[str, dict[str, str]] = {}
+    for option in role_header_options or []:
+        role, separator, header = option.partition("=")
+        if separator and role.strip() and not header:
+            role_headers.setdefault(role.strip(), {})
+            continue
+        name, header_separator, value = header.partition(":")
+        if not separator or not header_separator or not role.strip() or not name.strip():
+            print("error: each --role-header must use 'role=Name: value' format", file=sys.stderr)
+            return 1
+        role = role.strip()
+        name = name.strip()
+        if name.lower() in {existing.lower() for existing in role_headers.get(role, {})}:
+            print(f"error: duplicate header for role {role!r}", file=sys.stderr)
+            return 1
+        role_headers.setdefault(role, {})[name] = value.strip()
+    access_rules = None
+    if access_rules_path is not None:
+        try:
+            access_rules = load_access_rules(Path(access_rules_path).expanduser().resolve())
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    spec_endpoints: list[dict] = []
+    if openapi_spec is not None:
+        try:
+            spec_endpoints = load_openapi_endpoints(
+                Path(openapi_spec).expanduser().resolve(),
+                include_write_methods=allow_write_methods,
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    try:
+        evidence = load_evidence(repo)
+    except FileNotFoundError as exc:
+        if openapi_spec is None and not crawl:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        endpoints = spec_endpoints
+    except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    else:
+        static_endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+        endpoints = merge_endpoints(static_endpoints, spec_endpoints)
+    headers: dict[str, str] = {}
+    for option in header_options or []:
+        name, separator, value = option.partition(":")
+        if not separator or not name.strip():
+            print("error: each --header must use 'Name: value' format", file=sys.stderr)
+            return 1
+        name = name.strip()
+        if name.lower() in {key.lower() for key in headers}:
+            print(f"error: duplicate --header name {name!r}", file=sys.stderr)
+            return 1
+        headers[name] = value.strip()
+    nuclei_import = None
+    if nuclei_report_path is not None:
+        try:
+            nuclei_import = import_nuclei_jsonl(
+                Path(nuclei_report_path).expanduser().resolve(), base_url
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    try:
+        result = run_dast(
+            endpoints,
+            base_url,
+            timeout=timeout,
+            headers=headers,
+            crawl=crawl,
+            render_javascript=render_javascript,
+            max_pages=max_pages,
+            max_depth=max_depth,
+            allow_write_methods=allow_write_methods,
+            request_bodies=request_bodies,
+            role_headers=role_headers or None,
+            access_rules=access_rules,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if nuclei_import is not None:
+        result["findings"].extend(nuclei_import["findings"])
+        result["template_report"] = nuclei_import["summary"]
+    if run_template_checks:
+        template_scan = run_dynamic_template_scan(base_url, timeout=template_scan_timeout)
+        result["findings"].extend(template_scan.get("findings", []))
+        result["template_scan"] = template_scan.get("summary", {
+            "checked": False,
+            "reason": template_scan.get("reason"),
+            "findings_imported": 0,
+            "out_of_scope_ignored": 0,
+        })
+    if output_format == "sarif":
+        output = save_dast_sarif(result, repo, Path(output_path) if output_path else None)
+    else:
+        output = save_dast(result, repo, output_path=Path(output_path) if output_path else None)
+    print(f"DAST results saved to {output}")
+    if result.get("template_report"):
+        imported = result["template_report"]
+        print(
+            "Imported {} in-scope template finding(s); ignored {} out-of-scope result(s).".format(
+                imported["findings_imported"], imported["out_of_scope_ignored"]
+            )
+        )
+    if result.get("template_scan"):
+        template_summary = result["template_scan"]
+        if template_summary.get("checked"):
+            print(f"Extended HTTP checks imported {template_summary.get('findings_imported', 0)} in-scope finding(s).")
+        else:
+            print(f"Extended HTTP checks were not completed: {template_summary.get('reason') or 'unknown error'}.")
+    if result["truncated"]:
+        print("Route coverage capped at 200 endpoints.")
+    if result.get("crawl", {}).get("enabled"):
+        crawl_mode = "JavaScript-rendered" if result["crawl"].get("javascript_rendering") else "same-origin HTML"
+        print(f"Crawled {result['crawl']['pages_visited']} {crawl_mode} page(s).")
+        if result["crawl"]["truncated"]:
+            print("Crawl stopped at a configured page, link, or browser-request limit.")
+        if result["crawl"].get("browser_requests_truncated"):
+            print("Rendered browser request limit reached.")
+        if result["crawl"].get("state_changing_links_skipped"):
+            print(f"Did not follow {len(result['crawl']['state_changing_links_skipped'])} link(s) that look like sign-out or delete actions.")
+        if result["crawl"].get("response_truncations"):
+            print(f"{result['crawl']['response_truncations']} page response(s) were capped at 64 KiB.")
+    if not result["results"]:
+        print("No concrete routes were found. Run `aletheore scan`, provide an OpenAPI spec, or enable `--crawl`.")
+        return 1 if run_template_checks and not result.get("template_scan", {}).get("checked") else 0
+    route_count = result.get("routes_considered", len(result["results"]))
+    skipped_routes = result.get("routes_skipped", 0)
+    print(f"Checked {route_count} route(s); {skipped_routes} skipped; {len(result['findings'])} observations.")
+    print(
+        f"Requests attempted: {result.get('requests_attempted', 0)}; query probes: "
+        f"{result.get('query_probes_attempted', 0)}/{result.get('query_probes_planned', 0)}; "
+        f"active checks skipped after missing-method responses: "
+        f"{result.get('active_check_routes_skipped', 0)}; response truncations: "
+        f"{result.get('response_truncations', 0)}."
+    )
+    if result.get("write_methods_enabled"):
+        print(
+            f"Explicit write probes: {result.get('write_operations_probed', 0)} operation(s), "
+            f"{result.get('write_request_count', 0)} request(s)."
+        )
+        if result.get("body_fields_unprobed", 0):
+            print(
+                f"Request body probe limit left {result['body_fields_unprobed']} field(s) untested; "
+                "review the endpoint result for affected routes."
+            )
+    if result.get("authorization_rules_checked"):
+        print(
+            f"Authorization checks: {result['authorization_rules_checked']} rule(s), "
+            f"{result.get('authorization_role_requests', 0)} role request(s)."
+        )
+    for finding in result["findings"]:
+        location = f"{finding.get('method') or 'GET'} {finding.get('path') or '/'}"
+        print(f"[{finding['severity'].upper()}] {location}: {finding['message']}")
+    errors = sum(bool(entry.get("error")) for entry in result["results"])
+    if errors:
+        print(f"{errors} route(s) could not be reached.")
+    if run_template_checks and not result.get("template_scan", {}).get("checked"):
+        return 1
+    return 0
+
+
 def _healthcheck_summary(
     result: dict, checked: int, healthy: int, unhealthy: int, unreachable: int, skipped: int = 0
 ) -> dict:
@@ -2184,7 +2568,7 @@ def _write_toml_mcp_client_config(
         try:
             toml_text, newline, bom = _read_config_text(config_path)
             data = tomllib.loads(toml_text)
-        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
             return f"skipped (existing file is not valid TOML): {config_path}", False
         if not isinstance(data, dict):
             return f"skipped (existing file's top level is not a TOML table): {config_path}", False
@@ -2757,6 +3141,7 @@ _COMMAND_PROMPTS = {
     "diff": ["Baseline evidence file (old air.json)", "Evidence file to compare (new air.json)"],
     "verify": ["Report to check (path to a markdown file)"],
     "healthcheck": ["Base URL of the running server (for example http://localhost:8000)"],
+    "dast": ["Base URL of the application you are authorized to assess"],
     "locate": ["Symbol or definition to find"],
     "usages": ["Symbol to find usages of"],
     "facts": ["File path or function name to show facts for (run `aletheore scan` first)"],
@@ -2769,8 +3154,9 @@ _COMMAND_PROMPTS = {
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
     "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
+    "cloud-report": ["Redacted cloud posture report file (JSON)"],
 }
-_COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
+_COMMAND_HELP = ("mcp", "council", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -2861,6 +3247,8 @@ def _command_group_flow(path: list[str], group, kwargs: dict, pause=None) -> boo
 def _command_args(name: str, answers: list[str]) -> list[str]:
     if name == "healthcheck":
         return ["healthcheck", ".", "--base-url", answers[0]]
+    if name == "dast":
+        return ["dast", ".", "--base-url", answers[0], "--crawl"]
     separator = ["--"] if any(answer.startswith("-") for answer in answers) else []
     return [name, *separator, *answers]
 
@@ -3200,8 +3588,8 @@ def audit(
     check_vulnerabilities: Optional[bool] = typer.Option(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
-        help="OSV.dev dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks)",
+        help="Dependency-vulnerability check (on by default, or set by "
+        ".aletheore.json's disabled_checks); Go/RustSec affected-symbol and PyPI affected-import reachability plus npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3249,12 +3637,23 @@ def audit(
     check_infrastructure: Optional[bool] = typer.Option(
         None,
         "--check-infrastructure/--no-check-infrastructure",
-        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+        help="include opt-in local infrastructure checks when installed; no cloud-account scan",
+    ),
+    cloud_posture_report: Optional[str] = typer.Option(
+        None, "--cloud-posture-report",
+        help="import an operator-run JSON-OCSF posture report into AIR; does not run a cloud scan",
+    ),
+    legacy_cloud_posture_report: Optional[str] = typer.Option(
+        None, "--prowler-report", hidden=True, help="legacy alias for --cloud-posture-report",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
     _workspace_guard(path, yes)
+    if cloud_posture_report is not None and legacy_cloud_posture_report is not None:
+        console.print("[bold red]error:[/bold red] use only one cloud-posture report option")
+        raise typer.Exit(code=1)
+    cloud_posture_report = cloud_posture_report or legacy_cloud_posture_report
     if managed:
         if agent is not None:
             console.print(
@@ -3274,6 +3673,7 @@ def audit(
                 check_bearer,
                 check_joern,
                 check_infrastructure,
+                cloud_posture_report,
             )
         )
     if token is not None:
@@ -3283,7 +3683,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
-        check_infrastructure,
+        check_infrastructure, cloud_posture_report,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -3298,8 +3698,8 @@ def scan(
     check_vulnerabilities: Optional[bool] = typer.Option(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
-        help="OSV.dev dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks)",
+        help="Dependency-vulnerability check (on by default, or set by "
+        ".aletheore.json's disabled_checks); Go/RustSec affected-symbol and PyPI affected-import reachability plus npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3340,14 +3740,27 @@ def scan(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include the CFG-based asymmetric-cache-trust query (Go only) in static "
-        "analysis - opt-in, off by default with no prompt: requires its separate install "
-        "separately, and a CPG build is real per-scan JVM/parsing cost",
+        help="include bounded cross-file CPG taint and the Go cache-trust query in static analysis "
+        "(Go, C/C++, C#, Java, JavaScript/TypeScript, Kotlin, PHP, Python, Ruby, Rust, Swift) - "
+        "opt-in, off by default with no prompt: requires a compatible Joern toolchain, and CPG builds "
+        "add per-scan JVM/parsing cost",
     ),
     check_infrastructure: Optional[bool] = typer.Option(
         None,
         "--check-infrastructure/--no-check-infrastructure",
-        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+        help="include opt-in local infrastructure checks when installed; no cloud-account scan",
+    ),
+    cloud_posture_report: Optional[str] = typer.Option(
+        None, "--cloud-posture-report",
+        help="import an operator-run JSON-OCSF posture report into AIR; does not run a cloud scan",
+    ),
+    legacy_cloud_posture_report: Optional[str] = typer.Option(
+        None, "--prowler-report", hidden=True, help="legacy alias for --cloud-posture-report",
+    ),
+    check_language_tools: bool = typer.Option(
+        False,
+        "--check-language-tools",
+        help="include installed, language-specific compiler and linter checks in static analysis (opt-in)",
     ),
     coverage: Optional[str] = typer.Option(
         None,
@@ -3396,16 +3809,25 @@ def scan(
             state = "CONDITIONAL" if entry["enabled"] else "DISABLED / UNAVAILABLE"
             console.print(f"\n{state}: {entry['service']}", markup=False)
             console.print(entry["sends"], markup=False)
+            domains = entry.get("domains", [])
+            if domains:
+                console.print("Python DNS domains: " + ", ".join(domains), markup=False)
             console.print(f"Disable: {entry['disable']}", markup=False)
         console.print(
             "\nEnabled paths may make requests; exact counts depend on inputs and caches. "
             "Aletheore's deterministic core does not upload source or air.json. "
             "External scanner behavior depends on its installation and configuration; "
-            "this is not a firewall or a packet trace. Audit, index, and healthcheck "
+            "Python DNS lookups are recorded and compared with configured service domains, but this is not a firewall "
+            "or a complete packet trace. Native child-process traffic and cached DNS resolutions are outside that comparison. "
+            "Audit, index, healthcheck, and DAST "
             "have separate network behavior.", markup=False,
         )
         return
     _workspace_guard(path, yes)
+    if cloud_posture_report is not None and legacy_cloud_posture_report is not None:
+        console.print("[bold red]error:[/bold red] use only one cloud-posture report option")
+        raise typer.Exit(code=1)
+    cloud_posture_report = cloud_posture_report or legacy_cloud_posture_report
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
@@ -3413,6 +3835,8 @@ def scan(
         scip_paths=[p.resolve() for p in exact_index or []],
         trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
         scip_auto=exact_edges,
+        check_language_tools=check_language_tools,
+        prowler_report_path=cloud_posture_report,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -4545,7 +4969,7 @@ def ingest_sarif(
                            "stored": ".aletheore/dataflow.json"}, ensure_ascii=False))
 
 
-@app.command(help="show imported source-to-sink paths, optionally filtered by file or line")
+@app.command(help="show scan-graph and imported source-to-sink paths, optionally filtered by file or line")
 def query_dataflow(
     target: Optional[str] = typer.Argument(None, help="file path or file:line to match"),
     path: str = typer.Option(".", "--path", help="repository path"),
@@ -4569,6 +4993,102 @@ def query_dataflow(
         typer.echo(f"{index}. {row.get('tool')}:{row.get('rule_id')} {chain}")
         if row.get("message"):
             typer.echo(f"   {row['message']}")
+        guard = row.get("guard")
+        if isinstance(guard, dict) and isinstance(guard.get("status"), str):
+            typer.echo(f"   Guard proof: {guard['status']}")
+        for hop in row.get("hops") or []:
+            bindings = hop.get("bindings") if isinstance(hop, dict) else None
+            if not isinstance(bindings, list) or not bindings:
+                continue
+            parts = []
+            for item in bindings[:8]:
+                if not isinstance(item, dict):
+                    continue
+                parameter = item.get("parameter") or "(no parameter)"
+                parts.append(f"{str(item.get('argument') or '?')[:60]} -> {str(parameter)[:60]} [{item.get('status') or 'unknown'}]")
+            complete = "" if hop.get("bindings_complete") else " (incomplete)"
+            typer.echo(f"   {hop.get('file')}:{hop.get('line') or '?'} binds {', '.join(parts)}{complete}")
+
+
+@app.command("dataflow-edges", help="show argument-to-parameter and return-to-caller edges across resolved calls")
+def dataflow_edges(
+    target: Optional[str] = typer.Argument(None, help="file, function name, or FILE:LINE to match"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    language: list[str] = typer.Option([], "--language", "-l", help="only this language; repeatable"),
+    status: Optional[str] = typer.Option(None, "--status", help="only edges with this status: exact, inferred or unknown"),
+    kind: Optional[str] = typer.Option(None, "--kind", help="only this kind: argument, receiver, return or call"),
+    follow: Optional[str] = typer.Option(None, "--from", help="FILE:LINE of a call: follow its values across functions"),
+    max_hops: int = typer.Option(12, "--max-hops", min=1, max=64, help="longest path --from follows"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    from aletheore.static_analysis.graph_dataflow_edges import (
+        LANGUAGES,
+        export_dataflow_edges,
+        filter_records,
+        trace,
+    )
+
+    if status not in {None, "exact", "inferred", "unknown"}:
+        print("error: --status must be exact, inferred or unknown", file=sys.stderr)
+        raise typer.Exit(code=2)
+    if kind not in {None, "argument", "receiver", "return", "call"}:
+        print("error: --kind must be argument, receiver, return or call", file=sys.stderr)
+        raise typer.Exit(code=2)
+    unknown_languages = sorted(set(language) - set(LANGUAGES))
+    if unknown_languages:
+        print(f"error: unsupported language(s) {', '.join(unknown_languages)}; choose from {', '.join(LANGUAGES)}",
+              file=sys.stderr)
+        raise typer.Exit(code=2)
+    repo = Path(path).resolve()
+    if not repo.is_dir():
+        print(f"error: {path} is not a directory", file=sys.stderr)
+        raise typer.Exit(code=1)
+    document = export_dataflow_edges(repo, languages=language or None)
+    if follow is not None:
+        try:
+            result = trace(document, follow, max_hops=max_hops)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            raise typer.Exit(code=2)
+        if as_json:
+            typer.echo(json.dumps(result, ensure_ascii=False))
+            return
+        typer.echo(f"{len(result['paths'])} data-flow path(s) from {follow}")
+        for index, row in enumerate(result["paths"], 1):
+            typer.echo(f"{index}. weakest link: {row['weakest']}")
+            for hop in row["hops"]:
+                typer.echo("   " + _dataflow_edge_line(hop))
+        for stop in result["stops"]:
+            unknown = stop["unknown"]
+            where = unknown.get("call") or {}
+            typer.echo(f"stopped at {where.get('file')}:{where.get('line')}: {unknown['reason']} ({unknown.get('detail', '')})")
+        return
+    result = filter_records(document, target, status, kind)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    typer.echo(f"{len(result['edges'])} data-flow edge(s), {len(result['unknown'])} unknown")
+    for record in result["edges"]:
+        typer.echo(_dataflow_edge_line(record))
+    for record in result["unknown"]:
+        where = record.get("call") or {}
+        candidates = ", ".join(f"{item['function']} ({item['file']}:{item['line']})" for item in record.get("candidates", []))
+        typer.echo(f"unknown {record['kind']} at {where.get('file')}:{where.get('line')}: {record['reason']}"
+                   + (f"; candidates: {candidates}" if candidates else "")
+                   + (f"; {record['detail']}" if record.get("detail") else ""))
+    if result["coverage"]["truncated"]:
+        typer.echo(f"note: stopped after {result['coverage']['limit']} records")
+
+
+def _dataflow_edge_line(record: dict) -> str:
+    frm, to = record.get("from") or {}, record.get("to") or {}
+    if record["kind"] == "return":
+        use = to.get("binding", "")
+        targets = ", ".join(to.get("targets") or [])
+        return (f"[{record['status']}] return {frm.get('expression')!r} from {frm.get('function')} ({frm.get('file')}:"
+                f"{frm.get('line')}) -> {use}{(' ' + targets) if targets else ''} at {to.get('file')}:{to.get('line')}")
+    return (f"[{record['status']}] {record['kind']} {frm.get('expression')!r} at {frm.get('file')}:{frm.get('line')} -> "
+            f"{to.get('function')}({to.get('parameter')}) at {to.get('file')}:{to.get('parameter_line') or to.get('line')}")
 
 
 @app.command(help="show statically matched message producer and consumer destinations")
@@ -4839,6 +5359,124 @@ def dashboard(
         raise typer.Exit(code=0)
     _workspace_guard(path, yes)
     raise typer.Exit(code=_dashboard(path, port))
+
+
+@app.command(help="run low-impact DAST checks against a running application you are authorized to test")
+def dast(
+    path: str = typer.Argument(".", help="repository path with mapped API endpoints"),
+    path_option: Optional[str] = _PATH_OPTION,
+    base_url: Optional[str] = typer.Option(
+        None,
+        "--base-url",
+        help="root URL of the authorized running instance, e.g. http://localhost:8000",
+    ),
+    timeout: float = typer.Option(
+        5.0,
+        "--timeout",
+        min=0.1,
+        max=MAX_DAST_TIMEOUT_SECONDS,
+        help="request timeout in seconds",
+    ),
+    openapi_spec: Optional[str] = typer.Option(
+        None,
+        "--openapi",
+        help="local OpenAPI 3.x or Swagger 2.0 JSON/YAML file; GET routes are added to mapped routes",
+    ),
+    headers: list[str] = typer.Option(
+        [],
+        "--header",
+        help="request header as 'Name: value' (repeatable); credentials are not saved to findings",
+    ),
+    output_format: str = typer.Option("json", "--format", help="result format: json or sarif"),
+    output: Optional[str] = typer.Option(None, "--output", help="write to this file instead of the default .aletheore/dast path"),
+    crawl: bool = typer.Option(False, "--crawl", help="discover same-origin HTML links and GET forms"),
+    render_javascript: bool = typer.Option(
+        False, "--render-javascript", help="render pages with optional Playwright to discover client-side links (requires --crawl and Chromium)",
+    ),
+    max_pages: int = typer.Option(50, "--max-pages", min=1, max=200, help="maximum HTML pages to visit when --crawl is enabled"),
+    max_depth: int = typer.Option(2, "--max-depth", min=0, max=5, help="maximum same-origin link depth when --crawl is enabled"),
+    allow_write_methods: bool = typer.Option(
+        False, "--allow-write-methods", help="allow POST/PUT/PATCH/DELETE probes; these may change server data",
+    ),
+    request_bodies: Optional[str] = typer.Option(
+        None, "--request-bodies", help="local JSON body map; required together with --allow-write-methods",
+    ),
+    role_headers: list[str] = typer.Option(
+        [], "--role-header", help="role credential as 'role=Name: value'; use 'anonymous=' for no credentials (repeatable)",
+    ),
+    access_rules: Optional[str] = typer.Option(
+        None, "--access-rules", help="local JSON map of GET routes to allowed role names",
+    ),
+    template_report: Optional[str] = typer.Option(
+        None,
+        "--template-report",
+        help="import a JSONL template report and keep only findings on this target origin; does not run the scanner",
+    ),
+    legacy_template_report: Optional[str] = typer.Option(
+        None,
+        "--nuclei-report",
+        hidden=True,
+        help="legacy alias for --template-report",
+    ),
+    run_template_checks: bool = typer.Option(
+        False,
+        "--extended-http-checks",
+        help="run optional local HTTP templates against this explicitly authorized base URL with strict request bounds; templates may send state-changing HTTP methods",
+    ),
+    template_scan_timeout: int = typer.Option(
+        90,
+        "--extended-timeout",
+        min=1,
+        max=300,
+        help="maximum wall time in seconds for --extended-http-checks",
+    ),
+) -> None:
+    path = _resolve_path(path, path_option)
+    _checked_dir(path)
+    if base_url is None:
+        console.print("[bold red]error:[/bold red] --base-url is required. Supply the root URL of an application you are authorized to assess.")
+        console.print("\n  aletheore dast . --base-url http://localhost:8000", style="cyan")
+        raise typer.Exit(code=1)
+    if template_report is not None and legacy_template_report is not None:
+        console.print("[bold red]error:[/bold red] use only one template report option")
+        raise typer.Exit(code=1)
+    template_report = template_report or legacy_template_report
+    raise typer.Exit(
+        code=_dast(
+            path, base_url, timeout, openapi_spec, headers, output_format, output,
+            crawl, max_pages, max_depth, allow_write_methods, request_bodies,
+            role_headers, access_rules, render_javascript, template_report, run_template_checks,
+            template_scan_timeout,
+        )
+    )
+
+
+@app.command(name="cloud-report", help="import a bounded, redacted cloud-posture report")
+def cloud_report(
+    report: str = typer.Argument(..., help="JSON-OCSF report generated by a separately authorized assessment"),
+    output: Optional[str] = typer.Option(None, "--output", help="write normalized JSON to this file; otherwise print it"),
+) -> None:
+    """Import external posture evidence; this command never accesses cloud credentials or APIs."""
+    try:
+        normalized = import_prowler_ocsf(Path(report).expanduser())
+    except (OSError, ValueError) as exc:
+        _stderr_console.print(_markup("[bold red]error:[/bold red] {}", exc))
+        raise typer.Exit(code=1)
+    rendered = json.dumps(normalized, indent=2, sort_keys=True)
+    if output:
+        destination = Path(output).expanduser().resolve()
+        source = Path(report).expanduser().resolve()
+        if destination == source:
+            _stderr_console.print("[bold red]error:[/bold red] output must not replace the source report")
+            raise typer.Exit(code=1)
+        try:
+            destination.write_text(rendered + "\n", encoding="utf-8")
+        except OSError as exc:
+            _stderr_console.print(_markup("[bold red]error:[/bold red] output could not be written: {}", exc))
+            raise typer.Exit(code=1)
+        console.print(_markup("Imported {} failed cloud check(s) to {}.", normalized["summary"]["failed_checks_imported"], destination))
+    else:
+        typer.echo(rendered)
 
 
 @app.command(help="GET-only live health check of mapped API endpoints")
@@ -5737,8 +6375,9 @@ _DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("trivy", ("trivy",), "see https://trivy.dev/docs/latest/getting-started/installation/"),
     ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
     ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
-    ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    ("joern", ("joern", "joern-parse", "joern-export", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
     ("checkov", ("checkov",), "pipx install checkov"),
+    ("prowler", ("prowler",), "pipx install prowler"),
     (
         "sonar-scanner",
         ("sonar-scanner",),

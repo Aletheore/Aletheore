@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import re
 import stat
 import sys
 import tomllib
@@ -8,9 +10,13 @@ from pathlib import Path
 
 import yaml
 
-from aletheore import tree_walk
-from aletheore.safe_io import decode_requirements, read_bytes_or_none, read_text_lenient
+from aletheore import safe_yaml, tree_walk
+from aletheore.safe_io import decode_requirements, mapped_or_read, read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
+from aletheore.source_io import MAX_SOURCE_FILE_BYTES
+
+logger = logging.getLogger(__name__)
+MAX_CONFIG_FILE_BYTES = MAX_SOURCE_FILE_BYTES
 
 # libyaml's C loader when PyYAML was built with it (same safe constructors,
 # several times faster on big YAML), pure-Python SafeLoader otherwise.
@@ -177,6 +183,45 @@ YAML_EXTENSIONS = (".yaml", ".yml")
 # already found for Gin route groups and repo license detection.
 ENV_FILE_MARKERS = (".env.example", ".env.sample", ".env.template", "env.example", ".env.dist")
 
+# Literal environment-variable reads that can be extracted without evaluating
+# repository code. These patterns intentionally cover only named environment
+# lookups (not dynamic keys), so the result remains a deterministic hint.
+_ENV_NAME = r"([A-Z_][A-Z0-9_]*)"
+_ENV_QUOTED = rf"[\"']{_ENV_NAME}[\"']"
+_NODE_ENV_READ_PATTERN = re.compile(rf"\bprocess\.env\s*(?:\.\s*{_ENV_NAME}|\[\s*{_ENV_QUOTED})")
+_ENV_READ_PATTERNS = {
+    ".py": re.compile(rf"\bos\.getenv\s*\(\s*{_ENV_QUOTED}|\bos\.environ\s*(?:\.get\s*\(\s*|\[\s*){_ENV_QUOTED}"),
+    ".js": _NODE_ENV_READ_PATTERN,
+    ".jsx": _NODE_ENV_READ_PATTERN,
+    ".mjs": _NODE_ENV_READ_PATTERN,
+    ".cjs": _NODE_ENV_READ_PATTERN,
+    ".ts": _NODE_ENV_READ_PATTERN,
+    ".tsx": _NODE_ENV_READ_PATTERN,
+    ".mts": _NODE_ENV_READ_PATTERN,
+    ".cts": _NODE_ENV_READ_PATTERN,
+    ".go": re.compile(rf"\bos\.Getenv\s*\(\s*{_ENV_QUOTED}"),
+    ".rs": re.compile(rf"\b(?:env::var|option_env!)\s*\(\s*{_ENV_QUOTED}"),
+    ".java": re.compile(rf"\bSystem\.getenv\s*\(\s*{_ENV_QUOTED}"),
+    ".kt": re.compile(rf"\bSystem\.getenv\s*\(\s*{_ENV_QUOTED}"),
+    ".rb": re.compile(rf"\bENV\s*(?:\[\s*{_ENV_QUOTED}|\.fetch\s*\(\s*{_ENV_QUOTED})"),
+    ".php": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}|\$_ENV\s*\[\s*{_ENV_QUOTED}"),
+    ".c": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}"),
+    ".h": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}"),
+    ".cc": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}"),
+    ".cpp": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}"),
+    ".cxx": re.compile(rf"\bgetenv\s*\(\s*{_ENV_QUOTED}"),
+    ".cs": re.compile(rf"\bEnvironment\.GetEnvironmentVariable\s*\(\s*{_ENV_QUOTED}"),
+    ".swift": re.compile(rf"\bProcessInfo\.processInfo\.environment\s*\[\s*{_ENV_QUOTED}"),
+}
+_ENV_READ_BYTES_PATTERNS = {
+    suffix: re.compile(pattern.pattern.encode("ascii"), pattern.flags & ~re.UNICODE)
+    for suffix, pattern in _ENV_READ_PATTERNS.items()
+}
+_ENV_DECLARATION_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+_ENV_ASSIGNMENT = re.compile(r"^\s*(?:-\s*)?([A-Z_][A-Z0-9_]*)\s*(?::|=|$)")
+_DOCKER_ENV_DECLARATION = re.compile(r"^\s*(?:ENV|ARG)\s+([A-Za-z_][A-Za-z0-9_]*)\b", re.IGNORECASE)
+_TERRAFORM_ENV_DECLARATION = re.compile(r'^\s*variable\s+["\']([A-Z_][A-Z0-9_]*)["\']')
+
 BUILD_TOOL_MARKERS = {
     "Dockerfile": "docker",
     "docker-compose.yml": "docker-compose",
@@ -210,7 +255,8 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
 
     requirements = repo_path / "requirements.txt"
     if requirements.exists():
-        for line in decode_requirements(read_bytes_or_none(requirements) or b"").splitlines():
+        raw_requirements = read_bytes_or_none(requirements, max_bytes=MAX_CONFIG_FILE_BYTES)
+        for line in decode_requirements(raw_requirements or b"").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -220,8 +266,8 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
     pyproject = repo_path / "pyproject.toml"
     if pyproject.exists():
         try:
-            data = tomllib.loads(read_text_lenient(pyproject))
-        except tomllib.TOMLDecodeError:
+            data = tomllib.loads(read_text_lenient(pyproject, max_bytes=MAX_CONFIG_FILE_BYTES))
+        except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
 
         for dep in data.get("project", {}).get("dependencies", []):
@@ -246,8 +292,8 @@ def _npm_dependencies(repo_path: Path) -> dict[str, str]:
     if not package_json.exists():
         return {}
     try:
-        data = json.loads(read_text_lenient(package_json))
-    except json.JSONDecodeError:
+        data = json.loads(read_text_lenient(package_json, max_bytes=MAX_CONFIG_FILE_BYTES))
+    except (json.JSONDecodeError, RecursionError):
         return {}
     return {**data.get("dependencies", {}), **data.get("devDependencies", {})}
 
@@ -474,10 +520,8 @@ def _count_lines(data: bytes) -> int:
 def _count_lines_many(jobs: list[tuple[Path, str]]) -> list[int | None]:
     out: list[int | None] = []
     for path, _rel in jobs:
-        try:
-            out.append(_count_lines(path.read_bytes()))
-        except OSError:
-            out.append(None)
+        data = read_bytes_or_none(path, max_bytes=MAX_CONFIG_FILE_BYTES)
+        out.append(_count_lines(data) if data is not None else None)
     return out
 
 
@@ -618,20 +662,20 @@ def _package_name(directory: Path, file_names: list[str]) -> str | None:
     """Best-effort package/module name of the project rooted at `directory`."""
     if "package.json" in file_names:
         try:
-            name = json.loads(read_text_lenient(directory / "package.json")).get("name")
-        except (json.JSONDecodeError, AttributeError):
+            name = json.loads(read_text_lenient(directory / "package.json", max_bytes=MAX_CONFIG_FILE_BYTES)).get("name")
+        except (json.JSONDecodeError, RecursionError, AttributeError):
             name = None
         if isinstance(name, str) and name:
             return name
     if "go.mod" in file_names:
-        for line in read_text_lenient(directory / "go.mod").splitlines():
+        for line in read_text_lenient(directory / "go.mod", max_bytes=MAX_CONFIG_FILE_BYTES).splitlines():
             line = line.strip()
             if line.startswith("module "):
                 return line.split(None, 1)[1].strip().strip('"')
     if "pyproject.toml" in file_names:
         try:
-            data = tomllib.loads(read_text_lenient(directory / "pyproject.toml"))
-        except tomllib.TOMLDecodeError:
+            data = tomllib.loads(read_text_lenient(directory / "pyproject.toml", max_bytes=MAX_CONFIG_FILE_BYTES))
+        except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
         name = data.get("project", {}).get("name") or data.get("tool", {}).get("poetry", {}).get("name")
         if isinstance(name, str) and name:
@@ -675,8 +719,8 @@ def detect_monorepo(repo_path: Path) -> dict:
     package_json = repo_path / "package.json"
     if package_json.exists():
         try:
-            data = json.loads(read_text_lenient(package_json))
-        except json.JSONDecodeError:
+            data = json.loads(read_text_lenient(package_json, max_bytes=MAX_CONFIG_FILE_BYTES))
+        except (json.JSONDecodeError, RecursionError):
             data = {}
         raw = data.get("workspaces") if isinstance(data, dict) else None
         if isinstance(raw, dict):  # yarn classic: {"packages": [...]}
@@ -725,7 +769,12 @@ def _looks_like_alembic_versions_file(path: Path) -> bool:
     one - same content-verification role Django migrations already get
     via orm_migrations.looks_like_django_migration."""
     try:
-        return "down_revision" in path.read_text(encoding="utf-8", errors="ignore")
+        return "down_revision" in read_text_lenient(
+            path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=MAX_CONFIG_FILE_BYTES,
+        )
     except OSError:
         return False
 
@@ -827,8 +876,12 @@ def _detect_docker_compose_services(repo_path: Path, pruned_tree=None) -> list[d
         if path.name not in COMPOSE_FILE_NAMES:
             continue
         try:
-            data = yaml.safe_load(read_text_lenient(path))
-        except yaml.YAMLError:
+            data = safe_yaml.safe_load(read_text_lenient(path, max_bytes=MAX_CONFIG_FILE_BYTES))
+        except RecursionError as exc:
+            logger.warning("Skipped YAML file %s: nesting exceeded parser limit (%s)", path, type(exc).__name__)
+            continue
+        except yaml.YAMLError as exc:
+            logger.warning("Skipped malformed YAML file %s: %s", path, type(exc).__name__)
             continue
         if not isinstance(data, dict):
             continue
@@ -851,15 +904,19 @@ def _detect_kubernetes_manifests(repo_path: Path, pruned_tree=None) -> list[str]
             continue
         if path.suffix not in YAML_EXTENSIONS:
             continue
-        text = read_text_lenient(path)
+        text = read_text_lenient(path, max_bytes=MAX_CONFIG_FILE_BYTES)
         # A manifest needs both keys, so skip parsing any YAML that can't be
         # one: on the Linux kernel this skipped thousands of devicetree
         # bindings that were each fully parsed for nothing.
         if "apiVersion" not in text or "kind" not in text:
             continue
         try:
-            docs = list(yaml.load_all(text, Loader=_YAML_SAFE_LOADER))
-        except yaml.YAMLError:
+            docs = safe_yaml.safe_load_all(text, Loader=_YAML_SAFE_LOADER)
+        except RecursionError as exc:
+            logger.warning("Skipped YAML file %s: nesting exceeded parser limit (%s)", path, type(exc).__name__)
+            continue
+        except yaml.YAMLError as exc:
+            logger.warning("Skipped malformed YAML file %s: %s", path, type(exc).__name__)
             continue
         for doc in docs:
             if (
@@ -911,16 +968,73 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
     for path, is_dir in pruned_tree:
         if is_dir:
             continue
-        if path.name not in ENV_FILE_MARKERS:
+        is_env_file = path.name in ENV_FILE_MARKERS
+        is_dockerfile = path.name == "Dockerfile" or path.name.startswith("Dockerfile.")
+        rel_path = path.relative_to(repo_path).as_posix()
+        is_deploy_yaml = (
+            path.suffix.lower() in {".yaml", ".yml"}
+            and (
+                ".github/workflows/" in f"/{rel_path}"
+                or path.name.startswith(("docker-compose", "compose."))
+            )
+        )
+        is_terraform = path.suffix.lower() == ".tf"
+        is_documentation = path.suffix.lower() in {".md", ".mdx", ".rst"}
+        if not any((is_env_file, is_dockerfile, is_deploy_yaml, is_terraform, is_documentation)):
             continue
-        source = path.relative_to(repo_path).as_posix()
-        for line in read_text_lenient(path).splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
+        source = rel_path
+        names: list[str] = []
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
                 continue
-            name = stripped.split("=", 1)[0].strip()
-            if name and all(c.isalnum() or c == "_" for c in name):
-                results.append({"name": name, "source": source})
+            with path.open("r", encoding="utf-8", errors="ignore", newline=None) as lines:
+                if is_env_file:
+                    for line in lines:
+                        stripped = line.strip()
+                        if not stripped or stripped.startswith("#"):
+                            continue
+                        name = stripped.split("=", 1)[0].strip()
+                        if _ENV_DECLARATION_NAME.fullmatch(name):
+                            names.append(name)
+                elif is_dockerfile:
+                    names.extend(
+                        match.group(1) for line in lines
+                        if (match := _DOCKER_ENV_DECLARATION.match(line))
+                    )
+                elif is_terraform:
+                    names.extend(
+                        match.group(1) for line in lines
+                        if (match := _TERRAFORM_ENV_DECLARATION.match(line))
+                    )
+                elif is_documentation:
+                    in_code_block = False
+                    for line in lines:
+                        if line.lstrip().startswith(("```", "~~~")):
+                            in_code_block = not in_code_block
+                            continue
+                        if in_code_block and (match := _ENV_ASSIGNMENT.match(line)):
+                            names.append(match.group(1))
+                else:
+                    env_indent: int | None = None
+                    for line in lines:
+                        stripped = line.strip()
+                        if not stripped or stripped.startswith("#"):
+                            continue
+                        indent = len(line) - len(line.lstrip())
+                        if re.match(r"^(?:environment|env|env_vars|envVariables)\s*:\s*(?:#.*)?$", stripped):
+                            env_indent = indent
+                            continue
+                        if env_indent is not None and indent <= env_indent:
+                            env_indent = None
+                        if env_indent is not None and (match := _ENV_ASSIGNMENT.match(line)):
+                            names.append(match.group(1))
+                        # Kubernetes-style list entries put the variable name beneath
+                        # `env:` rather than using it as the mapping key.
+                        elif env_indent is not None and (match := re.match(r"^\s*-\s*name\s*:\s*([A-Z_][A-Z0-9_]*)\b", line)):
+                            names.append(match.group(1))
+        except OSError:
+            continue
+        results.extend({"name": name, "source": source} for name in names)
     # Stable sort by source only (not name too) - which file gets visited
     # first is what's filesystem-dependent and needs pinning down; each
     # file's own variables should stay in their original declaration order.
@@ -954,4 +1068,33 @@ def detect_infrastructure(repo_path: Path) -> dict:
 
 def detect_environment_variables(repo_path: Path) -> dict:
     pruned_tree = list(_iter_pruned_tree(repo_path))
-    return {"declared": _detect_declared_env_vars(repo_path, pruned_tree)}
+    declared = _detect_declared_env_vars(repo_path, pruned_tree)
+    declared_names = {entry["name"] for entry in declared}
+    used_by_name: dict[str, str] = {}
+    for path, is_dir in pruned_tree:
+        pattern = _ENV_READ_BYTES_PATTERNS.get(path.suffix.lower())
+        if is_dir or pattern is None:
+            continue
+        try:
+            # Scan whole source files so late env reads remain visible; large
+            # files are mapped instead of copied into Python memory.
+            if not stat.S_ISREG(path.lstat().st_mode):
+                continue
+            with path.open("rb") as source_file:
+                if path.stat().st_size == 0:
+                    continue
+                with mapped_or_read(source_file) as source:
+                    for match in pattern.finditer(source):
+                        for group in match.groups():
+                            if group:
+                                used_by_name.setdefault(group.decode("ascii"), path.relative_to(repo_path).as_posix())
+        except (OSError, ValueError):
+            continue
+    used = [{"name": name, "source": used_by_name[name]} for name in sorted(used_by_name)]
+    used_names = set(used_by_name)
+    return {
+        "declared": declared,
+        "used": used,
+        "undeclared": [entry for entry in used if entry["name"] not in declared_names],
+        "unused": [entry for entry in declared if entry["name"] not in used_names],
+    }

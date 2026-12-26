@@ -1,4 +1,5 @@
 import hashlib
+import mmap
 import math
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from aletheore import tree_walk
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored, load_repo_config
+from aletheore.safe_io import mapped_or_read, record_unreadable
 from aletheore.scanner.detect import IGNORED_DIRS
 
 BINARY_EXTENSIONS = {
@@ -37,15 +39,6 @@ BINARY_EXTENSIONS = {
     ".dylib",
     ".dll",
 }
-
-# iter_all_files feeds full-file reads (find_secrets, mcp_server's
-# aletheore_search) on the shared scan-worker, where every installation's
-# scans compete for the same container's memory - a single unusually large
-# committed file (a data dump, a generated fixture, a vendored bundle) read
-# in full would risk OOMing that container for everyone. Skipped the same
-# way BINARY_EXTENSIONS files are: silently excluded from the walk, not
-# truncated (a truncated secrets scan could misreport line numbers).
-MAX_SCANNED_FILE_BYTES = 10 * 1024 * 1024
 
 PLACEHOLDER_PATH_MARKERS = ("example", "test", "fixture", "mock")
 
@@ -203,6 +196,20 @@ SECRET_PATTERNS = [
         re.compile(r"(?<![A-Za-z0-9_-])PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34}(?![A-Za-z0-9_-])"),
         0,
     ),
+    # Infisical service tokens use `st.<id>.<secret>`; the server creates
+    # the secret as 16 random bytes encoded in hex. Keep the ID in canonical
+    # UUID form and require all 32 secret hex digits to avoid flagging prose
+    # or abbreviated examples. Source: Infisical/infisical service-token-service.
+    (
+        "infisical_service_token",
+        re.compile(
+            r"(?<![A-Za-z0-9_.-])st\."
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+            r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}"
+            r"(?![A-Za-z0-9_.-])"
+        ),
+        0,
+    ),
     # Grafana service account (`glsa_` + 32 alphanumerics + `_` + 8 hex chars)
     # and Grafana Cloud (`glc_` + 32..400 base64 chars + optional `=` padding)
     # (gitleaks rules: grafana-service-account-token, grafana-cloud-api-token).
@@ -324,7 +331,12 @@ SECRET_PATTERNS = [
         2,
     ),
 ]
-_PATTERNS_BY_NAME = {name: (pattern, value_group) for name, pattern, value_group in SECRET_PATTERNS}
+_BYTE_SECRET_PATTERNS = [
+    (name, re.compile(pattern.pattern.encode("utf-8"), pattern.flags & ~re.UNICODE | re.MULTILINE), value_group)
+    for name, pattern, value_group in SECRET_PATTERNS
+]
+_BYTE_PATTERNS_BY_NAME = {name: (pattern, group) for name, pattern, group in _BYTE_SECRET_PATTERNS}
+_MAX_INLINE_SECRET_VALUE_BYTES = 1024 * 1024
 
 
 def _overlaps_a_specific_pattern_match(
@@ -349,9 +361,9 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
     # a symlinked file sitting directly in a real directory still needs its
     # own explicit symlink check below.
     #
-    # One lstat per file answers "regular file, not a symlink" and the size
-    # check together (lstat == stat once symlinks are excluded), and rel paths
-    # come from the walk rather than Path.relative_to. Same files, same order.
+    # One lstat per file answers "regular file, not a symlink" (lstat == stat
+    # once symlinks are excluded), and rel paths come from the walk rather than
+    # Path.relative_to. Same files, same order.
     from aletheore.scanner.detect import _rel_dir
 
     patterns = ignored_paths or []
@@ -374,8 +386,6 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
                 continue
             path = Path(full)
             if path.suffix in BINARY_EXTENSIONS:
-                continue
-            if st.st_size > MAX_SCANNED_FILE_BYTES:
                 continue
             rel_path = f"{rel_dir}/{filename}" if rel_dir != "." else filename
             if is_ignored(rel_path, patterns):
@@ -520,6 +530,7 @@ def _value_looks_like_an_identifier_reference(value: str) -> bool:
 # breaks at "(" after 17) and well below a real base64 PEM line's length.
 _KEY_BODY_MIN_RUN_LENGTH = 32
 _KEY_BODY_RUN_RE = re.compile(rf"[A-Za-z0-9+/]{{{_KEY_BODY_MIN_RUN_LENGTH},}}")
+_BYTE_KEY_BODY_RUN_RE = re.compile(_KEY_BODY_RUN_RE.pattern.encode("ascii"))
 
 # How many non-blank lines after a header match to look at before
 # concluding no body follows - bounded so a huge file with a stray header
@@ -552,6 +563,36 @@ def _private_key_header_has_no_body(lines: list[str], header_line_no: int) -> bo
         if checked >= _KEY_BODY_LOOKAHEAD_LINES:
             break
     return True
+
+
+def _mapped_private_key_header_has_no_body(data: mmap.mmap, start: int, size: int) -> bool:
+    """Check the next bounded number of nonblank lines without copying them."""
+    checked = 0
+    while start < size and checked < _KEY_BODY_LOOKAHEAD_LINES:
+        end, next_start = _mapped_line_bounds(data, start, size)
+        first = start
+        while first < end and data[first] in b" \t\r\f\v":
+            first += 1
+        if first < end:
+            if _BYTE_KEY_BODY_RUN_RE.search(data, first, end):
+                return False
+            checked += 1
+        start = next_start
+    return True
+
+
+def _mapped_line_bounds(data: mmap.mmap, start: int, size: int) -> tuple[int, int]:
+    """Return line end and next start with text-mode universal newline rules."""
+    lf = data.find(b"\n", start)
+    cr = data.find(b"\r", start)
+    if cr >= 0 and (lf < 0 or cr < lf):
+        next_start = cr + 1
+        if next_start < size and data[next_start] == 10:
+            next_start += 1
+        return cr, next_start
+    if lf >= 0:
+        return lf, lf + 1
+    return size, size + 1
 
 
 def _is_likely_placeholder(rel_path: str, value: str, pattern_name: str | None = None) -> bool:
@@ -628,6 +669,19 @@ def _redact(value: str, salt: str) -> str:
     return f"sha256:{digest}"
 
 
+def _redact_mapped(data: mmap.mmap, start: int, end: int, salt: str) -> str:
+    """Hash a mapped credential span without copying a potentially huge value."""
+    digest = hashlib.sha256()
+    digest.update(salt.encode("utf-8"))
+    digest.update(b":")
+    cursor = start
+    while cursor < end:
+        next_cursor = min(cursor + _MAX_INLINE_SECRET_VALUE_BYTES, end)
+        digest.update(data[cursor:next_cursor])
+        cursor = next_cursor
+    return f"sha256:{digest.hexdigest()[:12]}"
+
+
 def _legacy_redact(value: str) -> str:
     # The pre-hash preview format (first 4 + last 4 raw characters) - kept
     # only so an accepted_secrets baseline entry written before this fix
@@ -642,6 +696,15 @@ def _legacy_redact(value: str) -> str:
     if len(value) <= 8:
         return "*" * len(value)
     return f"{value[:4]}{'*' * 4}...{value[-4:]}"
+
+
+def _legacy_redact_mapped(data: mmap.mmap, start: int, end: int) -> str:
+    length = end - start
+    if length <= 8:
+        return "*" * length
+    first = data[start:start + 4].decode("utf-8", errors="ignore")
+    last = data[end - 4:end].decode("utf-8", errors="ignore")
+    return f"{first}{'*' * 4}...{last}"
 
 
 def load_secrets_baseline(repo_path: Path) -> list[dict]:
@@ -668,23 +731,34 @@ def _legacy_previews_at(repo_path: Path, finding: dict) -> set[str]:
     finding, re-read from its line in the file. Only called when the baseline
     holds a legacy-format entry for the finding's (path, pattern), so nothing
     derived from the raw value is ever stored in the per-file cache."""
-    pattern_and_group = _PATTERNS_BY_NAME.get(finding["pattern"])
+    pattern_and_group = _BYTE_PATTERNS_BY_NAME.get(finding["pattern"])
     if pattern_and_group is None:
         return set()
     pattern, value_group = pattern_and_group
     try:
-        text = (repo_path / finding["path"]).read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+        with (repo_path / finding["path"]).open("rb") as source_file:
+            size = os.fstat(source_file.fileno()).st_size
+            if size == 0:
+                return set()
+            with mapped_or_read(source_file) as data:
+                start = 0
+                for _ in range(max(0, finding["line"] - 1)):
+                    if start >= size:
+                        return set()
+                    _end, start = _mapped_line_bounds(data, start, size)
+                if start >= size:
+                    return set()
+                end, _next_start = _mapped_line_bounds(data, start, size)
+                pattern_start = start - 1 if start > 0 and data[start - 1] == 13 else start
+                salt = f"{finding['path']}:{finding['pattern']}"
+                return {
+                    _legacy_redact_mapped(data, *match.span(value_group))
+                    for match in pattern.finditer(data, pattern_start, end)
+                    if _redact_mapped(data, *match.span(value_group), salt)
+                    == finding["match_preview"]
+                }
+    except (OSError, ValueError):
         return set()
-    lines = text.split("\n")  # same line numbering as _scan_file_for_secrets
-    if not 1 <= finding["line"] <= len(lines):
-        return set()
-    salt = f"{finding['path']}:{finding['pattern']}"
-    return {
-        _legacy_redact(match.group(value_group))
-        for match in pattern.finditer(lines[finding["line"] - 1])
-        if _redact(match.group(value_group), salt) == finding["match_preview"]
-    }
 
 
 def _apply_baseline(findings: list[dict], baseline: list[dict] | None, repo_path: Path) -> list[dict]:
@@ -738,61 +812,67 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     path, rel_path = job
     findings: list[dict] = []
     try:
-        text = path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+        with path.open("rb") as source_file:
+            size = os.fstat(source_file.fileno()).st_size
+            if size == 0:
+                return findings
+            with mapped_or_read(source_file) as data:
+                line_no = 1
+                line_start = 0
+                while line_start < size:
+                    line_end, next_line_start = _mapped_line_bounds(data, line_start, size)
+                    # `Path.read_text()` used universal newline translation before
+                    # the old per-line regex scan. Include the preceding CR as
+                    # context for CR-only files so a line-start `^` or `\s` still
+                    # sees the same boundary after replacing that reader with mmap.
+                    pattern_start = (
+                        line_start - 1
+                        if line_start > 0 and data[line_start - 1] == 13
+                        else line_start
+                    )
+                    claimed_spans: list[tuple[int, int]] = []
+                    for pattern_name, pattern, value_group in _BYTE_SECRET_PATTERNS:
+                        for match in pattern.finditer(data, pattern_start, line_end):
+                            value_span = match.span(value_group)
+                            if pattern_name == "generic_credential_assignment" and _overlaps_a_specific_pattern_match(
+                                value_span, claimed_spans
+                            ):
+                                continue
+                            claimed_spans.append(value_span)
+                            value_start, value_end = value_span
+                            value_size = value_end - value_start
+                            salt = f"{rel_path}:{pattern_name}"
+                            if value_size <= _MAX_INLINE_SECRET_VALUE_BYTES:
+                                value = data[value_start:value_end].decode("utf-8", errors="ignore")
+                                match_preview = _redact(value, salt)
+                                likely_placeholder = _is_likely_placeholder(rel_path, value, pattern_name)
+                            else:
+                                # The whole file is still scanned and the complete value is
+                                # hashed in chunks. Avoid materializing an unbounded capture
+                                # or compressing it in memory; keep it visible as a finding.
+                                match_preview = _redact_mapped(data, value_start, value_end, salt)
+                                likely_placeholder = False
+                            if (
+                                not likely_placeholder
+                                and pattern_name == "private_key_header"
+                                and _mapped_private_key_header_has_no_body(data, next_line_start, size)
+                            ):
+                                likely_placeholder = True
+                            findings.append(
+                                {
+                                    "path": rel_path,
+                                    "line": line_no,
+                                    "pattern": pattern_name,
+                                    "match_preview": match_preview,
+                                    "likely_placeholder": likely_placeholder,
+                                    "accepted": False,
+                                }
+                            )
+                    line_start = next_line_start
+                    line_no += 1
+    except (OSError, ValueError) as exc:
+        record_unreadable(path, f"could not read file: {exc.strerror or exc.__class__.__name__}")
         return findings
-
-    # split("\n"), never splitlines() - same bug class already fixed elsewhere in
-    # this codebase (see query.py's find_symbol_source): splitlines() also breaks
-    # on \v, \f, \x1c-\x1e, NEL, LS, and PS, none of which count as a line boundary
-    # here, so a file containing one earlier would shift every subsequent match's
-    # reported "line" off from its real \n-based line number.
-    lines = text.split("\n")
-    for line_no, line in enumerate(lines, start=1):
-        claimed_spans: list[tuple[int, int]] = []
-        for pattern_name, pattern, value_group in SECRET_PATTERNS:
-            for match in pattern.finditer(line):
-                value_span = match.span(value_group)
-                if pattern_name == "generic_credential_assignment" and _overlaps_a_specific_pattern_match(
-                    value_span, claimed_spans
-                ):
-                    # A dedicated pattern (github_token, aws_access_key_id, ...)
-                    # already matched this exact value on this line - e.g.
-                    # "token: ghs_..." matches both github_token AND, now that
-                    # TOKEN is a generic keyword, generic_credential_assignment
-                    # too. Without this, one real secret produced two findings
-                    # for the same value under two different pattern names,
-                    # which reads as the scanner double-counting rather than as
-                    # two real, independent secrets.
-                    continue
-                claimed_spans.append(value_span)
-                value = match.group(value_group)
-                match_preview = _redact(value, f"{rel_path}:{pattern_name}")
-                likely_placeholder = _is_likely_placeholder(rel_path, value, pattern_name)
-                # Only find_secrets (a full-file, current-tree scan) has
-                # convenient access to the lines following a match -
-                # find_secrets_in_history streams individual diff-added
-                # lines and doesn't have this context, so this check is
-                # scoped to here rather than folded into
-                # _is_likely_placeholder itself.
-                if (
-                    not likely_placeholder
-                    and pattern_name == "private_key_header"
-                    and _private_key_header_has_no_body(lines, line_no)
-                ):
-                    likely_placeholder = True
-                findings.append(
-                    {
-                        "path": rel_path,
-                        "line": line_no,
-                        "pattern": pattern_name,
-                        "match_preview": match_preview,
-                        "likely_placeholder": likely_placeholder,
-                        # Filled in by find_secrets from the baseline, so this per-file
-                        # result can be cached independent of it.
-                        "accepted": False,
-                    }
-                )
 
     return findings
 

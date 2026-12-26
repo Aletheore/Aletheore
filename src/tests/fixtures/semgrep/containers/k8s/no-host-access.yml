@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Pod
+spec:
+  hostNetwork: false # ok: container-host-access-enabled
+  containers:
+    - name: app
+      securityContext:
+        privileged: false

@@ -1,0 +1,35 @@
+rules:
+  - id: security-path-todo
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/
+      fix: "Review this TODO or FIXME near security-sensitive code. Confirm it is still actionable, tracked, and safe to leave unresolved."
+    message: >
+      Review this TODO or FIXME near security-sensitive code. Confirm it is
+      still actionable, tracked, and safe to leave unresolved.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.hpp"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?im)(?:(?:#|//|/\*|<!--)\s*(?:TODO|FIXME|XXX|HACK)\b|(?:TODO|FIXME|XXX|HACK)\b[^\r\n]{0,120})(?=[^\r\n]*(?:auth(?:entication|orization)?|crypto(?:graphy)?|payment|password|token|secret|permission|sanitize|validate|credential))[^\r\n]*

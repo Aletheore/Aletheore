@@ -1,0 +1,64 @@
+rules:
+  - id: python-check-then-use-race
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-367"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/367.html
+      fix: "The path is checked before it is opened, leaving a race where another process can change the path. Use an atomic open or operate on a file descriptor obtained before the check."
+    message: >
+      The path is checked before it is opened, leaving a race where another
+      process can change the path. Use an atomic open or operate on a file
+      descriptor obtained before the check.
+    patterns:
+      - pattern: open($PATH, ...)
+      - pattern-either:
+          - pattern-inside: |
+              if os.path.exists($PATH):
+                ...
+          - pattern-inside: |
+              if os.access($PATH, ...):
+                ...
+
+  - id: go-check-then-use-race
+    languages: [go]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-367"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/367.html
+      fix: "The path is checked with Stat before it is opened, leaving a race where another process can change it. Prefer an atomic operation or validate and use the same open file descriptor."
+    message: >
+      The path is checked with Stat before it is opened, leaving a race where
+      another process can change it. Prefer an atomic operation or validate
+      and use the same open file descriptor.
+    pattern: |
+      if _, $ERR := os.Stat($PATH); $ERR == nil {
+        ...
+        os.Open($PATH)
+      }
+
+  - id: c-check-then-use-race
+    languages: [c, cpp]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-367"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/367.html
+      fix: "The path is checked with access before it is opened, leaving a race where another process can change it. Prefer an atomic operation or use the opened descriptor for validation and access."
+    message: >
+      The path is checked with access before it is opened, leaving a race where
+      another process can change it. Prefer an atomic operation or use the
+      opened descriptor for validation and access.
+    pattern: |
+      if (access($PATH, ...) == 0) {
+        ...
+        fopen($PATH, ...);
+      }

@@ -1,0 +1,109 @@
+rules:
+  - id: c-xml-external-entities-enabled
+    languages: [c]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+        - https://gnome.pages.gitlab.gnome.org/libxml2/html/parser_8h.html
+      fix: "Do not enable XML_PARSE_NOENT or XML_PARSE_DTDLOAD for untrusted XML; use an explicit no-external-entities policy."
+    message: >
+      libxml2 options enable entity substitution or DTD loading, which can
+      resolve external entities. Keep these options disabled for untrusted XML.
+    patterns:
+      - pattern-either:
+          - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_NOENT)
+          - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_DTDLOAD)
+          - pattern: xmlReadMemory(..., ..., ..., ..., $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlReadMemory(..., ..., ..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlReadDoc(..., ..., ..., XML_PARSE_NOENT)
+          - pattern: xmlReadDoc(..., ..., ..., XML_PARSE_DTDLOAD)
+          - pattern: xmlReadDoc(..., ..., ..., $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlReadDoc(..., ..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlReadDoc(..., ..., ..., XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlReadDoc(..., ..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlCtxtReadMemory($CTXT, ..., ..., ..., ..., XML_PARSE_NOENT)
+          - pattern: xmlCtxtReadMemory($CTXT, ..., ..., ..., ..., XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtReadMemory($CTXT, ..., ..., ..., ..., $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlCtxtReadMemory($CTXT, ..., ..., ..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtReadMemory($CTXT, ..., ..., ..., ..., XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlCtxtReadMemory($CTXT, ..., ..., ..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlCtxtReadFile($CTXT, ..., ..., XML_PARSE_NOENT)
+          - pattern: xmlCtxtReadFile($CTXT, ..., ..., XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtReadFile($CTXT, ..., ..., $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlCtxtReadFile($CTXT, ..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtReadFile($CTXT, ..., ..., XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlCtxtReadFile($CTXT, ..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlCtxtReadDoc($CTXT, ..., ..., ..., ..., XML_PARSE_NOENT)
+          - pattern: xmlCtxtReadDoc($CTXT, ..., ..., ..., ..., XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtReadDoc($CTXT, ..., ..., ..., ..., $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlCtxtReadDoc($CTXT, ..., ..., ..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtReadDoc($CTXT, ..., ..., ..., ..., XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlCtxtReadDoc($CTXT, ..., ..., ..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlCtxtSetOptions($CTXT, XML_PARSE_NOENT)
+          - pattern: xmlCtxtSetOptions($CTXT, XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtSetOptions($CTXT, $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlCtxtSetOptions($CTXT, $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtSetOptions($CTXT, XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlCtxtSetOptions($CTXT, XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlCtxtUseOptions($CTXT, XML_PARSE_NOENT)
+          - pattern: xmlCtxtUseOptions($CTXT, XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtUseOptions($CTXT, $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlCtxtUseOptions($CTXT, $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlCtxtUseOptions($CTXT, XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlCtxtUseOptions($CTXT, XML_PARSE_DTDLOAD | $FLAGS)
+          - pattern: xmlSubstituteEntitiesDefault(1)
+          - pattern: xmlThrDefSubstituteEntitiesDefaultValue(1)
+          - pattern: xmlThrDefLoadExtDtdDefaultValue(1)
+          - patterns:
+              - pattern: xmlReadMemory(..., $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlReadFile(..., $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlReadDoc(..., $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlCtxtReadMemory($CTXT, ..., $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlCtxtReadFile($CTXT, ..., $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlCtxtReadDoc($CTXT, ..., $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlCtxtSetOptions($CTXT, $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - patterns:
+              - pattern: xmlCtxtUseOptions($CTXT, $OPTIONS)
+              - metavariable-regex:
+                  metavariable: $OPTIONS
+                  regex: '(?s)^(?=.*\bXML_PARSE_(?:DTDATTR|DTDVALID)\b)(?!.*\bXML_PARSE_NO_XXE\b).*$'
+          - pattern: xmlReadFile(..., ..., XML_PARSE_NOENT)
+          - pattern: xmlReadFile(..., ..., XML_PARSE_DTDLOAD)
+          - pattern: xmlReadFile(..., ..., $FLAGS | XML_PARSE_NOENT)
+          - pattern: xmlReadFile(..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+          - pattern: xmlReadFile(..., ..., XML_PARSE_NOENT | $FLAGS)
+          - pattern: xmlReadFile(..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+      - pattern-not-regex: '(?s)\bXML_PARSE_NO_XXE\b'

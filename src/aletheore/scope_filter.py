@@ -10,7 +10,10 @@ from __future__ import annotations
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-_TEST_DIRS = {"test", "tests", "__tests__", "testdata", "spec", "specs", "e2e", "fixtures", "__mocks__"}
+_TEST_DIRS = {
+    "test", "tests", "__tests__", "testdata", "spec", "specs", "e2e", "fixtures", "__mocks__",
+    "fuzz", "fuzzing", "fuzzers",
+}
 _TEST_NAME = re.compile(
     r"(^test_.*\.py$|_test\.(py|go)$|^conftest\.py$|\.(test|spec)\.[cm]?[jt]sx?$|(Test|Tests|IT)\.(java|kt)$|_spec\.rb$)"
 )
@@ -196,3 +199,4 @@ def _recount_error_types(scoped: dict) -> list[dict]:
                 entry(_last(caught))["caught"] += 1
     ranked = sorted(summary.values(), key=lambda e: (-(e["raised"] + e["caught"]), e["name"]))
     return [e for e in ranked if e["raised"] or e["caught"] or e["defined_in"]]
+

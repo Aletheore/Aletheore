@@ -39,6 +39,9 @@ def test_explain_network_resolves_config_and_cli_overrides_without_scanning(tmp_
     assert result.exit_code == 0, result.output
     assert calls == [{"vulnerabilities": False, "licenses": True, "static_analysis": False, "exact_edges": False}]
     assert "no scan runs" in result.output
+    assert "Python DNS domains: pypi.org" in result.output
+    assert "not a firewall" in result.output
+    assert "cached DNS resolutions are outside that comparison" in result.output.replace("\n", " ")
     assert not (tmp_path / ".aletheore").exists()
 
 
@@ -52,15 +55,60 @@ def test_network_plan_accounts_for_installed_scanners_and_environment(monkeypatc
     assert "secret-pass" not in json.dumps(plan)
     assert "metrics" in next(entry["sends"] for entry in plan if entry["service"] == "Semgrep")
     assert "source" in next(entry["sends"] for entry in plan if entry["service"] == "SonarQube")
+    registry_plan = next(entry for entry in plan if entry["service"] == "Package registries (dependency metadata)")
+    assert registry_plan["enabled"] is True
+    assert any(domain == "api.github.com" for domain in registry_plan["domains"])
     monkeypatch.setenv("ALETHEORE_DISABLE_SEMGREP", "1")
     assert not scan_network_plan(vulnerabilities=False, licenses=False, static_analysis=True)[2]["enabled"]
     monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "off")
     plan = scan_network_plan(vulnerabilities=False, licenses=False, static_analysis=False)
     assert not any(entry["enabled"] for entry in plan)
     monkeypatch.setattr("aletheore.network_plan.shutil.which", lambda binary: None)
-    assert not any(entry["enabled"] for entry in scan_network_plan(
+    unavailable_plan = scan_network_plan(
         vulnerabilities=False, licenses=False, static_analysis=True,
-    ))
+    )
+    assert not next(entry for entry in unavailable_plan if entry["service"] == "Semgrep")["enabled"]
+    assert not next(entry for entry in unavailable_plan if entry["service"] == "SonarQube")["enabled"]
+    assert next(
+        entry for entry in unavailable_plan if entry["service"] == "Package registries (dependency metadata)"
+    )["enabled"]
+
+
+@pytest.mark.parametrize(
+    ("configured_url", "expected_host"),
+    [
+        ("https://sonar.example.test:9443/path", "sonar.example.test"),
+        ("https://user:secret@sonar.example.test/path", "sonar.example.test"),
+        ("not a valid [url", None),
+        ("", None),
+    ],
+)
+def test_network_plan_discloses_only_parsed_sonarqube_hostname(monkeypatch, configured_url, expected_host):
+    monkeypatch.setattr("aletheore.network_plan.shutil.which", lambda binary: f"/bin/{binary}")
+    monkeypatch.setenv("SONARQUBE_HOST_URL", configured_url)
+
+    plan = scan_network_plan(vulnerabilities=False, licenses=False, static_analysis=True)
+    sonar = next(entry for entry in plan if entry["service"] == "SonarQube")
+
+    assert sonar["domains"] == ([expected_host] if expected_host else [])
+    assert "secret" not in json.dumps(plan)
+
+
+def test_network_plan_registry_domains_cover_each_sca_provider(monkeypatch):
+    monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "off")
+    plan = scan_network_plan(vulnerabilities=False, licenses=False, static_analysis=True)
+    metadata = next(entry for entry in plan if entry["service"] == "Package registries (dependency metadata)")
+
+    assert metadata["enabled"] is True
+    assert set(metadata["domains"]) == {
+        "registry.npmjs.org", "pypi.org", "proxy.golang.org", "crates.io",
+        "search.maven.org", "rubygems.org", "packagist.org", "repo.packagist.org",
+        "api.nuget.org", "api.github.com",
+    }
+
+    disabled = scan_network_plan(vulnerabilities=False, licenses=False, static_analysis=False)
+    metadata_disabled = next(entry for entry in disabled if entry["service"] == metadata["service"])
+    assert metadata_disabled["enabled"] is False
 
 
 def test_demo_scans_real_sample_and_supports_follow_up_queries(tmp_path, monkeypatch):

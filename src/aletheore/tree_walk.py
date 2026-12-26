@@ -6,8 +6,10 @@ repeats cost about 20 s of a 74 s rebuild. Each stage prunes the walk its own wa
 a directory, not any stage's filtered result: every stage still receives its own copies of the names and prunes them as
 before. Order, symlink handling and unreadable directories match os.walk.
 
-Listings are only reused inside `scan_scope()`, which a scan opens for its duration. Outside one this is os.walk, so a
-long-lived process (the MCP server, `watch`, the dashboard) can never read a listing from before a file changed."""
+Listings are only reused inside `scan_scope()`, which a scan opens for its duration. Outside one, each directory is
+listed independently, so a long-lived process (the MCP server, `watch`, the dashboard) can never read a listing from
+before a file changed. With `followlinks=False`, both paths are iterative and tolerate directory trees deeper than
+Python's recursion limit. `followlinks=True` delegates to `os.walk` to preserve link-following behavior."""
 from __future__ import annotations
 
 import os
@@ -89,7 +91,7 @@ def walk(top: str | os.PathLike, followlinks: bool = False) -> Iterator[tuple[st
     stack = [os.fspath(top)]
     while stack:
         current = stack.pop()
-        listing = _list(current)
+        listing = _list(current) if in_scope else _read_directory(current)
         if listing is None:
             continue
         known_dirs, files, linked, known_set = listing

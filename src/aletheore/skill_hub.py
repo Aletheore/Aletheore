@@ -450,7 +450,7 @@ def _iter_bundled_skill_dirs() -> Iterator[Path]:
 def _parse_skill_file(path: Path) -> CuratedSkill | None:
     # Imported here, not at module scope: the hook path never parses SKILL.md files, and
     # yaml is one of the heavier imports on a cold `python -m aletheore.hallbook_hook`.
-    import yaml
+    from aletheore import safe_yaml
 
     expected_skill_id = f"{path.parent.parent.name}/{path.parent.name}"
     try:
@@ -458,7 +458,7 @@ def _parse_skill_file(path: Path) -> CuratedSkill | None:
         match = _FRONTMATTER.match(text)
         if not match:
             raise ValueError(f"no frontmatter block found in {path}")
-        frontmatter = yaml.safe_load(match.group(1))
+        frontmatter = safe_yaml.safe_load(match.group(1))
         body = match.group(2)
         if not isinstance(frontmatter, dict):
             raise ValueError(f"frontmatter in {path} is not a mapping")

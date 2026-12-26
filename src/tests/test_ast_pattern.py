@@ -192,20 +192,16 @@ def test_search_ast_pattern_typescript_covers_both_ts_and_tsx_grammars(tmp_path)
     assert matched_files == {"plain.ts", "component.tsx"}
 
 
-def test_search_ast_pattern_skips_a_file_over_the_size_cap(tmp_path):
-    # Real MAX_SOURCE_FILE_BYTES (2MB), not a monkeypatched constant - the
-    # actual parse-and-query work now runs inside a subprocess (see
-    # ast_pattern.py's module docstring), which does its own fresh import
-    # and never sees a patch applied to this test's own process.
-    from aletheore.scanner.graph import MAX_SOURCE_FILE_BYTES
-
-    (tmp_path / "app.py").write_text(
-        "def f():\n    pass\n" + ("# padding\n" * (MAX_SOURCE_FILE_BYTES // 10))
+def test_search_ast_pattern_matches_in_a_file_above_old_size_cap(tmp_path):
+    (tmp_path / "app.py").write_bytes(
+        b"def large_file_match():\n    pass\n" + (b"#" * (2 * 1024 * 1024))
     )
 
     result = search_ast_pattern(tmp_path, "python", "(function_definition) @f")
 
-    assert result["matches"] == []
+    assert [match["captures"]["f"][0]["text"] for match in result["matches"]] == [
+        "def large_file_match():\n    pass"
+    ]
 
 
 @pytest.mark.skipif(
@@ -232,6 +228,25 @@ def test_search_ast_pattern_skips_an_unreadable_file_without_losing_other_result
     matched_files = {m["file"] for m in result["matches"]}
     assert matched_files == {"good.py"}
     assert result["truncated"] is False
+
+
+def test_search_ast_pattern_reports_oversized_files_and_continues(tmp_path, monkeypatch):
+    from aletheore.ast_pattern import _search_file_batch
+    import aletheore.source_io as source_io
+
+    monkeypatch.setattr(source_io, "MAX_SOURCE_FILE_BYTES", 30)
+    (tmp_path / "large.py").write_text("# too large for this test budget\n")
+    (tmp_path / "good.py").write_text("def real_match():\n    pass\n")
+
+    matches, _chars, truncated, skipped_files = _search_file_batch(
+        str(tmp_path), "python", "(function_definition) @f", ["large.py", "good.py"], 10, 1000
+    )
+
+    assert {match["file"] for match in matches} == {"good.py"}
+    assert truncated is False
+    assert skipped_files == [
+        {"file": "large.py", "reason": "file exceeds 30-byte read limit"}
+    ]
 
 
 def test_search_ast_pattern_truncates_past_the_match_cap(tmp_path, monkeypatch):
@@ -303,7 +318,7 @@ def test_search_ast_pattern_keeps_earlier_batches_when_a_later_worker_raises(tmp
     (tmp_path / "b.py").write_text("def g():\n    pass\n")
 
     futures = [
-        _FakeFuture(value=([{"file": "a.py", "captures": {}}], 10, False)),
+        _FakeFuture(value=([{"file": "a.py", "captures": {}}], 10, False, [])),
         _FakeFuture(exc=RuntimeError("simulated worker bug")),
     ]
     fake_executor = _FakeExecutor(futures)
@@ -359,7 +374,7 @@ def test_search_ast_pattern_logs_but_does_not_crash_if_termination_itself_fails(
     with caplog.at_level("WARNING", logger="aletheore.ast_pattern"):
         result = search_ast_pattern(tmp_path, "python", "(function_definition) @f")
 
-    assert result == {"matches": [], "truncated": True}
+    assert result == {"matches": [], "truncated": True, "skipped_files": []}
     assert any("could not terminate" in record.message for record in caplog.records)
 
 
@@ -373,7 +388,7 @@ def test_search_ast_pattern_still_honors_broken_process_pool(tmp_path, monkeypat
     (tmp_path / "b.py").write_text("def g():\n    pass\n")
 
     futures = [
-        _FakeFuture(value=([{"file": "a.py", "captures": {}}], 10, False)),
+        _FakeFuture(value=([{"file": "a.py", "captures": {}}], 10, False, [])),
         _FakeFuture(exc=BrokenProcessPool("simulated segfault")),
     ]
     fake_executor = _FakeExecutor(futures)
@@ -396,7 +411,7 @@ def test_search_ast_pattern_uses_a_fresh_worker_process_per_batch(tmp_path, monk
 
     def fake_process_pool_executor(*args, **kwargs):
         captured_kwargs.update(kwargs)
-        return _FakeExecutor([_FakeFuture(value=([], 0, False))])
+        return _FakeExecutor([_FakeFuture(value=([], 0, False, []))])
 
     (tmp_path / "a.py").write_text("def f():\n    pass\n")
     monkeypatch.setattr(ast_pattern_module, "ProcessPoolExecutor", fake_process_pool_executor)

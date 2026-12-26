@@ -192,6 +192,46 @@ def test_hash_memo_holds_one_entry_per_file(repo):
     assert list(file_cache._hash_memo) == [str(target)]
 
 
+def test_hash_memo_rehashes_same_size_edit_when_mtime_is_restored(repo):
+    import os
+
+    target = repo / "same-size.py"
+    original = b"value = 111\n"
+    changed = b"value = 222\n"
+    assert len(original) == len(changed)
+    target.write_bytes(original)
+    original_stat = target.stat()
+    old_digest = file_cache.content_hashes([target])[target]
+
+    target.write_bytes(changed)
+    os.utime(target, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+    digest = file_cache.content_hashes([target])[target]
+    assert digest == file_cache._hash_one(target)
+    assert digest != old_digest
+
+
+def test_large_file_hash_is_cached_without_a_size_cap(repo):
+    target = repo / "large.py"
+    target.write_bytes(b"x" * (3 * 1024 * 1024 + 17))
+    calls = []
+
+    def compute(jobs):
+        calls.append([relative for _path, relative in jobs])
+        return ["large-file-result" for _path, _relative in jobs]
+
+    first = file_cache.cached_per_file(
+        repo, "large-file-test", "v1", [(target, "large.py")], compute
+    )
+    second = file_cache.cached_per_file(
+        repo, "large-file-test", "v1", [(target, "large.py")], compute
+    )
+
+    assert file_cache._hash_one(target) is not None
+    assert first == second == ["large-file-result"]
+    assert calls == [["large.py"]]
+
+
 def test_hash_memo_is_bounded_and_evicts_oldest_first(repo, monkeypatch):
     # Real bug found via audit of PR #985 (#1004): _hash_memo was a plain,
     # never-cleared dict. The hosted scan-worker checks out every job into a

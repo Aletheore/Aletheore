@@ -4,7 +4,7 @@ rules:
     severity: WARNING
     metadata:
       category: security
-      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      cwe: "CWE-79"
       # MEDIUM: marking request data as trusted markup or script is almost
       # always a bug, but the rule follows a value inside one function only, so
       # a request value returned by a helper is not reported, and a sanitizer
@@ -16,6 +16,7 @@ rules:
         - https://pkg.go.dev/html/template#HTMLAttr
         - https://pkg.go.dev/html/template#URL
         - https://owasp.org/www-community/attacks/xss/
+      fix: 'Keep untrusted values as plain strings and let html/template perform context-aware escaping.'
     message: >-
       Request data is converted to template.HTML, template.JS,
       template.HTMLAttr or template.URL. These types tell html/template the

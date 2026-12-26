@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import yaml
+import pytest
 
 from aletheore.scanner.detect import (
     detect_ai_usage,
@@ -186,6 +187,20 @@ def test_match_dependency_markers_matches_pip_and_npm():
     )
     names = {m["name"] for m in matches}
     assert names == {"sqlalchemy", "prisma"}
+
+
+def test_npm_manifest_above_old_config_cap_is_still_read(tmp_path):
+    from aletheore.scanner.detect import _npm_dependencies
+
+    manifest = tmp_path / "package.json"
+    manifest.write_text(
+        '{"name":"large-workspace","metadata":"'
+        + "x" * (3 * 1024 * 1024)
+        + '","dependencies":{"express":"5.0.0"}}',
+        encoding="utf-8",
+    )
+
+    assert _npm_dependencies(tmp_path) == {"express": "5.0.0"}
 
 
 def test_detect_build_tools_finds_dockerfile(tmp_path):
@@ -969,7 +984,155 @@ def test_detect_environment_variables_wraps_declared_list(tmp_path):
 
     result = detect_environment_variables(repo)
 
-    assert result == {"declared": [{"name": "FOO", "source": ".env.example"}]}
+    assert result == {
+        "declared": [{"name": "FOO", "source": ".env.example"}],
+        "used": [],
+        "undeclared": [],
+        "unused": [{"name": "FOO", "source": ".env.example"}],
+    }
+
+
+def test_detect_environment_variable_reads_in_all_supported_languages(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    fixtures = {
+        "python.py": 'value = os.getenv("ENV_PYTHON")\n',
+        "javascript.js": "const value = process.env.ENV_JAVASCRIPT;\n",
+        "javascript-module.mjs": "const value = process.env.ENV_JAVASCRIPT_MJS;\n",
+        "javascript-commonjs.cjs": 'const value = process.env["ENV_JAVASCRIPT_CJS"];\n',
+        "typescript.ts": 'const value = process.env["ENV_TYPESCRIPT"];\n',
+        "typescript-module.mts": "const value = process.env.ENV_TYPESCRIPT_MTS;\n",
+        "typescript-commonjs.cts": 'const value = process.env["ENV_TYPESCRIPT_CTS"];\n',
+        "go.go": 'value := os.Getenv("ENV_GO")\n',
+        "rust.rs": 'let value = std::env::var("ENV_RUST");\n',
+        "java.java": 'class A { String value = System.getenv("ENV_JAVA"); }\n',
+        "kotlin.kt": 'val value = System.getenv("ENV_KOTLIN")\n',
+        "ruby.rb": 'value = ENV["ENV_RUBY"]\n',
+        "php.php": '<?php $value = getenv("ENV_PHP");\n',
+        "c.c": 'const char *value = getenv("ENV_C");\n',
+        "cpp.cpp": 'auto value = getenv("ENV_CPP");\n',
+        "csharp.cs": 'var value = Environment.GetEnvironmentVariable("ENV_CSHARP");\n',
+        "swift.swift": 'let value = ProcessInfo.processInfo.environment["ENV_SWIFT"]\n',
+    }
+    for name, content in fixtures.items():
+        (repo / name).write_text(content, encoding="utf-8")
+
+    result = detect_environment_variables(repo)
+
+    assert result["declared"] == []
+    assert [entry["name"] for entry in result["used"]] == sorted(
+        f"ENV_{language}" for language in (
+            "PYTHON", "JAVASCRIPT", "JAVASCRIPT_MJS", "JAVASCRIPT_CJS",
+            "TYPESCRIPT", "TYPESCRIPT_MTS", "TYPESCRIPT_CTS", "GO", "RUST", "JAVA", "KOTLIN",
+            "RUBY", "PHP", "C", "CPP", "CSHARP", "SWIFT",
+        )
+    )
+    assert result["undeclared"] == result["used"]
+    assert result["unused"] == []
+
+
+def test_detect_environment_variable_reads_large_files_and_skips_symlinks(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "large.py").write_bytes(b"#" + b"x" * (2 * 1024 * 1024) + b'\nos.getenv("FOUND_LATE")\n')
+    outside = tmp_path / "outside.py"
+    outside.write_text('os.getenv("OUTSIDE_REPO")\n', encoding="utf-8")
+    try:
+        (repo / "linked.py").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+
+    result = detect_environment_variables(repo)
+
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
+    assert result["undeclared"] == result["used"]
+
+
+def test_environment_variable_scanner_streams_declarations_and_maps_source_reads(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env_file = repo / ".env.example"
+    env_file.write_text("# " + ("padding " * 100_000) + "\nDECLARED_TOKEN=value\n", encoding="utf-8")
+    source_file = repo / "large.py"
+    source_file.write_text("# " + ("padding " * 100_000) + '\nos.getenv("FOUND_LATE")\n', encoding="utf-8")
+    original_open = Path.open
+
+    class NoUnboundedRead:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def read(self, size=-1):
+            if size < 0:
+                raise AssertionError("scanner must not copy the complete file into memory")
+            return self.stream.read(size)
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def __iter__(self):
+            return iter(self.stream)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    def guarded_open(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path in {env_file, source_file}:
+            return NoUnboundedRead(stream)
+        return stream
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+
+    result = detect_environment_variables(repo)
+
+    assert result["declared"] == [{"name": "DECLARED_TOKEN", "source": ".env.example"}]
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
+
+
+def test_detect_environment_variable_declarations_from_deploy_and_docs(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
+
+    repo = tmp_path / "repo"
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / "deploy").mkdir()
+    (repo / "Dockerfile").write_text("ARG DOCKER_TOKEN\nENV RUNTIME_MODE=prod\n", encoding="utf-8")
+    (repo / ".github" / "workflows" / "ci.yml").write_text(
+        "env:\n  WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}\njobs:\n  test:\n    steps:\n      - name: run\n        env:\n          STEP_TOKEN: ${{ secrets.STEP_TOKEN }}\n",
+        encoding="utf-8",
+    )
+    (repo / "deploy" / "compose.yml").write_text(
+        "services:\n  app:\n    environment:\n      COMPOSE_TOKEN: value\n      - name: KUBE_TOKEN\n",
+        encoding="utf-8",
+    )
+    (repo / "variables.tf").write_text('variable "TF_TOKEN" {}\n', encoding="utf-8")
+    (repo / "README.md").write_text("Example:\n```sh\nDOC_SETTING=value\n```\n", encoding="utf-8")
+    (repo / "main.py").write_text(
+        "import os\n" + "\n".join(
+            f"os.getenv({name!r})" for name in (
+                "DOCKER_TOKEN", "RUNTIME_MODE", "WORKFLOW_TOKEN", "STEP_TOKEN",
+                "COMPOSE_TOKEN", "KUBE_TOKEN", "TF_TOKEN", "DOC_SETTING",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    result = detect_environment_variables(repo)
+
+    declared_names = {entry["name"] for entry in result["declared"]}
+    assert declared_names == {
+        "DOCKER_TOKEN", "RUNTIME_MODE", "WORKFLOW_TOKEN", "STEP_TOKEN",
+        "COMPOSE_TOKEN", "KUBE_TOKEN", "TF_TOKEN", "DOC_SETTING",
+    }
+    assert result["undeclared"] == []
+    assert result["unused"] == []
 
 
 # ── _iter_pruned_tree tests ─────────────────────────────────────────────

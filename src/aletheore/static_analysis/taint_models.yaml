@@ -1,0 +1,1547 @@
+models:
+  python.flask_request:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args.get(...)
+          - pattern: request.args[...]
+          - pattern: request.form.get(...)
+          - pattern: request.form[...]
+          - pattern: request.values.get(...)
+          - pattern: request.values[...]
+          - pattern: request.json[...]
+          - pattern: request.get_json(...)
+          - pattern: request.headers.get(...)
+          - pattern: request.data.get(...)
+          - pattern: request.data[...]
+          - pattern: $REQ.args.get(...)
+          - pattern: $REQ.args[...]
+          - pattern: $REQ.form.get(...)
+          - pattern: $REQ.form[...]
+          - pattern: $REQ.values.get(...)
+          - pattern: $REQ.values[...]
+          - pattern: $REQ.json[...]
+          - pattern: $REQ.get_json(...)
+          - pattern: $REQ.headers.get(...)
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              async def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $KWARGS[$KEY]
+              - pattern: $KWARGS.get($KEY, ...)
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $HANDLER(..., **$KWARGS):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $KWARGS[$KEY]
+              - pattern: $KWARGS.get($KEY, ...)
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              async def $HANDLER(..., **$KWARGS):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+  python.django_request:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.GET.get(...)
+          - pattern: request.POST.get(...)
+          - pattern: request.GET[...]
+          - pattern: request.POST[...]
+          - pattern: $REQ.data.get(...)
+          - pattern: $REQ.data[...]
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              def $HANDLER($REQUEST, ..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: "^(?:request|req)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $KWARGS[$KEY]
+              - pattern: $KWARGS.get($KEY, ...)
+          - pattern-inside: |
+              def $HANDLER($REQUEST, ..., **$KWARGS):
+                ...
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: "^(?:request|req)$"
+  python.fastapi_request:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query_params.get(...)
+          - pattern: $REQ.path_params.get(...)
+          - pattern: $REQ.query_params[...]
+          - pattern: $REQ.path_params[...]
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              async def $HANDLER(..., $PARAM, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "^(?:route|get|post|put|patch|delete|api_route)$"
+  python.interactive_input:
+    pattern-sources:
+      - pattern: input(...)
+  python.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: sys.argv[...]
+          - pattern: os.environ.get(...)
+          - pattern: os.environ[...]
+          - pattern: os.getenv(...)
+  python.exception_value:
+    pattern-sources:
+      - patterns:
+          - pattern: str($ERROR)
+          - pattern-inside: |
+              try:
+                ...
+              except Exception as $ERROR:
+                ...
+      - patterns:
+          - pattern: str($ERROR)
+          - pattern-inside: |
+              try:
+                ...
+              except BaseException as $ERROR:
+                ...
+  python.json_body:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.json
+          - pattern: request.get_json(...)
+          - pattern: request.get_data(...)
+          - pattern: request.data
+          - pattern: request.body
+          - pattern: request.body()
+          - pattern: $REQ.data
+          - pattern: $REQ.body
+          - pattern: $REQ.body()
+  python.model_body:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.json
+          - pattern: request.get_json(...)
+          - pattern: request.POST
+          - pattern: request.data
+          - pattern: request.body
+          - pattern: request.body()
+          - pattern: $REQ.data
+          - pattern: $REQ.body
+          - pattern: $REQ.body()
+  python.stdin_stream:
+    pattern-sources:
+      - pattern: sys.stdin.read(...)
+  python.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int($VALUE)
+          - pattern: float($VALUE)
+          - pattern: decimal.Decimal($VALUE)
+  python.path_containment:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: werkzeug.utils.safe_join(...)
+          - pattern: django.utils._os.safe_join(...)
+          - pattern: Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(Path($ROOT).resolve())
+          - pattern: pathlib.Path($ROOT).resolve().joinpath($VALUE).resolve().relative_to(pathlib.Path($ROOT).resolve())
+      - patterns:
+          - pattern: $PATH
+          - pattern-inside: |
+              if os.path.commonpath([os.path.realpath($ROOT), os.path.realpath($PATH)]) == os.path.realpath($ROOT):
+                ...
+      - patterns:
+          - pattern: $PATH
+          - pattern-inside: |
+              if Path($PATH).resolve().is_relative_to(Path($ROOT).resolve()):
+                ...
+  archive.python_member_name:
+    pattern-sources:
+      - pattern: $ENTRY.filename
+      - pattern: $ENTRY.name
+  python.shell_argument:
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+  python.html_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: html.escape(...)
+          - pattern: django.utils.html.escape(...)
+  python.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: ldap.filter.escape_filter_chars(...)
+          - pattern: escape_filter_chars(...)
+  javascript.express_request:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.query
+          - pattern: req.query.$FIELD
+          - pattern: req.query[$FIELD]
+          - pattern: req.params
+          - pattern: req.params.$FIELD
+          - pattern: req.params[$FIELD]
+          - pattern: req.body
+          - pattern: req.body.$FIELD
+          - pattern: req.body[$FIELD]
+          - pattern: req.headers
+          - pattern: req.headers.$FIELD
+          - pattern: req.headers[$FIELD]
+          - pattern: req.get(...)
+          - pattern: req.header(...)
+          - pattern: request.query
+          - pattern: request.query.$FIELD
+          - pattern: request.query[$FIELD]
+          - pattern: request.params
+          - pattern: request.params.$FIELD
+          - pattern: request.params[$FIELD]
+          - pattern: request.body
+          - pattern: request.body.$FIELD
+          - pattern: request.body[$FIELD]
+          - pattern: request.headers
+          - pattern: request.headers.$FIELD
+          - pattern: request.headers[$FIELD]
+          - pattern: request.get(...)
+          - pattern: request.header(...)
+  javascript.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.query.$FIELD
+          - pattern: req.params.$FIELD
+          - pattern: req.body.$FIELD
+          - pattern: req.query[$FIELD]
+          - pattern: req.params[$FIELD]
+          - pattern: req.body[$FIELD]
+          - pattern: request.query.$FIELD
+          - pattern: request.params.$FIELD
+          - pattern: request.body.$FIELD
+          - pattern: request.query[$FIELD]
+          - pattern: request.params[$FIELD]
+          - pattern: request.body[$FIELD]
+          - pattern: ctx.request.query.$FIELD
+          - pattern: ctx.request.params.$FIELD
+          - pattern: ctx.request.body.$FIELD
+          - pattern: ctx.query.$FIELD
+          - pattern: ctx.params.$FIELD
+          - pattern: ctx.request.query[$FIELD]
+          - pattern: ctx.request.params[$FIELD]
+          - pattern: ctx.request.body[$FIELD]
+          - pattern: ctx.query[$FIELD]
+          - pattern: ctx.params[$FIELD]
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.params.$FIELD
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query[$FIELD]
+              - pattern: $REQ.params[$FIELD]
+              - pattern: $REQ.body[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.params.$FIELD
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query[$FIELD]
+              - pattern: $REQ.params[$FIELD]
+              - pattern: $REQ.body[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.web_request_objects:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.body
+          - pattern: req.query
+          - pattern: req.params
+          - pattern: request.body
+          - pattern: request.query
+          - pattern: request.params
+          - pattern: ctx.request.body
+          - pattern: ctx.request.query
+          - pattern: ctx.request.params
+          - pattern: ctx.query
+          - pattern: ctx.params
+          - pattern: c.req.json()
+          - pattern: ctx.req.json()
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.browser_url_input:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: location.search
+          - pattern: location.hash
+          - pattern: window.location.search
+          - pattern: window.location.hash
+          - pattern: new URLSearchParams(...).get(...)
+  javascript.browser_html_sources:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: new URLSearchParams(...).get(...)
+          - pattern: window.location.search
+          - pattern: window.location.hash
+          - pattern: window.location.href
+          - pattern: window.name
+          - pattern: location.search
+          - pattern: location.hash
+          - pattern: location.href
+          - pattern: document.location.href
+          - pattern: document.URL
+          - pattern: document.documentURI
+          - pattern: document.referrer
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", ($EVENT) => {
+                ...
+              })
+      - patterns:
+          - pattern: $EVENT.data
+          - pattern-inside: |
+              $WINDOW.addEventListener("message", function ($EVENT, ...) {
+                ...
+              })
+  archive.javascript_member_name:
+    pattern-sources:
+      - pattern: $ENTRY.entryName
+      - pattern: $ENTRY.fileName
+      - pattern: $ENTRY.name
+  javascript.html_sanitizer:
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: 'marked($DATA, {..., sanitize: true, ...})'
+  javascript.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: process.argv[$INDEX]
+          - pattern: process.env.$FIELD
+          - pattern: process.env[$FIELD]
+  javascript.exception_value:
+    pattern-sources:
+      - patterns:
+          - pattern: $ERROR
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.message
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.stack
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($ERROR) {
+                ...
+              }
+  javascript.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Number($VALUE)
+          - pattern: parseInt($VALUE, ...)
+          - pattern: parseFloat($VALUE)
+          - pattern: BigInt($VALUE)
+  c.external_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: $ARGV[$INDEX]
+          - pattern: getenv($KEY)
+      - patterns:
+          - pattern-either:
+              - pattern: recv(..., $BUFFER, ...)
+              - pattern: recvfrom(..., $BUFFER, ...)
+              - pattern: read(..., $BUFFER, ...)
+              - pattern: pread(..., $BUFFER, ...)
+              - pattern: fgets($BUFFER, ...)
+              - pattern: fread($BUFFER, ...)
+              - pattern: gets($BUFFER)
+              - pattern: scanf($FORMAT, $BUFFER, ...)
+              - pattern: fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: sscanf($INPUT, $FORMAT, $BUFFER, ...)
+          - focus-metavariable: $BUFFER
+        by-side-effect: true
+  c.mysql_sql_escape:
+    pattern-sanitizers:
+      - by-side-effect: true
+        patterns:
+          - pattern: mysql_real_escape_string($CONNECTION, $DESTINATION, $SOURCE, ...)
+          - focus-metavariable: $DESTINATION
+  javascript.nosql_request_document:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.body
+          - pattern: req.query
+          - pattern: req.body.$FIELD
+          - pattern: req.query.$FIELD
+          - pattern: req.body[$FIELD]
+          - pattern: req.query[$FIELD]
+          - pattern: request.body
+          - pattern: request.query
+          - pattern: request.body.$FIELD
+          - pattern: request.query.$FIELD
+          - pattern: request.body[$FIELD]
+          - pattern: request.query[$FIELD]
+          - pattern: ctx.request.body
+          - pattern: ctx.request.query
+          - pattern: ctx.request.body.$FIELD
+          - pattern: ctx.request.query.$FIELD
+          - pattern: ctx.request.body[$FIELD]
+          - pattern: ctx.request.query[$FIELD]
+          - pattern: $CTX.req.json(...)
+          - pattern: $CTX.req.query(...)
+          - pattern: event.body
+          - pattern: event.queryStringParameters
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.body[$FIELD]
+              - pattern: $REQ.query[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.body.$FIELD
+              - pattern: $REQ.query.$FIELD
+              - pattern: $REQ.body[$FIELD]
+              - pattern: $REQ.query[$FIELD]
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: "(?i)^(get|post|put|patch|delete|all|use)$"
+  javascript.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: escapeFilterValue(...)
+          - pattern: ldap.escapeFilterValue(...)
+          - pattern: Filter.escape(...)
+          - pattern: ldap.Filter.escape(...)
+  javascript.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (path.resolve($ROOT, $VALUE).startsWith(path.resolve($ROOT) + path.sep)) {
+                ...
+              }
+  go.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if $REL, $ERR := filepath.Rel($ROOT, $VALUE); $ERR == nil && $REL != ".." && !strings.HasPrefix($REL, ".."+string(os.PathSeparator)) {
+                ...
+              }
+  java.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (Paths.get($VALUE).toRealPath().startsWith(Paths.get($ROOT).toRealPath())) {
+                ...
+              }
+  ruby.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if File.realpath($VALUE).start_with?(File.realpath($ROOT) + File::SEPARATOR)
+                ...
+              end
+  php.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (str_starts_with(realpath($VALUE), realpath($ROOT) . DIRECTORY_SEPARATOR)) {
+                ...
+              }
+  rust.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE_CANON
+          - pattern-inside: |
+              let $ROOT_CANON = $ROOT.canonicalize()?;
+              let $VALUE_CANON = $VALUE.canonicalize()?;
+              if $VALUE_CANON.starts_with(&$ROOT_CANON) {
+                ...
+              }
+  swift.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE_PATH
+          - pattern-inside: |
+              let $ROOT_PATH = URL(fileURLWithPath: $ROOT).resolvingSymlinksInPath().standardizedFileURL.path
+              let $VALUE_PATH = URL(fileURLWithPath: $VALUE).resolvingSymlinksInPath().standardizedFileURL.path
+              if $VALUE_PATH.hasPrefix($ROOT_PATH + "/") {
+                ...
+              }
+  c.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $RESOLVED
+          - pattern-inside: |
+              if (realpath($PATH, $RESOLVED) != NULL && strncmp($RESOLVED, $ROOT, strlen($ROOT)) == 0 && $RESOLVED[strlen($ROOT)] == '/') {
+                ...
+              }
+  cpp.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (std::filesystem::canonical($VALUE).generic_string().rfind(std::filesystem::canonical($ROOT).generic_string() + "/", 0) == 0) {
+                ...
+              }
+  csharp.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (Path.GetFullPath($VALUE).StartsWith(Path.GetFullPath($ROOT) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) {
+                ...
+              }
+  c.command_line_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: getenv(...)
+  c.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern: MHD_lookup_connection_value($CONNECTION, ..., ...)
+      - pattern: mg_get_http_var(...)
+  c.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: atoi($VALUE)
+          - pattern: strtol($VALUE, ..., ...)
+  c.cgi_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: getenv("QUERY_STRING")
+          - pattern: getenv("REQUEST_URI")
+  c.html_xml_sanitizer:
+    pattern-sanitizers:
+      - pattern: xmlEncodeSpecialChars($DOC, $DATA)
+  cpp.command_line_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+  cpp.external_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+      - patterns:
+          - pattern-either:
+              - pattern: recv(..., $BUFFER, ...)
+              - pattern: recvfrom(..., $BUFFER, ...)
+              - pattern: read(..., $BUFFER, ...)
+              - pattern: pread(..., $BUFFER, ...)
+              - pattern: fgets($BUFFER, ...)
+              - pattern: std::fgets($BUFFER, ...)
+              - pattern: fread($BUFFER, ...)
+              - pattern: std::fread($BUFFER, ...)
+              - pattern: gets($BUFFER)
+              - pattern: std::cin.read($BUFFER, ...)
+              - pattern: std::wcin.read($BUFFER, ...)
+              - pattern: std::scanf($FORMAT, $BUFFER, ...)
+              - pattern: std::fscanf($STREAM, $FORMAT, $BUFFER, ...)
+              - pattern: std::sscanf($INPUT, $FORMAT, $BUFFER, ...)
+              - pattern: std::getline($STREAM, $BUFFER, ...)
+              - pattern: std::cin.getline($BUFFER, ...)
+          - focus-metavariable: $BUFFER
+        by-side-effect: true
+  cpp.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern: $REQ.url_params.get(...)
+      - pattern: $REQ.body
+      - pattern: $REQ.url_params[$KEY]
+  cpp.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: std::stoi($VALUE)
+          - pattern: std::stol($VALUE)
+          - pattern: std::stoll($VALUE)
+  cpp.cgi_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: getenv("QUERY_STRING")
+          - pattern: std::getenv("QUERY_STRING")
+          - pattern: getenv("REQUEST_URI")
+          - pattern: std::getenv("REQUEST_URI")
+  cpp.html_xml_sanitizer:
+    pattern-sanitizers:
+      - pattern: xmlEncodeSpecialChars($DOC, $DATA)
+  go.net_http_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.URL.Query().Get(...)
+          - pattern: $REQ.URL.Query()[$KEY]
+          - pattern: $REQ.FormValue(...)
+          - pattern: $REQ.PostFormValue(...)
+          - pattern: $REQ.Form.Get(...)
+          - pattern: $REQ.PostForm.Get(...)
+          - pattern: $REQ.Form[$KEY]
+          - pattern: $REQ.PostForm[$KEY]
+          - pattern: $REQ.Form
+          - pattern: $REQ.PostForm
+          - pattern: $REQ.PathValue(...)
+          - pattern: mux.Vars(...)
+          - pattern: chi.URLParam(...)
+      - pattern-either:
+          - pattern: '($REQ : *http.Request).FormValue(...)'
+          - pattern: '($REQ : *http.Request).PostFormValue(...)'
+          - pattern: '($REQ : *http.Request).Form'
+          - pattern: '($REQ : *http.Request).PostForm'
+          - pattern: '($REQ : *http.Request).URL.Query()'
+          - pattern: '($REQ : *http.Request).Header.Get(...)'
+          - pattern: '($REQ : *http.Request).PathValue(...)'
+  go.html_output_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: html.EscapeString(...)
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: template.HTMLEscaper(...)
+          - pattern: url.QueryEscape(...)
+          - pattern: url.PathEscape(...)
+          - pattern: len(...)
+          - pattern: strconv.Atoi(...)
+          - pattern: strconv.ParseInt(...)
+          - pattern: strconv.ParseUint(...)
+          - pattern: strconv.ParseFloat(...)
+          - pattern: strconv.ParseBool(...)
+  go.template_html_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: html.EscapeString(...)
+  archive.go_member_name:
+    pattern-sources:
+      # Restrict `.Name` to archive member types. A generic field-name source
+      # treated every documentation/model field named Name as tainted input
+      # and caused avoidable Go taint fixpoint timeouts in generated docs.
+      - pattern-either:
+          - pattern: "($HEADER : *tar.Header).Name"
+          - pattern: "($HEADER : tar.Header).Name"
+          - pattern: "($HEADER : *zip.FileHeader).Name"
+          - pattern: "($HEADER : zip.FileHeader).Name"
+          - pattern: "($HEADER : *zip.File).Name"
+  go.gin_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $CTX.Query(...)
+              - pattern: $CTX.DefaultQuery(...)
+              - pattern: $CTX.Param(...)
+              - pattern: $CTX.PostForm(...)
+              - pattern: $CTX.GetPostForm(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+  go.request_body_fields:
+    source_context: request_input
+    pattern-sources:
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              json.NewDecoder($REQ.Body).Decode(&$BODY)
+              ...
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              $CTX.ShouldBindJSON(&$BODY)
+              ...
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              $CTX.BindJSON(&$BODY)
+              ...
+  go.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: os.Args[$INDEX]
+          - pattern: os.Getenv(...)
+  go.numeric_scalar:
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.Atoi($VALUE)
+          - focus-metavariable: $NUMBER
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.ParseInt($VALUE, ...)
+          - focus-metavariable: $NUMBER
+      - pattern: strconv.Itoa(...)
+  java.servlet_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.getParameter(...)
+          - pattern: $REQ.getParameterValues(...)
+          - pattern: $REQ.getParameterMap()
+          - pattern: $REQ.getParameterNames()
+          - pattern: $REQ.getHeader(...)
+          - pattern: $REQ.getHeaders(...)
+          - pattern: $REQ.getHeaderNames()
+          - pattern: $REQ.getPathInfo()
+          - pattern: $REQ.getRequestURI()
+          - pattern: $REQ.getServletPath()
+          - pattern: $REQ.getCookies()
+          - pattern: $REQ.getQueryString()
+      - patterns:
+          - pattern: $ENUM.nextElement()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                $TYPE $ENUM = $REQ.getHeaders(...);
+                ...
+              }
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                javax.servlet.http.Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (javax.servlet.http.Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
+  java.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: System.getenv(...)
+          - pattern: System.getProperty(...)
+  java.exception_value:
+    pattern-sources:
+      - patterns:
+          - pattern: $ERROR
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($TYPE $ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.getMessage()
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($TYPE $ERROR) {
+                ...
+              }
+      - patterns:
+          - pattern: $ERROR.toString()
+          - pattern-inside: |
+              try {
+                ...
+              } catch ($TYPE $ERROR) {
+                ...
+              }
+  java.ldap_filter_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: LdapEncoder.filterEncode(...)
+          - pattern: org.springframework.ldap.support.LdapEncoder.filterEncode(...)
+  java.html_encoder:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: org.owasp.encoder.Encode.forHtml(...)
+          - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
+          - pattern: org.apache.commons.lang.StringEscapeUtils.escapeHtml(...)
+          - pattern: org.apache.commons.text.StringEscapeUtils.escapeHtml4(...)
+          - pattern: org.owasp.esapi.ESAPI.encoder().encodeForHTML(...)
+  archive.java_member_name:
+    pattern-sources:
+      - pattern: $ENTRY.getName()
+  java.spring_handler_parameters:
+    source_context: request_input
+    pattern-sources:
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @CookieValue(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @CookieValue $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestHeader(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestHeader $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @org.springframework.web.bind.annotation.RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @org.springframework.web.bind.annotation.PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestBody(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @org.springframework.web.bind.annotation.RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RET $FUNC(..., @org.springframework.web.bind.annotation.RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
+  java.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer.parseInt($VALUE)
+          - pattern: Long.parseLong($VALUE)
+          - pattern: new java.math.BigInteger($VALUE)
+          - pattern: new java.math.BigDecimal($VALUE)
+  csharp.aspnet_request:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[$KEY]
+          - pattern: Request.Form[$KEY]
+          - pattern: Request.Headers[$KEY]
+          - pattern: this.Request.Query[$KEY]
+          - pattern: this.Request.Form[$KEY]
+          - pattern: this.Request.Headers[$KEY]
+          - pattern: HttpContext.Request.Query[$KEY]
+          - pattern: HttpContext.Request.Form[$KEY]
+          - pattern: HttpContext.Request.Headers[$KEY]
+          - pattern: $REQ.QueryString[$KEY]
+          - pattern: $REQ.HttpContext.Request.Query[$KEY]
+          - pattern: $REQ.HttpContext.Request.Form[$KEY]
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.Query[$KEY]
+              - pattern: $REQ.Form[$KEY]
+          - pattern-inside: |
+              $RET $HANDLER(..., HttpRequest $REQ, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromQuery] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromRoute] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromForm] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromHeader] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromQuery(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromForm(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromHeader(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromHeader] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromForm] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody] $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody] $TYPE $PARAM, ...) {
+                ...
+              }
+  csharp.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int.Parse($VALUE)
+          - pattern: long.Parse($VALUE)
+          - pattern: Convert.ToInt32($VALUE)
+          - pattern: Convert.ToInt64($VALUE)
+  csharp.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: Environment.GetEnvironmentVariable(...)
+          - pattern: System.Environment.GetEnvironmentVariable(...)
+  csharp.html_encode:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: System.Net.WebUtility.HtmlEncode(...)
+          - pattern: System.Web.HttpUtility.HtmlEncode(...)
+          - pattern: System.Text.Encodings.Web.HtmlEncoder.Default.Encode(...)
+  ruby.rails_request_params:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[...]
+          - pattern: params.fetch(...)
+          - pattern: request.params[...]
+          - pattern: params
+          - pattern: request.parameters
+          - pattern: request.query_parameters
+  ruby.process_environment:
+    pattern-sources:
+      - pattern: ENV[...]
+  ruby.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer($VALUE)
+          - pattern: Float($VALUE)
+  ruby.shell_argument:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Shellwords.escape(...)
+          - pattern: ::Shellwords.escape(...)
+  ruby.html_escape:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: ERB::Util.html_escape(...)
+          - pattern: ERB::Util.html_escape_once(...)
+          - pattern: sanitize(...)
+  php.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET
+          - pattern: $_POST
+          - pattern: $_REQUEST
+          - pattern: $_GET[...]
+          - pattern: $_POST[...]
+          - pattern: $_REQUEST[...]
+          - pattern: $_COOKIE[...]
+          - pattern: filter_input(INPUT_GET, ...)
+          - pattern: filter_input(INPUT_POST, ...)
+          - pattern: filter_input(INPUT_COOKIE, ...)
+          - pattern: filter_input_array(INPUT_GET, ...)
+          - pattern: filter_input_array(INPUT_POST, ...)
+      - patterns:
+          - pattern: $BODY->$FIELD
+          - pattern-inside: |
+              $BODY = json_decode(file_get_contents("php://input"), ...);
+              ...
+      - patterns:
+          - pattern: $BODY[$FIELD]
+          - pattern-inside: |
+              $BODY = json_decode(file_get_contents("php://input"), ...);
+              ...
+  php.process_environment:
+    pattern-sources:
+      - pattern: $_ENV[...]
+  php.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: intval($VALUE)
+          - pattern: floatval($VALUE)
+  php.shell_argument:
+    pattern-sanitizers:
+      - pattern: escapeshellarg(...)
+  php.html_encode:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: htmlspecialchars(...)
+          - pattern: htmlentities(...)
+  swift.external_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: CommandLine.arguments[$INDEX]
+          - pattern: ProcessInfo.processInfo.environment[$KEY]
+          - pattern: 'try $REQ.query.get($TYPE.self, at: $KEY)'
+          - pattern: '$REQ.query[$TYPE.self, at: $KEY]'
+          - pattern: $REQ.parameters.get($KEY)
+          - pattern: '$REQ.headers.first(name: $KEY)'
+          - pattern: $REQ.queryParameters[$KEY]
+          - pattern: try $REQ.content.decode(String.self)
+          - pattern: try await $REQ.content.decode(BSONDocument.self)
+          - pattern: try $REQ.content.decode(BSONDocument.self)
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              let $BODY = try $REQ.content.decode($TYPE.self)
+              ...
+  swift.html_sanitizer:
+    pattern-sanitizers:
+      - pattern: try SwiftSoup.clean(...)
+  swift.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Int($VALUE)
+          - pattern: Int8($VALUE)
+          - pattern: Int16($VALUE)
+          - pattern: Int32($VALUE)
+          - pattern: Int64($VALUE)
+          - pattern: UInt($VALUE)
+          - pattern: UInt8($VALUE)
+          - pattern: UInt16($VALUE)
+          - pattern: UInt32($VALUE)
+          - pattern: UInt64($VALUE)
+          - pattern: Float($VALUE)
+          - pattern: Double($VALUE)
+  rust.cli_and_query_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: std::env::args().$METHOD(...)
+          - pattern: std::env::var(...)
+          - pattern: $REQ.uri().query()
+          - pattern: $REQUEST.match_info().get(...)
+          - pattern: $REQUEST.query_string()
+      # Axum and Actix bind externally controlled query, path, JSON and form
+      # values as handler parameters. Keep these sources in the shared model
+      # so all Rust sink rules agree on framework input semantics.
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::extract::Query($VALUE): axum::extract::Query<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., Query($VALUE): Query<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use axum::extract::Query;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::extract::Path($VALUE): axum::extract::Path<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<bson::Document>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<bson::Document>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<Vec<bson::Document>>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<Vec<bson::Document>>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., Json($VALUE): Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use axum::Json;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Form($VALUE): axum::Form<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Query($VALUE): actix_web::web::Query<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Query($VALUE): web::Query<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Json($VALUE): web::Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Path($VALUE): actix_web::web::Path<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., web::Json($VALUE): web::Json<$TYPE>, ...) { ... }
+          - pattern-inside: |
+              use actix_web::web;
+              ...
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Form($VALUE): actix_web::web::Form<$TYPE>, ...) { ... }
+  rust.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.parse::<i8>()
+          - pattern: $VALUE.parse::<i8>().unwrap()
+          - pattern: $VALUE.parse::<i16>()
+          - pattern: $VALUE.parse::<i16>().unwrap()
+          - pattern: $VALUE.parse::<i32>()
+          - pattern: $VALUE.parse::<i32>().unwrap()
+          - pattern: $VALUE.parse::<i64>()
+          - pattern: $VALUE.parse::<i64>().unwrap()
+          - pattern: $VALUE.parse::<u8>()
+          - pattern: $VALUE.parse::<u8>().unwrap()
+          - pattern: $VALUE.parse::<u16>()
+          - pattern: $VALUE.parse::<u16>().unwrap()
+          - pattern: $VALUE.parse::<u32>()
+          - pattern: $VALUE.parse::<u32>().unwrap()
+          - pattern: $VALUE.parse::<u32>().expect(...)
+          - pattern: $VALUE.parse::<u64>()
+          - pattern: $VALUE.parse::<u64>().unwrap()
+          - pattern: $VALUE.parse::<i64>().expect(...)
+          - pattern: $VALUE.parse::<i64>()
+  rust.html_sanitizer:
+    pattern-sanitizers:
+      - pattern: ammonia::clean(...)
+  kotlin.web_request_fields:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.getParameter(...)
+          - pattern: $REQ.getHeader(...)
+          - pattern: $REQ.getQueryString()
+          - pattern: call.receiveText()
+          - pattern: call.receiveParameters()[...]
+          - pattern: call.receive<String>()
+          - pattern: $CALL.request.pathVariables[$KEY]
+      - patterns:
+          - pattern-either:
+              - pattern: $CALL.request.queryParameters[$KEY]
+              - pattern: $CALL.request.headers[$KEY]
+              - pattern: $CALL.parameters[$KEY]
+          - pattern-inside: |
+              suspend fun $HANDLER(..., $CALL: ApplicationCall, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestParam $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @PathVariable $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: String, ...) { ... }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              fun $HANDLER(..., @RequestBody $PARAM: $TYPE, ...) { ... }
+      - patterns:
+          - pattern: $PARAM.$FIELD
+          - pattern-inside: |
+              fun $HANDLER(..., @org.springframework.web.bind.annotation.RequestBody $PARAM: $TYPE, ...) { ... }
+  kotlin.html_encode:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: org.owasp.encoder.Encode.forHtml(...)
+          - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
+  kotlin.process_environment:
+    pattern-sources:
+      - pattern-either:
+          - pattern: System.getenv(...)
+          - pattern: System.getProperty(...)
+  kotlin.numeric_scalar:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.toInt()
+          - pattern: $VALUE.toLong()
+  php.sql_string_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: intval(...)
+          - pattern: floatval(...)
+          - pattern: mysqli_real_escape_string($CONN, $VALUE)
+          - pattern: $CONN->real_escape_string($VALUE)
+          - pattern: $CONN->escape_string($VALUE)
+          - pattern: $PDO->quote($VALUE)
+  ruby.shell_execution_input:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: request
+          - pattern: cookies
+  ruby.shell_string_sanitizer:
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Shellwords.escape(...)
+          - pattern: ::Shellwords.escape(...)
+          - pattern: Shellwords.shellescape(...)
+          - pattern: ::Shellwords.shellescape(...)
+          - pattern: $VALUE.shellescape
+runtime_models:
+  sensitive-data-in-logs:
+    value-patterns: ['\b(?:authorization|password|passwd|secret|token|api[_-]?(?:key|token|secret)|credential|cookie|session)\b']
+    body-sources:
+      python: ['\b(?:request|req|ctx\s*\.\s*request)\s*\.\s*(?:body|json|data|payload)\b', '\b(?:get_json|get_data)\s*\(']
+      javascript: ['\b(?:req|request|ctx\s*\.\s*request|context\s*\.\s*request|event)\s*\.\s*body\b']
+      go: ['\b(?:r|req|request)\s*\.\s*Body\b']
+      java: ['@RequestBody\b', '\b(?:request|req)\s*\.\s*(?:getInputStream|getReader)\s*\(']
+      csharp: ['\[FromBody\b', '\bRequest\s*\.\s*Body\b']
+      php: ['php://input', '\b(?:getContent|getBody|all)\s*\(']
+      ruby: ['\braw_post\b', '\bbody\s*\.\s*read\b']
+      kotlin: ['\b(?:receive|RequestBody|getInputStream|getReader)\b']
+      swift: ['\b(?:httpBody|content(?:\s*\.\s*decode)?|body)\b']
+      rust: ['\b(?:body|bytes|to_bytes)\s*\(']
+      c_cpp: ['\b(?:req|request)\s*\.\s*body\b']
+  python:
+    common: ['\b(?:request|req)\s*\.\s*(?:args|form|values|json|data|GET|POST|FILES|COOKIES|query|params|body|query_params|path_params|view_args)\b', '\b(?:request|req)\s*\.\s*get_json\s*\(']
+    django: ['\brequest\s*\.\s*(?:GET|POST|FILES|COOKIES|body)\b', '\bkwargs\s*(?:\[|\.\s*get\s*\()']
+    fastapi: ['\b(?:request|req)\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
+    fastapi-parameters: ['\b(?:Query|Path|Header|Cookie|Body|Form|File)\s*\(']
+    flask: ['\brequest\s*\.\s*(?:args|form|values|view_args|files|json)\b']
+    starlette: ['\brequest\s*\.\s*(?:query_params|path_params|headers|stream|json)\b']
+    numeric-sanitizers: [int, float, decimal, Decimal]
+    path-sanitizers: [safe_join, secure_filename, relative_to]
+    html-sanitizers: [html.escape, django.utils.html.escape]
+    header-log-sanitizers: [replace]
+    ldap-filter-sanitizers: [escape_filter_chars]
+    structured-json-sources: ['^\s*(?:request|req)\s*\.\s*json\s*$', '^\s*(?:request|req)\s*\.\s*get_json\s*\([^()]*\)\s*$']
+    path-containment-guards: [is_relative_to, commonpath]
+  javascript:
+    common: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\bctx\s*\.\s*request\s*\.\s*(?:query|body|headers)\b', '\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b', '\b(?:request|url)\s*\.\s*(?:nextUrl\s*\.\s*)?searchParams\b']
+    structured-json-sources: ['^\s*(?:req|request)\s*\.\s*(?:body|query)\s*$', '^\s*ctx\s*\.\s*request\s*\.\s*(?:body|query)\s*$']
+    express: ['\b(?:req|request)\s*\.\s*(?:query|params|body|headers)\b', '\b(?:req|request)\s*\.\s*(?:get|header)\s*\(']
+    fastify: ['\brequest\s*\.\s*(?:query|params|body|headers)\b']
+    hono: ['\b\w+\s*\.\s*req\s*\.\s*(?:query|param|json|header)\s*\(']
+    koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']
+    destructured-handler-sources:
+      express: [query, params, body, headers]
+      fastify: [query, params, body, headers]
+      koa: [query, params, request.query, request.body]
+      hono: [req]
+    lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
+    nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
+    nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']
+    browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bwindow\s*\.\s*name\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
+    numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
+    html-sanitizers: [DOMPurify.sanitize]
+    header-log-sanitizers: [replaceAll]
+  java:
+    common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getParameterNames|getParameterMap|getHeader|getHeaders|getHeaderNames|getCookies|getQueryString|getInputStream|getReader)\s*\(', '\b(?:request|req)\s*\.\s*(?:queryParams|pathParams)\b']
+    jaxrs: ['@(?:QueryParam|PathParam|FormParam|HeaderParam)\b']
+    servlet: ['\b(?:request|req)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getInputStream|getReader)\s*\(']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req)\s*\.\s*(?:getParameter|getHeader)\s*\(']
+    numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
+    path-containment-guards: [startsWith]
+    html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, org.apache.commons.lang.StringEscapeUtils.escapeHtml, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
+    ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
+    header-log-sanitizers: [replace, replaceAll]
+    sanitizer-receivers:
+      parseInt: [Integer, java.lang.Integer]
+      parseLong: [Long, java.lang.Long]
+      parseShort: [Short]
+      parseByte: [Byte]
+      parseDouble: [Double]
+      parseFloat: [Float]
+      valueOf: [Integer, Long, Short, Byte, Double, Float, BigDecimal]
+  csharp:
+    common: ['\b(?:request|req|httpRequest)\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b', '\bHttpContext\s*\.\s*Request\s*\.\s*(?:Query|Form|RouteValues|Headers|Body)\b']
+    aspnet: ['\[(?:FromQuery|FromRoute|FromForm|FromHeader|FromBody)\b', '\bHttpContext\s*\.\s*Request\b']
+    numeric-sanitizers: [Parse, TryParse, ToInt32, ToInt64, ToDecimal, ToDouble, ToSingle]
+    html-sanitizers: [System.Net.WebUtility.HtmlEncode, System.Web.HttpUtility.HtmlEncode, System.Text.Encodings.Web.HtmlEncoder.Default.Encode]
+    sanitizer-receivers:
+      Parse: [int, Int32, long, Int64, decimal, Decimal, Convert]
+      TryParse: [int, Int32, long, Int64, decimal, Decimal]
+      ToInt32: [Convert]
+      ToInt64: [Convert]
+      ToDecimal: [Convert]
+      ToDouble: [Convert]
+      ToSingle: [Convert]
+    header-log-sanitizers: [Replace]
+  go:
+    common: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b', '\b(?:r|req|request)\s*\.\s*Header\s*\.\s*Get\s*\(', '\b(?:c|ctx|context)\s*\.\s*(?:Query|QueryParam|Param|FormValue|PostForm)\s*\(']
+    echo: ['\b\w+\s*\.\s*(?:QueryParam|Param|FormValue|FormParams|Header)\s*\(']
+    fiber: ['\b\w+\s*\.\s*(?:Query|Params|BodyParser)\s*\(']
+    gin: ['\b\w+\s*\.\s*(?:Query|GetQuery|DefaultQuery|PostForm|Param|GetHeader)\s*\(']
+    net_http: ['\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*(?:Query|RawQuery)|Form|PostForm|PathValue|Body)\b']
+    numeric-sanitizers: [Atoi, ParseInt, ParseUint, ParseFloat]
+    path-containment-guards: [IsLocal]
+    html-sanitizers: [template.HTMLEscapeString, html.EscapeString]
+    header-log-sanitizers: [strings.ReplaceAll]
+  php:
+    common: ['\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b', '\$_SERVER\s*\[\s*(?:\x22HTTP_ORIGIN\x22|\x27HTTP_ORIGIN\x27)\s*\]', '\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b', '\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b', '\bfile_get_contents\s*\(\s*(?:\x22php://input\x22|\x27php://input\x27)\s*\)']
+    laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']
+    path-sanitizers: [basename]
+    html-sanitizers: [htmlspecialchars, htmlentities]
+    header-log-sanitizers: [str_replace]
+  ruby:
+    common: ['\bparams\b', '\brequest\s*\.\s*(?:params|query_parameters|request_parameters|raw_post|body\s*\.\s*read)\b', '\b(?:request|req)\s*\.\s*(?:GET|POST|headers)\b']
+    rails: ['\bparams\b', '\brequest\s*\.\s*(?:query_parameters|request_parameters)\b']
+    sinatra: ['\b(?:params|request\s*\.\s*(?:GET|POST))\b']
+    structured-json-sources: ['^\s*params\s*$', '^\s*request\s*\.\s*request_parameters\s*$', '^\s*params\s*\[\s*(?::\s*)?["\x27]?(?:filter|query|selector|criteria|conditions)["\x27]?\s*\]\s*$', '^\s*request\s*\.\s*request_parameters\s*\[\s*(?::\s*)?["\x27]?(?:filter|query|selector|criteria|conditions)["\x27]?\s*\]\s*$']
+    ldap-filter-sanitizers: [Net::LDAP::Filter.escape]
+    path-sanitizers: [basename]
+    html-sanitizers: [CGI.escapeHTML, ERB::Util.html_escape, Rack::Utils.escape_html]
+    header-log-sanitizers: [delete, gsub, tr]
+  rust:
+    common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:request|req)\s*\.\s*headers\s*\(\s*\)', '\b(?:request|req)\s*\.\s*body\s*\(', '\b(?:params|query_params|path_params)\s*\.']
+    actix-parameters: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    axum-parameters: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    path-containment-guards: [starts_with]
+    html-sanitizers: [html_escape::encode_text, ammonia::clean, v_htmlescape::escape]
+    header-log-sanitizers: [replace]
+  kotlin:
+    common: ['\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b', '\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
+    android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
+    ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
+    spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\(']
+    path-containment-guards: [startsWith]
+    html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
+    header-log-sanitizers: [replace]
+  swift:
+    common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b']
+    kitura: ['\brequest\s*\.\s*(?:queryParameters|urlParameters|body)\b']
+    vapor: ['\b(?:req|request)\s*\.\s*(?:query|parameters|content)\b']
+    vapor-parameters: ['@(?:Query|Path|Body|Header)\b']
+    html-sanitizers: [SwiftSoup.clean]
+    header-log-sanitizers: [replacingOccurrences]
+  c_cpp:
+    common:
+      - '\b(?:getenv|secure_getenv|read|pread|readv|recv|recvfrom|recvmsg|fgets|fread|gets|scanf|fscanf)\s*\('
+      - '\b(?:std::getline|(?:std::)?cin\.getline|getline)\s*\('
+      - '\b(?:MHD_lookup_connection_value|mg_get_http_var|mg_http_get_var)\s*\('
+      - '\b(?:req|request)\s*\.\s*(?:url_params|body|headers)\b'
+      - '\b(?:req|request)\s*\.\s*get_header_value\s*\('
+    sql-output-sanitizers: [mysql_real_escape_string]
+    html-sanitizers: [xmlEncodeSpecialChars]
+    header-log-sanitizers: [std::regex_replace, strcspn]
+
+
+

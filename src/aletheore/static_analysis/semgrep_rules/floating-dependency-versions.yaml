@@ -1,0 +1,180 @@
+rules:
+  - id: vcpkg-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: supply-chain
+      confidence: LOW
+      hint: true
+      fix: "A vcpkg lower-bound version may resolve differently under a changed registry baseline. Pin a registry baseline and check the resolved version when reproducibility matters."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: A vcpkg dependency uses a version lower bound; confirm the manifest is tied to a committed registry baseline for reproducible resolution.
+    paths:
+      include: ["**/vcpkg.json"]
+    pattern-regex: >-
+      (?im)"version\s*>=\s*"\s*:\s*"[^"]+"
+
+  - id: conan-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: supply-chain
+      confidence: LOW
+      hint: true
+      fix: "Use an exact Conan recipe version and lockfile; ranges and wildcards can resolve differently over time."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Conan dependency uses a version range or wildcard; pin an exact recipe version and commit the Conan lockfile.
+    paths:
+      include: ["**/conanfile.txt", "**/conanfile.py"]
+    pattern-regex: >-
+      (?im)(?:^\s*[A-Za-z0-9_.+-]+\s*/\s*(?:\*|\[[^\]\r\n]*[<>~=*][^\]\r\n]*\])|\brequires\s*(?:=\s*\(?\s*|\(\s*)["'][A-Za-z0-9_.+-]+\s*/\s*(?:\*|\[[^\]]*[<>~=*][^\]]*\])[^"']*["'])
+
+  - id: npm-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "Prefer an exact dependency version and commit the npm lockfile; this range can resolve to different releases over time."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: Prefer an exact dependency version and commit the npm lockfile; this range can resolve to different releases over time.
+    paths:
+      include: ["**/package.json"]
+    pattern-regex: >-
+      (?im)^\s*["'][^"']+["']\s*:\s*["'](?:\*|latest|(?:\^|~|>=?|<=?|\d+(?:\.\d+)?\.[xX*])[^"']*)["']
+
+  - id: python-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "Prefer an exact dependency version and a lockfile; this Python requirement can resolve to different releases over time."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: Prefer an exact dependency version and a lockfile; this Python requirement can resolve to different releases over time.
+    paths:
+      include: ["**/requirements*.txt", "**/constraints*.txt", "**/pyproject.toml"]
+    pattern-regex: >-
+      (?im)(?:^\s*[A-Za-z0-9_.-]+(?:\[[^\]]+\])?\s*(?:$|(?!(?:===|==))(?:>=|<=|!=|~=|>|<|\*|;))[^#\r\n]*|^\s*["']?[A-Za-z0-9_.-]+["']?\s*=\s*["'](?:>=|<=|!=|~=|>|<|\*)[^"']*["'])
+
+  - id: cargo-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "Cargo version requirements are ranges by default. Use an exact requirement when reproducibility requires it and commit Cargo.lock."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: Cargo version requirements are ranges by default. Use an exact requirement when reproducibility requires it and commit Cargo.lock.
+    paths:
+      include: ["**/Cargo.toml"]
+    pattern-regex: >-
+      (?im)^\s*[A-Za-z0-9_-]+\s*=\s*["'](?:\*|\^|~|>=?|<|\d+(?:\.\d+)?\.[xX*])[^"']*["']
+
+  - id: maven-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Maven dependency uses a mutable snapshot, symbolic version, or version range. Pin a release version for reproducible builds."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Maven dependency uses a mutable snapshot, symbolic version, or version range. Pin a release version for reproducible builds.
+    paths:
+      include: ["**/pom.xml"]
+    pattern-regex: >-
+      (?is)<version>\s*(?:LATEST|RELEASE|[^<]*-SNAPSHOT|\[[^]]*\]|\([^)]*\))\s*</version>
+
+  - id: rubygems-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Gemfile dependency is unpinned or uses a version range. Pin a release and commit Gemfile.lock for reproducible installs."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Gemfile dependency is unpinned or uses a version range. Pin a release and commit Gemfile.lock for reproducible installs.
+    paths:
+      include: ["**/Gemfile"]
+    pattern-regex: >-
+      (?im)^\s*gem\s+["'][^"']+["']\s*(?:,\s*["'](?:~>|>=?|<=?|!=|>|<|\*)[^"']*["'])?\s*(?:#.*)?$
+
+  - id: composer-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Composer dependency uses a wildcard or range. Pin a release and commit composer.lock for reproducible installs."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Composer dependency uses a wildcard or range. Pin a release and commit composer.lock for reproducible installs.
+    paths:
+      include: ["**/composer.json"]
+    pattern-regex: >-
+      (?im)^\s*["'][^"']+["']\s*:\s*["'](?:\*|latest|(?:\^|~|>=?|<=?|\d+(?:\.\d+)?\.[xX*])[^"']*)["']
+
+  - id: gradle-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This Gradle dependency uses a dynamic version. Pin a release and enable dependency locking for reproducible builds."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This Gradle dependency uses a dynamic version. Pin a release and enable dependency locking for reproducible builds.
+    paths:
+      include: ["**/build.gradle", "**/build.gradle.kts"]
+    pattern-regex: >-
+      (?im)\b(?:implementation|api|compileOnly|runtimeOnly|testImplementation)\s*\(?\s*["'][^"']+:[^:"']+:(?:latest\.[^"']+|[^"']*[+*])["']
+
+  - id: nuget-floating-dependency-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "This NuGet dependency uses a wildcard version. Pin a release version for reproducible builds."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: This NuGet dependency uses a wildcard version. Pin a release version for reproducible builds.
+    paths:
+      include: ["**/*.csproj", "**/Directory.Packages.props"]
+    pattern-regex: >-
+      (?is)(?:Version|VersionOverride)\s*=\s*["'][^"']*(?:\*|\.x\b)[^"']*["']
+
+  - id: swift-package-floating-version
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-829"
+      category: "supply-chain"
+      confidence: "LOW"
+      fix: "Swift Package.swift from: requirements allow newer compatible releases. Use an exact revision when reproducibility requires it and commit Package.resolved."
+      references:
+        - "https://cwe.mitre.org/data/definitions/829.html"
+    message: >
+      Swift Package.swift from: requirements allow newer compatible releases.
+      Use an exact revision when reproducibility requires it and commit Package.resolved.
+    paths:
+      include: ["**/Package.swift"]
+    pattern-regex: >-
+      (?im)\bfrom\s*:\s*["'][0-9]+\.[0-9]+(?:\.[0-9]+)?["']

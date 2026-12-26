@@ -36,6 +36,20 @@ function unsafeLocation(req, res) {
   res.location(req.headers.referer);
 }
 
+function unsafeHeaderGetters(req, res) {
+  // ruleid: js-open-redirect-express
+  res.redirect(req.get("x-next"));
+  // ruleid: js-open-redirect-express
+  res.location(req.header("referer"));
+}
+
+function unsafeNamedRequestHeaderGetters(request, res) {
+  // ruleid: js-open-redirect-express
+  res.redirect(request.get("x-next"));
+  // ruleid: js-open-redirect-express
+  res.location(request.header("referer"));
+}
+
 function unsafeStrings(req, res) {
   // ruleid: js-open-redirect-express
   res.redirect(`${req.query.next}`);

@@ -237,14 +237,14 @@ def test_build_module_graph_sequential_path_reports_an_unreadable_file_not_a_cra
     # time.
     repo = _make_multi_file_python_repo(tmp_path)
     auth_path = repo / "app" / "auth.py"
-    original_read_bytes = Path.read_bytes
+    original_open = Path.open
 
-    def flaky_read_bytes(self, *args, **kwargs):
+    def flaky_open(self, *args, **kwargs):
         if self == auth_path:
             raise OSError("simulated: could not read auth.py")
-        return original_read_bytes(self, *args, **kwargs)
+        return original_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", flaky_read_bytes)
+    monkeypatch.setattr(Path, "open", flaky_open)
 
     modules, _graph, unparseable = build_module_graph(repo)
 

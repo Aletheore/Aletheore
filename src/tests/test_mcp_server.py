@@ -5,11 +5,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import json
-
 import pytest
 import toon
-from mcp.server.mcpserver.exceptions import ToolError
 
 from aletheore import skill_hub
 from aletheore.mcp_server import _compact_tool_schemas, build_server
@@ -23,7 +20,13 @@ def tool_result_body(result):
     # list of content blocks) instead of the raw (content_list, ...) tuple
     # FastMCP 1.x returned - this helper is the one place that shape leaks
     # into these tests, so it's the only place that needs to know about it.
-    return toon.decode(result.content[0].text)
+    # Large or unsupported TOON shapes deliberately fall back to JSON in
+    # _toon_result; try that representation before decoding compact TOON.
+    encoded = result.content[0].text
+    try:
+        return json.loads(encoded)
+    except json.JSONDecodeError:
+        return toon.decode(encoded)
 
 
 def make_repo_with_evidence(tmp_path: Path) -> Path:
@@ -274,6 +277,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
+        "aletheore_dast",
         "aletheore_index",
         "aletheore_search_codebase",
         "aletheore_managed_audit",
@@ -291,7 +295,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 53
+    assert len(names) == 54
     assert "aletheore_answer" not in names
 
 
@@ -342,6 +346,38 @@ async def test_compaction_keeps_what_a_client_needs_to_call_the_tools(tmp_path):
     # read-only tools keep the hints a client uses to skip a permission prompt
     assert imports.annotations.read_only_hint is True and imports.annotations.open_world_hint is False
     assert imports.annotations.destructive_hint is None and imports.annotations.idempotent_hint is None
+
+    scan = by_name["aletheore_scan"].input_schema["properties"]
+    assert scan["check_infrastructure"]["type"] == "boolean"
+    assert "cloud accounts" in scan["check_infrastructure"]["description"]
+    assert scan["check_language_tools"]["type"] == "boolean"
+    assert "project build scripts are not executed" in scan["check_language_tools"]["description"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_scan_passes_optional_scanner_flags(tmp_path, monkeypatch):
+    from aletheore import mcp_server
+
+    calls = []
+    monkeypatch.setattr(mcp_server, "scan_repository", lambda *_args, **kwargs: calls.append(kwargs) or {})
+    monkeypatch.setattr(mcp_server, "write_evidence", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mcp_server, "save_snapshot", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mcp_server, "_scan_summary", lambda _evidence: {})
+    server = build_server(tmp_path)
+
+    await server.call_tool(
+        "aletheore_scan",
+        {"check_infrastructure": True, "check_language_tools": True},
+    )
+
+    assert calls == [{
+        "check_vulnerabilities": True,
+        "scan_git_history": True,
+        "check_licenses": True,
+        "map_endpoints": True,
+        "run_infrastructure": True,
+        "run_language_tools": True,
+    }]
 
 
 def test_compaction_preserves_non_simple_any_of_schemas():
@@ -1853,6 +1889,90 @@ async def test_aletheore_healthcheck_tool_returns_results(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_aletheore_dast_tool_scans_mapped_routes_and_saves_report(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["api_endpoints"] = {
+        "checked": True,
+        "endpoints": [{"method": "GET", "path": "/health", "file": "app.py", "line": 3}],
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+    scan = {"base_url": "http://localhost:5000", "results": [], "findings": []}
+    output = repo / ".aletheore" / "dast" / "report.json"
+
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=output) as save_scan,
+    ):
+        result = await server.call_tool(
+            "aletheore_dast",
+            {
+                "base_url": "http://localhost:5000",
+                "crawl": True,
+                "render_javascript": True,
+                "max_pages": 12,
+                "max_depth": 3,
+                "headers": {"Authorization": "Bearer secret"},
+            },
+        )
+
+    body = tool_result_body(result)["result"]
+    assert body == {"saved_to": str(output), "scan": scan}
+    run_scan.assert_called_once_with(
+        evidence["repository"]["api_endpoints"]["endpoints"],
+        "http://localhost:5000",
+        crawl=True,
+        render_javascript=True,
+        max_pages=12,
+        max_depth=3,
+        headers={"Authorization": "Bearer secret"},
+    )
+    save_scan.assert_called_once_with(scan, repo)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080", "https://internal.example.com", "http://[fd00:ec2::254]/"],
+)
+async def test_aletheore_dast_tool_refuses_non_loopback_targets_by_default(tmp_path, monkeypatch, base_url):
+    # Text in a scanned repository can steer an agent; the tool must not reach internal hosts on its say-so.
+    monkeypatch.delenv("ALETHEORE_DAST_ALLOWED_HOSTS", raising=False)
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    with patch("aletheore.mcp_server.run_dast") as run_scan:
+        result = await server.call_tool("aletheore_dast", {"base_url": base_url})
+    run_scan.assert_not_called()
+    assert "ALETHEORE_DAST_ALLOWED_HOSTS" in json.dumps(tool_result_body(result))
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_accepts_an_operator_allowed_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALETHEORE_DAST_ALLOWED_HOSTS", "staging.example.com, 10.0.0.5")
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    scan = {"base_url": "https://staging.example.com", "results": [], "findings": []}
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=repo / ".aletheore" / "dast" / "r.json"),
+    ):
+        await server.call_tool("aletheore_dast", {"base_url": "https://staging.example.com"})
+        await server.call_tool("aletheore_dast", {"base_url": "http://10.0.0.5:8080"})
+    assert run_scan.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_requires_network_and_write_effects(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    for effects in (frozenset({"write"}), frozenset({"network"})):
+        server = build_server(repo, allow=effects)
+        names = {tool.name for tool in await server.list_tools()}
+        assert "aletheore_dast" not in names
+
+
+@pytest.mark.asyncio
 async def test_aletheore_healthcheck_tool_rejects_file_scheme_base_url(tmp_path):
     # An LLM agent driven by untrusted content in a scanned repo (e.g. a
     # malicious README) could try to point this tool at file:// to read
@@ -2616,10 +2736,12 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
+# The full profile now also includes the permission-gated DAST tool and its
+# bounded target/request parameters.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 32_000
 # aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
 # aletheore_decisions adds one more tool, 53 in all: 30,271 characters measured with the symbol blast radius description.
 # The decisions target argument is described: 30,332 measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_332
 
 
 async def _full_profile_tools(tmp_path):
@@ -2711,6 +2833,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
     "aletheore_changes": "repo-wide git diff summary without a target parameter",
     "aletheore_database": "repo-wide database summary without a target parameter",
+    "aletheore_dast": "bounded live HTTP scan against an explicitly supplied authorized base URL",
     "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
     "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",

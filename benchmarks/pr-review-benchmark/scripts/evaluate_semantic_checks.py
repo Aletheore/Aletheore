@@ -130,6 +130,7 @@ def evaluate_case(case_dir: Path) -> dict:
             check_licenses=False,
             map_endpoints=False,
             map_schema=False,
+            run_language_tools=False,
         )
 
         diff_text = git_diff_to_review_format(raw_diff)

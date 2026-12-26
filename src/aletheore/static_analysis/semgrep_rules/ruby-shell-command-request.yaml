@@ -4,11 +4,14 @@ rules:
     severity: ERROR
     metadata:
       category: security
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       confidence: HIGH
+      taint_source_models: [ruby.shell_execution_input]
+      taint_sanitizer_models: [ruby.shell_string_sanitizer]
       references:
         - https://docs.ruby-lang.org/en/master/Shellwords.html
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: 'Use a fixed executable and pass request values as separate arguments without shell interpolation.'
     message: >-
       Request data from `params`, `request`, or `cookies` flows into a Ruby
       shell command execution call (`system`, `exec`, `spawn`, backticks,
@@ -18,18 +21,6 @@ rules:
       command bypasses the shell, or escape untrusted arguments with
       `Shellwords.escape`.
     mode: taint
-    pattern-sources:
-      - pattern-either:
-          - pattern: params
-          - pattern: request
-          - pattern: cookies
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: Shellwords.escape(...)
-          - pattern: ::Shellwords.escape(...)
-          - pattern: Shellwords.shellescape(...)
-          - pattern: ::Shellwords.shellescape(...)
-          - pattern: $X.shellescape
     pattern-sinks:
       - patterns:
           - pattern-either:

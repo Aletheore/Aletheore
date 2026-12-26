@@ -5,11 +5,12 @@ rules:
     metadata:
       category: security
       cwe:
-        "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+        "CWE-78"
       confidence: HIGH
       references:
         - https://doc.rust-lang.org/std/process/struct.Command.html
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: 'Avoid shell command strings; invoke a fixed executable with separate, validated arguments.'
     message: >
       Passing a non-literal command string to `sh -c`, `bash -c`, or `cmd /C`
       via `Command::new(...)` allows OS command injection when the string

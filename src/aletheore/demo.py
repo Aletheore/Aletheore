@@ -59,6 +59,7 @@ def create_demo() -> tuple[Path, dict]:
             repo, check_vulnerabilities=False, check_licenses=False,
             check_static_analysis=False, scan_git_history=False,
             map_endpoints=False, map_schema=False,
+            run_language_tools=False,
         )
         write_evidence(evidence, repo)
         (repo / ".aletheore" / "demo").write_text(DEMO_MARKER, encoding="utf-8")

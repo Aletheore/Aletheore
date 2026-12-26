@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from aletheore.scanner.graph import build_module_graph
+from aletheore.scanner.graph import _config_file_hashes, build_module_graph
 
 
 def _modules(tmp_path: Path, files: dict[str, str]) -> dict[str, dict]:
@@ -52,3 +52,13 @@ def test_a_java_package_import_names_the_directory_in_its_exact_case(tmp_path):
         "src/main/java/app/util/B.java": "package app.util;\n\npublic class B { }\n",
     })
     assert mods["src/main/java/app/A.java"]["imports"] == []
+
+
+def test_resolution_signatures_hash_discovered_config_files(tmp_path):
+    (tmp_path / "package.json").write_text('{"name":"sample"}\n')
+
+    hashes = _config_file_hashes(tmp_path)
+
+    assert hashes["javascript"]
+    assert hashes["javascript"][0][0] == "package.json"
+    assert hashes["typescript"] == hashes["javascript"]

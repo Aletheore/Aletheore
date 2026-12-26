@@ -37,7 +37,7 @@ def _read_prompt() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """Read the hook JSON from stdin, print a suggestion and always exit 0."""
-    try:
+    try:  # nosemgrep: python-swallowed-exception -- hook must never break a prompt
         args = list(sys.argv[1:] if argv is None else argv)
         mode = "hint"
         for index, arg in enumerate(args):

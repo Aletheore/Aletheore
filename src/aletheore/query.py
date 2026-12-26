@@ -7,6 +7,8 @@ from typing import Any
 
 from aletheore.evidence_resolution import resolve_code_evidence
 from aletheore.fuzzy import close_matches
+from aletheore.safe_io import read_text_or_none
+
 
 
 class ModuleNotFoundInEvidenceError(Exception):
@@ -175,7 +177,14 @@ def find_symbol_source(
     # both `aletheore symbol-source` (cli.py) and the aletheore_symbol_
     # source MCP tool (mcp_server.py) - a wrong result here is returned
     # directly to whoever asked, not merely mis-cited.
-    lines = file_path.read_text(encoding="utf-8", errors="ignore").split("\n")
+    text = read_text_or_none(
+        file_path,
+        encoding="utf-8",
+        errors="ignore",
+    )
+    if text is None:
+        raise OSError(f"source file could not be read: {module_path}")
+    lines = text.split("\n")
     source = "\n".join(lines[entry["start_line"] - 1 : entry["end_line"]])
 
     return {
@@ -509,9 +518,12 @@ def find_blast_radius(
         for candidate in direct_dependents[:_BLAST_RADIUS_CONFIRM_CANDIDATES]:
             if len(confirmed_callers) >= _BLAST_RADIUS_CONFIRMED_CALLERS_SHOWN:
                 break
-            try:
-                content = (repo_path / candidate).read_text(encoding="utf-8", errors="ignore")
-            except OSError:
+            content = read_text_or_none(
+                repo_path / candidate,
+                encoding="utf-8",
+                errors="ignore",
+            )
+            if content is None:
                 continue
             if call_pattern.search(content):
                 confirmed_callers.append(candidate)
@@ -522,10 +534,11 @@ def find_blast_radius(
         # is needed in the loop above.
         def_pattern = re.compile(r"^\s*(async\s+def|def|class)\s+" + re.escape(symbol) + r"\b")
         same_file_caller = False
-        try:
-            target_content = (repo_path / target).read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            target_content = ""
+        target_content = read_text_or_none(
+            repo_path / target,
+            encoding="utf-8",
+            errors="ignore",
+        ) or ""
         for line in target_content.splitlines():
             if def_pattern.match(line):
                 continue

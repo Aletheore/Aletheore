@@ -1,9 +1,10 @@
 import json
 import os
+from unittest.mock import patch
 
 import pytest
 
-from aletheore.dataflow_evidence import DataflowError, import_sarif
+from aletheore.dataflow_evidence import DataflowError, import_sarif, query_dataflow
 
 
 def _log(tmp_path, body):
@@ -59,6 +60,54 @@ def test_a_symlinked_output_file_is_not_replaced(tmp_path):
         import_sarif(_log(tmp_path, {"version": "2.1.0", "runs": []}), repo)
     assert victim.read_text() == "keep"
 
+
+def test_query_dataflow_combines_native_scan_graph_and_sarif_paths_without_engine_labels(tmp_path):
+    repo = tmp_path / "repo"
+    store = repo / ".aletheore"
+    store.mkdir(parents=True)
+    imported_path = {
+        "tool": "Semgrep", "rule_id": "sql-injection", "source": {"file": "web.py", "line": 4},
+        "hops": [], "sink": {"file": "db.py", "line": 9}, "evidence_type": "static",
+    }
+    (store / "dataflow.json").write_text(json.dumps({
+        "schema_version": 1, "tools": ["Semgrep"], "paths": [imported_path],
+        "coverage": {"paths_imported": 1},
+    }), encoding="utf-8")
+    (store / "air.json").write_text("{}", encoding="utf-8")
+    graph_path = {
+        "tool": "internal_graph", "rule_id": "python-graph-cross-file-sql-injection",
+        "category": "request-input-to-sql", "source": {"file": "routes.py", "line": 2},
+        "hops": [{"file": "service.py", "line": 6, "bindings_complete": True, "bindings": [
+            {"parameter": "query", "status": "exact", "rule": "positional", "argument": "raw"}]}],
+        "sink": {"file": "db.py", "line": 7},
+        "evidence_type": "graph_taint", "guard": {"status": "unknown", "checks": []},
+    }
+    similar_line_path = {
+        **graph_path, "rule_id": "python-graph-cross-file-sql-line-70",
+        "sink": {"file": "db.py", "line": 70},
+    }
+    evidence = {"security": {"static_analysis": {"dataflow_paths": [graph_path, similar_line_path]}}}
+    with patch("aletheore.evidence.load_evidence", return_value=evidence):
+        result = query_dataflow(repo)
+        filtered = query_dataflow(repo, "db.py:7")
+        from typer.testing import CliRunner
+        from aletheore.cli import app
+
+        cli_result = CliRunner().invoke(app, ["query-dataflow", "--path", str(repo)])
+
+    assert result["tools"] == ["Aletheore"]
+    assert result["origins"] == ["scan_graph", "sarif_import"]
+    assert result["coverage"]["scan_graph_paths"] == 2
+    assert result["coverage"]["sarif_paths"] == 1
+    assert {path["origin"] for path in result["paths"]} == {"scan_graph", "sarif_import"}
+    assert {path["tool"] for path in result["paths"]} == {"Aletheore"}
+    assert [path["rule_id"] for path in filtered["paths"]] == [graph_path["rule_id"]]
+    assert filtered["paths"][0]["guard"]["status"] == "unknown"
+    assert cli_result.exit_code == 0
+    assert "Aletheore:python-graph-cross-file-sql-injection" in cli_result.output
+    assert "Guard proof: unknown" in cli_result.output
+    assert "service.py:6 binds raw -> query [exact]" in cli_result.output
+    assert "Semgrep" not in cli_result.output
 
 def test_file_uri_and_relative_uribase_resolve_inside_repo(tmp_path):
     repo = tmp_path / "repo"

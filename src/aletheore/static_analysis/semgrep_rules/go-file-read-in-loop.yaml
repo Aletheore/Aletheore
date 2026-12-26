@@ -1,0 +1,32 @@
+rules:
+  - id: go-file-read-in-loop
+    languages: [go]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/400.html
+      fix: "Review this file read inside a loop. If the loop is driven by the file's contents, read once and reuse the result instead of reopening it per item."
+    message: >
+      Review this file read inside a loop. If the loop is driven by the file's
+      contents, read once and reuse the result instead of reopening it per item.
+    pattern-either:
+      - patterns:
+          - pattern-inside: |
+              for $KEY, $VALUE := range $ITEMS {
+                ...
+              }
+          - pattern-either:
+              - pattern: os.ReadFile($PATH)
+              - pattern: ioutil.ReadFile($PATH)
+      - patterns:
+          - pattern-inside: |
+              for $VALUE := range $ITEMS {
+                ...
+              }
+          - pattern-either:
+              - pattern: os.ReadFile($PATH)
+              - pattern: ioutil.ReadFile($PATH)

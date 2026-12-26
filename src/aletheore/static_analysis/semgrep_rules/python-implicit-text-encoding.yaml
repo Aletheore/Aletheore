@@ -1,0 +1,40 @@
+rules:
+  - id: python-implicit-text-encoding
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/functions.html#open
+      fix: "Text I/O uses the host's default encoding. Pass an explicit encoding, usually encoding=\"utf-8\", so behavior is stable across platforms."
+    message: >
+      Text I/O uses the host's default encoding. Pass an explicit encoding,
+      usually encoding="utf-8", so behavior is stable across platforms.
+    pattern-either:
+      - pattern: Path($PATH).read_text()
+      - pattern: Path($PATH).write_text($TEXT)
+      - pattern: pathlib.Path($PATH).read_text()
+      - pattern: pathlib.Path($PATH).write_text($TEXT)
+      - pattern: $PATH.open()
+      - pattern: open($PATH)
+      - pattern: io.open($PATH)
+      - pattern: builtins.open($PATH)
+      - pattern: open($PATH, "r")
+      - pattern: open($PATH, "w")
+      - pattern: open($PATH, "a")
+      - pattern: open($PATH, "x")
+      - pattern: io.open($PATH, "r")
+      - pattern: io.open($PATH, "w")
+      - pattern: builtins.open($PATH, "r")
+      - pattern: builtins.open($PATH, "w")
+      - pattern: open($PATH, mode="r")
+      - pattern: open($PATH, mode="w")
+      - pattern: io.open($PATH, mode="r")
+      - pattern: builtins.open($PATH, mode="r")
+      - pattern: open($PATH, newline=$NEWLINE)
+      - pattern: open($PATH, "r", newline=$NEWLINE)
+      - pattern: open($PATH, "w", newline=$NEWLINE)
+      - pattern: io.open($PATH, newline=$NEWLINE)
+      - pattern: io.open($PATH, "r", newline=$NEWLINE)
+      - pattern: builtins.open($PATH, newline=$NEWLINE)

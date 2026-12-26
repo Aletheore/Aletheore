@@ -463,3 +463,11 @@ def test_reexport_chain_links_the_defining_file_not_the_modules_on_the_way(tmp_p
     assert ("src/user.rs", "src/a/b/c.rs") in edges  # where the item is defined
     assert ("src/user.rs", "src/a/mod.rs") in edges  # the module the path names
     assert ("src/user.rs", "src/a/b/mod.rs") not in edges  # only passed through
+
+
+def test_rust_module_items_reads_public_use_after_former_source_limit(tmp_path):
+    source = tmp_path / "src" / "lib.rs"
+    source.parent.mkdir()
+    source.write_text("// " + ("x" * (2 * 1024 * 1024)) + "\npub use crate::late::Item;\n", encoding="utf-8")
+
+    assert "crate::late::Item" in rust_resolve.module_items(str(source))[1]

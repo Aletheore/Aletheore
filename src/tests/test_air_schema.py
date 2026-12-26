@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "5b1ceff35f6eb50e"
-EXPECTED_EVIDENCE_VERSION = "0.24.0"
+EXPECTED_SCHEMA_FINGERPRINT = "b5260823622cd736"
+EXPECTED_EVIDENCE_VERSION = "0.28.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -53,6 +53,46 @@ def _valid_evidence(**overrides) -> dict:
 def test_the_minimal_instance_helper_is_itself_valid():
     # Every test below rests on this, so it gets asserted rather than assumed.
     assert validate_evidence(_valid_evidence(), deep=True) == []
+
+
+def test_cloud_posture_is_optional_and_valid_when_present():
+    evidence = _valid_evidence(aletheore_version=EVIDENCE_VERSION)
+    assert "cloud_posture" not in evidence["security"]
+    assert validate_evidence(evidence, deep=True) == []
+    evidence["security"]["cloud_posture"] = {
+        "schema_version": 1,
+        "source": "Prowler JSON-OCSF import",
+        "summary": {
+            "records_total": 1,
+            "status_counts": {"FAIL": 1},
+            "provider_record_counts": {"aws": 1},
+            "failed_checks_imported": 1,
+        },
+        "findings": [{
+            "tool": "aletheore_cloud_posture", "provider": "aws",
+            "check_id": "s3_bucket_public_access_block", "severity": "high",
+            "status": "FAIL", "resource_types": ["AwsS3Bucket"],
+            "hint": True, "evidence_type": "external_cloud_posture",
+        }],
+    }
+    assert validate_evidence(evidence, deep=True) == []
+    del evidence["security"]["cloud_posture"]["findings"][0]["check_id"]
+    assert any("cloud_posture.findings[0].check_id" in p for p in validate_evidence(evidence, deep=True))
+
+
+def test_new_schema_reader_accepts_the_previous_additive_minor():
+    from aletheore.evidence import is_evidence_version_compatible
+
+    assert is_evidence_version_compatible("0.24.0")
+    assert is_evidence_version_compatible("0.23.9")
+    assert not is_evidence_version_compatible("0.7.9")
+
+
+def test_load_previous_optional_cloud_posture_schema_minor(tmp_path):
+    evidence = _valid_evidence(aletheore_version="0.24.0")
+    path = tmp_path / "air.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+    assert load_evidence_file(path)["aletheore_version"] == "0.24.0"
 
 
 def test_coverage_is_optional_but_valid_when_present():
@@ -134,6 +174,16 @@ def test_scan_without_static_analysis_keeps_the_schema_shape(tmp_path):
     static_analysis = evidence['security']['static_analysis']
     assert static_analysis['checked'] is False
     assert static_analysis['dataflow_paths'] == []
+
+
+def test_schema_accepts_path_sensitive_guarded_flow_evidence(scanned_repo):
+    _repo, evidence = scanned_repo
+    evidence['security']['static_analysis']['guarded_flows'] = [{
+        'rule_id': 'python-graph-cross-file-path-traversal',
+        'guard': {'status': 'proven', 'checks': []},
+    }]
+
+    assert validate_evidence(evidence, deep=True) == []
 
 
 def test_schema_covers_every_path_consumers_index(scanned_repo):

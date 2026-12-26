@@ -160,12 +160,22 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "aletheore_find_evidence_for_symbol": {"symbol": "Function or class name to resolve to its source evidence."},
     "aletheore_find_evidence_for_dependency": {"dependency": "Import or package name to resolve, e.g. flask."},
     "aletheore_scan": {
-        "check_vulnerabilities": "Check dependencies against the OSV.dev vulnerability database (needs network).",
+        "check_vulnerabilities": "Check dependencies against available vulnerability advisories (needs network).",
         "scan_git_history": "Walk git history for secrets as well as the working tree.",
         "check_licenses": "Check dependency licenses (needs network).",
         "map_endpoints": "Map the API endpoints the code declares.",
+        "check_infrastructure": "Run optional local infrastructure-policy checks; this does not scan cloud accounts.",
+        "check_language_tools": "Run installed language-specific compilers and linters; project build scripts are not executed.",
     },
     "aletheore_healthcheck": {"base_url": "Base URL of a running instance, e.g. http://localhost:8000; mapped GET endpoints are requested against it."},
+    "aletheore_dast": {
+        "base_url": "HTTP(S) base URL of an application you are authorized to assess; loopback only by default, or a host listed in ALETHEORE_DAST_ALLOWED_HOSTS set by the operator; no credentials, query, or fragment.",
+        "crawl": "Discover same-origin pages under the base path using bounded GET requests.",
+        "render_javascript": "Run page scripts only for same-origin discovery; requires crawl and optional Playwright/Chromium.",
+        "max_pages": "Maximum pages to visit when crawling (1–200).",
+        "max_depth": "Maximum same-origin link depth when crawling (0–5).",
+        "headers": "Optional request headers for an authorized target; values are never written to the report.",
+    },
     "aletheore_search_codebase": {
         "query": "What you are looking for, in the repository's own terms (identifiers, file names, concepts).",
         "k": "Number of results to return (default 10).",

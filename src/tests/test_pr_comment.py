@@ -89,6 +89,97 @@ def test_new_layer_violation_is_bulleted():
     assert "`ui` -> `db`: UI must not import DB directly" in body
 
 
+def test_static_analysis_shows_tier_counts_and_folds_hints():
+    diff = _empty_diff()
+    diff["static_analysis"] = {
+        "new": [
+            {"confidence": "HIGH", "path": "app.py", "line": 12,
+             "rule_id": "python.sql-injection", "message": "Request data reaches SQL execution.",
+             "guard": {"status": "unguarded"}},
+            {"severity": "critical", "path": "auth.py", "line": 7,
+             "rule_id": "auth.signature-check", "message": "Signature validation is disabled."},
+            {"hint": True, "confidence": "LOW", "path": "tests/test_app.py", "line": 4,
+             "rule_id": "python.sql-hint", "message": "Possible dynamic SQL."},
+        ],
+        "resolved": [],
+        "unexpected_tool_skips": [],
+    }
+
+    body = format_diff_comment(diff)
+
+    assert "New findings: HIGH 2 · MEDIUM 0 · INFO 1" in body
+    assert "`app.py:12`" in body
+    assert "Guard: unguarded" in body
+    assert "**HIGH** `auth.py:7`" in body
+    assert '<details><summary>1 INFO hint(s) (collapsed)</summary>' in body
+    assert "`tests/test_app.py:4`" in body
+
+
+def test_static_analysis_warns_about_partial_scanner_coverage():
+    diff = _empty_diff()
+    diff["static_analysis"] = {
+        "new": [], "resolved": [],
+        "unexpected_tool_skips": ["rule sql-injection-python timed out on api.py"],
+    }
+
+    body = format_diff_comment(diff)
+
+    assert "Partial static-analysis coverage" in body
+    assert "sql-injection-python timed out" in body
+
+
+def test_static_analysis_omits_unrecognized_guard_status_from_comment():
+    diff = _empty_diff()
+    diff["static_analysis"] = {
+        "new": [{
+            "confidence": "HIGH", "path": "app.py", "line": 12,
+            "rule_id": "python.sql-injection", "message": "Request data reaches SQL.",
+            "guard": {"status": "unguarded\n### forged heading"},
+        }],
+        "resolved": [], "unexpected_tool_skips": [],
+    }
+
+    body = format_diff_comment(diff)
+
+    assert "forged heading" not in body
+    assert "Guard: unguarded" not in body
+
+
+def test_removed_route_callers_are_visible_in_pr_comment():
+    diff = _empty_diff()
+    diff["removed_route_callers"] = {
+        "checked": True,
+        "findings": [{
+            "endpoint_method": "GET",
+            "endpoint_path": "/users/{id}",
+            "client_method": "GET",
+            "client_path": "/users/42",
+            "client_service": "web-client",
+            "cross_service": True,
+            "file": "web-client/api.py",
+            "line": 9,
+        }],
+        "tools_skipped": [],
+    }
+    body = format_diff_comment(diff)
+    assert "Removed API route callers" in body
+    assert "GET /users/{id}" in body
+    assert "web-client/api.py:9" in body
+    assert "web-client" in body
+
+
+def test_removed_route_callers_note_partial_coverage():
+    diff = _empty_diff()
+    diff["removed_route_callers"] = {
+        "checked": True,
+        "findings": [],
+        "tools_skipped": ["source inventory capped at 4000 files"],
+    }
+    body = format_diff_comment(diff)
+    assert "No exact literal callers" in body
+    assert "Caller matching was partial" in body
+
+
 def test_nonzero_aggregate_deltas_are_shown():
     diff = _empty_diff()
     diff["aggregate_deltas"] = {

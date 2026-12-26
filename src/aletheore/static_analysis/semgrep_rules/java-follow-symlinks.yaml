@@ -1,0 +1,15 @@
+rules:
+  - id: java-follow-symlinks
+    languages: [java]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-706"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/706.html
+      fix: "Avoid following filesystem links without cycle detection. A directory symlink can point back to an ancestor and make this walk unbounded."
+    message: >
+      Avoid following filesystem links without cycle detection. A directory
+      symlink can point back to an ancestor and make this walk unbounded.
+    pattern: Files.walk($ROOT, ..., FileVisitOption.FOLLOW_LINKS, ...)

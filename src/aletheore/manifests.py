@@ -22,6 +22,10 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 # them is a manifest directory), plus the two suffix families.
 MANIFEST_FILENAMES = frozenset(
     {
+        "package.json", "package-lock.json", "npm-shrinkwrap.json",
+        "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "deno.json", "deno.jsonc", "deno.lock",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock",
         "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
         "go.mod",
@@ -31,6 +35,11 @@ MANIFEST_FILENAMES = frozenset(
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
+        "Package.swift", "Package.resolved",
+        "pubspec.yaml", "pubspec.lock",
+        "Directory.Packages.props", "packages.lock.json", "packages.config",
+        "mix.exs", "mix.lock", "paket.lock", "Podfile", "Podfile.lock",
+        "vcpkg.json", "vcpkg-lock.json", "conanfile.txt", "conanfile.py", "conan.lock",
         "Package.resolved",
         "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
@@ -48,12 +57,17 @@ MANIFEST_SUFFIXES = (".csproj", ".gemspec")
 # lock file or a settings file alone does not make a package root).
 _PROJECT_MANIFESTS = frozenset(
     {
-        "package.json", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml",
+        "package.json", "requirements.txt", "pyproject.toml", "Pipfile", "pubspec.yaml",
+        "deno.json", "deno.jsonc",
+        "mix.exs", "Podfile", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
+        "Package.swift",
+        "vcpkg.json", "conanfile.txt", "conanfile.py",
     }
 )
 _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
+    "deno.json": "Deno", "deno.jsonc": "Deno",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
     "pubspec.lock": "Pub",

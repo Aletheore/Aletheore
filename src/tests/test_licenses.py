@@ -1,6 +1,6 @@
+from pathlib import Path
 import json
 import urllib.error
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from aletheore.licenses import categorize_license, check_dependency_licenses, detect_repo_license
@@ -177,6 +177,16 @@ def test_detect_repo_license_from_pyproject_toml_table_field(tmp_path):
     assert result["category"] == "permissive"
 
 
+def test_deeply_nested_pyproject_toml_is_skipped_without_recursion_error(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    nested = "[" * 10_000 + "0" + "]" * 10_000
+    (repo / "pyproject.toml").write_text(f"license = {nested}\n", encoding="utf-8")
+
+    result = detect_repo_license(repo)
+
+    assert result["category"] == "unknown"
+    assert result["detected_from"] is None
 def test_detect_repo_license_from_pyproject_toml_poetry_field(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -642,7 +652,7 @@ def test_check_dependency_licenses_degrades_gracefully_when_a_manifest_read_fail
     (repo / "package.json").write_text('{"dependencies": {"left-pad": "1.0.0"}}')
 
     with patch(
-        "aletheore.licenses.Path.read_text",
+        "aletheore.safe_io.Path.open",
         side_effect=OSError("simulated: path too long"),
     ):
         result = check_dependency_licenses(repo)
@@ -719,6 +729,29 @@ def test_check_dependency_licenses_reports_a_copyleft_pypi_dependency(tmp_path):
     assert finding["package"] == "pyqt5"
     assert finding["ecosystem"] == "PyPI"
     assert finding["license"] == "GPL v3"
+    assert finding["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_includes_transitive_python_lock_packages(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "uv.lock").write_text(
+        'version = 1\n\n'
+        '[[package]]\nname = "direct-demo"\nversion = "1.0.0"\n\n'
+        '[[package]]\nname = "transitive-demo"\nversion = "2.0.0"\n'
+    )
+    def license_response(request, **_kwargs):
+        if "direct-demo" in request.full_url:
+            return _mock_response({"info": {"license": "MIT", "classifiers": []}})
+        return _mock_response({"info": {"license": "GPL-3.0-only", "classifiers": []}})
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=license_response):
+        result = check_dependency_licenses(repo, cache_path=tmp_path / "license-cache.json")
+
+    assert len(result["findings"]) == 1
+    finding = result["findings"][0]
+    assert finding["package"] == "transitive-demo"
+    assert finding["installed_version"] == "2.0.0"
     assert finding["category"] == "copyleft-strong"
 
 

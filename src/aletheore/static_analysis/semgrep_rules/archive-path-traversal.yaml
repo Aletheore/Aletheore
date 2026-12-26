@@ -1,0 +1,138 @@
+rules:
+  - id: python-archive-path-traversal
+    languages: [python]
+    mode: taint
+    severity: INFO
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: LOW
+      taint_source_models: [archive.python_member_name]
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sinks:
+      - pattern: open(..., ...)
+      - pattern: pathlib.Path(...).write_bytes(...)
+      - pattern: pathlib.Path(...).write_text(...)
+      - pattern: $PATH.write_bytes(...)
+      - pattern: $PATH.write_text(...)
+
+  - id: javascript-archive-path-traversal
+    languages: [javascript]
+    mode: taint
+    severity: INFO
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: LOW
+      taint_source_models: [archive.javascript_member_name]
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sinks:
+      - pattern: fs.writeFile(..., ...)
+      - pattern: fs.writeFileSync(..., ...)
+      - pattern: fs.createWriteStream(...)
+      - pattern: writeFileSync(..., ...)
+      - pattern: writeFile(..., ...)
+      - pattern: createWriteStream(...)
+
+  - id: go-archive-path-traversal
+    languages: [go]
+    mode: taint
+    severity: INFO
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: LOW
+      taint_source_models: [archive.go_member_name]
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sinks:
+      - pattern: os.Create(...)
+      - pattern: os.OpenFile(...)
+      - pattern: os.WriteFile(...)
+
+  - id: java-archive-path-traversal
+    languages: [java]
+    mode: taint
+    severity: INFO
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: LOW
+      taint_source_models: [archive.java_member_name]
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sinks:
+      - pattern: new FileOutputStream(...)
+      - pattern: Files.copy(..., ...)
+      - pattern: Files.write(..., ...)
+
+  # Zip4j 1.x passes archive metadata into a separate extractor, so the
+  # member-name source and filesystem sink are separated by a helper boundary
+  # that Semgrep CE's intra-procedural taint engine cannot follow. Model the
+  # library's extraction handoff; only a path-segment-aware canonical-root
+  # guard is considered safe. A plain string startsWith(root) accepts sibling
+  # paths such as /extract-other. This remains a low-confidence hint.
+  - id: java-zip4j-extraction-path-not-contained
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Resolve the final extraction path and verify it remains beneath the canonical extraction root before writing the archive member."
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+        - https://github.com/advisories/GHSA-2rpm-4x8c-pvqg
+    message: >
+      A Zip4j archive header is handed to extraction without a visible
+      path-segment-aware containment check in this method; a plain string
+      startsWith(root) check can accept sibling paths.
+    patterns:
+      - pattern: new UnzipEngine($MODEL, $HEADER)
+      - pattern-inside: |
+          private void initExtractFile(FileHeader $HEADER, String $OUT,
+              UnzipParameters $PARAM, String $NEW_NAME, ProgressMonitor $MONITOR) throws ZipException {
+            ...
+          }
+      - pattern-not-inside: |
+          private void initExtractFile(FileHeader $HEADER, String $OUT,
+              UnzipParameters $PARAM, String $NEW_NAME, ProgressMonitor $MONITOR) throws ZipException {
+            ...
+            if (!new File($PATH).getCanonicalPath().startsWith(
+                new File($ROOT).getCanonicalPath() + File.separator)) {
+              ...
+            }
+            ...
+            new UnzipEngine($MODEL, $HEADER);
+            ...
+          }
+      - pattern-not-inside: |
+          private void initExtractFile(FileHeader $HEADER, String $OUT,
+              UnzipParameters $PARAM, String $NEW_NAME, ProgressMonitor $MONITOR) throws ZipException {
+            ...
+            if (!Paths.get($PATH).toRealPath().startsWith(Paths.get($ROOT).toRealPath())) {
+              ...
+            }
+            ...
+            new UnzipEngine($MODEL, $HEADER);
+            ...
+          }

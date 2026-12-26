@@ -8,6 +8,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable
+from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,11 +59,24 @@ from aletheore.secrets import (
     find_secrets_in_history,
     load_secrets_baseline,
 )
-from aletheore.static_analysis import check_static_analysis as run_static_analysis
+from aletheore.static_analysis import (
+    annotate_route_reachable_findings,
+    check_static_analysis as run_static_analysis,
+    downrank_findings_in_unreachable_modules,
+    refresh_finding_summary,
+)
+from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
+from aletheore.static_analysis.idor_scanner import check_idor_hints
+from aletheore.static_analysis.upload_scanner import check_upload_handling
+from aletheore.static_analysis.webhook_signature_scanner import (
+    check_route_auth_siblings,
+    check_webhook_signatures,
+)
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
+from aletheore.network_audit import with_network_audit
 
-EVIDENCE_VERSION = "0.24.0"
+EVIDENCE_VERSION = "0.28.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -88,6 +102,10 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 22): frozenset({(0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 23): frozenset({(0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 24): frozenset({(0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 25): frozenset({(0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 26): frozenset({(0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 27): frozenset({(0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 28): frozenset({(0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -497,10 +515,6 @@ def _license_progress_reporter(
     return on_progress
 
 
-MAX_RAILS_MODEL_FILE_BYTES = 1_000_000
-MAX_RAILS_MODEL_TOTAL_BYTES = 50_000_000
-
-
 def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> list[tuple[str, str]]:
     """Supplementary clustering edges for Rails model files - see
     architecture.build_clusters' own docstring for why these are needed.
@@ -512,18 +526,9 @@ def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> l
     if not rb_paths:
         return []
     sources: dict[str, bytes] = {}
-    total_bytes = 0
     for rel_path in rb_paths:
         try:
-            size = (repo_path / rel_path).stat().st_size
-            # Bounded like every other expensive step here: the association
-            # pass needs all candidate bytes up front, and a monorepo of
-            # large generated .rb files must not exhaust a shared container.
-            # Real model files are far below the per-file cap.
-            if size > MAX_RAILS_MODEL_FILE_BYTES or total_bytes + size > MAX_RAILS_MODEL_TOTAL_BYTES:
-                continue
             sources[rel_path] = (repo_path / rel_path).read_bytes()
-            total_bytes += size
         except OSError:
             continue
     return rails_model_association_edges(sources)
@@ -557,7 +562,13 @@ class _Overlap:
             except BaseException as exc:  # noqa: BLE001 - re-raised in result()
                 box["error"] = exc
 
-        thread = threading.Thread(target=run, name=f"aletheore-scan-{name}", daemon=True)
+        context = copy_context()
+        thread = threading.Thread(
+            target=context.run,
+            args=(run,),
+            name=f"aletheore-scan-{name}",
+            daemon=True,
+        )
         thread.start()
         self._jobs[name] = (thread, box)
 
@@ -584,6 +595,7 @@ def _in_scan_scope(function):
     return scoped
 
 
+@with_network_audit
 @_in_scan_scope
 def scan_repository(
     repo_path: Path,
@@ -596,6 +608,7 @@ def scan_repository(
     run_bearer: bool = False,
     run_joern: bool = False,
     sonarqube_host_url: str | None = None,
+    run_language_tools: bool = False,
     # Named to avoid shadowing the build_clusters/compute_hotspots imports
     # this function calls - a same-named bool parameter would silently
     # replace the function reference inside this function's own body.
@@ -774,6 +787,7 @@ def scan_repository(
             run_bearer=run_bearer,
             run_joern=run_joern,
             run_infrastructure=run_infrastructure,
+            run_language_tools=run_language_tools,
             sonarqube_host_url=sonarqube_host_url,
         )
 
@@ -906,7 +920,7 @@ def scan_repository(
                                      "symbols": [], "coverage": {"symbols_total": 0, "symbols_with_links": 0}}
 
     if check_vulnerabilities:
-        report("Checking dependencies for known vulnerabilities (OSV.dev)")
+        report("Checking dependencies for known vulnerabilities")
         if overlap.started("vulnerabilities"):
             vulnerabilities_data = overlap.result("vulnerabilities")
         else:
@@ -917,6 +931,24 @@ def scan_repository(
             "reason": "skipped (--no-check-vulnerabilities)",
             "findings": [],
         }
+
+    if vulnerabilities_data.get("checked") and vulnerabilities_data.get("findings"):
+        try:
+            from .sca_reachability import annotate_sca_reachability
+
+            annotate_sca_reachability(
+                vulnerabilities_data,
+                repo_path,
+                uncapped_graph,
+                api_endpoints_data.get("endpoints", []),
+            )
+        except Exception as exc:  # noqa: BLE001 - reachability enriches but never blocks package advisories
+            for finding in vulnerabilities_data.get("findings", []):
+                if isinstance(finding, dict):
+                    finding.setdefault("reachability", {
+                        "status": "unknown",
+                        "basis": f"SCA symbol reachability failed: {type(exc).__name__}",
+                    })
 
     if check_licenses:
         report("Checking dependency licenses (one registry lookup per pinned dependency)")
@@ -948,9 +980,112 @@ def scan_repository(
             static_analysis_data = overlap.result("static_analysis")
         else:
             static_analysis_data = run_static_analysis(
-                repo_path, run_bearer=run_bearer, run_joern=run_joern,
-                run_infrastructure=run_infrastructure, sonarqube_host_url=sonarqube_host_url
+                repo_path,
+                run_bearer=run_bearer,
+                run_joern=run_joern,
+                run_infrastructure=run_infrastructure,
+                run_language_tools=run_language_tools,
+                sonarqube_host_url=sonarqube_host_url,
             )
+        if map_endpoints and static_analysis_data.get("checked"):
+            try:
+                contract_result = check_openapi_contracts(repo_path, api_endpoints_data["endpoints"])
+                static_analysis_data.setdefault("tools_run", []).append("openapi_contracts")
+                static_analysis_data.setdefault("tools_skipped", []).extend(
+                    {"tool": "openapi_contracts", "reason": reason}
+                    for reason in contract_result.get("tools_skipped", [])
+                )
+                from aletheore.static_analysis import _add_content_fingerprints
+
+                static_analysis_data.setdefault("findings", []).extend(
+                    _add_content_fingerprints(contract_result.get("findings", []), repo_path)
+                )
+                try:
+                    webhook_result = check_webhook_signatures(
+                        repo_path, api_endpoints_data["endpoints"]
+                    )
+                    static_analysis_data.setdefault("tools_run", []).append("webhook_signature_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "webhook_signature_hints", "reason": reason}
+                        for reason in webhook_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(webhook_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "webhook_signature_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    auth_result = check_route_auth_siblings(
+                        repo_path, api_endpoints_data["endpoints"]
+                    )
+                    static_analysis_data.setdefault("tools_run", []).append("route_authorization_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "route_authorization_hints", "reason": reason}
+                        for reason in auth_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(auth_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "route_authorization_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    idor_result = check_idor_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("idor_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "idor_hints", "reason": reason}
+                        for reason in idor_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(idor_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "idor_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    from aletheore.static_analysis.security_race_scanner import check_security_race_hints
+
+                    race_result = check_security_race_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("security_race_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "security_race_hints", "reason": reason}
+                        for reason in race_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(race_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "security_race_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    upload_result = check_upload_handling(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("upload_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "upload_hints", "reason": reason}
+                        for reason in upload_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(upload_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "upload_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+            except Exception as exc:  # noqa: BLE001 - optional evidence must not abort scans
+                static_analysis_data.setdefault("tools_skipped", []).append({
+                    "tool": "openapi_contracts",
+                    "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                })
     else:
         static_analysis_data = {
             "checked": False,
@@ -960,6 +1095,18 @@ def scan_repository(
             "findings": [],
             "dataflow_paths": [],
         }
+
+    if check_static_analysis and static_analysis_data.get("checked"):
+        if map_endpoints:
+            annotate_route_reachable_findings(
+                static_analysis_data,
+                modules,
+                api_endpoints_data.get("endpoints", []),
+                repo_path,
+                call_graph=uncapped_graph,
+            )
+        downrank_findings_in_unreachable_modules(static_analysis_data, dead_code_data)
+        refresh_finding_summary(static_analysis_data)
 
     if map_schema:
         report("Mapping database schema from migrations")

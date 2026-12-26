@@ -4,11 +4,12 @@ rules:
     severity: ERROR
     metadata:
       category: security
-      cwe: "CWE-502: Deserialization of Untrusted Data"
+      cwe: "CWE-502"
       confidence: MEDIUM
       references:
         - https://www.php.net/manual/en/function.unserialize.php
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+      fix: 'Use JSON for untrusted payloads and validate its schema instead of invoking unserialize.'
     message: >-
       Unserializing request data can instantiate attacker-controlled PHP objects.
       Prefer JSON for untrusted payloads; disabling allowed classes prevents object

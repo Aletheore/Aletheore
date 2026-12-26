@@ -1,0 +1,25 @@
+rules:
+  - id: python-subprocess-text-no-encoding
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: portability
+      confidence: HIGH
+      references:
+        - https://docs.python.org/3/library/subprocess.html#subprocess.run
+      fix: "Text-mode subprocess output uses the host's preferred encoding here. Pass encoding=\"utf-8\" (or the protocol's required encoding) so output is stable across machines."
+    message: >
+      Text-mode subprocess output uses the host's preferred encoding here.
+      Pass encoding="utf-8" (or the protocol's required encoding) so output
+      is stable across machines.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.run(..., text=True, ...)
+          - pattern: subprocess.run(..., universal_newlines=True, ...)
+          - pattern: subprocess.Popen(..., text=True, ...)
+          - pattern: subprocess.Popen(..., universal_newlines=True, ...)
+          - pattern: subprocess.check_output(..., text=True, ...)
+          - pattern: subprocess.check_output(..., universal_newlines=True, ...)
+      - pattern-not: subprocess.run(..., encoding=..., ...)
+      - pattern-not: subprocess.Popen(..., encoding=..., ...)
+      - pattern-not: subprocess.check_output(..., encoding=..., ...)

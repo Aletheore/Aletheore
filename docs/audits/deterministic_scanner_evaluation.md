@@ -10,6 +10,58 @@ original scratch-directory copy was deleted, re-validated against the same real 
 rest of this doc's findings (Error Prone, Infer, PMD, SpotBugs, Phasar, Graudit, Trivy,
 Reviewdog, Open Code Review) are unchanged - still real research, not yet integrated.
 
+**Cross-file taint status (2026-12-20)**: The optional Joern scanner now has
+bounded request-to-SQL candidate paths for Python, Java, JavaScript, and
+TypeScript, in addition to the existing Go queries. Python covers request
+query/form values and Flask/FastAPI/Django handler parameters; Java covers
+servlet request values passed across uniquely resolved calls; JavaScript and
+TypeScript cover Express/Fastify request properties plus Koa `ctx.query`,
+`ctx.params`, and `ctx.request.body`; Ruby covers Rails/Sinatra `params` and
+`request.params` forms; Kotlin covers Ktor request query parameters, headers,
+and cookies; PHP covers request superglobals and common request-object access.
+The C/C++ adapter models selected libmicrohttpd/Mongoose and Crow request
+values into raw SQLite/MySQL/PostgreSQL-style SQL APIs. Each model follows
+values through a uniquely resolved local helper. C# covers ASP.NET
+`Request.Query`/`Request.Form` properties flowing into EF/ADO SQL calls. SQL
+findings require the request value to
+reach a query-text argument with SQL-like text, which keeps ordinary bound
+parameters quiet. Per-language live fixtures verify vulnerable two-file flows
+and safe controls. Mixed-language repositories run every available adapter,
+and unsupported languages are listed as skipped. These findings remain LOW
+confidence hints; the fixtures do not establish held-out precision or complete
+source/sanitizer models.
+
+The machine does have Joern 4.0.631 installed at
+`/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`
+binary reports Python, Java, JavaScript, C/C++, Kotlin, PHP, Ruby, Swift, C#,
+Go and Rust frontends, and it successfully built a CPG for a two-file Python
+request-to-SQL fixture. The query runner has not been validated: `joern
+--script` failed during Scala script compilation for both a new query and the
+existing Go taint query (the interactive attempt also reported an unresolved
+`workspace` symbol). The CSV CPG export path avoids that runner. A real-engine
+fixtures now prove request-to-SQL flows across two Python files for Flask,
+FastAPI and Django handler parameters, preserve multiple sources reaching one
+helper sink, and keep bound-parameter and reassigned-value controls quiet.
+This does not establish held-out precision or sanitizer completeness;
+benchmark those before promoting the hint tier or expanding the model.
+
+**OWASP Java SQL precision replay (2026-12-20)**: A single-rule replay using
+Semgrep 1.190.0 on OWASP Benchmark commit
+`86d670ff5ef683a73ba81926c7ba69412e77d364` produced 364 findings with no
+Semgrep errors. Scored against the benchmark's CWE-89 labels, this was 227 TP,
+137 FP, 45 FN and 95 TN before the Java constant-branch and helper-return
+proofs. Applying them removed all 137 safe-labeled findings and no
+vulnerable-labeled cases: 227 TP, 0 FP, 45 FN and 232 TN (100% precision,
+83.5% recall). The added helper proof only suppresses a hit when a unique
+same-file helper's returned local value is independent of its tainted
+arguments; if a tainted argument mutates state used by the returned value, or
+the value depends on a list/map/builder path the proof cannot resolve, the hit
+stays. This remains same-corpus development evidence and does not justify
+promoting SQL findings above the hint tier. The raw scan JSON SHA-256 is
+`d0f127696f967022fe685ea89ba619003a90cf272275473402017e40f46c5c7d`; the
+latest filtered JSON SHA-256 is
+`2356fbc433d5680a792302caeeab22a0efd1c76fdfee3f7d26678c2ce16a0505`.
+
 ## Context
 
 A full night of testing (2026-09-20) established a real, repeatable gap: 8 models

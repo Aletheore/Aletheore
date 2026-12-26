@@ -153,3 +153,13 @@ def test_sort_keys_rank_items_before_truncating_and_paging():
         paged.extend(p["items"])
         off = p["next_offset"]
     assert [r["id"] for r in paged] == [r["id"] for r in sorted(data["findings"], key=sort_by["findings"])]
+
+
+def test_static_analysis_hints_sort_after_confirmed_findings():
+    from aletheore.mcp_server import _severity_key
+
+    findings = [
+        {"severity": "critical", "message": "advisory", "hint": True},
+        {"severity": "minor", "message": "confirmed"},
+    ]
+    assert [f["message"] for f in sorted(findings, key=_severity_key)] == ["confirmed", "advisory"]

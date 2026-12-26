@@ -1,0 +1,17 @@
+rules:
+  - id: csharp-tls-verification-disabled
+    languages: [csharp]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-295"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "This certificate callback accepts every server certificate. Validate the certificate and hostname before returning true."
+    message: >
+      This certificate callback accepts every server certificate. Validate the
+      certificate and hostname before returning true.
+    pattern-either:
+      - pattern: ServerCertificateCustomValidationCallback = (...) => true
+      - pattern: ServicePointManager.ServerCertificateValidationCallback = (...) => true

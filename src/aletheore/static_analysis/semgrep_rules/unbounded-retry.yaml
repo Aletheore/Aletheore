@@ -1,0 +1,36 @@
+rules:
+  - id: unbounded-retry-loop
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: LOW
+      references:
+        - https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+      fix: "This retry loop has no apparent maximum-attempt condition. Bound retries and use backoff with jitter so persistent failures do not create an unending request or CPU loop."
+    message: >
+      This retry loop has no apparent maximum-attempt condition. Bound retries
+      and use backoff with jitter so persistent failures do not create an
+      unending request or CPU loop.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.hpp"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?is)^[ \t]*(?:while|for)\s*(?:\((?![^)\n]*(?:\bmax\w*|\blimit\w*|\bcap\w*|\b(?:max_?)?retries\b|\bmax_?attempts\b|\b\w*attempts?\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*\w*attempts?|\b\w*retry\w*\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*\w*retry\w*|\bin\s+\d+\s*(?:\.{2,3}|until)\s*(?:<\s*)?\d+))[^)\n]*(?:retry|attempt|again)[^)\n]*\)|(?!(?:[^\n]*(?:\bmax\w*|\blimit\w*|\bcap\w*|\b(?:max_?)?retries\b|\bmax_?attempts\b|\b\w*attempts?\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*\w*attempts?|\b\w*retry\w*\s*(?:<|<=)\s*\d+|\d+\s*(?:>|>=)\s*\w*retry\w*|\brange\s*\(\s*(?:\d+\s*,\s*)?\d+|\bin\s+\d+\s*(?:\.{2,3}|until)\s*(?:<\s*)?\d+)))[^\n]*(?:retry|attempt|again)[^\n]*(?::|\{)?)\s*[\s\S]{0,700}?(?:\b(?:request|send|fetch|call|connect|execute|run|process)[A-Za-z0-9_$.]*\s*\()

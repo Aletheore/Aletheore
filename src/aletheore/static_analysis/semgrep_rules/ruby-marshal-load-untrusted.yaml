@@ -5,11 +5,12 @@ rules:
     metadata:
       category: security
       cwe:
-        "CWE-502: Deserialization of Untrusted Data"
+        "CWE-502"
       confidence: MEDIUM
       references:
         - https://ruby-doc.org/core/Marshal.html
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+      fix: 'Do not use Marshal for untrusted data; use a constrained data format and validate decoded values.'
     message: >
       Marshal.load/restore on data that came from a request, cookie or a file at
       a non-literal path can revive arbitrary Ruby objects whose initialization

@@ -41,8 +41,8 @@ def test_root_help_uses_the_shared_heading(monkeypatch):
 
 def test_every_registered_root_command_is_reachable_in_all_commands():
     root = get_command(cli.app)
-    listed = [name for _, names in cli._COMMAND_GROUPS for name in names]
-    assert sorted(listed) == sorted(root.commands)
+    listed = {name for group in cli._COMMAND_GROUPS for names in group[1:] for name in names}
+    assert listed == set(root.commands)
 
 
 @pytest.mark.parametrize("args", [["diff"], ["tokens", "profile"]])

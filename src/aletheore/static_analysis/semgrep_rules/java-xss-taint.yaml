@@ -1,0 +1,46 @@
+rules:
+  - id: java-xss-taint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      taint_source_models: [java.servlet_request_fields]
+      taint_sanitizer_models: [java.html_encoder]
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "HTML-encode servlet request data before writing it into a response body."
+    message: Servlet request data reaches a raw response writer; encode it for the HTML context.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RESPONSE.getWriter().write($DATA)
+          - pattern: $RESPONSE.getWriter().write($DATA, ...)
+          - pattern: $RESPONSE.getWriter().print($DATA)
+          - pattern: $RESPONSE.getWriter().println($DATA)
+          - pattern: $RESPONSE.getWriter().append($DATA)
+          - pattern: $RESPONSE.getWriter().printf(..., $DATA, ...)
+          - pattern: $RESPONSE.getWriter().format(..., $DATA, ...)
+          - pattern: $WRITER.write($DATA)
+          - pattern: $WRITER.write($DATA, ...)
+          - pattern: $WRITER.print($DATA)
+          - pattern: $WRITER.println($DATA)
+          - pattern: $WRITER.append($DATA)
+          - pattern: $WRITER.printf(..., $DATA, ...)
+          - pattern: $WRITER.format(..., $DATA, ...)
+    pattern-propagators:
+      - pattern: $COLLECTION.add($ITEM)
+        from: $ITEM
+        to: $COLLECTION
+      - pattern: $COLLECTION.add($INDEX, $ITEM)
+        from: $ITEM
+        to: $COLLECTION
+      - pattern: $MAP.put($KEY, $ITEM)
+        from: $ITEM
+        to: $MAP
+      - pattern: $TARGET = $MAP.get($KEY)
+        from: $MAP
+        to: $TARGET

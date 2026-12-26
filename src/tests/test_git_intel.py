@@ -481,7 +481,23 @@ def test_compute_hotspots_ranks_by_churn(tmp_path):
     by_path = {hotspot["path"]: hotspot for hotspot in hotspots}
     assert by_path["a.py"]["churn_count"] == 3
     assert by_path["b.py"]["churn_count"] == 2
+    assert by_path["a.py"]["recent_bugfix_commit_count"] == 0
+    assert by_path["a.py"]["bugfix_history_truncated"] is False
     assert hotspots[0]["path"] == "a.py"
+
+
+def test_hotspots_surface_bugfix_history_and_mark_the_bounded_sample(tmp_path):
+    repo = _init_repo_with_hotspot_commits(tmp_path)
+    for index in range(12):
+        (repo / "a.py").write_text(f"value = {index}\n")
+        run(repo, "add", "a.py")
+        subject = "fix: correct parser regression" if index in {10, 11} else f"refactor parser {index}"
+        run(repo, "commit", "-q", "-m", subject)
+
+    by_path = {item["path"]: item for item in compute_hotspots(repo, [])}
+
+    assert by_path["a.py"]["recent_bugfix_commit_count"] == 2
+    assert by_path["a.py"]["bugfix_history_truncated"] is True
 
 
 def test_compute_hotspots_ranks_a_renamed_file_by_its_full_history_not_just_post_rename(tmp_path):
@@ -668,6 +684,8 @@ def test_compute_hotspots_normalizes_paths_when_scan_root_is_subdirectory(tmp_pa
             "risk_score": 1.0,
             "co_change_partners": [],
             "dependents_count": 0,
+            "recent_bugfix_commit_count": 0,
+            "bugfix_history_truncated": False,
         }
     ]
 

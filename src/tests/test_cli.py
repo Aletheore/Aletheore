@@ -2052,7 +2052,7 @@ def test_main_audit_invokes_audit_flow(tmp_path):
         result = runner.invoke(app, ["audit", str(tmp_path), "--agent", "claude"])
 
     assert result.exit_code == 0
-    mock_audit.assert_called_once_with(str(tmp_path), "claude", None, None, None, None, None, None, None, None, None)
+    mock_audit.assert_called_once_with(str(tmp_path), "claude", None, None, None, None, None, None, None, None, None, None)
 
 
 def test_scan_command_reports_git_analysis_error_cleanly(tmp_path):
@@ -2565,6 +2565,41 @@ def test_main_scan_positive_check_licenses_flag_is_also_accepted(tmp_path):
     assert result.exit_code == 0
     evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
     assert evidence["security"]["dependency_licenses"]["checked"] is True
+
+
+def test_main_scan_threads_opt_in_language_tools_flag(tmp_path, monkeypatch):
+    from aletheore import static_analysis
+
+    repo = tmp_path
+    (repo / "main.py").write_text("x = 1\n")
+    monkeypatch.setattr(
+        static_analysis,
+        "_SCANNERS",
+        [("fixture", lambda _repo: {"checked": False, "reason": "disabled by test", "findings": []})],
+    )
+    monkeypatch.setattr(
+        static_analysis,
+        "check_language_tools",
+        lambda _repo: {"checked": True, "findings": [], "tools_skipped": []},
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "scan",
+            str(repo),
+            "--no-check-vulnerabilities",
+            "--no-scan-git-history",
+            "--no-check-licenses",
+            "--no-map-schema",
+            "--no-map-endpoints",
+            "--check-language-tools",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
+    assert "language_tools" in evidence["security"]["static_analysis"]["tools_run"]
 
 
 def test_main_scan_honors_disabled_checks_from_config(tmp_path):

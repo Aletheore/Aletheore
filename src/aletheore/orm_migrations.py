@@ -91,6 +91,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from aletheore.safe_io import read_bytes_or_none
+
 from tree_sitter import Node, Parser
 
 from aletheore.scanner.graph import PHP_LANGUAGE, PY_LANGUAGE, RUBY_LANGUAGE
@@ -772,9 +774,8 @@ def extract_django_migrations(
 
     for path in sorted(files, key=lambda p: p.relative_to(repo_path).as_posix()):
         rel_path = path.relative_to(repo_path).as_posix()
-        try:
-            source = path.read_bytes()
-        except OSError:
+        source = read_bytes_or_none(path)
+        if source is None:
             continue
         if not looks_like_django_migration(source):
             continue
@@ -1348,9 +1349,8 @@ def extract_alembic_migrations(
         )
         for path in files:
             rel_path = path.relative_to(repo_path).as_posix()
-            try:
-                source = path.read_bytes()
-            except OSError:
+            source = read_bytes_or_none(path)
+            if source is None:
                 continue
             if b"down_revision" not in source:
                 continue
@@ -2063,9 +2063,8 @@ def extract_rails_migrations(
         )
         for path in files:
             rel_path = path.relative_to(repo_path).as_posix()
-            try:
-                source = path.read_bytes()
-            except OSError:
+            source = read_bytes_or_none(path)
+            if source is None:
                 continue
             sources.append(rel_path)
             events.extend(rails_events_from_source(source, rel_path))

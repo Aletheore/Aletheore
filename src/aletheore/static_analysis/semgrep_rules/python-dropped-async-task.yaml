@@ -1,0 +1,20 @@
+rules:
+  - id: python-dropped-async-task
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-404"
+      category: correctness
+      confidence: LOW
+      fix: "This create_task call appears to discard the task handle. Retain the task so the caller can await, cancel, or otherwise manage its lifetime and retrieve its exception."
+      references:
+        - "https://cwe.mitre.org/data/definitions/404.html"
+    message: >
+      This create_task call appears to discard the task handle. Retain the task
+      so the caller can await, cancel, or otherwise manage its lifetime and
+      retrieve its exception.
+    paths:
+      include:
+        - "**/*.py"
+    pattern-regex: >-
+      (?m)^\s*(?:asyncio\.)?create_task\s*\([^\r\n]*\)\s*(?:#.*)?$

@@ -1,0 +1,22 @@
+rules:
+  - id: thymeleaf-unescaped-output
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-79"
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Use th:text or escaped [[...]] output for untrusted values; sanitize intentionally rich HTML with a context-appropriate allowlist before rendering it unescaped."
+      references:
+        - https://www.thymeleaf.org/doc/tutorials/3.1/usingthymeleaf.html
+        - https://cwe.mitre.org/data/definitions/79.html
+    message: >
+      Thymeleaf renders this value without HTML escaping. Confirm it is trusted
+      or sanitized with an HTML allowlist before output.
+    paths:
+      include:
+        - "**/templates/**/*.html"
+        - "**/templates/**/*.htm"
+    pattern-regex: >-
+      (?is)\bth:utext\s*=\s*["'][^"']*\$\{[^}]+\}[^"']*["']|\[\(\s*\$\{[^}]+\}\s*\)\]

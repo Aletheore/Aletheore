@@ -1,0 +1,35 @@
+rules:
+  - id: python-exit-in-library-function
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/sys.html#sys.exit
+      fix: "A reusable Python function exits the process. Return an error or raise an exception so the caller can decide how to handle termination."
+    message: >
+      A reusable Python function exits the process. Return an error or raise an
+      exception so the caller can decide how to handle termination.
+    patterns:
+      - pattern-either:
+          - pattern: sys.exit(...)
+          - pattern: os._exit(...)
+          - pattern: raise SystemExit(...)
+      - pattern-inside: |
+          def $FUNC(...):
+            ...
+      # CLI entry points conventionally convert their return code to a
+      # process exit; that is not a library function leaking termination.
+      - pattern-not-inside: |
+          def main(...):
+            ...
+      # Test runner modules intentionally terminate after reporting their
+      # aggregate exit code; that is a CLI boundary, not a library function.
+      - pattern-not-inside: |
+          def runtests(...):
+            ...
+    paths:
+      exclude:
+        - "**/runtests.py"
+        - "**/run_tests.py"

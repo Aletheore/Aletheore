@@ -40,7 +40,6 @@ _LANGUAGES = {
     ".c": ("c", Language(c.language())),
     **{ext: ("cpp", Language(cpp.language())) for ext in (".h", ".hpp", ".hh", ".hxx", ".cpp", ".cc", ".cxx")},
 }
-_MAX_BYTES = 2 * 1024 * 1024
 _ENV = r"[A-Za-z_][A-Za-z0-9_]*"
 _KEY = r"[A-Za-z0-9_][A-Za-z0-9_.:/-]*"
 # Names are matched in syntactic nodes only; defaults are never returned.
@@ -121,9 +120,6 @@ def detect_env_reads(repo_path, ignored_paths=None):
         lang, language = entry
         rel = path.relative_to(repo_path).as_posix()
         try:
-            if path.stat().st_size > _MAX_BYTES:
-                skipped.append({"path": rel, "reason": "file too large"})
-                continue
             source = read_bytes_or_none(path)
         except OSError:
             source = None

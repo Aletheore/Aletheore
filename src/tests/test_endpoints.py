@@ -168,6 +168,28 @@ def test_map_api_endpoints_labels_sanic_routes(tmp_path):
     }
 
 
+def test_map_api_endpoints_reads_route_after_former_source_limit(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "# " + ("x" * (2 * 1024 * 1024)) + "\n"
+        '@app.get("/late")\ndef late_route(): ...\n',
+        encoding="utf-8",
+    )
+
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+
+    assert any(item["path"] == "/late" and item["handler"] == "late_route" for item in entries)
+
+
+def test_openapi_contract_route_parser_reads_documents_after_former_four_megabyte_limit():
+    from aletheore.contract_routes import parse_contract_document
+
+    text = "openapi: 3.0.0\n# " + ("x" * (4 * 1024 * 1024)) + "\npaths:\n  /late:\n    get: {}\n"
+
+    document = parse_contract_document(text, "openapi.yaml")
+
+    assert document["paths"]["/late"]["get"] == {}
+
+
 def test_map_api_endpoints_labels_quart_routes(tmp_path):
     (tmp_path / "app.py").write_text(
         'from quart import Quart\n'
@@ -1686,7 +1708,8 @@ def test_extract_laravel_resource_only_and_except_as_options_or_chained():
     )
 
     entries = _extract_laravel_routes(root, source, "routes/web.php")
-    by = lambda h: {e["handler"].split("@")[1] for e in entries if e["handler"].startswith(h)}
+    def by(handler_prefix):
+        return {entry["handler"].split("@")[1] for entry in entries if entry["handler"].startswith(handler_prefix)}
 
     assert by("AC") == {"index", "show"}
     assert by("BC") == {"index", "store", "show", "update", "destroy"}
@@ -1741,6 +1764,7 @@ def test_extract_aspnet_httpget_attribute():
             "file": "UsersController.cs",
             "line": 2,
             "handler": "GetUser",
+            "qualified_handler": "UsersController.GetUser",
             "unresolved": False,
             "note": None,
         }

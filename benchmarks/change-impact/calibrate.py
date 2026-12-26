@@ -55,7 +55,10 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict], pinned: st
     bench.git(work, "checkout", "-q", "-f", "--detach", parent)
     bench.git(work, "clean", "-fdxq")
     try:
-        evidence = scan_repository(work, check_vulnerabilities=False, check_licenses=False, scan_git_history=False)
+        evidence = scan_repository(
+            work, check_vulnerabilities=False, check_licenses=False, scan_git_history=False,
+            run_language_tools=False,
+        )
     except Exception as exc:  # noqa: BLE001
         return [{"skipped": f"scan failed: {type(exc).__name__}", "sha": sha, "file": t["file"]} for t in trials]
     modules = {m["path"] for m in evidence["repository"]["modules"]}

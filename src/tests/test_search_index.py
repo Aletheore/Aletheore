@@ -81,6 +81,21 @@ def test_build_chunks_slices_real_source_per_symbol(tmp_path):
     assert "def greet():" in chunk["text"]
 
 
+def test_build_chunks_reads_source_past_two_megabytes(tmp_path):
+    path = tmp_path / "app.py"
+    path.write_text("#" + ("x" * (2 * 1024 * 1024)) + "\ndef greet():\n    return 'late source'\n")
+    evidence = _evidence_with_module(
+        "app.py", [{"name": "greet", "start_line": 2, "end_line": 3}]
+    )
+    chunks = build_chunks(evidence, tmp_path)
+    assert any(
+        chunk["symbol_name"] == "greet"
+        and "late source" in chunk["text"]
+        and "def greet():" in chunk["text"]
+        for chunk in chunks
+    )
+
+
 def test_build_chunks_symbol_source_indexes_by_real_newline_lines(tmp_path):
     # Real gap found in a backward audit: build_chunks read each file via
     # .splitlines() before slicing per-symbol source with symbol["start_
@@ -1537,8 +1552,6 @@ def test_embed_in_batches_worker_count_from_env(monkeypatch):
     """Worker count respects ALETHEORE_EMBED_WORKERS env var."""
     import time
     monkeypatch.setenv("ALETHEORE_EMBED_WORKERS", "7")
-    workers_used: list[int] = []
-
     def fake_embed(texts):
         # Capture the active thread count by checking ThreadPoolExecutor's
         # internal state is not directly accessible, so we infer from timing.

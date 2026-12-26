@@ -1,8 +1,11 @@
 import json
 import os
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from aletheore.static_analysis.joern_scanner import check_joern
+import pytest
+
+from aletheore.static_analysis.joern_scanner import _check_joern_export, check_joern
 
 
 def _mock_run(returncode: int = 0, stdout: str = "", stderr: str = "") -> MagicMock:
@@ -18,7 +21,34 @@ def test_check_joern_is_checked_true_with_no_findings_when_no_go_source(tmp_path
         result = check_joern(tmp_path)
 
     mock_which.assert_not_called()
-    assert result == {"checked": True, "reason": None, "findings": [], "not_applicable": "no Go source files"}
+    assert result == {"checked": True, "reason": None, "findings": [], "not_applicable": "no Joern-supported source files"}
+
+
+@pytest.mark.parametrize(
+    ("filename", "language"),
+    [
+        ("main.c", "C"),
+        ("main.cpp", "C++"),
+        ("Main.cs", "C#"),
+        ("Main.java", "Java"),
+        ("main.ts", "JavaScript/TypeScript"),
+        ("Main.kt", "Kotlin"),
+        ("main.php", "PHP"),
+        ("main.py", "Python"),
+        ("main.rb", "Ruby"),
+        ("main.rs", "Rust"),
+        ("main.swift", "Swift"),
+    ],
+)
+def test_check_joern_reports_non_go_languages_as_unanalyzed(tmp_path, filename, language):
+    (tmp_path / filename).write_text("source\n")
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", return_value=None):
+        result = check_joern(tmp_path)
+
+    assert result["checked"] is False
+    assert result["skipped_languages"] == [language]
+    assert language in result["reason"]
+    assert "not analyzed" in result["reason"] or "required" in result["reason"]
 
 
 def test_check_joern_reports_not_installed(tmp_path):
@@ -28,6 +58,45 @@ def test_check_joern_reports_not_installed(tmp_path):
         result = check_joern(tmp_path)
 
     assert result == {"checked": False, "reason": "joern not installed", "findings": []}
+
+
+def test_generic_joern_adapter_preserves_sink_cwe_metadata(tmp_path):
+    (tmp_path / "app.js").write_text("handler\n", encoding="utf-8")
+    (tmp_path / "shell.js").write_text("exec(command)\n", encoding="utf-8")
+
+    def fake_run(command, **kwargs):
+        if "joern-parse" in command[0]:
+            cpg = Path(command[command.index("-o") + 1])
+            cpg.write_text("cpg", encoding="utf-8")
+        else:
+            export = Path(command[command.index("-o") + 1])
+            export.mkdir()
+        return _mock_run(0)
+
+    def extractor(_export, _repo):
+        return [{
+            "rule_id": "javascript-cross-file-command-injection",
+            "rule_name": "Request input may reach a shell command across files",
+            "cwe": "CWE-78",
+            "message": "Request input reaches a shell execution argument.",
+            "source": {"file": "app.js", "line": 1, "message": "req.query.command"},
+            "hops": [],
+            "sink": {"file": "shell.js", "line": 1, "message": "exec(command)"},
+        }]
+
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
+         patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
+        result = _check_joern_export(
+            tmp_path,
+            10,
+            language="JavaScript/TypeScript",
+            frontend="jssrc",
+            extractor=extractor,
+            tool_label="JavaScript/TypeScript",
+        )
+
+    assert result["checked"] is True
+    assert result["findings"][0]["cwe"] == ["CWE-78"]
 
 
 def test_check_joern_requires_a_go_mod(tmp_path):
@@ -80,6 +149,39 @@ def test_check_joern_parses_real_finding_shape(tmp_path):
 
     assert result["checked"] is True
     assert result["findings"] == findings_payload
+
+
+def test_check_joern_preserves_go_cross_file_ssrf_metadata(tmp_path):
+    (tmp_path / "go.mod").write_text("module example\n\ngo 1.21\n")
+    (tmp_path / "main.go").write_text("package main\n")
+
+    def fake_run(cmd, **kwargs):
+        if "gosrc2cpg" in cmd[0]:
+            Path(cmd[cmd.index("-o") + 1]).write_text("fake cpg")
+            return _mock_run()
+        output_arg = next(arg for arg in cmd if arg.startswith("outputPath="))
+        output_path = Path(output_arg.split("=", 1)[1])
+        if Path(cmd[cmd.index("--script") + 1]).name == "go_taint_paths.sc":
+            payload = [{
+                "category": "go-http-input-to-ssrf-url",
+                "nodes": [
+                    {"file": "main.go", "line": 3, "code": "r.URL.Query().Get(\"url\")"},
+                    {"file": "main.go", "line": 8, "code": "http.Get(url)"},
+                ],
+            }]
+        else:
+            payload = []
+        output_path.write_text(json.dumps(payload))
+        return _mock_run()
+
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
+         patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
+        result = check_joern(tmp_path)
+
+    path, = result["dataflow_paths"]
+    assert path["rule_id"] == "go-http-input-to-ssrf-url"
+    assert path["cwe"] == "CWE-918"
+    assert path["sink"]["line"] == 8
 
 
 def test_check_joern_resolves_which_to_absolute_paths(tmp_path):

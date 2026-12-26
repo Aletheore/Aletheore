@@ -232,6 +232,7 @@ def run_case(
         check_licenses=False,
         map_endpoints=True,
         map_schema=True,
+        run_language_tools=False,
         progress=None,
     )
 

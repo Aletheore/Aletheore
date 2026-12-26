@@ -1,0 +1,5 @@
+[project]
+dependencies = ["requests>=2.0"]
+[tool.example.dependencies]
+foo = ">=1.0" # ruleid: python-floating-dependency-version
+bar = "==1.0"

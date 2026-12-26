@@ -17,6 +17,7 @@ from aletheore.evidence import (
     scan_repository,
     write_evidence,
 )
+from aletheore.air_schema import validate_evidence
 from tests.air_fixtures import minimal_air_evidence
 
 
@@ -39,27 +40,19 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_24_0():
-    # dead_code.reachable_by_call added a schema field (docs/AIR-SCHEMA.md migration rules).
-    assert EVIDENCE_VERSION == "0.24.0"
+def test_evidence_version_is_0_28_0():
+    # Merge the PR's 0.27 evidence additions with the current master's dead-code field.
+    assert EVIDENCE_VERSION == "0.28.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
-    # 0.14.0 adds optional keys, so previous compatible evidence remains readable.
-    assert is_evidence_version_compatible("0.12.0") is True
-    assert is_evidence_version_compatible("0.14.0") is True
-    assert is_evidence_version_compatible("0.15.0") is True
-    assert is_evidence_version_compatible("0.11.0") is True
-    assert is_evidence_version_compatible("0.10.0") is True
-    assert is_evidence_version_compatible("0.9.0") is True
-    assert is_evidence_version_compatible("0.8.0") is True
-    assert is_evidence_version_compatible("0.8.1") is True
-    # Anything older, or from a later minor, is still refused.
+    for version in (
+        "0.8.0", "0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0",
+        "0.14.0", "0.15.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0",
+    ):
+        assert is_evidence_version_compatible(version) is True
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.22.0") is True
-    assert is_evidence_version_compatible("0.23.0") is True
-    assert is_evidence_version_compatible("0.25.0") is False
-
+    assert is_evidence_version_compatible("0.29.0") is False
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
     from aletheore.evidence import load_evidence_file
@@ -70,6 +63,20 @@ def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
     path = tmp_path / "air.json"
     path.write_text(json.dumps(evidence), encoding="utf-8")
     assert load_evidence_file(path)["aletheore_version"] == "0.8.1"
+
+
+def test_a_0_15_evidence_without_category_fields_loads_under_0_16(tmp_path):
+    from tests.air_fixtures import minimal_air_evidence
+
+    evidence = minimal_air_evidence()
+    evidence["aletheore_version"] = "0.15.0"
+    path = tmp_path / "air-015.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+
+    loaded = load_evidence_file(path)
+
+    assert loaded["aletheore_version"] == "0.15.0"
+    assert "category_counts" not in loaded["security"]["static_analysis"]
 
 
 def make_repo(tmp_path: Path) -> Path:
@@ -171,6 +178,159 @@ def test_scan_repository_produces_full_schema(tmp_path):
 
     assert evidence["git"]["available"] is True
     assert evidence["git"]["total_commits"] == 1
+
+
+def test_scan_repository_enriches_go_sca_with_internal_graph_reachability(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "main.go").write_text(
+        'package main\nimport "example.com/vuln/parser"\n'
+        "func main() { run() }\nfunc run() { parser.Parse() }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "Go",
+        "package": "example.com/vuln",
+        "installed_version": "v1.2.3",
+        "advisory_id": "GO-2026-1234",
+        "go_affected_imports": [{
+            "package": "example.com/vuln",
+            "path": "example.com/vuln/parser",
+            "symbols": ["Parse"],
+        }],
+    }
+    with patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check:
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_endpoints=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "reachable"
+
+
+def test_scan_repository_enriches_npm_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.js").write_text(
+        'const vulnerable = require("example-vuln");\n'
+        "function handler(req, res) { vulnerable.parse(req.body); }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "npm",
+        "package": "example-vuln",
+        "installed_version": "1.2.3",
+        "advisory_id": "GHSA-test",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.js", "handler": "handler", "path": "/v"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "app.js", "line": 2}]
+
+
+def test_scan_repository_enriches_cargo_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.1.0"\n'
+        '[dependencies]\nexample-vuln = "1"\n',
+        encoding="utf-8",
+    )
+    (repo / "src").mkdir()
+    (repo / "src" / "lib.rs").write_text(
+        'use example_vuln::parse;\npub fn handler() { parse(); }\n',
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "crates.io",
+        "package": "example-vuln",
+        "installed_version": "1.2.3",
+        "advisory_id": "RUSTSEC-2026-1234",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "src/lib.rs", "handler": "handler", "path": "/v"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "src/lib.rs", "line": 2}]
+
+
+def test_scan_repository_enriches_pypi_sca_with_internal_route_graph(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.py").write_text(
+        "import sample_lib.api as api\ndef handler(request):\n    return api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "PyPI",
+        "package": "sample-lib",
+        "installed_version": "1.2.3",
+        "advisory_id": "PYSEC-2026-1234",
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.py", "handler": "handler", "path": "/parse"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "package_call_reachable"
+    assert stored["reachability"]["calls"] == [{"path": "app.py", "line": 3}]
 
 
 def test_scan_repository_reports_the_same_file_count_across_repeated_scans(tmp_path):
@@ -1163,6 +1323,9 @@ def test_scan_repository_includes_infrastructure_and_environment_variables(tmp_p
     assert evidence["repository"]["environment_variables"]["declared"] == [
         {"name": "FOO", "source": ".env.example"}
     ]
+    assert evidence["repository"]["environment_variables"]["unused"] == [
+        {"name": "FOO", "source": ".env.example"}
+    ]
 
 
 def test_scan_repository_includes_policy_docs_in_repository_block(tmp_path):
@@ -1537,23 +1700,22 @@ def test_load_evidence_file_recovers_from_a_transient_windows_permission_error(t
     assert loaded["aletheore_version"] == EVIDENCE_VERSION
 
 
-def test_rails_association_read_skips_oversized_files_and_respects_total_budget(tmp_path, monkeypatch):
+def test_rails_association_read_has_no_per_file_or_aggregate_byte_budget(tmp_path):
     from unittest.mock import patch
 
     from aletheore import evidence
 
-    (tmp_path / "small.rb").write_text("x" * 10)
-    (tmp_path / "big.rb").write_text("x" * 5000)
-    (tmp_path / "also_small.rb").write_text("x" * 10)
-    graph = {"nodes": ["small.rb", "big.rb", "also_small.rb"], "edges": []}
-
-    monkeypatch.setattr(evidence, "MAX_RAILS_MODEL_FILE_BYTES", 100)
-    monkeypatch.setattr(evidence, "MAX_RAILS_MODEL_TOTAL_BYTES", 15)
+    nodes = []
+    for index in range(51):
+        name = f"model_{index}.rb"
+        size = 1_000_001 if index == 0 else 1_000_000
+        (tmp_path / name).write_bytes(b"x" * size)
+        nodes.append(name)
+    graph = {"nodes": nodes, "edges": []}
     with patch.object(evidence, "rails_model_association_edges", return_value=[]) as mock_edges:
         evidence._rails_model_association_edges(tmp_path, graph)
 
-    # big.rb exceeds the per-file cap; also_small.rb would exceed the total budget.
-    assert set(mock_edges.call_args.args[0]) == {"small.rb"}
+    assert set(mock_edges.call_args.args[0]) == set(nodes)
 
 
 def test_local_scans_default_to_the_hosted_history_caps(monkeypatch):
@@ -1582,7 +1744,13 @@ def _scan_with_overlap(repo, monkeypatch, enabled, **kwargs):
         monkeypatch.delenv("ALETHEORE_DISABLE_PARALLEL_PARSE", raising=False)
     else:
         monkeypatch.setenv("ALETHEORE_DISABLE_PARALLEL_PARSE", "1")
-    with patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check:
+    # This helper checks orchestration determinism, not live registry state.
+    # A PyPI lookup can otherwise make the network audit differ between the
+    # two runs even when their scan evidence is identical.
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.static_analysis.dependency_lifecycle_scanner._package_status", return_value=None),
+    ):
         mock_check.return_value = {"checked": True, "reason": None, "findings": []}
         return scan_repository(repo, check_licenses=False, **kwargs)
 
@@ -1601,6 +1769,168 @@ def test_overlapped_and_sequential_scans_give_identical_evidence(tmp_path, monke
         evidence.pop("scanned_at")
     assert overlapped == sequential
     assert overlapped["git"]["available"] is True
+
+
+def test_openapi_contract_hints_are_merged_into_static_analysis(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "openapi.json").write_text(
+        '{"openapi":"3.0.0","paths":{"/documented":{"get":{"responses":{}}}}}'
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{"method": "GET", "path": "/implemented", "file": "main.py", "line": 1}],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "openapi_contracts" in static["tools_run"]
+    assert {finding["rule_id"] for finding in static["findings"]} == {
+        "openapi-route-unimplemented", "openapi-route-undocumented"
+    }
+
+
+def test_findings_in_dead_modules_are_downranked_after_dead_code_analysis(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "orphan.py").write_text("def dangerous():\n    return eval(user_input)\n")
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True,
+        "tools_run": ["semgrep"],
+        "tools_skipped": [],
+        "tier_counts": {"HIGH": 2, "MEDIUM": 0, "INFO": 0},
+        "dataflow_paths": [],
+        "findings": [
+            {"tool": "semgrep", "rule_id": "unsafe-eval", "path": "orphan.py",
+             "line": 2, "severity": "critical", "type": "vulnerability", "message": "danger"},
+            {"tool": "semgrep", "rule_id": "unsafe-eval", "path": "main.py",
+             "line": 2, "severity": "critical", "type": "vulnerability", "message": "danger"},
+        ],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    orphan, main = static["findings"]
+    assert orphan["path"] == "orphan.py"
+    assert orphan["unreachable_module"] is True
+    assert orphan["hint"] is True
+    assert "unreachable_module" not in main
+    assert static["tier_counts"] == {"HIGH": 1, "MEDIUM": 0, "INFO": 1}
+    assert validate_evidence(result, deep=True) == []
+
+
+def test_idor_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        'def detail(request):\n'
+        '    user_id = request.path_params.get("user_id")\n'
+        '    return User.objects.get(pk=user_id)\n'
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "GET", "path": "/users/{user_id}",
+            "file": "main.py", "line": 1, "handler": "detail",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "idor_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "route-parameter-object-lookup-owner-check"
+    ]
+
+
+def test_security_race_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        "def debit(account, amount):\n"
+        "    if account.balance >= amount:\n"
+        "        account.balance -= amount\n"
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "POST", "path": "/accounts/{account_id}/debit",
+            "file": "main.py", "line": 1, "handler": "debit",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "security_race_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "route-sensitive-state-check-then-update"
+    ]
+
+
+def test_upload_validation_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        'def upload_file(request):\n'
+        '    uploaded = request.files["file"]\n'
+        '    uploaded.save(destination)\n'
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "POST", "path": "/upload", "file": "main.py",
+            "line": 1, "handler": "upload_file",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "upload_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "upload-storage-validation-review"
+    ]
 
 
 def test_a_background_stage_error_surfaces_from_the_scan(tmp_path, monkeypatch):

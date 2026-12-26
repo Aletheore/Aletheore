@@ -34,6 +34,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_symbol_path": _t(_FED), "aletheore_symbol_source": _t(_FED), "aletheore_symbols": _t(_FED),
     "aletheore_verify_citations": _t(_FED), "aletheore_index": _t(_FED, "builds the search index from modules"),
     "aletheore_healthcheck": _t(_FED, "reads the whole evidence; scan state is in the index"),
+    "aletheore_dast": _t(_FED, "mapped endpoints from the evidence; probes a running app"),
     "aletheore_cluster": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
     "aletheore_layer_violations": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
     "aletheore_database": _t(_FED, "stored whole; schema tables as nodes are step 5"),
@@ -54,6 +55,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_scan": _t("not-graph", "writes the evidence and the index"), "aletheore_search": _t("not-graph", "literal text search"),
     "aletheore_search_codebase": _t("not-graph", "semantic search over its own store"),
     "aletheore_lsp_references": _t("not-graph", "live language-server analysis"),
+    "aletheore_dast": _t(_FED, "reads mapped routes; sends bounded authorized HTTP requests and saves a report"),
 }
 
 # Tools that walk `repository.call_graph`, so they read the evidence with `read_evidence(..., calls=True)` (the ask tool only

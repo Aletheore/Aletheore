@@ -10,9 +10,13 @@ evidence can list it (`repository.unreadable_files`) instead of hiding it.
 from __future__ import annotations
 
 import codecs
+import mmap
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 _lock = threading.Lock()
 _records: dict[str, str] = {}
@@ -25,6 +29,24 @@ _BYTE_ORDER_MARKS = (
     (codecs.BOM_UTF16_LE, "utf-16"),
     (codecs.BOM_UTF16_BE, "utf-16"),
 )
+
+
+# Files below this size are read into memory instead of mapped. A mapping of a
+# file that another process truncates mid-scan raises SIGBUS on the next read
+# past the new end, which kills the whole scan; a copy cannot fault. Mapping
+# is kept for large files, where it saves holding the whole file in memory.
+MAP_SOURCE_MIN_BYTES = 16 * 1024 * 1024
+
+
+@contextmanager
+def mapped_or_read(source_file: BinaryIO) -> Iterator[bytes | mmap.mmap]:
+    """Expose an open file's bytes: copied when small, mapped when large."""
+    size = os.fstat(source_file.fileno()).st_size
+    if size < MAP_SOURCE_MIN_BYTES:
+        yield source_file.read(size)
+        return
+    with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+        yield source
 
 
 def reset_unreadable() -> None:
@@ -82,23 +104,57 @@ def collect_unreadable(repo_path: Path) -> list[dict]:
     return entries
 
 
-def read_bytes_or_none(path: Path) -> bytes | None:
-    """File bytes, or None (and a recorded skip) when it cannot be read."""
+def read_bytes_or_none(path: Path, *, max_bytes: int | None = None) -> bytes | None:
+    """File bytes, or None (and a recorded skip) when unreadable or oversized.
+
+    ``max_bytes`` bounds the read itself, including files that grow after
+    discovery. One extra byte is enough to detect and record an oversized
+    input without allocating the rest of it.
+    """
     try:
-        return path.read_bytes()
+        if max_bytes is None:
+            return path.read_bytes()
+        if max_bytes < 0:
+            raise ValueError("max_bytes must be non-negative")
+        with path.open("rb") as source_file:
+            raw = source_file.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            record_unreadable(path, f"file exceeds {max_bytes}-byte read limit")
+            return None
+        return raw
     except OSError as exc:
         record_unreadable(path, f"could not read file: {exc.strerror or exc.__class__.__name__}")
         return None
 
 
-def read_text_or_none(path: Path, encoding: str = "utf-8", errors: str = "ignore") -> str | None:
+def read_text_or_none(
+    path: Path,
+    encoding: str = "utf-8",
+    errors: str = "ignore",
+    *,
+    max_bytes: int | None = None,
+) -> str | None:
     """File text, or None (and a recorded skip) when it cannot be read.
 
     With the default errors="ignore" undecodable bytes are dropped silently and
     never raise; pass errors="strict" to have an undecodable file skipped and
-    recorded as "could not decode file" instead."""
+    recorded as "could not decode file" instead. ``max_bytes`` bounds the read
+    itself, including files that grow after discovery, and records oversized
+    inputs as skipped."""
     try:
-        return path.read_text(encoding=encoding, errors=errors)
+        if max_bytes is None:
+            return path.read_text(encoding=encoding, errors=errors)
+        if max_bytes < 0:
+            raise ValueError("max_bytes must be non-negative")
+        with path.open("rb") as source_file:
+            raw = source_file.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            record_unreadable(path, f"file exceeds {max_bytes}-byte read limit")
+            return None
+        # Path.read_text opens in text mode, which turns \r\n and a lone \r into \n; decoding the bytes
+        # ourselves must do the same, or CRLF files (every checkout on Windows with autocrlf) keep a
+        # trailing \r on each line and line-based callers report it in source and search results.
+        return raw.decode(encoding, errors=errors).replace("\r\n", "\n").replace("\r", "\n")
     except OSError as exc:
         record_unreadable(path, f"could not read file: {exc.strerror or exc.__class__.__name__}")
         return None
@@ -107,11 +163,27 @@ def read_text_or_none(path: Path, encoding: str = "utf-8", errors: str = "ignore
         return None
 
 
-def read_text_lenient(path: Path, encoding: str = "utf-8", errors: str = "ignore") -> str:
+def read_text_lenient(
+    path: Path,
+    encoding: str = "utf-8",
+    errors: str = "ignore",
+    *,
+    max_bytes: int | None = None,
+) -> str:
     """Like read_text_or_none but returns "" for an unreadable file, for
-    manifest/config parsers that already treat empty text as "nothing declared"."""
-    text = read_text_or_none(path, encoding=encoding, errors=errors)
+    manifest/config parsers that already treat empty text as "nothing declared".
+    Pass ``max_bytes`` to enforce a byte budget during the read."""
+    text = read_text_or_none(path, encoding=encoding, errors=errors, max_bytes=max_bytes)
     return "" if text is None else text
+
+
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
 
 
 def decode_requirements(data: bytes) -> str:

@@ -1,0 +1,24 @@
+rules:
+  - id: github-artifact-download-and-execute
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      cwe: "CWE-494"
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/494.html
+        - https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions
+      fix: "This workflow downloads an artifact and executes a script or binary nearby. Verify the artifact's workflow, commit, and repository provenance before running it, especially in workflow_run workflows."
+    message: >
+      This workflow downloads an artifact and executes a script or binary
+      nearby. Verify the artifact's workflow, commit, and repository provenance
+      before running it, especially in workflow_run workflows.
+    paths:
+      include:
+        - "**/.github/workflows/*.yml"
+        - "**/.github/workflows/*.yaml"
+        - "**/workflows/*.yml"
+        - "**/workflows/*.yaml"
+    pattern-regex: >-
+      (?is)^(?=[\s\S]*actions/download-artifact@v[0-9]+)(?=[\s\S]*\brun\s*:[\s\S]{0,400}?(?:\bbash\s+|\bsh\s+|\.{1,2}/)[^\r\n]*\.(?:sh|py|exe|bin)\b)[\s\S]*

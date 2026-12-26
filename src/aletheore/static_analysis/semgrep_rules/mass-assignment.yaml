@@ -1,0 +1,122 @@
+rules:
+  - id: mass-assignment-python-hint
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-915"
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - python.model_body
+      hint: true
+      fix: "Allowlist writable fields and bind only validated values instead of passing the full request object to a model."
+      references: ["https://owasp.org/www-community/vulnerabilities/Mass_Assignment_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/915.html"]
+    message: Request data may be bound wholesale to a model; allowlist writable fields.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $MODEL(**$DATA)
+          - pattern: $MODEL.objects.create(**$DATA)
+          - pattern: $MODEL.objects.update(**$DATA)
+
+  - id: mass-assignment-javascript-hint
+    languages: [javascript, typescript]
+    mode: taint
+    severity: WARNING
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+        - "**/static/**"
+        - "**/*.umd.js"
+    metadata:
+      cwe: "CWE-915"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Allowlist writable fields and bind only validated values instead of passing the full request object to a model."
+      references: ["https://owasp.org/www-community/vulnerabilities/Mass_Assignment_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/915.html"]
+    message: Request data may be bound wholesale to a model; allowlist writable fields.
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.body
+          - pattern: request.body
+          - pattern: ctx.request.body
+      # A differently named Express-style request variable is a source only
+      # when it is a parameter of a registered HTTP route callback. Treating
+      # every property named `body` as request input caused expensive taint
+      # fixpoints in TypeScript libraries whose AST objects also have `body`
+      # properties.
+      - patterns:
+          - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: (?i)^(get|post|put|patch|delete|all|use)$
+      - patterns:
+          - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: (?i)^(get|post|put|patch|delete|all|use)$
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Object.assign($MODEL, $REQ.body)
+          - pattern: new $MODEL($REQ.body)
+          - pattern: $MODEL.create($REQ.body)
+          - pattern: $MODEL.update($REQ.body, ...)
+
+  - id: mass-assignment-ruby-hint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-915"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use strong parameters or an explicit allowlist; do not pass raw params to model assignment."
+      references: ["https://owasp.org/www-community/vulnerabilities/Mass_Assignment_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/915.html"]
+    message: Request parameters may be assigned wholesale to a model; use an explicit strong-parameter allowlist.
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: request.params
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $MODEL.new(params)
+          - pattern: $MODEL.create(params)
+          - pattern: $MODEL.update(params)
+          - pattern: $MODEL.update_attributes(params)
+
+  - id: mass-assignment-java-hint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      cwe: "CWE-915"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Bind request data to a dedicated input DTO or allowlisted fields rather than copying it wholesale into an entity."
+      references: ["https://owasp.org/www-community/vulnerabilities/Mass_Assignment_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/915.html"]
+    message: Request parameters may be copied wholesale into a model; bind through a dedicated input DTO or allowlist.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.getParameterMap()
+          - pattern: $REQ.getParameterNames()
+    pattern-sinks:
+      - pattern-either:
+          - pattern: BeanUtils.copyProperties($SOURCE, $MODEL)
+          - pattern: BeanUtils.populate($MODEL, $SOURCE)
+          - pattern: $MODEL.setProperties($SOURCE)

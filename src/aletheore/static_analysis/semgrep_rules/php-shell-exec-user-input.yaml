@@ -4,11 +4,12 @@ rules:
     severity: ERROR
     metadata:
       category: security
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       confidence: HIGH
       references:
         - https://www.php.net/manual/en/function.escapeshellarg.php
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: 'Avoid shell execution; use a fixed executable with an argument array and validate each argument.'
     message: >-
       Request data from PHP superglobals (`$_GET`, `$_POST`, `$_REQUEST`, or
       `$_COOKIE`) flows into a shell execution function or backtick operator

@@ -1,0 +1,15 @@
+rules:
+  - id: python-follow-symlinks
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-706"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/706.html
+      fix: "Avoid following directory symlinks without a visited set. Symlink cycles can make this traversal loop indefinitely; disable followlinks or track resolved paths."
+    message: >
+      Avoid following directory symlinks without a visited set. Symlink cycles
+      can make this traversal loop indefinitely; disable followlinks or track resolved paths.
+    pattern: os.walk($ROOT, ..., followlinks=True, ...)

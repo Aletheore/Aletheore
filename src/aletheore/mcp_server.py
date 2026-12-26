@@ -30,6 +30,7 @@ from aletheore.evidence import (
     write_evidence,
 )
 from aletheore.healthcheck import run_healthcheck, save_healthcheck
+from aletheore.dast import require_agent_dast_target, run_dast, save_dast
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
 from aletheore.managed_audit_client import run_managed_audit_request
@@ -55,6 +56,7 @@ from aletheore.query import (
 )
 from aletheore.repo_config import load_repo_config
 from aletheore.secrets import iter_all_files
+from aletheore.safe_io import read_text_or_none
 from aletheore.search_index import (
     EmbeddingProviderUnavailableError,
     HostedEmbeddingUnavailableError,
@@ -503,9 +505,13 @@ _SEVERITY_RANK = {
 }
 
 
-def _severity_key(finding: object) -> int:
+def _severity_key(finding: object) -> tuple[int, int]:
+    if isinstance(finding, dict) and finding.get("hint") is True:
+        # Keep low-precision candidates in the detailed tail of budgeted
+        # results, even when their nominal rule severity is high.
+        return 1, 0
     severity = finding.get("severity") if isinstance(finding, dict) else None
-    return _SEVERITY_RANK.get(str(severity).lower(), 5)
+    return 0, _SEVERITY_RANK.get(str(severity).lower(), 5)
 
 
 _QUERY_BUDGET_SORT_BY = {"static-analysis": {"findings": _severity_key}}
@@ -556,6 +562,7 @@ _SEARCH_STARTUP_TIMEOUT_SECONDS = 60.0
 # per-line cap without an aggregate budget too.
 _SEARCH_LINE_MAX_CHARS = 500
 _SEARCH_TOTAL_CHAR_BUDGET = 100_000
+_MAX_REPO_SEARCH_FILE_BYTES = 10 * 1024 * 1024
 
 
 def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | None) -> dict:
@@ -572,9 +579,13 @@ def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | N
         rel_path = path.relative_to(repo_path).as_posix()
         if path_glob is not None and not PurePath(rel_path).match(path_glob):
             continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        text = read_text_or_none(
+            path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=_MAX_REPO_SEARCH_FILE_BYTES,
+        )
+        if text is None:
             continue
 
         # split("\n"), never splitlines() - same real bug class already
@@ -855,7 +866,8 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         if only is None or name in only
     }
     if only is None:
-        # Not an evidence query (it reads the repository itself), but its list is cut the same way.
+        # This report reads the repository itself rather than AIR, but its output
+        # uses the same budget and paging path as the evidence queries.
         pageable["aletheore_decisions"] = (None, True, False, "decisions")
     if pageable:
         _register_page_tool(mcp_instance, repo_path, pageable, query_budget_chars)
@@ -946,7 +958,7 @@ def _register_page_tool(mcp_instance: MCPServer, repo_path: Path, pageable: dict
         if requires_target and not optional_target and not target:
             return _error_result({"error": f"{tool} needs a target: pass the same target you gave it"})
         try:
-            if func is None:  # aletheore_decisions: needs no scan
+            if func is None:  # aletheore_decisions: needs no scan evidence
                 from aletheore.decisions import find_decisions
 
                 result = find_decisions(repo_path, target)
@@ -1144,8 +1156,10 @@ def _register_decisions_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             result = find_decisions(repo_path, target)
         except ValueError as exc:
             return _error_result({"error": str(exc)})
-        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
-                               how_to_get_more=_how_to_page("aletheore_decisions", target))
+        return _metered_budget(
+            repo_path, result, budget_chars=budget_chars(),
+            how_to_get_more=_how_to_page("aletheore_decisions", target),
+        )
 
 
 def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
@@ -1903,6 +1917,8 @@ def _register_scan_tool(
         scan_git_history: bool = True,
         check_licenses: bool = True,
         map_endpoints: bool = True,
+        check_infrastructure: bool = False,
+        check_language_tools: bool = False,
     ) -> str:
         """Run the deterministic Aletheore scanner and save evidence for this repository."""
         # Shared with the background watcher's rebuilds so the two never write
@@ -1914,6 +1930,8 @@ def _register_scan_tool(
                 scan_git_history=scan_git_history,
                 check_licenses=check_licenses,
                 map_endpoints=map_endpoints,
+                run_infrastructure=check_infrastructure,
+                run_language_tools=check_language_tools,
             )
             try:
                 write_evidence(evidence, repo_path)
@@ -1951,6 +1969,47 @@ def _register_healthcheck_tool(mcp_instance: MCPServer, repo_path: Path) -> None
             return _error_result({"error": str(exc)})
         save_healthcheck(result, repo_path)
         return _toon_result(result)
+
+
+def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(
+        name="aletheore_dast",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+        ),
+    )
+    @_guard_evidence_read_errors
+    def aletheore_dast(
+        base_url: str,
+        crawl: bool = False,
+        render_javascript: bool = False,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        """Run low-impact DAST checks against an authorized running app using mapped routes."""
+        try:
+            require_agent_dast_target(base_url)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        evidence = read_evidence(repo_path)
+        endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+        try:
+            result = run_dast(
+                endpoints,
+                base_url,
+                crawl=crawl,
+                render_javascript=render_javascript,
+                max_pages=max_pages,
+                max_depth=max_depth,
+                headers=headers,
+            )
+            output_path = save_dast(result, repo_path)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        except OSError as exc:
+            return _error_result({"error": f"could not save DAST results: {exc}"})
+        return _toon_result({"saved_to": str(output_path), "scan": result})
 
 
 def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: frozenset[str]) -> None:
@@ -2175,6 +2234,7 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_search_codebase": frozenset({EFFECT_NETWORK}),
     "aletheore_scan": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_healthcheck": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
+    "aletheore_dast": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
     "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
@@ -2391,6 +2451,8 @@ def build_server(
         )
     if permitted("aletheore_healthcheck"):
         _register_healthcheck_tool(mcp_instance, repo_path)
+    if permitted("aletheore_dast"):
+        _register_dast_tool(mcp_instance, repo_path)
     if permitted("aletheore_index"):
         _register_index_tool(mcp_instance, repo_path, effects)
     if permitted("aletheore_search_codebase"):

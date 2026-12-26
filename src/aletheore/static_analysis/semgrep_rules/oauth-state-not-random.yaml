@@ -4,8 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
+      cwe: "CWE-330"
       confidence: MEDIUM
       references:
+        - https://cwe.mitre.org/data/definitions/330.html
         - https://github.com/getsentry/sentry/pull/67876
       # Real, validated example: getsentry/sentry#67876 - `state =
       # pipeline.signature` (a value derived from the pipeline's own
@@ -19,6 +21,7 @@ rules:
       # and with a targeted rewritten safety rule naming this exact
       # pattern - this rule exists because that gap is real and
       # repeatable, not hypothetical.
+      fix: "'$STATE' is assigned here and later used as an OAuth/CSRF state-like parameter, but this assignment isn't a call to a recognized secure-random source. A static or derivable value here can be guessed or replayed by an attacker, defeating the replay/CSRF protection this parameter exists for. If '$VALUE' is not freshly random per request, use secrets.token_urlsafe()/token_hex(), uuid.uuid4(), or os.urandom() instead."
     message: >
       '$STATE' is assigned here and later used as an OAuth/CSRF state-like
       parameter, but this assignment isn't a call to a recognized
@@ -32,6 +35,27 @@ rules:
       - metavariable-regex:
           metavariable: $STATE
           regex: (?i)^(state|csrf_token|csrf|nonce|oauth_state)$
+      # A name like `state` is common in state machines and ORM migration
+      # code. Require the assigned value to be emitted as an OAuth state
+      # parameter in the same function before calling it a security issue.
+      - pattern-either:
+          - pattern-inside: |
+              def $FUNC(...):
+                ...
+                return {..., "state": $STATE, ...}
+                ...
+          - pattern-inside: |
+              def $FUNC(...):
+                ...
+                $CLIENT.$METHOD(..., state=$STATE, ...)
+                ...
+          - pattern-inside: |
+              def $FUNC(...):
+                ...
+                $PARAMS = {..., "state": $STATE, ...}
+                ...
+                return $URL
+                ...
       # Name-matching a generic word like "state" is not enough by itself -
       # real false positive found live testing this rule against
       # Aletheore's own codebase: src/aletheore/cli.py's
@@ -58,6 +82,10 @@ rules:
       - pattern-not: $STATE = get_random_string(...)
       - pattern-not: $STATE = generate_token(...)
       - pattern-not: $STATE = make_random_state(...)
+      # Django's migration executor uses a ProjectState instance throughout
+      # migration planning. It is unrelated to OAuth state tokens, even
+      # though the local variable has the same generic name.
+      - pattern-not: $STATE = ProjectState(...)
       # Reading an already-generated value back (from the request, a
       # session, a form) is not generating a new insecure one - only flag
       # assignment sites that MINT the value, not sites that read it. Real
@@ -74,6 +102,11 @@ rules:
       - pattern-not: $STATE = $X["state"]
       - pattern-not: $STATE = $X.get("state") or $DEFAULT
       - pattern-not: $STATE = $X.get("state", $DEFAULT)
+      # Python's object pickling protocol calls this method __getstate__; its
+      # local state mapping is unrelated to OAuth or CSRF tokens.
+      - pattern-not-inside: |
+          def __getstate__(...):
+            ...
     paths:
       exclude:
         - "**/*test*.py"

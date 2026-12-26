@@ -1,0 +1,13 @@
+# ruleid: github-cache-shared-across-trust-boundaries
+name: Build
+on:
+  pull_request_target:
+jobs:
+  build:
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/build
+          key: dependencies-cache
+          restore-keys: |
+            dependencies-

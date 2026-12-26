@@ -22,6 +22,9 @@ env:
   ALETHEORE_CRASH_REPORTING: "0"
 
 jobs:
+  hostile-repository-corpus:
+    uses: ./.github/workflows/hostile-repository-corpus.yml
+
   pytest:
     runs-on: ubuntu-latest
     timeout-minutes: 30

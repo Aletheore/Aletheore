@@ -121,3 +121,16 @@ def test_extends_list_is_accepted(tmp_path):
     write(tmp_path, "src/x.ts")
     write(tmp_path, "src/y.ts", "import '~/x';\n")
     assert imports_of(tmp_path, "src/y.ts") == ["src/x.ts"]
+
+
+def test_large_tsconfig_paths_are_used_after_former_byte_limit(tmp_path):
+    write(
+        tmp_path,
+        "tsconfig.json",
+        "/* " + ("x" * (2 * 1024 * 1024)) + " */\n"
+        + json.dumps({"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}),
+    )
+    write(tmp_path, "src/target.ts")
+    write(tmp_path, "main.ts", "import '@/target';\n")
+
+    assert imports_of(tmp_path, "main.ts") == ["src/target.ts"]

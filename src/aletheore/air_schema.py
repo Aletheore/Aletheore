@@ -67,6 +67,22 @@ def _arr(items: dict | None = None) -> dict:
 # Detectors add their own extra keys and must stay free to; over-specifying
 # here would turn a harmless additive change into a CI failure.
 _SECRET_FINDING = _obj({"path": _STR, "line": _INT, "pattern": _STR})
+_CLOUD_POSTURE_FINDING = _obj({
+    "tool": _STR, "provider": _STR, "check_id": _STR, "severity": _STR,
+    "status": _STR, "resource_types": _arr(_STR), "hint": _BOOL,
+    "evidence_type": _STR,
+})
+_CLOUD_POSTURE = _obj({
+    "schema_version": _INT,
+    "source": _STR,
+    "summary": _obj({
+        "records_total": _INT,
+        "status_counts": _ANY_OBJECT,
+        "provider_record_counts": _ANY_OBJECT,
+        "failed_checks_imported": _INT,
+    }),
+    "findings": _arr(_CLOUD_POSTURE_FINDING),
+})
 _ERROR_TYPE = _obj({"name": _STR, "file": _STR, "line": _INT, "bases": _ANY_LIST})
 _RAISE_SITE = _obj({"file": _STR, "line": _INT, "error_type": _STR, "function": _STR})
 _HANDLER = _obj({"file": _STR, "line": _INT, "catches": _ANY_LIST, "function": _STR})
@@ -87,7 +103,25 @@ _STATIC_ANALYSIS_FINDING = _obj(
         "path": _STR,
         "line": _INT,
         "message": _STR,
-    }
+        # CWE tags are normalized to canonical identifiers for compliance
+        # exports and downstream filtering; other scanners may omit them.
+        "cwe": _arr(_STR),
+        # Semgrep custom rules may provide actionable remediation and
+        # classification metadata. Optional to preserve the normalized shape
+        # from scanners that do not publish these fields.
+        "fix": _STR,
+        "references": _arr(_STR),
+        # Low-precision deterministic patterns remain available in detailed
+        # evidence while downstream review surfaces can keep them out of
+        # blocking/inline findings.
+        "hint": _BOOL,
+        # Semgrep's declared rule confidence, normalized for output tiering.
+        "confidence": _STR,
+        # Semgrep's upstream category taxonomy is preserved when available;
+        # non-Semgrep tools remain unclassified rather than being guessed.
+        "category": _STR,
+    },
+    required=["tool", "rule_id", "severity", "type", "path", "line", "message"],
 )
 
 # Same "only what consumers read" discipline as the findings arrays above.
@@ -149,6 +183,19 @@ _DEPENDENCY_CHECK_OPTIONAL = {
     "manifest_dirs": _ANY_LIST,
     "unreadable_manifest_dirs": _ANY_LIST,
 }
+_NETWORK_ACCESS_AUDIT = _with_optional(_obj(
+    {
+        "checked": _BOOL,
+        "scope": _STR,
+        "configured_services": _ANY_LIST,
+        "expected_domains": _ANY_LIST,
+        "attempts": _ANY_LIST,
+        "unplanned_dns_lookups": _ANY_LIST,
+        "external_processes": _ANY_LIST,
+        "dropped_attempts": _INT,
+        "dropped_processes": _INT,
+    }
+), "expected_domains", "unplanned_dns_lookups")
 _LANGUAGE = _obj({"name": _STR, "file_count": _INT, "loc": _INT})
 _OWNERSHIP = _obj({"email": _STR, "commit_count": _INT, "percent": _NUM})
 _BRANCH = _obj({"name": _STR, "type": _STR})
@@ -313,6 +360,7 @@ AIR_JSON_SCHEMA: dict = {
                         "handlers": _arr(_HANDLER),
                         "by_error_type": _arr(_ERROR_SUMMARY),
                         "truncated": _BOOL,
+                        "tools_skipped": _arr(_STR),
                     },
                     required=["checked"],
                 ),
@@ -364,16 +412,37 @@ AIR_JSON_SCHEMA: dict = {
                     {"checked": _BOOL, "findings": _ANY_LIST, **_DEPENDENCY_CHECK_OPTIONAL},
                     required=["checked", "findings"],
                 ),
-                "static_analysis": _obj(
+                "static_analysis": _with_optional(_obj(
                     {
                         "checked": _BOOL,
                         "tools_run": _ANY_LIST,
                         "tools_skipped": _ANY_LIST,
+                        "tier_counts": _obj({"HIGH": _INT, "MEDIUM": _INT, "INFO": _INT}),
+                        "category_counts": _obj({
+                            "security": _INT,
+                            "correctness": _INT,
+                            "supply-chain": _INT,
+                            "performance": _INT,
+                            "portability": _INT,
+                            "reliability": _INT,
+                            "other": _INT,
+                        }),
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
+                        "guarded_flows": _ANY_LIST,
                         "dataflow_paths": _ANY_LIST,
                     }
-                ),
-            }
+                ), "tier_counts", "category_counts", "guarded_flows"),
+                "network_access_audit": _NETWORK_ACCESS_AUDIT,
+                # External Prowler cloud-account evidence is optional and has
+                # no source-code path; imported findings remain explicit hints.
+                "cloud_posture": _CLOUD_POSTURE,
+            },
+            required=[
+                "secrets",
+                "dependency_vulnerabilities",
+                "dependency_licenses",
+                "static_analysis",
+            ],
         ),
         "architecture": _obj(
             {
