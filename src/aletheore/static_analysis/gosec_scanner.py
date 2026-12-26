@@ -121,8 +121,10 @@ def check_gosec(repo_path: Path, timeout: int | None = None) -> dict:
         }
 
     issues = payload.get("Issues")
-    if not isinstance(issues, list):
+    if issues is None:
         issues = []
+    if not isinstance(issues, list):
+        return {"checked": False, "reason": "gosec produced a report whose issue list is not a list", "findings": []}
 
     findings = []
     for item in issues:
