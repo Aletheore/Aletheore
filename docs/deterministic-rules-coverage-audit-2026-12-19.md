@@ -8794,3 +8794,15 @@ and vulnerability test files passed (**123** and **139 tests**,
 respectively), including a cross-file affected-symbol flow and advisory-detail
 ingestion case. Package-level reachability remains the fallback when advisory
 symbol metadata is absent.
+
+
+### Recognize camel-case IDOR owner bindings (2026-12-26)
+
+The native route-lookup IDOR hint now recognizes camel-case ownership fields
+such as `ownerId`, `userId`, `tenantId`, and `createdBy`, alongside their
+snake-case forms. It still suppresses a lookup only when the ownership field
+itself is bound to a current-principal expression; unrelated principal
+mentions do not count. JavaScript and C# safe controls pass, and the complete
+IDOR/webhook scanner test file passed (**31 tests**). This remains a review
+hint: it does not prove that all authorization paths or indirect ownership
+filters are modeled.
