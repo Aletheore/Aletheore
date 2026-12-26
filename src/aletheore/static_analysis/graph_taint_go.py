@@ -289,11 +289,28 @@ def _go_is_ldap_filter_sanitized(node, source: bytes) -> bool:
 
 
 def _go_ldap_expression_has_unescaped_taint(
-    node, function: _Function, tainted: set[str], before_byte: int, seen: frozenset[str] = frozenset(),
+    node, function: _Function, tainted: set[str], before_byte: int,
+    safe_helpers: frozenset[tuple[str, str]] = frozenset(),
+    seen: frozenset[str] = frozenset(),
 ) -> bool:
     source = function.source
     if node.type == "call_expression" and _go_is_ldap_filter_sanitized(node, source):
         return False
+    if node.type == "call_expression" and safe_helpers:
+        call_function = node.child_by_field_name("function")
+        helper_name = _text(source, call_function) if call_function is not None else ""
+        helper_key = (str(Path(function.path).parent), helper_name)
+        if (
+            helper_key in safe_helpers
+            and call_function is not None
+            and call_function.type == "identifier"
+            and not _go_local_name_shadowed(function, helper_name, node.start_byte)
+        ):
+            # A helper is trusted only when its unique same-package body
+            # directly returns ldap.EscapeFilter(one formal parameter).
+            # That makes this call's result an escaped assertion value even
+            # when the request value crossed a file boundary first.
+            return False
     if node.type == "identifier":
         name = _text(source, node)
         if name not in tainted:
@@ -317,15 +334,73 @@ def _go_ldap_expression_has_unescaped_taint(
             if values:
                 value = values[0]
                 return _go_ldap_expression_has_unescaped_taint(
-                    value, function, tainted, assignments[-1][0].start_byte, seen | {name},
+                    value, function, tainted, assignments[-1][0].start_byte,
+                    safe_helpers, seen | {name},
                 )
         return True
     if node.type == "call_expression" and _go_is_source(node, source):
         return True
     return any(
-        _go_ldap_expression_has_unescaped_taint(child, function, tainted, before_byte, seen)
+        _go_ldap_expression_has_unescaped_taint(
+            child, function, tainted, before_byte, safe_helpers, seen,
+        )
         for child in node.named_children
     )
+
+
+def _go_local_name_shadowed(function: _Function, name: str, before_byte: int) -> bool:
+    """Conservatively reject a helper proof if a local binding shadows it."""
+    if name in function.parameters:
+        return True
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return True
+    for node in _walk_go_scope(body):
+        if node.start_byte > before_byte:
+            continue
+        if node.type in {"var_spec", "short_var_declaration", "range_clause"}:
+            left = node.child_by_field_name("left")
+            names = node.children_by_field_name("name") if node.type == "var_spec" else (
+                left.named_children if left is not None and left.type == "expression_list" else [left]
+            )
+            if any(item is not None and item.type == "identifier" and _text(function.source, item) == name for item in names):
+                return True
+        elif node.type == "assignment_statement":
+            left = node.child_by_field_name("left")
+            targets = left.named_children if left is not None and left.type == "expression_list" else [left]
+            if any(item is not None and item.type == "identifier" and _text(function.source, item) == name for item in targets):
+                return True
+    return False
+
+
+def _go_ldap_filter_helpers(functions: dict[tuple[str, str], _Function]) -> frozenset[tuple[str, str]]:
+    """Return unique same-package helpers that only return EscapeFilter(param)."""
+    candidates: dict[tuple[str, str], int] = {}
+    for function in functions.values():
+        if function.node.type != "function_declaration":
+            continue
+        body = function.node.child_by_field_name("body")
+        if body is None or len(body.named_children) != 1:
+            continue
+        statement = body.named_children[0]
+        if statement.type != "return_statement" or len(statement.named_children) != 1:
+            continue
+        expression = statement.named_children[0]
+        if expression.type == "expression_list":
+            if len(expression.named_children) != 1:
+                continue
+            expression = expression.named_children[0]
+        if not _go_is_ldap_filter_sanitized(expression, function.source):
+            continue
+        arguments = _go_arguments(expression)
+        if len(arguments) != 1 or arguments[0].type != "identifier":
+            continue
+        parameter = _text(function.source, arguments[0])
+        if parameter not in function.parameters:
+            continue
+        key = (str(Path(function.path).parent), function.name)
+        candidates[key] = candidates.get(key, 0) + 1
+    return frozenset(key for key, definitions in candidates.items() if definitions == 1)
 
 
 def _go_sensitive_request_source(node, source: bytes) -> bool:
@@ -1324,7 +1399,10 @@ def _go_is_nosql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return False
 
 
-def _go_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
+def _go_is_ldap_sink(
+    function: _Function, call, tainted: set[str],
+    safe_helpers: frozenset[tuple[str, str]] = frozenset(),
+) -> bool:
     """Detect tainted go-ldap filters and distinguished-name arguments."""
     if "go-ldap/ldap" not in function.source.decode("utf-8", errors="replace"):
         return False
@@ -1340,7 +1418,7 @@ def _go_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
             base_dn, function.source, tainted,
         )
         filter_tainted = _go_is_source(filter_value, function.source) or _go_ldap_expression_has_unescaped_taint(
-            filter_value, function, tainted, call.start_byte,
+            filter_value, function, tainted, call.start_byte, safe_helpers,
         )
         return dn_tainted or filter_tainted
     if name not in {"NewAddRequest", "NewModifyRequest", "NewDelRequest", "NewModifyDNRequest", "NewCompareRequest"}:
@@ -1714,6 +1792,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Go graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit after interface dispatch expansion"}]
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    safe_ldap_filter_helpers = _go_ldap_filter_helpers(unique)
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
         outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
@@ -1794,7 +1873,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         sql_flow = (cross_file or current.key == root.key) and _go_is_sql_sink(current, sink, tainted)
                         nosql_flow = cross_file and _go_is_nosql_sink(current, sink, tainted)
                         ldap_flow = (cross_file or current.key == root.key) and _go_is_ldap_sink(
-                            current, sink, tainted,
+                            current, sink, tainted, safe_ldap_filter_helpers,
                         )
                         ssrf_flow = cross_file and _go_is_ssrf_sink(current, sink, tainted)
                         command_flow = (cross_file or current.key == root.key) and _go_is_command_sink(

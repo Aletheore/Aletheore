@@ -8955,6 +8955,45 @@ def test_go_graph_taint_tracks_cross_file_ldap_filters_and_escape_filter(
     assert bool(ldap_findings) is expected
 
 
+def test_go_graph_taint_keeps_cross_file_ldap_filter_wrapper_quiet(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        'func escapeFilter(value string) string { return ldap.EscapeFilter(value) }\n'
+        'func Search(value string) { filter := "(&(uid=" + escapeFilter(value) + "))"; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users/{value}"}],
+    )
+
+    assert skipped == []
+    assert not [item for item in findings if item["cwe"] == ["CWE-90"]]
+
+
+def test_go_graph_taint_does_not_trust_shadowed_ldap_filter_wrapper(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        'func escapeFilter(value string) string { return ldap.EscapeFilter(value) }\n'
+        'func Search(value string) { escapeFilter := func(input string) string { return input }; '
+        'filter := "(&(uid=" + escapeFilter(value) + "))"; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users/{value}"}],
+    )
+
+    assert skipped == []
+    assert [item for item in findings if item["cwe"] == ["CWE-90"]]
+
+
 @pytest.mark.parametrize(
     "ldap_call",
     [
