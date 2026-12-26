@@ -317,7 +317,7 @@ def read_custom_skill_source(path: Path) -> str:
     if b"\0" in data:
         raise CustomSkillError(f"{path} contains NUL bytes, so it is not a text file. Use a markdown file")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         if len(data) > MAX_CUSTOM_SKILL_BYTES:
             raise CustomSkillError(f"{path} is over 1 MB. Trim it or split it into several skills") from None
@@ -1165,6 +1165,7 @@ _CUSTOM_INDEX_CACHE: tuple[tuple[tuple[str, int, int], ...], _RankIndex | None] 
 
 def _custom_frontmatter(text: str) -> tuple[str, str, str]:
     """(title, description, body) from a custom skill's optional frontmatter."""
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     if not text.startswith("---\n"):
         return "", "", text
     end = text.find("\n---\n", 4)
