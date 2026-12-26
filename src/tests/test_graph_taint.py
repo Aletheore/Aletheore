@@ -3879,6 +3879,98 @@ def test_kotlin_graph_taint_seeds_spring_model_attribute_parameter(tmp_path):
     assert finding["flow_source"] == {"file": "Controller.kt", "line": 1}
 
 
+def test_kotlin_graph_tracks_spring_jdbc_template_raw_sql_operations(tmp_path):
+    (tmp_path / "Controller.kt").write_text(
+        "class Controller {\n"
+        "  fun handler(request: javax.servlet.http.HttpServletRequest, "
+        "jdbc: org.springframework.jdbc.core.JdbcTemplate, "
+        "named: org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate, "
+        "operations: org.springframework.jdbc.core.JdbcOperations, store: CustomStore) {\n"
+        "    val value = request.getParameter(\"name\")\n"
+        "    val sql = \"SELECT * FROM accounts WHERE name = '\" + value + \"'\"\n"
+        "    jdbc.queryForObject(sql, String::class.java)\n"
+        "    jdbc.queryForList(sql)\n"
+        "    jdbc.queryForMap(sql)\n"
+        "    jdbc.queryForRowSet(sql)\n"
+        "    jdbc.queryForLong(sql)\n"
+        "    jdbc.queryForInt(sql)\n"
+        "    jdbc.update(sql)\n"
+        "    jdbc.batchUpdate(sql)\n"
+        "    named.queryForObject(sql, mapOf(\"name\" to value), String::class.java)\n"
+        "    operations.update(sql)\n"
+        "    jdbc.queryForObject(\"SELECT * FROM accounts WHERE name = ?\", value, String::class.java)\n"
+        "    named.queryForObject(\"SELECT * FROM accounts WHERE name = :name\", mapOf(\"name\" to value), String::class.java)\n"
+        "    store.update(sql)\n"
+        "    store.queryForObject(sql)\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/accounts", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    sql_findings = [item for item in findings if item["rule_id"] == "kotlin-graph-route-sql-injection"]
+    assert len(sql_findings) == 10
+    assert all(item["cwe"] == ["CWE-89"] for item in sql_findings)
+
+
+def test_kotlin_graph_tracks_route_sql_variable_into_execsql(tmp_path):
+    (tmp_path / "Controller.kt").write_text(
+        "class Controller {\n"
+        "  fun handler(itemId: String) {\n"
+        "    val sql = \"SELECT * FROM accounts WHERE id = \" + itemId\n"
+        "    database.execSQL(sql)\n"
+        "    database.execSQL(\"SELECT * FROM accounts WHERE id = ?\", arrayOf(itemId))\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/accounts/{itemId}"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "kotlin-graph-route-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["line"] == 4
+
+
+def test_kotlin_graph_tracks_spring_jdbc_template_sql_across_helper(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        "class Controller {\n"
+        "  fun handler(request: javax.servlet.http.HttpServletRequest, "
+        "jdbc: org.springframework.jdbc.core.JdbcTemplate) {\n"
+        "    val sql = \"SELECT * FROM accounts WHERE name = '\" + request.getParameter(\"name\") + \"'\"\n"
+        "    Db.run(jdbc, sql)\n"
+        "  }\n"
+        "}\n",
+        "object Db {\n"
+        "  fun run(jdbc: org.springframework.jdbc.core.JdbcTemplate, sql: String) {\n"
+        "    jdbc.queryForObject(sql, String::class.java)\n"
+        "  }\n"
+        "}\n",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/accounts", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "kotlin-graph-cross-file-sql-injection"]
+    assert finding["cwe"] == ["CWE-89"]
+    assert finding["path"] == "Db.kt"
+    assert finding["flow_source"] == {"file": "Controller.kt", "line": 3}
+    assert finding["flow_hops"] == [{"file": "Controller.kt", "line": 4, "callee": "Db.run"}]
+
+
 def test_java_graph_follows_request_filter_into_cross_file_mongo_document_query(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '

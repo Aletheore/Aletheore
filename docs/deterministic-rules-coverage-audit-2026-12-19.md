@@ -9160,3 +9160,21 @@ covered by these indexes stay quiet instead of being reported as missing
 indexes. The full schema-index scanner suite passed (**54 tests**). This
 extends DDL parsing; it does not make an index recommendation equivalent to a
 database planner or execution-plan analysis.
+
+### Kotlin Spring JDBC SQL flows (2026-12-26)
+
+Kotlin SQL analysis now covers typed Spring `JdbcTemplate`,
+`JdbcOperations`, and `NamedParameterJdbcTemplate` receivers for
+`queryForObject`, `queryForList`, `queryForMap`, `queryForRowSet`,
+`queryForLong`, `queryForInt`, `update`, and `batchUpdate`. The native graph
+follows request-derived SQL built in a route handler into a cross-file helper
+that executes it. The Kotlin graph also follows SQL text assigned to a local
+variable into `execSQL`, while a bound value in the separate argument remains
+quiet. It keeps parameterized Spring calls and unrelated custom
+`update`/`queryForObject` methods quiet. The Semgrep rule focuses each new sink
+on its SQL argument, so tainted bound-value arguments do not become SQLi
+findings.
+
+The Kotlin graph selection passed (**46 tests**) and the full marked-line
+Semgrep fixture replay passed (**1 test**). This adds typed Spring JDBC sink
+coverage; it does not cover every Spring wrapper or custom query abstraction.

@@ -522,6 +522,30 @@ rules:
           - pattern: $STMT.executeUpdate($SQL)
           - pattern: $CONN.prepareStatement($SQL)
           - pattern: $JDBC.query($SQL, ...)
+          - patterns:
+              - pattern: $JDBC.queryForObject($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForList($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForMap($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForRowSet($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForLong($SQL)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForInt($SQL)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.update($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.batchUpdate($SQL, ...)
+              - focus-metavariable: $SQL
   - id: sql-injection-ruby-hint
     languages: [ruby]
     mode: taint

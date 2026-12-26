@@ -39,6 +39,11 @@ from aletheore.static_analysis.graph_taint_models import (
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
+_KOTLIN_SPRING_JDBC_SQL_SINKS = {
+    "queryForObject", "queryForList", "queryForMap", "queryForRowSet", "queryForLong", "queryForInt",
+    "update", "batchUpdate",
+}
+_KOTLIN_SPRING_JDBC_RECEIVER_TYPES = {"JdbcOperations", "JdbcTemplate", "NamedParameterJdbcTemplate"}
 _KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 _KOTLIN_NOSQL_QUERY_METHODS = {
     "find", "findone", "countdocuments", "distinct", "updateone", "updatemany",
@@ -431,7 +436,10 @@ def _kotlin_assignment_name_value(statement, source: bytes):
     if statement.type == "property_declaration":
         declaration = next((item for item in statement.named_children if item.type == "variable_declaration"), None)
         name = next((item for item in declaration.named_children if item.type == "identifier"), None) if declaration is not None else None
-        value = next((item for item in statement.named_children if item.type in {"call_expression", "navigation_expression", "identifier"}), None)
+        value = next((
+            item for item in reversed(statement.named_children)
+            if item is not declaration and item.type not in {"modifiers", "user_type"}
+        ), None)
         return (_text(source, name) if name is not None else None), value
     if statement.type == "assignment":
         left = statement.child_by_field_name("left") or (statement.named_children[0] if statement.named_children else None)
@@ -622,12 +630,49 @@ def _kotlin_edge_call(function: _Function, edge: CallEdge):
 
 
 def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
-    if _kotlin_call_name(call, function.source) not in _KOTLIN_SQL_SINKS:
+    method = _kotlin_call_name(call, function.source)
+    if method in _KOTLIN_SPRING_JDBC_SQL_SINKS:
+        function_expression = call.named_children[0] if call.named_children else None
+        qualified = _text(function.source, function_expression)
+        receiver = qualified.rsplit(".", 1)[0].rsplit(".", 1)[-1] if "." in qualified else ""
+        receiver_type = _kotlin_declared_types(function).get(receiver, "").rsplit(".", 1)[-1]
+        if receiver_type not in _KOTLIN_SPRING_JDBC_RECEIVER_TYPES:
+            return False
+    elif method not in _KOTLIN_SQL_SINKS:
         return False
     args = _kotlin_arguments(call)
     if not args or not _contains_identifier(args[0], function.source, tainted):
         return False
-    return any(node.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
+    if method in _KOTLIN_SPRING_JDBC_SQL_SINKS:
+        # The typed Spring APIs take the SQL statement in argument zero. The
+        # route graph can prove that argument tainted across files even when
+        # the literal query text was constructed in a caller and is not
+        # present in this helper's source.
+        return True
+    assignments: dict[str, object] = {}
+    for statement in function.assignments:
+        if statement.start_byte >= call.start_byte:
+            break
+        name, value = _kotlin_assignment_name_value(statement, function.source)
+        if name is not None:
+            assignments[name] = value
+
+    pending = [args[0]]
+    seen: set[str] = set()
+    while pending:
+        node = pending.pop()
+        for item in _walk(node):
+            if item.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} \
+                    and _SQL_LITERAL.search(_text(function.source, item)):
+                return True
+            if item.type != "identifier":
+                continue
+            name = _text(function.source, item)
+            value = assignments.get(name)
+            if name not in seen and value is not None:
+                seen.add(name)
+                pending.append(value)
+    return False
 
 
 def _kotlin_is_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -958,6 +1003,17 @@ def _kotlin_declared_types(function: _Function) -> dict[str, str]:
             kind = next((c for c in declared.named_children if c.type == "user_type"), None)
             if ident is not None and kind is not None:
                 found[_text(source, ident)] = _text(source, kind)
+    owner = function.node.parent
+    while owner is not None and owner.type != "class_body":
+        owner = owner.parent
+    for member in owner.named_children if owner is not None else ():
+        if member.type != "property_declaration":
+            continue
+        declared = next((child for child in member.named_children if child.type == "variable_declaration"), None)
+        ident = next((child for child in declared.named_children if child.type == "identifier"), None) if declared else None
+        kind = next((child for child in declared.named_children if child.type == "user_type"), None) if declared else None
+        if ident is not None and kind is not None:
+            found[_text(source, ident)] = _text(source, kind)
     return found
 
 
