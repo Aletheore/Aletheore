@@ -8806,3 +8806,10 @@ mentions do not count. JavaScript and C# safe controls pass, and the complete
 IDOR/webhook scanner test file passed (**31 tests**). This remains a review
 hint: it does not prove that all authorization paths or indirect ownership
 filters are modeled.
+
+
+### Close CodeQL scanner findings with source-level regression evidence (2026-12-26)
+
+- The schema-index scanner's shared SQL identifier fragments use possessive quantifiers, preventing repeated ambiguous backtracking on malformed qualified identifiers. A regression exercises a 10,000-segment near-match ending in an invalid character.
+- Network-plan hostname disclosure parses configured URLs with `urlsplit` and reports only the parsed hostname; registry-domain coverage uses exact equality rather than substring matching. Credential-bearing URLs and malformed values have explicit controls.
+- The relevant schema-index and network-plan source/test blobs match the current PR head. The two associated CodeQL review threads are resolved. Focused suites passed (**73 tests**): `test_schema_index_scanner.py` and `test_onboarding_network.py`.
