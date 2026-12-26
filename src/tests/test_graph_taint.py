@@ -15656,7 +15656,7 @@ cleanup(sys + CLEANUP_OFFSET); APPEND_LATER system(sys); } return 0; }
     source = source.replace("CLEANUP_OFFSET", cleanup_offset).replace(
         "APPEND_LATER", "strcat(sys, buff);" if append_after_cleanup else "",
     )
-    repo = _c_repo(tmp_path, suffix, source, "")
+    repo = _c_repo(tmp_path, ".c", source, "")
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
