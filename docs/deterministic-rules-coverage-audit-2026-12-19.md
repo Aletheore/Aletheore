@@ -8918,16 +8918,18 @@ a destination overflow when the destination is a visible local character
 array and a constant byte count plus constant destination offset is within the
 array's known capacity. This includes `strncpy`, where the count is an upper
 bound on bytes written. An untrusted count is also a sink even when the source
-buffer is fixed. Unknown counts, pointer destinations, and copies that
-exceed the destination extent remain candidates. The first follow-up fixture
+buffer is fixed. `strncat` is tracked as a candidate when either the source or
+append count is untrusted; a fixed literal append remains quiet. Unknown
+counts, pointer destinations, and copies that exceed the destination extent
+remain candidates. The first follow-up fixture
 exposed that `bcopy(source, destination, count)` had the source and destination
 positions reversed in taint detection; this is fixed so the source argument is
 checked and only the destination argument is used for the bounds proof. C and
 C++ fixtures cover `memcpy`, `memmove`, `strncpy`, and `bcopy`, including offset
 copies that fit and exceed capacity.
 
-The focused regression matrix passed (**30 tests**); the full native graph
-taint test file passed (**1,371 tests**). Ruff and git diff --check passed.
+The focused regression matrix passed (**36 tests**); the full native graph
+taint test file passed (**1,377 tests**). Ruff and git diff --check passed.
 This proof addresses destination extent only; it does not establish that the
 source contains the requested number of readable bytes and does not promote
 general buffer candidates.

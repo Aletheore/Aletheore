@@ -16661,6 +16661,44 @@ def test_c_cpp_graph_flags_untrusted_copy_count_with_fixed_source(
     ), (findings, skipped)
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "strncat_name", "include"),
+    [
+        (".c", "c", "strncat", "#include <string.h>\n#include <stdlib.h>\n#include <unistd.h>\n"),
+        (".cpp", "cpp", "std::strncat", "#include <cstring>\n#include <cstdlib>\n#include <unistd.h>\n"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("source_expression", "count_expression", "tainted_source", "tainted_count", "expected"),
+    [
+        ("input", "4", True, False, True),
+        ('"fixed"', "(size_t)atoi(count_input)", False, True, True),
+        ('"fixed"', "4", False, False, False),
+    ],
+)
+def test_c_cpp_graph_tracks_untrusted_strncat_source_and_count(
+    tmp_path, suffix, language, strncat_name, include,
+    source_expression, count_expression, tainted_source, tainted_count, expected,
+):
+    source_setup = "char input[16]; read(0, input, sizeof(input)); " if tainted_source else "char input[16] = {0}; "
+    count_setup = "char count_input[16]; read(0, count_input, sizeof(count_input)); " if tainted_count else ""
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + "int main(void) { " + source_setup + count_setup
+        + f'char output[8] = ""; {strncat_name}(output, {source_expression}, {count_expression}); return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    candidates = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+    ]
+    assert bool(candidates) is expected, (findings, skipped)
+
+
 def test_c_graph_memory_flags_direct_gets_into_local_buffer(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

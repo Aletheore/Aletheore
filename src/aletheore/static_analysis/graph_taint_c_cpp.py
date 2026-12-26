@@ -38,7 +38,7 @@ _SQL_HINT_RULE_IDS = {"sql-injection-c-hint", "sql-injection-cpp-hint"}
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
 _INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "readv", "recv", "recvfrom", "recvmsg", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
-_BUFFER_SINKS = {"strcpy", "strncpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
+_BUFFER_SINKS = {"strcpy", "strncpy", "strcat", "strncat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
 _FORMAT_SINK_ARGUMENTS = {
     "printf": 0, "vprintf": 0, "fprintf": 1, "vfprintf": 1,
     "sprintf": 1, "vsprintf": 1, "snprintf": 2, "vsnprintf": 2,
@@ -1464,10 +1464,10 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
         return False, None
     if name == "gets":
         return bool(args and _contains(args[0], function["source"], tainted)), "CWE-120"
-    if name in {"strcpy", "strncpy", "strcat", "memcpy", "memmove", "bcopy"}:
+    if name in {"strcpy", "strncpy", "strcat", "strncat", "memcpy", "memmove", "bcopy"}:
         source_index = 0 if name == "bcopy" else 1
         source_tainted = len(args) > source_index and _contains(args[source_index], function["source"], tainted)
-        count_tainted = name in {"strncpy", "memcpy", "memmove", "bcopy"} and len(args) > 2 and _contains(
+        count_tainted = name in {"strncpy", "strncat", "memcpy", "memmove", "bcopy"} and len(args) > 2 and _contains(
             args[2], function["source"], tainted,
         )
         return (source_tainted or count_tainted), "CWE-120"
