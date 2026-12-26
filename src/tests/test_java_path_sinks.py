@@ -95,3 +95,14 @@ def test_java_path_containment_does_not_survive_overwrite(tmp_path):
     findings, skipped = _scan(tmp_path, body)
     assert skipped == []
     assert [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+def test_java_normalized_resolve_inside_checked_branch_is_safe(tmp_path):
+    body = (
+        'java.nio.file.Path root = java.nio.file.Path.of("/srv").toAbsolutePath().normalize(); '
+        'java.nio.file.Path candidate = root.resolve(fileName).normalize(); '
+        'if (candidate.startsWith(root)) { java.nio.file.Files.readString(candidate); } '
+        'else { throw new SecurityException(); }'
+    )
+    findings, skipped = _scan(tmp_path, body)
+    assert skipped == []
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]

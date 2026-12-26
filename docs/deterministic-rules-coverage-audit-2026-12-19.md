@@ -8881,6 +8881,6 @@ filters are modeled.
 
 ### Java path containment proof (2026-12-26)
 
-- Native Java path taint now suppresses a candidate only when a typed `Path` is built by normalizing `root.resolve(input)`, then checked in the same block with a fail-closed `startsWith(root)` branch before the sink. The root must be untainted, and neither root nor candidate may be reassigned between construction and sink.
-- Missing normalization, a non-rejecting/non-dominating check, and candidate overwrite remain findings. Java graph/path regressions: **45 passed**; Ruff and Python compilation passed.
-- This bounded syntactic proof does not model symlink races, filesystem mount changes, or checks hidden in helper methods; those remain candidates for deeper path-sensitive graph facts.
+- Native Java path taint suppresses a candidate only when a typed `Path` is built by normalizing `root.resolve(input)`, and a fail-closed `startsWith(root)` check dominates the sink. Both supported forms are covered: reject non-contained paths before the sink, or put the sink inside the checked branch and exit the alternative.
+- The root must be untainted, and neither root nor candidate may be reassigned between construction and sink. Missing normalization, non-dominating checks, and overwrites remain findings.
+- Java graph/path regressions: **46 passed**; Ruff and Python compilation passed. This bounded proof does not model symlink races, filesystem mount changes, or checks hidden in helper methods.

@@ -1229,17 +1229,30 @@ def _java_path_has_containment_guard(function: _Function, candidate_name: str, s
         negated, checked_name, root_name = match.groups()
         if checked_name != candidate_name:
             continue
-        rejecting_branch = control.child_by_field_name("consequence") if negated else control.child_by_field_name("alternative")
-        if not terminal_exit(rejecting_branch):
-            continue
-        container = control.parent
-        if (
-            container is None
-            or container.type not in {"block", "constructor_body", "switch_block"}
-            or not container.start_byte <= sink.start_byte < container.end_byte
-            or control.end_byte >= sink.start_byte
-        ):
-            continue
+        consequence = control.child_by_field_name("consequence")
+        alternative = control.child_by_field_name("alternative")
+        if negated:
+            if not terminal_exit(consequence):
+                continue
+            container = control.parent
+            if (
+                container is None
+                or container.type not in {"block", "constructor_body", "switch_block"}
+                or not container.start_byte <= sink.start_byte < container.end_byte
+                or control.end_byte >= sink.start_byte
+            ):
+                continue
+        else:
+            if not terminal_exit(alternative) or consequence is None:
+                continue
+            cursor = sink
+            while cursor is not None and not (
+                cursor.start_byte == consequence.start_byte
+                and cursor.end_byte == consequence.end_byte
+            ):
+                cursor = cursor.parent
+            if cursor is None:
+                continue
 
         prior_definitions = []
         for statement in function.assignments:
