@@ -346,3 +346,41 @@ def test_check_semgrep_runs_when_the_disable_switch_is_set_to_a_false_value(tmp_
     assert result["checked"] is True
     assert "--config=auto" in cmd
 
+
+def test_check_semgrep_rejects_non_object_report_and_handles_malformed_results(tmp_path):
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=_mock_run(0, stdout="[]")):
+        bad = check_semgrep(tmp_path)
+    assert bad["checked"] is False
+    assert "non-object report" in bad["reason"]
+
+    null_results = _mock_run(0, stdout=json.dumps({"results": None}))
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=null_results):
+        res_null = check_semgrep(tmp_path)
+    assert res_null["checked"] is True
+    assert res_null["findings"] == []
+
+    mixed = _mock_run(1, stdout=json.dumps({"results": [
+        None,
+        "bad",
+        {
+            "check_id": "rule_1",
+            "path": "bad\x00path",
+            "start": {"line": 2},
+            "extra": {"severity": "ERROR", "message": "m", "metadata": {}},
+        },
+    ]}))
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=mixed):
+        res_mixed = check_semgrep(tmp_path)
+    assert res_mixed["checked"] is True
+    assert len(res_mixed["findings"]) == 1
+    assert res_mixed["findings"][0]["rule_id"] == "rule_1"
+
+
+
+def test_check_semgrep_does_not_call_a_report_without_results_a_clean_scan(tmp_path):
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=_mock_run(0, stdout='{"results": "oops"}')):
+        assert check_semgrep(tmp_path)["checked"] is False

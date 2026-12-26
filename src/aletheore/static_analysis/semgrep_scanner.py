@@ -82,7 +82,7 @@ def _relative_path(raw_path: str, repo_path: Path) -> str:
     # comparisons instead of raising anything.
     try:
         return Path(raw_path).resolve().relative_to(repo_path.resolve()).as_posix()
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
         return raw_path
 
 
@@ -206,9 +206,24 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             "findings": [],
         }
 
+    if not isinstance(payload, dict):
+        return {
+            "checked": False,
+            "reason": f"semgrep produced a non-object report: {type(payload).__name__}",
+            "findings": [],
+        }
+
+    raw_results = payload.get("results")
+    if raw_results is None:
+        raw_results = []
+    if not isinstance(raw_results, list):
+        return {"checked": False, "reason": "semgrep produced a report whose result list is not a list", "findings": []}
+
     custom_rule_ids = _custom_rule_ids()
     findings = []
-    for item in payload.get("results", []):
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
         # `or {}`, not a bare .get(key, {}) default: semgrep can emit an
         # explicit `null` for a present key (not just omit it), and dict.get's
         # default only ever applies when the key is absent - a real bug found
