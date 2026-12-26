@@ -103,3 +103,11 @@ def test_import_edges_are_file_to_file_in_source_order():
     imp = [e for e in r.edges if e.kind == "imports"]
     assert [(e.src_id, e.dst_id, e.col) for e in imp] == [("a.py", "c.py", 0), ("a.py", "b.py", 1)]
     assert all(e.confidence == "resolved" for e in imp)
+
+
+def test_same_line_classes_do_not_mutually_enclose_and_same_start_picks_innermost_class():
+    r_sibs = build_rows([mod("m.js", [], [F("A", 1, 1), F("B", 1, 1)])], graph())
+    assert sorted(ids(r_sibs)) == ["m.js::A", "m.js::B"]
+
+    r_nested = build_rows([mod("a.py", [F("m", 3, 5)], [F("Outer", 1, 20), F("Inner", 1, 10)])], graph())
+    assert "a.py::Outer.Inner.m" in ids(r_nested)
