@@ -864,6 +864,8 @@ class _Walker:
                     cands = self.ctx.free.get(f"{u}::{name}", [])
                     if cands:
                         break
+            if not cands and not parenthesised:   # `(f)(x)` turns argument-dependent lookup off
+                cands = self.argument_dependent(name, args, env, ns, cls, depth)
             return _choose(cands, nargs) if cands else None
         if fn.type == "qualified_identifier":
             scope_txt, nm = _flat_qual(src, fn)
@@ -892,6 +894,17 @@ class _Walker:
             name = _t(src, fld.child_by_field_name("name") if fld.type == "template_method" else fld)
             return _choose(self.ctx.method_candidates(recv, name), nargs)
         return None
+
+    def argument_dependent(self, name: str, args: Node | None, env: _Scope, ns: str, cls: _Cls | None, depth: int) -> list:
+        """Free functions called `name` in the namespaces of the arguments' classes; none when two namespaces offer it."""
+        found: dict[str, list] = {}
+        for arg in (args.named_children if args is not None else []):
+            if arg.type == "pointer_expression":   # `&x` and `*p` have the namespaces of what they point to and from
+                arg = arg.child_by_field_name("argument")
+            c = self.ctx.classes.get(self.type_of(arg, env, ns, cls, depth + 1) or "")
+            if c is not None and c.ns and self.ctx.free.get(f"{c.ns}::{name}"):
+                found[c.ns] = self.ctx.free[f"{c.ns}::{name}"]
+        return next(iter(found.values())) if len(found) == 1 else []
 
     def one_call(self, call: Node, env: _Scope, caller: str, ns: str, cls: _Cls | None) -> None:
         g = self.ctx.graph
