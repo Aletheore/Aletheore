@@ -605,6 +605,27 @@ def test_idor_hint_requires_owner_field_bound_to_the_principal(tmp_path):
     assert [(finding["path"], finding["line"]) for finding in result["findings"]] == [("routes.py", 2)]
 
 
+def test_idor_hint_suppresses_camel_case_owner_fields_bound_to_principal(tmp_path):
+    (tmp_path / "routes.js").write_text(
+        "function scoped(req) { return users.findById(userId, { ownerId: req.user.id }); }\n"
+    )
+    (tmp_path / "Routes.cs").write_text(
+        "class Routes {\n"
+        "    object Handle() {\n"
+        "        return repository.FindById(userId, createdBy: Request.User.Id);\n"
+        "    }\n"
+        "}\n"
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users/{userId}", "file": "routes.js", "line": 1, "handler": "scoped"},
+        {"method": "GET", "path": "/users/{userId}", "file": "Routes.cs", "line": 1, "handler": "Handle"},
+    ])
+
+    assert result["findings"] == []
+    assert result["tools_skipped"] == []
+
+
 def test_idor_owner_binding_keeps_nested_call_arguments_together(tmp_path):
     (tmp_path / "routes.py").write_text(
         "def scoped(request):\n"

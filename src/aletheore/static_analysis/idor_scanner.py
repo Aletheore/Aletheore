@@ -128,8 +128,7 @@ def _fetch_uses_variable(body: str, variable: str, language: str = "") -> re.Mat
 
 
 _OWNER_BINDING = re.compile(
-    r"\b(?:owner|user|tenant|account|organization|org|created_by|"
-    r"owner_id|user_id|tenant_id|account_id|organization_id|org_id)"
+    r"\b(?:(?:owner|user|tenant|account|organization|org)(?:_?id)?|created_?by)"
     r"\s*(?:=|:)\s*",
     re.I,
 )
