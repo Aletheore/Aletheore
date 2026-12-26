@@ -30,6 +30,7 @@ import tree_sitter_javascript as javascript
 import tree_sitter_python as python
 import tree_sitter_typescript as typescript
 
+from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, direct_http_imports
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.trace_evidence.routes import matches, parse_template, path_segments
@@ -2684,11 +2685,8 @@ def _js_wrappers(root, source, external_constants=None):
 def _python_clients(root, source, external_constants=None):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'urllib3': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients, httpx_client_types = [], {}, set(), set()
-    http_functions, http_constructors, rebound = {}, {}, set()
+    has_direct_import = False
     aiohttp_clients = set()
-    constructors = {'requests': {'Session', 'session'}, 'httpx': {'Client', 'AsyncClient'},
-                    'aiohttp': {'ClientSession'}}
-    verbs = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'request'}
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
     scan = [root]
     while scan:
@@ -2747,28 +2745,8 @@ def _python_clients(root, source, external_constants=None):
                         modules[_text(alias, source) if alias else _text(original, source)] = 'tornado'
                 elif item.type == 'dotted_name' and _text(item, source) in {'AsyncHTTPClient', 'HTTPClient'}:
                     modules[_text(item, source)] = 'tornado'
-        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) in constructors:
-            library = _text(node.child_by_field_name('module_name'), source)
-            module = node.child_by_field_name('module_name')
-            for item in node.named_children:
-                if item == module:
-                    continue
-                original = item.child_by_field_name('name') if item.type == 'aliased_import' else item
-                alias = item.child_by_field_name('alias') if item.type == 'aliased_import' else None
-                if original is None:
-                    continue
-                original_name = _text(original, source)
-                local_name = _text(alias, source) if alias else original_name
-                if original_name in constructors[library]:
-                    if local_name in http_constructors:
-                        rebound.add(local_name)
-                    http_constructors[local_name] = original_name
-                    if library == 'httpx':
-                        httpx_client_types.add(local_name)
-                elif original_name in (verbs if library != 'aiohttp' else {'request'}):
-                    if local_name in http_functions:
-                        rebound.add(local_name)
-                    http_functions[local_name] = original_name
+        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) in CONSTRUCTORS:
+            has_direct_import = True
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'urllib.request':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -2809,44 +2787,7 @@ def _python_clients(root, source, external_constants=None):
                 target = next((n for n in alias.named_children if n.type == 'identifier'), None)
                 if target:
                     pending.append((_text(target, source), call))
-    # Direct imports are useful only when the alias is not also bound to an
-    # unrelated object. Conservatively skip ambiguous names across scopes.
-    alias_names = set(http_functions) | set(http_constructors)
-    if alias_names:
-        for node in _walk_nodes(root):
-            if node.type in {'assignment', 'augmented_assignment', 'named_expression'}:
-                target = node.child_by_field_name('left') or node.child_by_field_name('name')
-                if target is not None:
-                    rebound.update(_text(child, source) for child in _walk_nodes(target)
-                                   if child.type == 'identifier')
-            elif node.type in {'function_definition', 'class_definition'}:
-                rebound.add(_text(node.child_by_field_name('name'), source))
-                params = node.child_by_field_name('parameters')
-                if params is not None:
-                    for param in params.named_children:
-                        name_node = param if param.type == 'identifier' else param.child_by_field_name('name')
-                        if name_node is None and param.type in {'typed_parameter', 'list_splat_pattern', 'dictionary_splat_pattern'}:
-                            name_node = next((part for part in _walk_nodes(param) if part.type == 'identifier'), None)
-                        if name_node is not None:
-                            rebound.add(_text(name_node, source))
-            elif node.type in {'import_statement', 'import_from_statement'}:
-                module = node.child_by_field_name('module_name')
-                library = _text(module, source) if module else ''
-                for item in node.named_children:
-                    if item == module:
-                        continue
-                    original = item.child_by_field_name('name') if item.type == 'aliased_import' else item
-                    alias = item.child_by_field_name('alias') if item.type == 'aliased_import' else None
-                    original_name = _text(original, source)
-                    local_name = _text(alias, source) if alias else original_name.split('.')[0]
-                    if local_name not in alias_names:
-                        continue
-                    if (library not in constructors or
-                            original_name not in constructors[library] | (verbs if library != 'aiohttp' else {'request'})):
-                        rebound.add(local_name)
-        rebound.update(set(http_functions) & set(http_constructors))
-        http_functions = {name: verb for name, verb in http_functions.items() if name not in rebound}
-        http_constructors = {name: ctor for name, ctor in http_constructors.items() if name not in rebound}
+    direct_imports = direct_http_imports(source) if has_direct_import else {}
     for name, call in pending:
         func = _text(call.child_by_field_name('function'), source)
         receiver, _, constructor = func.rpartition('.')
@@ -2856,9 +2797,11 @@ def _python_clients(root, source, external_constants=None):
         direct_urllib3_constructor = not receiver and func in {'PoolManager', 'ProxyManager'} and func in modules
         if direct_urllib3_constructor:
             receiver, constructor = func, func
-        direct_constructor = not receiver and func in http_constructors
+        function_node = call.child_by_field_name('function')
+        imported = direct_imports.get(tuple(function_node.start_point)) if function_node and function_node.type == 'identifier' else None
+        direct_constructor = imported is not None and imported[1] in CONSTRUCTORS[imported[0]]
         if direct_constructor:
-            constructor = http_constructors[func]
+            constructor = imported[1]
         if ((receiver not in modules and not direct_constructor)
                 or constructor not in {'Session', 'session', 'Client', 'AsyncClient', 'ClientSession', 'PoolManager', 'ProxyManager'}
                 and not (modules.get(receiver) == 'tornado' and constructor in {'AsyncHTTPClient', 'HTTPClient', 'Client'})):
@@ -2884,7 +2827,7 @@ def _python_clients(root, source, external_constants=None):
     return {**modules, **clients, '__tornado_clients__': tornado_clients,
             '__urllib_request_aliases__': request_aliases, '__urllib_urlopen_aliases__': urlopen_aliases,
             '__urllib_requests__': urllib_requests, '__httpx_client_types__': httpx_client_types,
-            '__http_functions__': http_functions, '__aiohttp_clients__': aiohttp_clients}
+            '__direct_http_imports__': direct_imports, '__aiohttp_clients__': aiohttp_clients}
 
 
 def _python_httpx_typed_parameter(node, source, bindings, receiver):
@@ -2906,6 +2849,10 @@ def _python_httpx_typed_parameter(node, source, bindings, receiver):
         if name is None or annotation is None or _text(name, source) != receiver:
             continue
         annotation_text = _text(annotation, source)
+        direct_imports = (bindings or {}).get('__direct_http_imports__', {})
+        if any(direct_imports.get(tuple(part.start_point)) in {('httpx', 'Client'), ('httpx', 'AsyncClient')}
+               for part in _walk_nodes(annotation) if part.type in {'identifier', 'string'}):
+            return True
         if any(re.search(r'(?<![\w])' + re.escape(client_type) + r'(?![\w])', annotation_text)
                for client_type in client_types):
             return True
@@ -5847,8 +5794,10 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 return None
             method = 'DELETE' if match.group(2) == 'del' else match.group(2).upper()
     elif language == 'python':
-        if name in (bindings or {}).get('__http_functions__', {}):
-            method, arg_override = _python_request_arguments(args, source, bindings['__http_functions__'][name])
+        function_node = node.child_by_field_name('function')
+        imported = (bindings or {}).get('__direct_http_imports__', {}).get(tuple(function_node.start_point)) if function_node and function_node.type == 'identifier' else None
+        if imported is not None and imported[1] in VERBS:
+            method, arg_override = _python_request_arguments(args, source, imported[1])
             if arg_override is None:
                 return {'reason': 'dynamic or unsupported URL', 'method': method, 'client': name}
             alias_inferred = True

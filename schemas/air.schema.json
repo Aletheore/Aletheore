@@ -935,6 +935,27 @@
               "type": "boolean"
             },
             "coverage": {
+              "properties": {
+                "unresolved_calls": {
+                  "items": {
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "method": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [],
               "type": "object"
             },
             "matches": {

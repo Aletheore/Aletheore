@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.http_client_calls import map_http_clients
 
 
@@ -101,3 +103,133 @@ async def run():
     assert [(c['line'], c['path']) for c in result['calls']] == [
         (6, '/users'), (8, '/api/users'), (10, '/api/users'),
     ]
+
+
+def test_direct_imports_use_call_scope_not_file_wide_rebinding(tmp_path):
+    result = scan(tmp_path, """from requests import get, post
+class A:
+    def get(self):
+        self.get = 1
+        return get('/method')
+def log(post): pass
+def send():
+    post('/send')
+cache[get('/target').url] = 1
+def local():
+    from httpx import put as submit
+    submit('/local')
+submit('/outside')
+""")
+    assert [(c['line'], c['method'], c['path']) for c in result['calls']] == [
+        (5, 'GET', '/method'), (8, 'POST', '/send'),
+        (9, 'GET', '/target'), (12, 'PUT', '/local'),
+    ]
+
+
+def test_shadowed_import_in_other_function_does_not_hide_real_call(tmp_path):
+    result = scan(tmp_path, """from requests import get
+def local():
+    get = callback
+    get('/not-http')
+def outer():
+    from httpx import post as get
+    def inner():
+        get('/closure')
+    get('/local')
+get('/module')
+""")
+    assert [(c['line'], c['method'], c['path']) for c in result['calls']] == [
+        (8, 'POST', '/closure'), (9, 'POST', '/local'), (10, 'GET', '/module'),
+    ]
+
+
+def test_comprehension_first_iterable_and_defaults_use_outer_scope(tmp_path):
+    result = scan(tmp_path, """from requests import get
+values = [get('/not-http') for get in get('/iterable')]
+func = lambda get=get('/default'): get('/not-http')
+def f(get=get('/argument')):
+    get('/not-http')
+get('/outside')
+""")
+    assert [(c['line'], c['path']) for c in result['calls']] == [
+        (2, '/iterable'), (3, '/default'), (4, '/argument'), (6, '/outside'),
+    ]
+
+
+def test_constructor_aliases_resolve_in_their_own_scope(tmp_path):
+    result = scan(tmp_path, """from httpx import Client as Transport
+def unrelated(Transport):
+    local = Transport()
+def send():
+    session = Transport(base_url='https://example.test/api')
+    session.get('/items')
+""")
+    assert [(c['line'], c['path']) for c in result['calls']] == [(6, '/api/items')]
+
+
+def test_relative_import_is_not_a_third_party_http_import(tmp_path):
+    result = scan(tmp_path, """from .requests import get
+get('/local')
+""")
+    assert result['calls'] == []
+    assert result['coverage']['unresolved_calls'] == []
+
+@pytest.mark.parametrize('body', [
+    "for get in handlers:\n    get('/a')",
+    "f = lambda get: get('/a')",
+    "with thing() as get:\n    get('/a')",
+    "try:\n    pass\nexcept Exception as get:\n    get('/a')",
+    "[get('/a') for get in handlers]",
+    "{get('/a') for get in handlers}",
+    "{get('/a'): 1 for get in handlers}",
+    "(get('/a') for get in handlers)",
+    "match value:\n    case {'handler': get}:\n        get('/a')",
+    "match value:\n    case [*get]:\n        get('/a')",
+    "match value:\n    case {**get}:\n        get('/a')",
+    "def f(*get):\n    get('/a')",
+    "def f(**get):\n    get('/a')",
+    "def f(get: object):\n    get('/a')",
+    "get = callback\nget('/a')",
+    "get, other = handlers\nget('/a')",
+    "[(get := handler) for handler in handlers]\nget('/a')",
+    "def f():\n    global get\n    get = callback\nget('/a')",
+])
+def test_shadowing_forms_do_not_create_direct_http_calls(tmp_path, body):
+    result = scan(tmp_path, "from requests import get\n" + body + "\n")
+    assert result['calls'] == []
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_read_only_global_and_nonlocal_aliases(tmp_path):
+    result = scan(tmp_path, """from requests import get
+def module_call():
+    global get
+    get('/global')
+def outer():
+    from httpx import post as send
+    def inner():
+        nonlocal send
+        send('/nonlocal')
+""")
+    assert [(c['line'], c['method'], c['path']) for c in result['calls']] == [
+        (4, 'GET', '/global'), (9, 'POST', '/nonlocal'),
+    ]
+
+
+def test_star_import_makes_a_direct_binding_ambiguous(tmp_path):
+    result = scan(tmp_path, """from requests import get
+from other import *
+get('/unknown')
+""")
+    assert result['calls'] == []
+
+
+def test_forward_annotation_retains_direct_httpx_type(tmp_path):
+    result = scan(tmp_path, """from httpx import AsyncClient as HClient
+async def run(transport: 'HClient'):
+    await transport.get('/items')
+""")
+    assert [(c['line'], c['method'], c['path']) for c in result['calls']] == [
+        (3, 'GET', '/items'),
+    ]
+    assert 'binding, origin' not in result['calls'][0]['note']
