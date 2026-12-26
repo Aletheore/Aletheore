@@ -174,7 +174,10 @@ def extract_go(repo: Path, graph: CallGraph) -> None:
         clause = next((c for c in root.children if c.type == "package_clause"), None)
         if clause is None:
             continue
-        name = _t(src, next(c for c in clause.children if c.type == "package_identifier"))
+        pkg_id = next((c for c in clause.children if c.type == "package_identifier"), None)
+        if pkg_id is None:
+            continue
+        name = _t(src, pkg_id)
         rel = path.relative_to(repo).as_posix()
         d = PurePosixPath(rel).parent.as_posix()
         pkg = pkg_for((d, name))
