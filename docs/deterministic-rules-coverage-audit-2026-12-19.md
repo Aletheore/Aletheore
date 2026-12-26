@@ -9000,3 +9000,15 @@ calls, and absence of a listed affected API call separately from ordinary
 package-call reachability. Scan and audit help text now describes PyPI
 affected-import analysis accurately. The SCA reachability and CLI gap suites
 passed (**184 tests**); Ruff and `git diff --check` passed.
+
+
+### C++ stream input to cross-file unsafe buffer operations (2026-12-26)
+
+The native C/C++ graph already modeled POSIX `read`/`recv`, namespaced C++
+`fgets`/`fread`, and `std::cin.read` as input sources. Added C++ regressions
+that follow each form through a resolved helper call into an undersized
+`strcpy` destination. The tests invoke the route-reachability annotator and
+verify the CWE-120 finding plus its CLI `request-input-to-buffer` source and
+sink evidence. The five focused cases passed; Ruff and `git diff --check`
+passed. This confirms these input forms and this helper shape, not general
+C++ buffer-safety recall.
