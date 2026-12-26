@@ -208,7 +208,8 @@ POLICY_DOC_MARKERS = {
 }
 
 
-_REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+_REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
+                               r"(?=\s*(?:$|[\[<>=!~;@(#,\\])|\s+-)")
 
 
 def _requirement_name(requirement: str) -> str | None:

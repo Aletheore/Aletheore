@@ -16,7 +16,7 @@ from pathlib import Path
 
 from aletheore.call_edges.store import language_for
 from aletheore.fuzzy import close_matches
-from aletheore.git_exec import GIT_GREP_ARGS, GIT_GREP_PATHS, git_executable
+from aletheore.git_exec import git_executable, git_grep_commands
 from aletheore.scope_filter import normalize_under
 from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 
@@ -76,19 +76,17 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
         git = git_executable(absolute_path_only=True)
     except FileNotFoundError:
         return None
-    try:
-        result = subprocess.run(
-            [git, *GIT_GREP_ARGS, "-n", "-w", "-I", "-F", "-z", "-e", symbol, *GIT_GREP_PATHS],
-            cwd=repo_path,
-            capture_output=True,
-            timeout=_GIT_GREP_TIMEOUT_S,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode not in (0, 1):
-        return None
+    stdout = b""
+    for command in git_grep_commands(git, ["-n", "-w", "-I", "-F", "-z"], symbol):
+        try:
+            result = subprocess.run(command, cwd=repo_path, capture_output=True, timeout=_GIT_GREP_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode not in (0, 1):
+            return None
+        stdout += result.stdout
     out = []
-    for raw in result.stdout.decode("utf-8", errors="replace").split("\n"):
+    for raw in stdout.decode("utf-8", errors="replace").split("\n"):
         if not raw:
             continue
         path, sep, rest = raw.partition("\0")
@@ -97,7 +95,7 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
         match = _GIT_GREP_Z_LINE.match(rest)
         if match:
             out.append((path, int(match.group(1)), match.group(2).rstrip("\r")))
-    return out
+    return list(dict.fromkeys(out))  # the second run lists tracked files again
 
 
 def _plain_scan_usages(repo_path: Path, evidence: dict, symbol: str) -> list[tuple[str, int, str]]:

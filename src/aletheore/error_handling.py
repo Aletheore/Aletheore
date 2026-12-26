@@ -114,11 +114,31 @@ def _inside(node: Node, kinds: set[str]) -> bool:
 
 
 def _bare_variable(raised: Node | None, handler: set[str]) -> str | None:
-    """What raising a plain lowercase name is: the caught error again inside a handler (`except X as e: raise e`), some
-    value elsewhere. Its name is a variable's, never an error type's. None for anything else, a capitalised name included."""
+    """What raising a plain lowercase name is: the caught error again inside the handler that binds it (`except X as
+    e: raise e`), some value elsewhere. Its name is a variable's, never an error type's. None for anything else, a
+    capitalised name included."""
     if raised is None or raised.type not in ("identifier", "simple_identifier") or not _text(raised)[:1].islower():
         return None
-    return "(re-raise)" if _inside(raised, handler) else "(value)"
+    name, current = _text(raised), raised.parent
+    bound = re.compile(rf"\b{re.escape(name)}\b")
+    while current is not None and not any(k in current.type for k in ("function", "method", "lambda")):
+        if current.type in handler:
+            head = _text(current).split("\n")[0].split("{")[0]
+            if bound.search(head) or (name == "error" and head.strip() == "catch"):  # Swift binds `error` itself
+                return "(re-raise)"
+        current = current.parent
+    return "(value)"
+
+
+def _declared_names(root: Node, kinds: set[str], import_kinds: set[str]) -> set[str]:
+    """Lowercase names that are types all the same: declared here, or imported under that name."""
+    names: set[str] = set()
+    for node in _walk(root):
+        if node.type in kinds:
+            names.add(_text(node.child_by_field_name("name")))
+        elif node.type in import_kinds:
+            names.update(re.findall(r"\bas\s+(\w+)", _text(node)))
+    return names
 
 
 def _py_name(node: Node | None) -> str:
@@ -134,7 +154,7 @@ def _py_name(node: Node | None) -> str:
 
 
 def _python(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
-    local_classes = {_text(n.child_by_field_name("name")) for n in _walk(root) if n.type == "class_definition"}
+    local_classes = _declared_names(root, {"class_definition"}, {"import_from_statement", "import_statement"})
     for node in _walk(root):
         if node.type == "class_definition":
             name = node.child_by_field_name("name")
@@ -363,6 +383,7 @@ def _java_like(root: Node, rel: str, classes: list, raises: list, handlers: list
 
 
 def _kotlin(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
+    declared = _declared_names(root, {"class_declaration", "object_declaration"}, {"import_header", "import"})
     for node in _walk(root):
         if node.type in ("class_declaration", "object_declaration"):
             bases = []
@@ -374,7 +395,7 @@ def _kotlin(root: Node, rel: str, classes: list, raises: list, handlers: list) -
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
         elif node.type == "throw_expression":
             raised = next((c for c in node.named_children), None)
-            _add_raise(raises, rel, node, _bare_variable(raised, {"catch_block"}) or _type_of(raised))
+            _add_raise(raises, rel, node, (None if _text(raised) in declared else _bare_variable(raised, {"catch_block"})) or _type_of(raised))
         elif node.type == "infix_expression":  # `throw` written inline inside an expression
             kids = node.children
             for index, child in enumerate(kids):
@@ -536,7 +557,10 @@ def _rust(root: Node, rel: str, classes: list, raises: list, handlers: list) -> 
         elif node.type == "impl_item":
             trait = node.child_by_field_name("trait")
             if trait is not None and _last(_text(trait)) == "Error":
-                _add_class(classes, rel, node, _text(node.child_by_field_name("type")).split("<")[0], ["Error"], {"Error"})
+                kind = node.child_by_field_name("type")
+                if kind is not None and kind.type == "generic_type":
+                    kind = kind.child_by_field_name("type")  # not `<Local as HasError>::Err`, which starts with "<"
+                _add_class(classes, rel, node, _text(kind), ["Error"], {"Error"})
         elif node.type == "macro_invocation":
             macro = _last(_text(node.child_by_field_name("macro")))  # also anyhow::bail!
             if macro in _RUST_PANIC_MACROS:

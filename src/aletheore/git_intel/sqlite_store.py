@@ -97,12 +97,15 @@ class SQLiteRepoGraphStore:
     def _drop_sync_when_paths_were_stored_escaped(self) -> None:
         """Make the next sync a full rebuild when stored paths are still in git's escaped form (`"caf\\303\\251.py"`).
 
-        Earlier versions stored them that way, where they match no real file. A path that starts and ends with a quote
-        and holds a backslash is that form; the rebuild stores the real names, so this does not repeat."""
+        Earlier versions stored them that way, where they match no real file. Looked at once per database
+        (`user_version`): a file can really be named like that, and another branch's old rows stay until it syncs."""
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] >= 1:
+            return
         if self._conn.execute(
             """SELECT 1 FROM file_churn WHERE path LIKE '"%"' AND instr(path, char(92)) > 0 LIMIT 1"""
         ).fetchone():
             self._conn.execute("DELETE FROM sync_state")
+        self._conn.execute("PRAGMA user_version = 1")
 
     def close(self) -> None:
         self._conn.close()

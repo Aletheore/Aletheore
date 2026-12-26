@@ -24,10 +24,17 @@ def _from_absolute_entries() -> str | None:
 
 
 # Options for a `git grep` whose output is parsed. They override the user's own settings (color.ui=always, grep.column
-# and grep.fullName each change the output) and include files not yet added to git, minus the ignored ones.
-GIT_GREP_ARGS = ("-c", "grep.fullName=false", "grep", "--no-color", "--no-column", "--untracked")
-# Aletheore's own output and installed packages are not the project's code, also in a repository that does not ignore them.
+# and grep.fullName each change the output).
+GIT_GREP_ARGS = ("-c", "grep.fullName=false", "grep", "--no-color", "--no-column")
+# Files not yet added to git are searched in a second run, minus the ignored ones. Aletheore's own output and installed
+# packages are left out of that run only: a tracked file is the project's, wherever it lives.
 GIT_GREP_PATHS = ("--", ".", *(f":(exclude,glob)**/{name}/**" for name in (".aletheore", "node_modules", ".venv", "venv")))
+
+
+def git_grep_commands(git: str, options: list[str], pattern: str) -> list[list[str]]:
+    """The runs whose combined output is every match: the tracked files, then the files not yet added to git."""
+    base = [git, *GIT_GREP_ARGS, *options]
+    return [[*base, "-e", pattern], [*base, "--untracked", "-e", pattern, *GIT_GREP_PATHS]]
 
 
 def git_executable(*, absolute_path_only: bool = False) -> str:

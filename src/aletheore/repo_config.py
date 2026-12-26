@@ -309,7 +309,7 @@ def _segments_match(pattern_segments: list[str], candidate_segments: list[str]) 
 
 
 _BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
-_MAX_GLOB_VARIANTS = 64
+_MAX_GLOB_VARIANTS = 1024
 
 
 def path_glob_matcher(glob: str) -> Callable[[str], bool]:
@@ -324,10 +324,14 @@ def path_glob_matcher(glob: str) -> Callable[[str], bool]:
     while variants:
         variant = variants.pop()
         braces = _BRACES.search(variant)
-        if braces is None or len(variants) + len(expanded) >= _MAX_GLOB_VARIANTS:
+        if len(variants) + len(expanded) >= _MAX_GLOB_VARIANTS:
+            # Matching only some of the alternatives would drop files without saying so.
+            raise re.error(f"path_glob has more than {_MAX_GLOB_VARIANTS} brace alternatives")
+        if braces is None:
             expanded.append(variant)
             continue
         variants.extend(variant[:braces.start()] + option + variant[braces.end():] for option in braces.group(1).split(","))
+    expanded.append(glob.strip().removeprefix("./"))  # a file really named `{a,b}.py`
     patterns = [p for variant in expanded for p in {variant, variant.replace("[", "[[]")} if p.strip("/")]
     return lambda rel_path: is_ignored(rel_path, patterns) or any(PurePath(rel_path).match(p) for p in patterns)
 

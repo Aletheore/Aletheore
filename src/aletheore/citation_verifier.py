@@ -163,7 +163,7 @@ def _unusual_path_pattern(known_paths: set[str]) -> re.Pattern | None:
     if not targets:
         return None
     alternation = "|".join(re.escape(p) for p in sorted(targets, key=len, reverse=True))
-    return re.compile(rf"`?(?<![\w./-])(?:\./)?({alternation}):(\d+)(?:-(\d+))?`?")
+    return re.compile(rf"`?(?<![\w./+@$~-])(?:\./)?({alternation}):(\d+)(?:-(\d+))?`?")
 
 
 def extract_citations(report_text: str, known_paths: set[str] | None = None) -> list[dict]:

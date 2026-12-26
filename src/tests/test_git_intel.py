@@ -1070,6 +1070,7 @@ def test_a_store_that_recorded_escaped_names_is_rebuilt(tmp_path):
     compute_hotspots(repo, [])
     connection = sqlite3.connect(repo / ".aletheore" / "graph.db")
     connection.execute("UPDATE file_churn SET path = ? WHERE path = ?", ('"caf\\303\\251.py"', "café.py"))
+    connection.execute("PRAGMA user_version = 0")  # as the earlier versions left it
     connection.commit()
     connection.close()
     assert "café.py" in {h["path"] for h in compute_hotspots(repo, [])}

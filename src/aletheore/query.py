@@ -74,6 +74,8 @@ def normalize_module_target(evidence: dict, file_path: str | None) -> str | None
 def _scope_prefix(evidence: dict, scope: str | None) -> str:
     """The repo-relative directory a `scope` names ("" for the whole repository): `./src`, `src/` and an absolute path
     inside the repository all mean `src`."""
+    if scope and scope != scope.strip():
+        return scope.strip("/")  # a directory name with a space at either end
     normalized = (normalize_module_target(evidence, scope) or "").strip("/")
     return "" if normalized == "." else normalized
 
@@ -212,13 +214,16 @@ def find_branch(evidence: dict, target: str | None) -> dict:
 
 def find_ownership(evidence: dict, target: str | None) -> list[dict]:
     if target:
-        return evidence["git"].get("file_ownership", {}).get(normalize_module_target(evidence, target), [])
+        owners = evidence["git"].get("file_ownership", {})
+        # As given first: a file name may begin or end with a space, which normalizing strips.
+        return owners.get(target if target in owners else normalize_module_target(evidence, target), [])
     return evidence["git"].get("ownership", [])
 
 
 def find_secrets_for_file(evidence: dict, target: str | None) -> list[dict]:
     # An unnormalized `./app.py` or absolute path matched nothing, which reads as "this file has no secrets".
-    wanted = normalize_module_target(evidence, target)
+    exact = any(f["path"] == target for f in evidence["security"]["secrets"]["findings"])
+    wanted = target if exact else normalize_module_target(evidence, target)
     return [
         finding
         for finding in evidence["security"]["secrets"]["findings"]

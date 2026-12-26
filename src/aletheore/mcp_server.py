@@ -1505,6 +1505,11 @@ def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             return _error_result({"error": "pattern must not be empty or whitespace-only"})
         if path_glob is not None and not path_glob.strip():
             return _error_result({"error": "path_glob must not be empty"})
+        if path_glob is not None:
+            try:
+                path_glob_matcher(path_glob)
+            except re.error as exc:
+                return _error_result({"error": f"invalid path_glob: {exc}"})
         if not regex:
             return _toon_result(_search_files(repo_path, pattern, regex, path_glob))
 

@@ -405,6 +405,18 @@ def test_path_glob_matches_at_every_depth(glob, expected):
 
 
 def test_a_path_glob_with_many_brace_groups_stays_bounded():
+    import re
+
+    import pytest
+
     from aletheore.repo_config import path_glob_matcher
 
-    assert path_glob_matcher("{a,b}" * 40)("x.py") is False
+    with pytest.raises(re.error):  # bounded, and not silently half expanded
+        path_glob_matcher("{a,b}" * 40)
+
+
+def test_path_glob_keeps_a_literal_brace_name_and_expands_past_the_old_limit():
+    from aletheore.repo_config import path_glob_matcher
+
+    assert path_glob_matcher("src/{a,b}.py")("src/{a,b}.py")
+    assert path_glob_matcher("{a,b}" * 7 + ".py")("aaaaaaa.py")

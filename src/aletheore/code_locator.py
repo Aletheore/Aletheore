@@ -16,7 +16,7 @@ from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aletheore.git_exec import GIT_GREP_ARGS, GIT_GREP_PATHS, git_executable
+from aletheore.git_exec import git_executable, git_grep_commands
 
 TOP_K = 3
 MAX_IDENTIFIERS = 25
@@ -105,12 +105,15 @@ def _symbols_of(module: dict) -> list[Symbol]:
 
 
 def _git_files_containing(repo: Path, ident: str, candidates: set[str], timeout: float) -> list[str] | None:
-    r = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, args are fixed
-        [git_executable(), *GIT_GREP_ARGS, "-l", "-z", "-w", "-F", "-e", ident, *GIT_GREP_PATHS], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
-    )
-    if r.returncode not in (0, 1):
-        return None
-    return [f for f in r.stdout.split("\0") if f in candidates]
+    found: list[str] = []
+    for command in git_grep_commands(git_executable(), ["-l", "-z", "-w", "-F"], ident):
+        r = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, args are fixed
+            command, cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
+        )
+        if r.returncode not in (0, 1):
+            return None
+        found.extend(f for f in r.stdout.split("\0") if f in candidates)
+    return list(dict.fromkeys(found))
 
 
 def locate(
