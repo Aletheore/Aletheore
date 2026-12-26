@@ -9048,7 +9048,8 @@ keeps sanitized aliases quiet. Generic non-directory `search`/`lookup` calls
 and constant JNDI names remain controls.
 
 The six focused Kotlin JNDI/LDAP graph tests passed, including route-to-CLI
-category mapping and safe controls. Ruff, Python compilation, and manual
+category mapping and safe controls. The full native graph and shared taint
+model suites passed (**1,622 tests**); Ruff, Python compilation, and manual
 positive/negative graph scenarios passed. These remain LOW-confidence native
 flow candidates; the tests confirm the covered entry points and modeled
 sanitizer, not all JNDI or LDAP APIs.
