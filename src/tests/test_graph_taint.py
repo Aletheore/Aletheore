@@ -1266,6 +1266,34 @@ def test_internal_graph_taint_does_not_seed_fastapi_dependency_parameter(tmp_pat
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    ("parameter", "expected_rule"),
+    [
+        ("url: str", "python-graph-cross-file-ssrf"),
+        ("url: str = Depends(internal_url)", None),
+    ],
+)
+def test_fastapi_parameter_source_reaches_ssrf_but_not_dependency_value(tmp_path, parameter, expected_rule):
+    (tmp_path / "app.py").write_text(
+        "from fastapi import Depends, FastAPI\\nfrom helper import fetch_url\\n"
+        "app = FastAPI()\\n@app.get('/proxy')\\n"
+        f"def handler({parameter}):\\n    return fetch_url(url)\\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "helper.py").write_text(
+        "import requests\\ndef fetch_url(url):\\n    return requests.get(url)\\n",
+        encoding="utf-8",
+    )
+    endpoints = [{"file": "app.py", "handler": "handler", "path": "/proxy", "framework": "fastapi"}]
+
+    findings, skipped = find_python_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path), endpoints
+    )
+
+    assert skipped == []
+    assert [finding["rule_id"] for finding in findings] == ([expected_rule] if expected_rule else [])
+
+
 def test_internal_graph_taint_transfers_django_request_object_to_helper(tmp_path):
     (tmp_path / "app.py").write_text(
         "from django.urls import path\nfrom db import run_query\n"
