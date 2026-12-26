@@ -374,6 +374,15 @@ def _php_option(node: Node | None, key: str, source: bytes) -> str | None:
     return None
 
 
+def _php_built_string(node: Node | None, source: bytes, option: str | None = None) -> bool:
+    """Whether a prefix argument (or the `option` entry of an options array) is a string built at run time."""
+    if node is not None and option is not None and node.type == "array_creation_expression":
+        node = next((e.children[-1] for e in node.named_children if e.type == "array_element_initializer"
+                     and len(e.children) >= 3 and _php_string(e.children[0], source) == option), None)
+    return node is not None and node.type in ("encapsed_string", "variable_name", "binary_expression") \
+        and _php_string(node, source) is None
+
+
 def _php_handler(node: Node | None, source: bytes) -> str:
     if node is None:
         return "unknown"
@@ -434,13 +443,13 @@ def _key_text(node: Node, source: bytes) -> str | None:
     return None
 
 
-def _pattern_array(entry: Node, source: bytes, keys: dict[str, str]) -> tuple[str | None, str]:
-    """(`VERB,VERB path` key, handler) of an unkeyed `['pattern' => .., 'route' => .., 'verb' => ..]` element; (None, "") without a path."""
+def _pattern_array(entry: Node, source: bytes, keys: dict[str, str]) -> tuple[str | None, str, bool]:
+    """(`VERB,VERB path` key, handler, whether a verb could not be read) of an unkeyed `['pattern' => .., 'route' => .., 'verb' => ..]` element; (None, "") without a path."""
     from aletheore.endpoints import _walk_tree
 
     array = entry.named_children[0] if len(entry.named_children) == 1 else None
     if array is None or array.type != "array_creation_expression":
-        return None, ""
+        return None, "", False
     fields = {}
     for option in array.named_children:
         pair = _pair_parts(option)
@@ -448,12 +457,14 @@ def _pattern_array(entry: Node, source: bytes, keys: dict[str, str]) -> tuple[st
             fields[_key_text(pair[0], source)] = pair[1]
     path = fields.get(keys["path"])
     if path is None or path.type not in ("string", "encapsed_string"):
-        return None, ""
+        return None, "", False
     verb = fields.get(keys["verb"])
     verbs = [] if verb is None else [v for n in _walk_tree(verb) if n.type in ("string", "encapsed_string") and (v := _key_text(n, source))]
+    unknown = verb is not None and any(
+        n.type == "variable_name" or (n.type == "encapsed_string" and _key_text(n, source) is None) for n in _walk_tree(verb))
     handler = fields.get(keys["handler"])
     key = _key_text(path, source) or ""
-    return (",".join(v.upper() for v in verbs) + " " + key if verbs else key), (_text(handler, source) if handler is not None else "")
+    return (",".join(v.upper() for v in verbs) + " " + key if verbs else key), (_text(handler, source) if handler is not None else ""), unknown
 
 
 def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule]) -> list[dict]:
@@ -477,12 +488,13 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
             for entry in _walk_tree(parts[1]):
                 inner = _pair_parts(entry)
                 direct = entry.parent is not None and entry.parent.id == parts[1].id
+                unknown_verb = False
                 if inner is not None:
                     if rule.get("value_string") and (inner[1].type not in ("string", "encapsed_string") or not direct):
                         continue  # only direct `'pattern' => 'route'` pairs: a nested array's own keys are some other configuration
                     key, handler = _key_text(inner[0], source), _text(inner[1], source)
                 elif rule.get("pattern_array") and direct:
-                    key, handler = _pattern_array(entry, source, rule["pattern_array"])
+                    key, handler, unknown_verb = _pattern_array(entry, source, rule["pattern_array"])
                 else:
                     continue
                 match = pattern.fullmatch(key) if key is not None else None
@@ -498,7 +510,7 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
                     entries.append({
                         "method": verb, "path": full, "framework": rule["framework"], "file": rel_path,
                         "line": entry.start_point[0] + 1, "handler": handler[:60].strip("'\""),
-                        "unresolved": False, "note": None,
+                        "unresolved": unknown_verb, "note": "the verb is built at run time" if unknown_verb else None,
                     })
     return entries
 
@@ -1244,6 +1256,7 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
             if not methods or (rule.get("slash") and path and not path.startswith("/")):
                 continue
             prefixes: list[str] = []
+            unknown_prefix = False
             if receiver in bound and bound[receiver]:
                 prefixes.append(bound[receiver])
             own_prefix = receiver_prefixes.get(id(rule), {}).get(receiver)
@@ -1261,6 +1274,8 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
                         prefix = string_of(outer[2][0], source)
                     else:
                         prefix = option_of(outer[2][0], spec["option"], source)
+                    if language == "php" and prefix is None and "keyword" not in spec:
+                        unknown_prefix = unknown_prefix or _php_built_string(outer[2][0], source, spec.get("option"))
                     if prefix and prefix.strip("/"):
                         prefixes.append(prefix.strip("/"))
                 parent = parent.parent
@@ -1268,5 +1283,8 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
             full = "/" + "/".join(p.strip("/") for p in segments if p and p.strip("/"))
             handler = handler_of(args[rule["handler"]], source) if len(args) > rule["handler"] else "unknown"
             for method in methods:  # the line is the path argument's own, not where a chained expression begins
-                entries.append(_entry(rule, method, full, rel_path, args[0], handler, source))
+                entry = _entry(rule, method, full, rel_path, args[0], handler, source)
+                if unknown_prefix:
+                    entry["unresolved"], entry["note"] = True, "a group prefix is built at run time; the path is incomplete"
+                entries.append(entry)
     return entries
