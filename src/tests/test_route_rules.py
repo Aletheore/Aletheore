@@ -153,6 +153,25 @@ def test_each_language_adapter_finds_plain_routes_and_refuses_built_paths(langua
     assert [(e["method"], e["path"]) for e in out] == [("GET", "/x")], language
 
 
+def test_php_interpolated_encapsed_strings_are_rejected_not_truncated():
+    from aletheore.convention_routes import _php_string as conv_php_string
+    from aletheore.route_rules import _php_string as rule_php_string
+
+    php = Parser()
+    php.language = _graph.PHP_LANGUAGE
+    code = b'<?php\n$a = "/api/users";\n$b = "/api/$version/users";\n$c = "$prefix/v1";\n'
+    root = php.parse(code).root_node
+    strings = []
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type in ("string", "encapsed_string"):
+            strings.append(n)
+        stack.extend(reversed(n.children))
+    assert [rule_php_string(n, code) for n in strings] == ["/api/users", None, None]
+    assert [conv_php_string(n, code) for n in strings] == ["/api/users", None, None]
+
+
 def test_kotlin_and_swift_trailing_lambdas_count_as_the_handler_and_groups_nest():
     kotlin = Parser()
     kotlin.language = _graph.KOTLIN_LANGUAGE

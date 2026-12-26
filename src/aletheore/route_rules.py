@@ -353,8 +353,9 @@ def _js_call(node: Node, source: bytes) -> tuple[str, str, list[Node]] | None:
 def _php_string(node: Node | None, source: bytes) -> str | None:
     if node is None or node.type not in ("string", "encapsed_string"):
         return None
-    content = next((c for c in node.children if c.type == "string_content"), None)
-    return _text(content, source) if content is not None else ""
+    if any(c.type != "string_content" for c in node.named_children):
+        return None
+    return "".join(_text(c, source) for c in node.named_children)
 
 
 def _js_string(node: Node | None, source: bytes) -> str | None:
@@ -413,7 +414,11 @@ def _pair_parts(node: Node) -> tuple[Node, Node] | None:
 
 
 def _key_text(node: Node, source: bytes) -> str | None:
-    if node.type in ("string", "encapsed_string"):
+    if node.type == "encapsed_string":
+        if any(c.type != "string_content" for c in node.named_children):
+            return None
+        return "".join(_text(c, source) for c in node.named_children)
+    if node.type == "string":
         content = next((c for c in node.children if c.type == "string_content"), None)
         if content is not None:
             return _text(content, source)

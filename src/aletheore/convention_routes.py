@@ -22,8 +22,9 @@ def _text(node: Node, source: bytes) -> str:
 def _php_string(node: Node | None, source: bytes) -> str | None:
     if node is None or node.type not in ("string", "encapsed_string"):
         return None
-    content = next((c for c in node.children if c.type == "string_content"), None)
-    return _text(content, source) if content is not None else ""
+    if any(c.type != "string_content" for c in node.named_children):
+        return None
+    return "".join(_text(c, source) for c in node.named_children)
 
 
 def _php_array(node: Node | None, source: bytes) -> list[tuple[str | None, Node]] | None:
