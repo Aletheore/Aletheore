@@ -95,3 +95,17 @@ def test_archiving_is_safe_to_repeat_and_deleting_a_room_removes_its_archive(tmp
     again = archive_old_events(store, settings(keep=200), now)
     assert first and not again  # nothing more to move the second time
     assert store.delete_room("r1") and list(store.read_archive("r1")) == []
+
+
+def test_remote_read_archive_raises_connection_error_on_malformed_json_event_objects():
+    import httpx
+
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text="{}\n"))
+    store = RemoteRoomStore("http://x.test", "tb", client=httpx.Client(transport=transport, base_url="http://x.test"))
+    with pytest.raises(ConnectionError):
+        list(store.read_archive("r1"))
+
+    transport_list = httpx.MockTransport(lambda req: httpx.Response(200, text="[1, 2]\n"))
+    store_list = RemoteRoomStore("http://x.test", "tb", client=httpx.Client(transport=transport_list, base_url="http://x.test"))
+    with pytest.raises(ConnectionError):
+        list(store_list.read_archive("r1"))
