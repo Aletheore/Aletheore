@@ -8878,3 +8878,9 @@ filters are modeled.
 - Extended the native Java path graph to cover common one-path metadata/read operations (`readAttributes`, `getAttribute`, size, owner, readability, directory streams, walks, and related methods) and both arguments to `Files.isSameFile` and `Files.mismatch`.
 - Added six route-taint cases for both sides of the comparison APIs and representative metadata/directory operations. Together with the link and rename cases, the dedicated Java path suite passed (**12 passed**) using current PR-head graph code plus current model and branch helper files.
 - This remains static path access analysis; wrapper-based containment proofs and symlink race behavior are not fully modeled.
+
+### Java path containment proof (2026-12-26)
+
+- Native Java path taint now suppresses a candidate only when a typed `Path` is built by normalizing `root.resolve(input)`, then checked in the same block with a fail-closed `startsWith(root)` branch before the sink. The root must be untainted, and neither root nor candidate may be reassigned between construction and sink.
+- Missing normalization, a non-rejecting/non-dominating check, and candidate overwrite remain findings. Java graph/path regressions: **45 passed**; Ruff and Python compilation passed.
+- This bounded syntactic proof does not model symlink races, filesystem mount changes, or checks hidden in helper methods; those remain candidates for deeper path-sensitive graph facts.

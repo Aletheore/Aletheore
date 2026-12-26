@@ -47,3 +47,51 @@ def test_java_file_rename_basename_control_stays_quiet(tmp_path):
     findings, skipped = _scan(tmp_path, body)
     assert skipped == []
     assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+def test_java_normalized_resolve_with_throwing_containment_guard_is_safe(tmp_path):
+    body = (
+        'java.nio.file.Path root = java.nio.file.Path.of("/srv").toAbsolutePath().normalize(); '
+        'java.nio.file.Path candidate = root.resolve(fileName).normalize(); '
+        'if (!candidate.startsWith(root)) { throw new SecurityException(); } '
+        'java.nio.file.Files.readString(candidate);'
+    )
+    findings, skipped = _scan(tmp_path, body)
+    assert skipped == []
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+
+def test_java_path_containment_does_not_trust_check_without_normalization(tmp_path):
+    body = (
+        'java.nio.file.Path root = java.nio.file.Path.of("/srv"); '
+        'java.nio.file.Path candidate = root.resolve(fileName); '
+        'if (!candidate.startsWith(root)) { throw new SecurityException(); } '
+        'java.nio.file.Files.readString(candidate);'
+    )
+    findings, skipped = _scan(tmp_path, body)
+    assert skipped == []
+    assert [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+
+def test_java_path_containment_does_not_trust_non_dominating_check(tmp_path):
+    body = (
+        'java.nio.file.Path root = java.nio.file.Path.of("/srv").toAbsolutePath().normalize(); '
+        'java.nio.file.Path candidate = root.resolve(fileName).normalize(); '
+        'if (candidate.startsWith(root)) { System.out.println("inside"); } '
+        'java.nio.file.Files.readString(candidate);'
+    )
+    findings, skipped = _scan(tmp_path, body)
+    assert skipped == []
+    assert [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+
+def test_java_path_containment_does_not_survive_overwrite(tmp_path):
+    body = (
+        'java.nio.file.Path root = java.nio.file.Path.of("/srv").toAbsolutePath().normalize(); '
+        'java.nio.file.Path candidate = root.resolve(fileName).normalize(); '
+        'if (!candidate.startsWith(root)) { throw new SecurityException(); } '
+        'candidate = root.resolve(fileName); '
+        'java.nio.file.Files.readString(candidate);'
+    )
+    findings, skipped = _scan(tmp_path, body)
+    assert skipped == []
+    assert [item for item in findings if item.get("cwe") == ["CWE-22"]]

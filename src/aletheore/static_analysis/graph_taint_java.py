@@ -1183,6 +1183,119 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
             elif not _java_if_assignment_may_preserve_taint(assignment, name, function.source, tainted, fx):
                 tainted.discard(name)
     return tainted
+def _java_path_has_containment_guard(function: _Function, candidate_name: str, sink, tainted: set[str]) -> bool:
+    """Accept only a same-block, fail-closed check on a normalized root-relative Path."""
+    if not _java_is_declared_receiver_type(function, candidate_name, sink, {"Path"}):
+        return False
+
+    def assignment_parts(statement):
+        if statement.type == "assignment_expression":
+            return [statement]
+        if statement.type == "local_variable_declaration":
+            return [node for node in _walk(statement) if node.type == "variable_declarator"]
+        return []
+
+    def names_and_values(statement):
+        for assignment in assignment_parts(statement):
+            left = assignment.child_by_field_name("left") if assignment.type == "assignment_expression" else assignment.child_by_field_name("name")
+            right = assignment.child_by_field_name("right") if assignment.type == "assignment_expression" else assignment.child_by_field_name("value")
+            if left is not None and left.type == "identifier":
+                yield _text(function.source, left), right
+
+    def terminal_exit(branch) -> bool:
+        if branch is None:
+            return False
+        if branch.type in {"throw_statement", "return_statement"}:
+            return True
+        if branch.type == "block" and branch.named_children:
+            return terminal_exit(branch.named_children[-1])
+        return False
+
+    def unwrap(node):
+        while node is not None and node.type in {"parenthesized_expression"} and len(node.named_children) == 1:
+            node = node.named_children[0]
+        return node
+
+    for control in _walk(function.node):
+        if control.type != "if_statement" or control.start_byte >= sink.start_byte:
+            continue
+        condition = unwrap(control.child_by_field_name("condition"))
+        if condition is None:
+            continue
+        condition_text = re.sub(r"\s+", "", _text(function.source, condition))
+        match = re.fullmatch(r"(!?)([A-Za-z_$][\w$]*)\.startsWith\(([A-Za-z_$][\w$]*)\)", condition_text)
+        if match is None:
+            continue
+        negated, checked_name, root_name = match.groups()
+        if checked_name != candidate_name:
+            continue
+        rejecting_branch = control.child_by_field_name("consequence") if negated else control.child_by_field_name("alternative")
+        if not terminal_exit(rejecting_branch):
+            continue
+        container = control.parent
+        if (
+            container is None
+            or container.type not in {"block", "constructor_body", "switch_block"}
+            or not container.start_byte <= sink.start_byte < container.end_byte
+            or control.end_byte >= sink.start_byte
+        ):
+            continue
+
+        prior_definitions = []
+        for statement in function.assignments:
+            if statement.start_byte >= control.start_byte:
+                continue
+            prior_definitions.extend(
+                (statement.start_byte, right)
+                for name, right in names_and_values(statement)
+                if name == candidate_name and right is not None
+            )
+        if not prior_definitions:
+            continue
+        definition_start, candidate_value = max(prior_definitions, key=lambda item: item[0])
+        candidate_value = unwrap(candidate_value)
+        if candidate_value is None or candidate_value.type != "method_invocation" or _java_call_name(candidate_value, function.source) != "normalize":
+            continue
+        resolve_calls = [
+            node for node in _walk(candidate_value)
+            if node.type == "method_invocation" and _java_call_name(node, function.source) == "resolve"
+        ]
+        if not resolve_calls:
+            continue
+        resolve_receiver = resolve_calls[0].child_by_field_name("object")
+        resolve_args = _java_arguments(resolve_calls[0], function.source)
+        if (
+            resolve_receiver is None
+            or resolve_receiver.type != "identifier"
+            or _text(function.source, resolve_receiver) != root_name
+            or not resolve_args
+            or root_name in tainted
+            or _java_is_source(resolve_receiver, function.source)
+            or not _java_is_declared_receiver_type(function, root_name, sink, {"Path"})
+        ):
+            continue
+
+        changed = False
+        for statement in function.assignments:
+            if statement.start_byte <= definition_start or statement.start_byte >= sink.start_byte:
+                continue
+            if any(name in {candidate_name, root_name} for name, _right in names_and_values(statement)):
+                changed = True
+                break
+        if not changed:
+            return True
+    return False
+
+
+def _java_path_expr_is_tainted(function: _Function, path, tainted: set[str], sink) -> bool:
+    for node in _walk(path):
+        if node.type == "identifier":
+            name = _text(function.source, node)
+            if name in tainted and not _java_path_has_containment_guard(function, name, sink, tainted):
+                return True
+    return False
+
+
 def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
     def path_is_tainted(path) -> bool:
         if path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path):
@@ -1192,7 +1305,7 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
             arguments = _java_arguments(path, function.source)
             if created_type is not None and _text(function.source, created_type).rsplit(".", 1)[-1].casefold() == "file":
                 return bool(arguments) and path_is_tainted(arguments[0])
-        return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+        return _java_is_source(path, function.source) or _java_path_expr_is_tainted(function, path, tainted, call)
 
     if call.type == "object_creation_expression":
         constructed_type = call.child_by_field_name("type")
