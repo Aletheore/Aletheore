@@ -50,7 +50,7 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
                         if name != "common"
                         and not name.endswith("-parameters")
                         and not name.endswith("-sanitizers")
-                        and name not in {"path-containment-guards", "sanitizer-receivers"})
+                        and name not in {"path-canonicalizers", "path-containment-guards", "sanitizer-receivers"})
     return any(re.search(pattern, text, re.IGNORECASE)
                for patterns in selected for pattern in patterns)
 
@@ -196,6 +196,12 @@ def is_path_containment_guard(language: str, name: str) -> bool:
     """Check a modeled branch-sensitive path containment primitive."""
     models = _runtime_models().get(_language_key(language), {})
     return name.casefold() in {item.casefold() for item in models.get("path-containment-guards", [])}
+
+
+def is_path_canonicalizer(language: str, name: str) -> bool:
+    """Check whether a call resolves filesystem path components in this language."""
+    models = _runtime_models().get(_language_key(language), {})
+    return name.casefold() in {item.casefold() for item in models.get("path-canonicalizers", [])}
 
 
 def is_sql_output_sanitizer(language: str, name: str) -> bool:

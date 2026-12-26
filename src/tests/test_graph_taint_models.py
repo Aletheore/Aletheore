@@ -7,6 +7,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source,
     is_ldap_filter_sanitizer,
     is_numeric_sanitizer,
+    is_path_canonicalizer,
     is_path_containment_guard,
     is_path_sanitizer,
     is_sql_output_sanitizer,
@@ -275,10 +276,19 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
         ("java", "startsWith"),
         ("kotlin", "startsWith"),
         ("rust", "starts_with"),
+        ("go", "Rel"),
+        ("go", "IsLocal"),
     ],
 )
 def test_shared_path_containment_guard_models(language, name):
     assert is_path_containment_guard(language, name)
+
+
+def test_shared_path_canonicalizer_models():
+    assert is_path_canonicalizer("go", "EvalSymlinks")
+    assert not is_path_canonicalizer("go", "Clean")
+    assert not is_path_canonicalizer("python", "resolve")
+    assert not request_source_text("go", "filepath.EvalSymlinks(path)")
 
 
 

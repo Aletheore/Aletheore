@@ -36,7 +36,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
-    is_numeric_sanitizer,
+    is_numeric_sanitizer, is_path_canonicalizer, is_path_containment_guard,
     is_sensitive_request_source,
     request_source_text,
 )
@@ -1019,6 +1019,10 @@ def _go_path_has_containment_guard(function: _Function, value_name: str, sink, t
             or not _go_imported_filepath_is_local(function, _text(function.source, package))
         ):
             return None
+        if name == "EvalSymlinks" and not is_path_canonicalizer("go", name):
+            return None
+        if name in {"Rel", "IsLocal"} and not is_path_containment_guard("go", name):
+            return None
         return node
 
     def assigned_value(assignment, name: str):
@@ -1142,7 +1146,10 @@ def _go_path_has_containment_guard(function: _Function, value_name: str, sink, t
         if match is None or match.group(2) != relative_name:
             continue
         package_name = match.group(1)
-        if not _go_imported_filepath_is_local(function, package_name):
+        if (
+            not is_path_containment_guard("go", "IsLocal")
+            or not _go_imported_filepath_is_local(function, package_name)
+        ):
             continue
         if not _go_go_block_terminates(function, control.child_by_field_name("body")):
             continue
