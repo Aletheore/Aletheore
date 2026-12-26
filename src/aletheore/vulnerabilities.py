@@ -67,6 +67,12 @@ def _clean_range_version(version: str) -> str | None:
 
 
 def _parse_pep508_dependency(dependency: str) -> tuple[str, str, str] | None:
+    # Strip an inline comment first: the version is looked for in what is left,
+    # so "requests  # was ==2.0.0" is unpinned rather than pinned to 2.0.0, and a
+    # ";" inside a comment does not cut the declaration short. A comment needs
+    # whitespace before its "#", which leaves the fragment of a direct URL
+    # ("pkg @ https://example.com/pkg.whl#sha256=...") in place.
+    dependency = re.split(r"(?<=\s)#", dependency, maxsplit=1)[0]
     dependency = dependency.split(";", 1)[0].strip()
     name_match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]+\])?", dependency)
     # requirements.txt may list a bare URL or path instead of a package:
