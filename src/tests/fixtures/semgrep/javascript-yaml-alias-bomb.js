@@ -32,3 +32,11 @@ function unsafeConversion(doc) {
 function rejectAliasesDuringConversion(doc) {
   return doc.toJS({ maxAliasCount: 0 }); // ok: javascript-yaml-alias-bomb
 }
+
+function unsafeAliasesThroughNamedParser(jsYaml, data) {
+  return jsYaml.load(data, { maxAliases: -1 }); // ruleid: javascript-yaml-alias-bomb
+}
+
+function boundedAliasesThroughNamedParser(jsYaml, data) {
+  return jsYaml.load(data, { maxAliases: 20 }); // ok: javascript-yaml-alias-bomb
+}

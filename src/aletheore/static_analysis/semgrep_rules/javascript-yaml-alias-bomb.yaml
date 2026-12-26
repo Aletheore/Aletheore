@@ -17,5 +17,5 @@ rules:
       - pattern: 'yaml.loadAll($DATA, { ..., maxAliasCount: -1, ... })'
       - pattern: 'yaml.parse($DATA, { ..., maxAliasCount: -1, ... })'
       - pattern: '$DOC.toJS({ ..., maxAliasCount: -1, ... })'
-      - pattern: 'yaml.load($DATA, { ..., maxAliases: -1, ... })'
-      - pattern: 'yaml.loadAll($DATA, { ..., maxAliases: -1, ... })'
+      - pattern: '$YAML.load($DATA, { ..., maxAliases: -1, ... })'
+      - pattern: '$YAML.loadAll($DATA, { ..., maxAliases: -1, ... })'

@@ -8929,3 +8929,11 @@ taint test file passed (**1,357 tests**). Ruff and git diff --check passed.
 This proof addresses destination extent only; it does not establish that the
 source contains the requested number of readable bytes and does not promote
 general buffer candidates.
+
+### JavaScript YAML alias-limit aliases (2026-12-26)
+
+The JavaScript/TypeScript YAML alias-limit rule now accepts any receiver name
+for `load` and `loadAll` when the call explicitly sets `maxAliases: -1`.
+Fixtures keep both unbounded and finite alias-count cases for JavaScript and
+TypeScript. The complete deterministic rule catalog and marked-line replay
+passed (**15 tests**).

@@ -29,3 +29,11 @@ function unsafeConversion(doc: { toJS(options: { maxAliasCount: number }): unkno
 function rejectAliasesDuringConversion(doc: { toJS(options: { maxAliasCount: number }): unknown }): unknown {
   return doc.toJS({ maxAliasCount: 0 }); // ok: javascript-yaml-alias-bomb
 }
+
+function unsafeAliasesThroughNamedParser(jsYaml: { load(data: string, options: { maxAliases: number }): unknown }, data: string): unknown {
+  return jsYaml.load(data, { maxAliases: -1 }); // ruleid: javascript-yaml-alias-bomb
+}
+
+function boundedAliasesThroughNamedParser(jsYaml: { load(data: string, options: { maxAliases: number }): unknown }, data: string): unknown {
+  return jsYaml.load(data, { maxAliases: 20 }); // ok: javascript-yaml-alias-bomb
+}
