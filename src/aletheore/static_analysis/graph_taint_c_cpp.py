@@ -4063,15 +4063,18 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 continue
             flow_source_file = returned_sources[0].source_file or root["path"]
             source_line = returned_sources[0].source_line
-        pending: list[tuple[dict, frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(), ())
+        root_origin_names = _c_origin_names(root)
+        pending: list[
+            tuple[dict, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]
+        ] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(), frozenset(root_origin_names), ())
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, tainted_names, path_names, sensitive_seed_names, hops = pending.pop()
+            current, tainted_names, path_names, sensitive_seed_names, origin_names, hops = pending.pop()
             fx = flow.effects(current["fn"], model)
             sensitive_fx = flow.effects(current["fn"], models["sensitive"])
             path_fx = flow.effects(current["fn"], models["path"])
-            state = (current["path"], current["name"], tainted_names, path_names, sensitive_seed_names, root["path"], source_line)
+            state = (current["path"], current["name"], tainted_names, path_names, sensitive_seed_names, origin_names, root["path"], source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -4116,7 +4119,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                         log_flow = _log_sink_tainted(current, sink, tainted)
                         sensitive_log_flow = _sensitive_log_sink_tainted(current, sink, sensitive_names)
                         header_flow = _c_header_sink_tainted(current, sink, tainted)
-                        cors_flow = _c_cors_origin_sink_tainted(current, sink, tainted)
+                        cors_flow = _c_cors_origin_sink_tainted(current, sink, tainted, set(origin_names))
                     if not vulnerable and not ssrf and not command and not path_flow and not sql and not xxe and not log_flow and not header_flow and not sensitive_log_flow and not cors_flow:
                         continue
                     line = sink.start_point[0] + 1
@@ -4223,14 +4226,28 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     current, set(path_names), call.start_byte, None, path_fx, path_sanitizers=True,
                 )
                 path_transferred = flow.transfer(current["fn"], call, target["fn"], path_tainted, models["path"])
-                if transferred or path_transferred or sensitive_transferred:
+                origin_tainted = (
+                    _tainted_names(current, set(origin_names), call.start_byte, None, fx)
+                    if origin_names else set()
+                )
+                direct_origin_argument = any(
+                    _c_is_origin_source(_text(current["source"], argument))
+                    for argument in _arguments(call)
+                )
+                origin_transferred = (
+                    flow.transfer(current["fn"], call, target["fn"], origin_tainted, model)
+                    if origin_tainted or direct_origin_argument else frozenset()
+                )
+                if transferred or path_transferred or sensitive_transferred or origin_transferred:
                     pending.append((
-                        target, frozenset(transferred), frozenset(path_transferred), frozenset(sensitive_transferred),
+                        target, frozenset(transferred), frozenset(path_transferred),
+                        frozenset(sensitive_transferred), frozenset(origin_transferred),
                         (*hops, {"file": current["path"], "line": edge.line, "callee": edge.callee}),
                     ))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"C/C++ graph-memory pass reached its {_MAX_FLOW_STATES}-state limit"})
             break
+
     html_findings, html_skipped = _c_cpp_html_candidates(
         call_graph, unique, outgoing
     )
