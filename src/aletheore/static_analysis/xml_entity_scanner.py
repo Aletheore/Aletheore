@@ -6,9 +6,10 @@ import ast
 import re
 from pathlib import Path
 
-import tree_sitter_c_sharp
 import tree_sitter_c
+import tree_sitter_c_sharp
 import tree_sitter_cpp
+import tree_sitter_go
 import tree_sitter_java
 import tree_sitter_javascript
 import tree_sitter_kotlin
@@ -16,7 +17,6 @@ import tree_sitter_php
 import tree_sitter_ruby
 import tree_sitter_swift
 import tree_sitter_typescript
-import tree_sitter_go
 from tree_sitter import Language, Node, Parser
 
 from aletheore.safe_io import read_bytes_or_none
@@ -46,6 +46,8 @@ _JAVA_FEATURES = (
     "SUPPORT_DTD",
 )
 _RUBY_OPTIONS = {"NOENT", "DTDLOAD", "DTDATTR", "DTDVALID"}
+_GO_XML_UNSAFE_FLAGS = re.compile(r"\bXMLParse(?:NoEnt|DTDLoad|DTDAttr|DTDValid)\b")
+_GO_XML_KNOWN_FLAGS = re.compile(r"\bXMLParse[A-Za-z0-9_]+\b")
 
 
 def _finding(relative: str, line: int, language: str) -> dict:
@@ -441,7 +443,7 @@ def _c_cpp_findings(source: bytes, relative: str, language: str) -> tuple[list[d
 
 
 def _go_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
-    """Report explicit Helium opt-ins that relax XXE protections."""
+    """Report explicit Helium/libxml2 XML settings that relax XXE protections."""
     tree = Parser(_GO).parse(source)
     if tree.root_node.has_error:
         return [], "GO source did not parse cleanly"
@@ -458,11 +460,92 @@ def _go_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
         elif name == "LoadExternalDTD" and values and _text(source, values[0]).strip() == "true":
             findings.append(_finding(relative, node.start_point.row + 1, "go"))
         elif name in {"New", "ParseString"} and any(
-            re.search(r"\.(?:XMLParseNoEnt|XMLParseDTDLoad|XMLParseDTDAttr|XMLParseDTDValid)\b", _text(source, value))
+            _GO_XML_UNSAFE_FLAGS.search(_text(source, value))
             for value in values
         ):
             findings.append(_finding(relative, node.start_point.row + 1, "go"))
+
+    function_types = {"function_declaration", "method_declaration", "func_literal"}
+    for function in (node for node in _walk(tree.root_node) if node.type in function_types):
+        body = function.child_by_field_name("body")
+        statement_list = next(
+            (child for child in body.named_children if child.type == "statement_list"),
+            None,
+        ) if body is not None else None
+        if statement_list is None:
+            continue
+        aliases: dict[str, bool] = {}
+        events = sorted(
+            (
+                node for node in _walk(statement_list)
+                if node.type in {"call_expression", "assignment_statement", "short_var_declaration"}
+                and next(
+                    (ancestor for ancestor in _ancestors(node) if ancestor.type in function_types),
+                    None,
+                ) == function
+            ),
+            key=lambda node: (node.start_byte, node.end_byte),
+        )
+        for node in events:
+            if node.type == "call_expression":
+                function_node = node.child_by_field_name("function")
+                arguments = node.child_by_field_name("arguments")
+                name = _text(source, function_node).rsplit(".", 1)[-1]
+                values = arguments.named_children if arguments is not None else []
+                if name in {"New", "ParseString"} and any(
+                    _go_xml_option_state(value, source, aliases) is True
+                    for value in values
+                ):
+                    findings.append(_finding(relative, node.start_point.row + 1, "go"))
+                continue
+            direct_statement = node.parent == statement_list
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            left_values = left.named_children if left is not None else []
+            right_values = right.named_children if right is not None else []
+            if len(left_values) != len(right_values):
+                continue
+            for target, value in zip(left_values, right_values):
+                if target.type != "identifier":
+                    continue
+                name = _text(source, target)
+                state = _go_xml_option_state(value, source, aliases)
+                if name == "_":
+                    continue
+                if direct_statement and state is not None:
+                    aliases[name] = state
+                elif direct_statement:
+                    aliases.pop(name, None)
+                elif aliases.get(name) is True or state is True:
+                    # A branch/loop may leave an earlier unsafe value in place
+                    # or assign an unsafe option before a later parser call.
+                    aliases[name] = True
+                elif name in aliases and state is None:
+                    aliases[name] = True
+                elif name in aliases and state is False:
+                    aliases[name] = False
+
+    findings = list({(item["path"], item["line"]): item for item in findings}.values())
     return findings, None
+
+
+def _ancestors(node: Node):
+    current = node.parent
+    while current is not None:
+        yield current
+        current = current.parent
+
+
+def _go_xml_option_state(node: Node, source: bytes, aliases: dict[str, bool]) -> bool | None:
+    """Return known unsafe/safe XML parser option state for one Go expression."""
+    text = _text(source, node).strip()
+    if _GO_XML_UNSAFE_FLAGS.search(text):
+        return True
+    if _GO_XML_KNOWN_FLAGS.search(text):
+        return False
+    if node.type == "identifier":
+        return aliases.get(text)
+    return None
 
 
 def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:

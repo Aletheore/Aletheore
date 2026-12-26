@@ -17,7 +17,7 @@ def _annotated_lines(path: Path, annotation: str) -> set[int]:
 
 def _expected_positive_lines(path: Path) -> set[int]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    return _annotated_lines(path, "ruleid:") | {
+    return _annotated_lines(path, "ruleid:") | _annotated_lines(path, "native-hit:") | {
         number + 1
         for number, line in enumerate(lines, 1)
         if "ruleid-next-line:" in line
@@ -70,7 +70,7 @@ def test_go_helium_xxe_configuration_is_a_low_confidence_hint():
     findings, reason = _analyze(fixture, fixture.name)
 
     assert reason is None
-    assert [finding["line"] for finding in findings] == [10, 12, 23, 24, 25, 26]
+    assert [finding["line"] for finding in findings] == [10, 12, 23, 24, 25, 26, 37, 47]
     assert all(finding["rule_id"] == "go-xml-external-entities-enabled" for finding in findings)
     assert all(finding["confidence"] == "LOW" for finding in findings)
     assert all(finding["severity"] == "info" for finding in findings)

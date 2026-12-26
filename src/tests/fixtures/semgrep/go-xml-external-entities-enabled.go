@@ -30,3 +30,19 @@ func safeLegacyParser(xml string) {
 	_ = parser.New(parser.XMLParseRecover) // ok: go-xml-external-entities-enabled
 	_, _ = libxml2.ParseString(xml, parser.XMLParseNoWarning) // ok: go-xml-external-entities-enabled
 }
+
+func aliasedLegacyParser(xml string) {
+	options := parser.XMLParseNoEnt | parser.XMLParseRecover
+	forwarded := options
+	_, _ = libxml2.ParseString(xml, forwarded) // native-hit: go-xml-external-entities-enabled
+	options = parser.XMLParseRecover
+	_, _ = libxml2.ParseString(xml, options) // native-ok: go-xml-external-entities-enabled
+}
+
+func conditionalLegacyParser(xml string, unsafe bool) {
+	options := parser.XMLParseRecover
+	if unsafe {
+		options = parser.XMLParseNoEnt
+	}
+	_, _ = libxml2.ParseString(xml, options) // native-hit: go-xml-external-entities-enabled
+}
