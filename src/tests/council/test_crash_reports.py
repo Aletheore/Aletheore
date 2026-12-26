@@ -69,6 +69,24 @@ def test_a_field_nobody_thought_about_is_left_out():
     assert "new_field" not in crash_reports.scrub({"event_id": "1", "new_field": PRIVATE_TEXT}, {})
 
 
+def test_scrub_handles_non_dict_contexts_stacktrace_and_frames():
+    event = {
+        "event_id": "2",
+        "contexts": "not-a-dict",
+        "exception": {
+            "values": [
+                {"type": "ValueError", "stacktrace": "bad"},
+                {"type": "RuntimeError", "stacktrace": {"frames": [None, "bad", {"filename": "/tmp/a.py", "lineno": 1}]}},
+            ]
+        },
+    }
+    scrubbed = crash_reports.scrub(event, {})
+    assert scrubbed["contexts"] == {}
+    values = scrubbed["exception"]["values"]
+    assert "stacktrace" not in values[0]
+    assert values[1]["stacktrace"] == {"frames": [{"lineno": 1, "filename": "a.py"}]}
+
+
 def test_a_scripts_own_absolute_path_is_cut_to_its_name():
     for path in ("/Users/jane/x/run.py", "C:\\Users\\jane\\x\\run.py"):
         frames = {"frames": [{"filename": path, "abs_path": path}]}
