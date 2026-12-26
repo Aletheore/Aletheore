@@ -34,7 +34,8 @@ MAX_RAISE_SITES = 500
 MAX_HANDLERS = 300
 MAX_SUMMARY = 60
 
-_PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit"}
+_PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit", "StopAsyncIteration", "GeneratorExit",
+                   "ExceptionGroup", "BaseExceptionGroup"}
 _CPP_ERROR_SEEDS = {
     "exception", "runtime_error", "logic_error", "system_error", "out_of_range", "invalid_argument",
     "domain_error", "length_error", "range_error", "overflow_error", "underflow_error",
@@ -68,7 +69,7 @@ def short_error_name(name: str) -> str:
 def _last(name: str) -> str:
     if name in ("errors.New", "fmt.Errorf"):  # Go constructors read better whole than as "New"
         return name
-    return re.split(r"::|\.", name)[-1]
+    return re.split(r"::|\.|\\", name)[-1]  # the backslash is PHP's namespace separator
 
 
 def _is_errorish(base: str, seeds: set[str]) -> bool:
@@ -103,6 +104,23 @@ def _walk(root: Node):
         stack.extend(reversed(node.children))
 
 
+def _inside(node: Node, kinds: set[str]) -> bool:
+    current = node.parent
+    while current is not None:
+        if current.type in kinds:
+            return True
+        current = current.parent
+    return False
+
+
+def _bare_variable(raised: Node | None, handler: set[str]) -> str | None:
+    """What raising a plain lowercase name is: the caught error again inside a handler (`except X as e: raise e`), some
+    value elsewhere. Its name is a variable's, never an error type's. None for anything else, a capitalised name included."""
+    if raised is None or raised.type not in ("identifier", "simple_identifier") or not _text(raised)[:1].islower():
+        return None
+    return "(re-raise)" if _inside(raised, handler) else "(value)"
+
+
 def _py_name(node: Node | None) -> str:
     if node is None:
         return "(expression)"
@@ -116,6 +134,7 @@ def _py_name(node: Node | None) -> str:
 
 
 def _python(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
+    local_classes = {_text(n.child_by_field_name("name")) for n in _walk(root) if n.type == "class_definition"}
     for node in _walk(root):
         if node.type == "class_definition":
             name = node.child_by_field_name("name")
@@ -131,8 +150,9 @@ def _python(root: Node, rel: str, classes: list, raises: list, handlers: list) -
                             "bases": bases, "seeds": _PY_ERROR_SEEDS})
         elif node.type == "raise_statement":
             raised = next((c for c in node.named_children), None)
+            variable = None if _text(raised) in local_classes else _bare_variable(raised, {"except_clause"})
             raises.append({"file": rel, "line": node.start_point[0] + 1,
-                           "error_type": "(re-raise)" if raised is None else _py_name(raised),
+                           "error_type": "(re-raise)" if raised is None else variable or _py_name(raised),
                            "function": _enclosing_function(node)})
         elif node.type == "except_clause":
             caught = [c for c in node.named_children if c.type != "block"]
@@ -157,7 +177,7 @@ def _cpp_type_name(node: Node | None) -> str:
         return node.text.decode(errors="replace")
     if node.type == "call_expression":
         return _cpp_type_name(node.child_by_field_name("function"))
-    if node.type == "new_expression":
+    if node.type in ("new_expression", "compound_literal_expression"):  # the second is `throw T{...}`
         return _cpp_type_name(node.child_by_field_name("type"))
     if node.type in ("string_literal", "number_literal", "true", "false"):
         return "(value)"
@@ -232,7 +252,7 @@ def _type_of(node: Node | None) -> str:
     kind = node.type
     if kind in ("identifier", "type_identifier", "constant", "name", "simple_identifier", "qualified_name",
                 "scoped_type_identifier", "scoped_identifier", "qualified_identifier", "namespace_identifier",
-                "user_type", "named_type", "predefined_type"):
+                "user_type", "named_type", "predefined_type", "scope_resolution"):
         return _text(node)
     if kind in ("new_expression", "object_creation_expression", "constructor_invocation"):
         target = (node.child_by_field_name("constructor") or node.child_by_field_name("type")
@@ -267,22 +287,13 @@ def _add_handler(handlers: list, rel: str, node: Node, catches: list[str]) -> No
                      "function": _enclosing_function(node)})
 
 
-def _inside(node: Node, kinds: set[str]) -> bool:
-    current = node.parent
-    while current is not None:
-        if current.type in kinds:
-            return True
-        current = current.parent
-    return False
-
-
 _THROWABLE_SEEDS = {"Error", "Exception", "Throwable", "RuntimeException", "StandardError", "RuntimeError",
                     "SystemException", "ApplicationException", "LocalizedError", "CustomNSError"}
 
 
 def _js(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
     for node in _walk(root):
-        if node.type == "class_declaration":
+        if node.type in ("class_declaration", "abstract_class_declaration") or (node.type == "class" and node.is_named):
             heritage = next((c for c in node.children if c.type == "class_heritage"), None)
             bases = []
             if heritage is not None:
@@ -290,9 +301,16 @@ def _js(root: Node, rel: str, classes: list, raises: list, handlers: list) -> No
                 value = clause.child_by_field_name("value") or (clause.named_children[0] if clause.named_children else None)
                 if value is not None:
                     bases.append(_last(_text(value)))
-            _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
+            name = node.child_by_field_name("name")
+            if name is None and node.parent is not None and node.parent.type == "variable_declarator":
+                name = node.parent.child_by_field_name("name")  # const LocalError = class extends Error {}
+            _add_class(classes, rel, node, _text(name), bases, _THROWABLE_SEEDS)
         elif node.type == "throw_statement":
             raised = next(iter(node.named_children), None)
+            while raised is not None and raised.named_children and raised.type in (
+                "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"
+            ):
+                raised = raised.named_children[0]
             if raised is not None and raised.type == "identifier" and _inside(node, {"catch_clause"}):
                 kind = "(re-raise)"
             elif raised is not None and raised.type == "identifier":
@@ -346,7 +364,7 @@ def _java_like(root: Node, rel: str, classes: list, raises: list, handlers: list
 
 def _kotlin(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
     for node in _walk(root):
-        if node.type == "class_declaration":
+        if node.type in ("class_declaration", "object_declaration"):
             bases = []
             specs = next((c for c in node.children if c.type == "delegation_specifiers"), None)
             for spec in (specs.named_children if specs is not None else []):
@@ -355,7 +373,8 @@ def _kotlin(root: Node, rel: str, classes: list, raises: list, handlers: list) -
                     bases.append(_last(_type_of(inner)))
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
         elif node.type == "throw_expression":
-            _add_raise(raises, rel, node, _type_of(next((c for c in node.named_children), None)))
+            raised = next((c for c in node.named_children), None)
+            _add_raise(raises, rel, node, _bare_variable(raised, {"catch_block"}) or _type_of(raised))
         elif node.type == "infix_expression":  # `throw` written inline inside an expression
             kids = node.children
             for index, child in enumerate(kids):
@@ -373,11 +392,18 @@ def _ruby(root: Node, rel: str, classes: list, raises: list, handlers: list) -> 
             superclass = node.child_by_field_name("superclass")
             bases = [_last(_text(c)) for c in (superclass.named_children if superclass is not None else [])]
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
+        elif node.type == "assignment":  # NotFound = Class.new(StandardError)
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and left.type == "constant" and right is not None and right.type == "call" \
+                    and _text(right.child_by_field_name("receiver")) == "Class" and _text(right.child_by_field_name("method")) == "new":
+                arguments = right.child_by_field_name("arguments")
+                bases = [_last(_text(c)) for c in (arguments.named_children[:1] if arguments is not None else [])]
+                _add_class(classes, rel, node, _text(left), bases, _THROWABLE_SEEDS)
         elif node.type == "call" and _text(node.child_by_field_name("method")) in ("raise", "fail") \
                 and node.child_by_field_name("receiver") is None:
             args = node.child_by_field_name("arguments")
             first = args.named_children[0] if args is not None and args.named_children else None
-            _add_raise(raises, rel, node, "(re-raise)" if first is None else _type_of(first))
+            _add_raise(raises, rel, node, "(re-raise)" if first is None else _bare_variable(first, {"rescue"}) or _type_of(first))
         elif node.type == "identifier" and _text(node) in ("raise", "fail") and node.parent is not None \
                 and node.parent.type in ("then", "body_statement", "begin", "else"):
             _add_raise(raises, rel, node, "(re-raise)")
@@ -394,7 +420,7 @@ def _swift(root: Node, rel: str, classes: list, raises: list, handlers: list) ->
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
         elif node.type == "control_transfer_statement" and any(c.type == "throw_keyword" for c in node.children):
             raised = next((c for c in node.named_children if c.type != "throw_keyword"), None)
-            _add_raise(raises, rel, node, _type_of(raised) if raised is not None else "(re-raise)")
+            _add_raise(raises, rel, node, "(re-raise)" if raised is None else _bare_variable(raised, {"catch_block"}) or _type_of(raised))
         elif node.type == "try_operator" and _text(node) == "try?":
             _add_handler(handlers, rel, node, [])  # `try?` turns a thrown error into nil: the error is handled here
         elif node.type == "catch_block":
@@ -415,7 +441,7 @@ def _go(root: Node, rel: str, classes: list, raises: list, handlers: list) -> No
             kind = declaration.child_by_field_name("type") if declaration is not None else None
             if kind is not None and kind.type == "pointer_type" and kind.named_children:
                 kind = kind.named_children[0]
-            _add_class(classes, rel, node, _text(kind), ["error"], _GO_SEEDS)
+            _add_class(classes, rel, node, _text(kind).split("[")[0], ["error"], _GO_SEEDS)
         elif node.type == "var_spec" or node.type == "const_spec":
             value = node.child_by_field_name("value")
             call = value.named_children[0] if value is not None and value.named_children else None
@@ -510,9 +536,9 @@ def _rust(root: Node, rel: str, classes: list, raises: list, handlers: list) -> 
         elif node.type == "impl_item":
             trait = node.child_by_field_name("trait")
             if trait is not None and _last(_text(trait)) == "Error":
-                _add_class(classes, rel, node, _text(node.child_by_field_name("type")), ["Error"], {"Error"})
+                _add_class(classes, rel, node, _text(node.child_by_field_name("type")).split("<")[0], ["Error"], {"Error"})
         elif node.type == "macro_invocation":
-            macro = _text(node.child_by_field_name("macro"))
+            macro = _last(_text(node.child_by_field_name("macro")))  # also anyhow::bail!
             if macro in _RUST_PANIC_MACROS:
                 _add_raise(raises, rel, node, f"{macro}!")
         elif node.type == "call_expression":
