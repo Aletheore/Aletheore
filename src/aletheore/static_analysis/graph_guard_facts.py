@@ -860,21 +860,6 @@ class GuardAnalysis:
                         fact = CheckOccurrence(path, "allowlist", "strong", node)
                         equal = op in {"==", "==="}
                         return ([fact], []) if equal else ([], [fact])
-        if self.language == "c_cpp" and op in {"==", "!=", "===", "!=="}:
-            call, zero = (left, right) if "call" in left.type else (right, left) if "call" in right.type else (None, None)
-            if call is not None and _text(self.source, zero).strip() in {"0", "0L", "0l", "0U", "0u"}:
-                name, receiver = self.adapter.call_parts(call, self.source)
-                positional, keywords = self.adapter.arguments(call, self.source)
-                if name == "strcmp" and receiver is None and not keywords and len(positional) == 2:
-                    left_path = self._path(positional[0])
-                    right_path = self._path(positional[1])
-                    left_literal = _literal_string(_text(self.source, positional[0]))
-                    right_literal = _literal_string(_text(self.source, positional[1]))
-                    path = left_path if right_literal is not None else right_path if left_literal is not None else None
-                    if path is not None:
-                        fact = CheckOccurrence(path, "allowlist", "strong", node)
-                        equal = op in {"==", "==="}
-                        return ([fact], []) if equal else ([], [fact])
         if op in {"in", "not in", "!in"} or (op == "is" and False):
             path = self._path(left)
             if path is None:
