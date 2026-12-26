@@ -358,6 +358,7 @@ def _carry_forward_skipped_analysis(evidence: dict, repo_path: Path) -> None:
         evidence.setdefault("git", {})["high_risk_files"] = previous_high_risk
 
     _carry_forward_call_rescues(evidence, previous, repo_path)
+    _carry_forward_call_graph(evidence, previous, repo_path)
 
     previous_security = previous.get("security") or {}
     previous_vulnerabilities = previous_security.get("dependency_vulnerabilities")
@@ -394,6 +395,20 @@ def _carry_forward_skipped_analysis(evidence: dict, repo_path: Path) -> None:
         current_secrets = evidence.setdefault("security", {}).setdefault("secrets", {})
         current_secrets["history_findings"] = previous_secrets.get("history_findings", [])
         current_secrets["history_scanned_commits"] = previous_history_scanned_commits
+
+
+def _carry_forward_call_graph(evidence: dict, previous: dict, repo_path: Path) -> None:
+    """Keep the last full scan's call graph, moved along with the code. A rebuild extracts no calls (it would take half as
+    long again), and without this the first edit in a session left `impact`, `usages`, `tests-for` and the MCP calls tool
+    with no callers at all until the next full scan."""
+    from aletheore.call_edges.store import CALL_GRAPH_VERSION, carry_forward
+
+    repository, before = evidence.get("repository") or {}, previous.get("repository") or {}
+    section = before.get("call_graph") or {}
+    if (repository.get("call_graph") or {}).get("checked") or not section.get("checked") or section.get("version") != CALL_GRAPH_VERSION:
+        return
+    repository["call_graph"] = carry_forward(
+        section, previous.get("scanned_at"), before.get("modules") or [], repository.get("modules") or [], repo_path)
 
 
 def _carry_forward_call_rescues(evidence: dict, previous: dict, repo_path: Path) -> None:
