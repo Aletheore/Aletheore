@@ -17,6 +17,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: more Kotlin calls get an edge: after `!!`, on list elements and `first()`, inside `with(x) { }`, through type aliases and bounded type parameters, and infix calls ([#1528](https://github.com/Aletheore/Aletheore/issues/1528)).
 - Fixed: the vulnerability check works for projects with more than 1,000 dependency pins. OSV.dev rejects larger requests, so the check was skipped with "unreachable"; the pins are now sent in groups.
 - Fixed: more Swift calls get an edge: after `if let a` and `guard let`, on static properties, array and dictionary subscripts, `first`/`last`, type aliases, bounded generics, ternaries and `??` ([#1529](https://github.com/Aletheore/Aletheore/issues/1529)).
+- Fixed: `scan --scan-git-history` names the right file for a secret in a file with a space, a quote or a non-ASCII character in its name, and no longer depends on the user's git diff settings. With `color.ui=always` it found nothing.
 - Added: `aletheore coverage-diff` lists the added or changed lines that no test ran, from a coverage report and the git diff, with `--fail-under` for CI.
 - Added: with a symbol, the `aletheore_get_blast_radius` MCP tool also lists the functions that reach it through resolved calls, up to 3 deep, with call sites and confidence.
 - Fixed: the vulnerability and license checks read npm packages installed inside a workspace (`packages/web/node_modules/lodash`). Only the copies in the root `node_modules` were checked.
