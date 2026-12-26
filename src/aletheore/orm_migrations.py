@@ -358,6 +358,8 @@ def _django_column_from_field(
         "file": rel_path,
         "line": line,
     }
+    if db_column_node is not None and db_column_node.type == "none":
+        db_column_node = None
     unresolved = None
     db_col_unresolved = (
         f"{field_type}({field_name}) db_column={_py_text(db_column_node, source)} - "
@@ -417,6 +419,8 @@ def _django_column_from_field(
         # db_column: an explicit to_field="" must not be treated as
         # absent via truthiness.
         to_field_node = _py_kwarg(args, "to_field", source)
+        if to_field_node is not None and to_field_node.type == "none":
+            to_field_node = None
         to_field = _py_string_text(to_field_node, source) if to_field_node is not None else None
         if target_text is not None and (to_field_node is None or to_field is not None):
             relation = {
@@ -438,8 +442,8 @@ def _django_column_from_field(
                 f"{field_type}({column['name']}) to={target_text_raw} - "
                 "relation target could not be statically resolved"
             )
-    if db_col_unresolved is not None and unresolved is None:
-        unresolved = db_col_unresolved
+    if db_col_unresolved is not None:
+        unresolved = db_col_unresolved if unresolved is None else f"{unresolved}; {db_col_unresolved}"
 
     return column, relation, unresolved
 
@@ -693,7 +697,7 @@ def _django_model_operations(
                     text = _py_string_text(target, source)
                     if text:
                         statements.append(text)
-                    elif text is None:
+                    elif text is None and entry.type != "comment":
                         list_reported_unsupported = True
                         events.append(
                             {"kind": "unsupported", "file": rel_path, "line": entry.start_point[0] + 1,
@@ -1867,6 +1871,13 @@ def _rails_change_table_events(call: Node, source: bytes, rel_path: str) -> list
         inner_args = _rb_args(inner)
         inner_positional = [a for a in inner_args if a.type != "pair"]
 
+        if method in ("references", "belongs_to"):
+            bad_to_table = _rails_unresolved_fk_to_table(inner_args, source)
+            if bad_to_table is not None:
+                events.append(
+                    {"kind": "unsupported", "file": rel_path, "line": inner_line,
+                     "statement": f"{method} with an unresolved to_table: {_rb_text(bad_to_table, source)}"}
+                )
         if method == "remove":
             for target in inner_positional:
                 col_name = _rb_symbol_text(target, source)

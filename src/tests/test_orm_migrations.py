@@ -2338,3 +2338,33 @@ end
     assert "op.create_table" in stmts
     assert "batch_op.execute" in stmts
     assert "to_table" in stmts
+
+
+def test_explicit_none_comments_and_change_table_overrides(tmp_path):
+    repo = write_files(tmp_path, {
+        "app/migrations/0001_initial.py": """from django.db import migrations, models
+
+class Migration(migrations.Migration):
+    operations = [
+        migrations.CreateModel(name="Post", fields=[
+            ("owner", models.ForeignKey("self", to_field=None, db_column=None, on_delete=models.CASCADE)),
+        ]),
+        migrations.RunSQL([
+            # a comment
+            "CREATE TABLE a (id INT)",
+        ]),
+    ]
+""",
+        "db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    change_table :reviews do |t|
+      t.references :reviewer, foreign_key: { to_table: "users_#{suffix}" }
+    end
+  end
+end
+"""})
+    schema = extract_schema(repo, ["app/migrations", "db/migrate"])
+    statements = [u["statement"] for u in schema["unsupported"]]
+    assert [r["to_column"] for r in schema["relations"]] == ["id"]
+    assert not any("could not be statically resolved" in s or "RunSQL" in s for s in statements)
+    assert any("unresolved to_table" in s for s in statements)
