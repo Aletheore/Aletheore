@@ -118,6 +118,11 @@ class _LocalReferenceResolver:
 
 def _message_names(resolver: _LocalReferenceResolver, current_rel: str, values) -> tuple[list[str], int]:
     if isinstance(values, dict):
+        if "$ref" in values:
+            resolved = _resolve_object(resolver, current_rel, values)
+            if resolved is None:
+                return [], 1
+            values, current_rel = resolved
         values = values.get("oneOf", [values])
     if not isinstance(values, list):
         return [], 0
@@ -253,7 +258,7 @@ def extract_asyncapi_contracts(repo: Path, ignored_paths=None) -> dict:
                    "evidence_type": "contract", "source": "asyncapi", "confidence": "matched"}
             if isinstance(op_id, str) and op_id:
                 row["operation_id"] = op_id[:512]
-            protocols = _protocols(resolver.documents.get(operation_rel, document), channel, *levels)
+            protocols = _protocols(document, channel, *levels)
             if protocols:
                 row["protocols"] = protocols
             operations.append(row)
