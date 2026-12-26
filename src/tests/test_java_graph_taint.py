@@ -46,7 +46,10 @@ def test_java_graph_does_not_propagate_taint_through_proven_constant_helper_retu
         "package sample;\n"
         "class ConstantOutput {\n"
         " static String clean(String value) {\n"
-        "  String ignored = value; String fixed = \"fixed\"; return fixed;\n"
+        "  StringBuilder scratch = new StringBuilder(value);\n"
+        "  java.util.Map<String, String> ignored = new java.util.HashMap<>();\n"
+        "  ignored.put(\"input\", scratch.toString());\n"
+        "  String fixed = \"fixed\"; return fixed;\n"
         " }\n"
         "}\n",
         encoding="utf-8",
@@ -105,6 +108,32 @@ def test_java_graph_keeps_taint_through_helper_collection_mutation(tmp_path):
         handler.read_text(encoding="utf-8").replace(
             "response.getWriter().println(value);",
             "String output = CollectionEcho.pass(value); response.getWriter().println(output);",
+        ),
+        encoding="utf-8",
+    )
+
+    findings = java_graph_xss_findings(tmp_path)
+
+    assert [(item["check_id"], item["start"]["line"]) for item in findings] == [
+        ("java-xss-taint", 7)
+    ]
+
+
+def test_java_graph_keeps_unknown_field_write_helper_tainted(tmp_path):
+    _repo(tmp_path, "return request.getParameter(key);")
+    (tmp_path / "FieldEcho.java").write_text(
+        "package sample;\n"
+        "class FieldEcho {\n"
+        " private String output;\n"
+        " String pass(String value) { this.output = value; return this.output; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            "response.getWriter().println(value);",
+            "String output = new FieldEcho().pass(value); response.getWriter().println(output);",
         ),
         encoding="utf-8",
     )

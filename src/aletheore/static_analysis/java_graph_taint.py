@@ -176,7 +176,7 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
         if _helper_returns_safe_literal_map_value(method, source, parameters):
             return True
         returns = [node for node in _walk(method) if node.type == "return_statement" and node.named_children]
-        if returns and _helper_return_is_independent_of_parameters(method, parameters, returns):
+        if returns and _helper_return_is_independent_of_parameters(method, source, parameters, returns):
             # Do not carry a caller's request taint through a helper unless
             # that argument can reach one of its returns. Other source-return
             # edges are still analyzed independently. The dependency walk is
@@ -203,19 +203,29 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
 
     def _helper_return_is_independent_of_parameters(
         method: Node,
+        source: bytes,
         parameters: set[str],
         returns: list[Node],
     ) -> bool:
+        nodes = list(_walk(method))
         if any(
-            node.type in {"method_invocation", "object_creation_expression", "array_access", "field_access"}
-            for node in _walk(method)
+            node.type == "assignment_expression"
+            and (left := node.child_by_field_name("left")) is not None
+            and left.type in {"array_access", "field_access"}
+            for node in nodes
         ):
-            # Mutating containers and opaque calls can carry values without
-            # appearing as assignments. Existing list/map proofs handle their
-            # narrowly modelled cases; all other such helpers stay unknown.
+            # Without a heap model, field and array writes can carry a value
+            # to a later read that has no local assignment edge.
             return False
         dependencies: dict[str, set[str]] = {name: {name} for name in parameters}
         assignments = _assignment_pairs(method)
+        local_names = set(parameters)
+        local_names.update(
+            name
+            for node in nodes
+            if node.type == "variable_declarator"
+            and (name := _identifier(node.child_by_field_name("name"))) is not None
+        )
         changed = True
         while changed:
             changed = False
@@ -232,6 +242,55 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
                 before = len(target)
                 target.update(propagated)
                 changed |= len(target) != before
+            for call in (node for node in nodes if node.type == "method_invocation"):
+                arguments = call.child_by_field_name("arguments")
+                argument_names: set[str] = set()
+                for argument in _children(arguments) if arguments is not None else ():
+                    stack = [argument]
+                    while stack:
+                        current = stack.pop()
+                        if current.type == "identifier":
+                            argument_names.add(current.text.decode("utf-8", errors="replace"))
+                        stack.extend(_children(current))
+                propagated = set().union(*(dependencies.get(item, set()) for item in argument_names))
+                if not propagated:
+                    continue
+                receiver_node = call.child_by_field_name("object")
+                receiver = _identifier(receiver_node)
+                method_name = _identifier(call.child_by_field_name("name"))
+                if receiver in local_names:
+                    target = dependencies.setdefault(receiver, set())
+                    before = len(target)
+                    target.update(propagated)
+                    changed |= len(target) != before
+                elif not (
+                    method_name in {"decodeBase64", "encodeBase64"}
+                    and "org.apache.commons.codec.binary.Base64" in _text(source, receiver_node)
+                ):
+                    # A tainted argument passed to an opaque receiver or
+                    # static helper may escape through ambient state.
+                    return False
+            for creation in (node for node in nodes if node.type == "object_creation_expression"):
+                arguments = creation.child_by_field_name("arguments")
+                argument_names: set[str] = set()
+                for argument in _children(arguments) if arguments is not None else ():
+                    stack = [argument]
+                    while stack:
+                        current = stack.pop()
+                        if current.type == "identifier":
+                            argument_names.add(current.text.decode("utf-8", errors="replace"))
+                        stack.extend(_children(current))
+                propagated = set().union(*(dependencies.get(item, set()) for item in argument_names))
+                if not propagated:
+                    continue
+                type_node = creation.child_by_field_name("type")
+                type_name = _text(source, type_node).split("<", 1)[0]
+                if type_name not in {
+                    "String", "StringBuilder", "StringBuffer",
+                    "java.lang.String", "java.lang.StringBuilder", "java.lang.StringBuffer",
+                    "java.util.ArrayList", "java.util.LinkedList", "java.util.HashMap", "java.util.HashSet",
+                }:
+                    return False
 
         for returned in returns:
             stack = [returned.named_children[0]]
