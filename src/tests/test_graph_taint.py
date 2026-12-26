@@ -14931,12 +14931,19 @@ def test_cpp_graph_memory_taint_follows_stream_input_to_cross_file_unsafe_copy(t
         '#include <cstring>\nvoid copy_input(const char *value) { char output[8]; strcpy(output, value); }\n',
     )
 
-    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    annotate_route_reachable_findings(
+        evidence, [], [], repo, build_call_graph(repo, ["cpp"]),
+    )
 
-    assert skipped == []
-    finding, = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
+    assert evidence["tools_skipped"] == []
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
     assert finding["cwe"] == ["CWE-120"]
     assert finding["path"] == "helper.cpp"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-buffer"
+    assert path["source"]["file"] == "main.cpp"
+    assert path["sink"]["file"] == "helper.cpp"
 
 
 def test_cpp_graph_memory_taint_keeps_bounded_snprintf_quiet(tmp_path):
