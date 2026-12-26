@@ -223,7 +223,10 @@ class AnthropicAdapter(AgentAdapter):
                 raise AdapterInvocationError(
                     f"anthropic invocation failed: {type(exc).__name__}"
                 ) from exc
-            if response.usage is None and self._on_call_failed is not None:
+            if response.usage is not None:
+                if self._on_usage is not None:
+                    self._on_usage(response.usage.input_tokens, response.usage.output_tokens)
+            elif self._on_call_failed is not None:
                 # Same real, observed shape simple_completion's own comment
                 # documents: a response with no usage field, which the
                 # except block above never sees since nothing raised.

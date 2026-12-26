@@ -351,6 +351,8 @@ def test_build_module_graph_records_every_ungrammared_language(tmp_path):
     extensions = [
         ".m", ".mm", ".scala", ".dart", ".ex", ".exs", ".lua", ".zig",
         ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
+        ".ml", ".mli", ".nim", ".cr", ".gleam", ".elm", ".groovy", ".sol",
+        ".vb", ".hrl", ".lhs",
     ]
     repo = tmp_path / "repo"
     repo.mkdir()

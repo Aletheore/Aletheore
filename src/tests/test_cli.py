@@ -336,6 +336,26 @@ def test_main_prints_first_run_notice_once(monkeypatch):
     assert marked == [True]
 
 
+@pytest.mark.parametrize(
+    ("args", "should_save"),
+    [([".", "--dry-run"], False), (["--dry-run", "--", "."], False), (["--", "--dry-run"], True)],
+)
+def test_main_mcp_install_notice_respects_dry_run(monkeypatch, args, should_save):
+    from aletheore.cli import main
+
+    monkeypatch.setattr(sys, "argv", ["aletheore", "mcp-install", *args])
+    monkeypatch.setattr("aletheore.cli.init_cli_sentry", lambda: None)
+    monkeypatch.setattr("aletheore.cli.is_crash_reporting_enabled", lambda: True)
+    monkeypatch.setattr("aletheore.cli.has_shown_crash_reporting_notice", lambda: False)
+    mark = MagicMock()
+    monkeypatch.setattr("aletheore.cli.mark_crash_reporting_notice_shown", mark)
+    monkeypatch.setattr("aletheore.cli.app", lambda: None)
+
+    main()
+
+    assert mark.called is should_save
+
+
 def test_main_omits_first_run_notice_when_already_shown(monkeypatch, capsys):
     from aletheore.cli import main
 
@@ -559,6 +579,9 @@ def test_mcp_client_configs_cover_the_eight_json_targets():
         "roo",
         "zed",
         "gemini-cli",
+        "qwen-code",
+        "junie",
+        "kilo-code",
     }
 
 
@@ -955,6 +978,9 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".roo" / "mcp.json").exists()
     assert (tmp_path / ".zed" / "settings.json").exists()
     assert (tmp_path / ".gemini" / "settings.json").exists()
+    assert (tmp_path / ".qwen" / "settings.json").exists()
+    assert (tmp_path / ".junie" / "mcp" / "mcp.json").exists()
+    assert (tmp_path / ".kilo" / "kilo.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -1051,6 +1077,37 @@ def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip
     assert "context_servers" in result.output
 
 
+def test_mcp_install_gemini_cli_leaves_jsonc_with_comments_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    gemini_dir = install_target / ".gemini"
+    gemini_dir.mkdir(parents=True)
+    config_path = gemini_dir / "settings.json"
+    original = '// keep my project comment\n{\n  "theme": "Default",\n}\n'
+    config_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 1
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "mcpServers" in result.output
+
+
+def test_mcp_install_default_run_treats_commented_gemini_cli_settings_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    gemini_dir = tmp_path / ".gemini"
+    gemini_dir.mkdir(parents=True)
+    config_path = gemini_dir / "settings.json"
+    original = "// Folder-specific settings\n{\n}\n"
+    config_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "mcpServers" in result.output
+
+
 def test_mcp_install_writes_gemini_cli_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
     install_target.mkdir()
@@ -1114,6 +1171,63 @@ def test_mcp_install_gemini_cli_refuses_symlink_escape(tmp_path):
     assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
 
 
+def test_mcp_install_writes_qwen_code_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "qwen-code"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".qwen" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["mcpServers"]["aletheore"]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_qwen_code_preserves_other_settings(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    config_path = install_target / ".qwen" / "settings.json"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "Default",
+                "contextFileName": "QWEN.md",
+                "mcpServers": {"other": {"command": "npx", "args": ["-y", "other"]}},
+            }
+        )
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "qwen-code"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text())
+    assert data["theme"] == "Default"
+    assert data["contextFileName"] == "QWEN.md"
+    assert data["mcpServers"]["other"] == {"command": "npx", "args": ["-y", "other"]}
+    assert data["mcpServers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_qwen_code_refuses_symlink_escape(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    (repo / ".qwen").mkdir()
+    symlink_or_skip(repo / ".qwen" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "qwen-code"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+
+
 
 def test_mcp_install_writes_roo_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
@@ -1156,6 +1270,53 @@ def test_mcp_install_refuses_a_symlinked_roo_config_file(tmp_path):
     symlink_or_skip(repo / ".roo" / "mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "roo"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
+
+
+def test_mcp_install_writes_junie_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "junie"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".junie" / "mcp" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per JetBrains Junie's docs.
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_junie_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    junie_dir = install_target / ".junie" / "mcp"
+    junie_dir.mkdir(parents=True)
+    config_path = junie_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "junie"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_junie_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".junie" / "mcp").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".junie" / "mcp" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "junie"])
 
     assert result.exit_code == 1
     assert "escapes the repo" in result.stdout
@@ -1507,6 +1668,107 @@ def test_mcp_install_opencode_entry_uses_command_array(tmp_path, monkeypatch):
     assert "args" not in entry
 
 
+def test_mcp_install_writes_kilo_code_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".kilo" / "kilo.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcp"]["aletheore"]
+    assert entry == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_preserves_other_settings_and_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    kilo_dir = install_target / ".kilo"
+    kilo_dir.mkdir(parents=True)
+    config_path = kilo_dir / "kilo.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "mcp": {"other": {"type": "local", "command": ["other-mcp"], "enabled": True}},
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    assert data["mcp"]["other"] == {"type": "local", "command": ["other-mcp"], "enabled": True}
+    assert data["mcp"]["aletheore"] == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_uses_existing_root_kilo_json(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    root_config = install_target / "kilo.json"
+    root_config.write_text(
+        json.dumps({"mcp": {"other": {"type": "local", "command": ["other-mcp"], "enabled": True}}}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    assert not (install_target / ".kilo" / "kilo.json").exists()
+    data = json.loads(root_config.read_text(encoding="utf-8"))
+    assert data["mcp"]["other"] == {"type": "local", "command": ["other-mcp"], "enabled": True}
+    assert data["mcp"]["aletheore"] == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_leaves_jsonc_file_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    jsonc_path = install_target / "kilo.jsonc"
+    original = '// keep my comment\n{\n  "mcp": {},\n}\n'
+    jsonc_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 1
+    assert jsonc_path.read_text(encoding="utf-8") == original
+    assert not (install_target / ".kilo" / "kilo.json").exists()
+    assert '"mcp"' in result.output
+
+
+def test_mcp_install_default_run_treats_kilo_jsonc_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    jsonc_path = tmp_path / "kilo.jsonc"
+    original = "// keep my comment\n{\n}\n"
+    jsonc_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert jsonc_path.read_text(encoding="utf-8") == original
+    assert not (tmp_path / ".kilo" / "kilo.json").exists()
+    assert '"mcp"' in result.output
+
+
 def test_mcp_install_writes_codex_cli_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
     install_target.mkdir()
@@ -1605,6 +1867,73 @@ def test_mcp_install_codex_only_target_still_prints_its_own_guidance(tmp_path):
     assert "codex mcp add aletheore --" in result.stdout  # the trust-independent alternative
     assert "silently not loaded" in result.stdout
     assert "PyCharm" not in result.stdout
+
+
+def test_mcp_install_dry_run_all_targets_writes_nothing(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    normalized = result.stdout.replace("\\", "/")
+    assert "would create" in normalized
+    assert ".mcp.json" in normalized
+    assert ".cursor/mcp.json" in normalized
+    assert ".codex/config.toml" in normalized
+    assert list(repo.iterdir()) == []
+    assert not (tmp_path / "fake-home").exists()
+
+
+def test_mcp_install_dry_run_kilo_code_follows_the_same_file_choice_as_a_real_run(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "kilo.json").write_text(json.dumps({"mcp": {}}))
+    out = runner.invoke(app, ["mcp-install", str(root), "--target", "kilo-code", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert "would merge" in out.stdout
+    assert "kilo.json" in out.stdout and ".kilo" not in out.stdout
+    assert not (root / ".kilo").exists()
+
+    jsonc = tmp_path / "jsonc"
+    jsonc.mkdir()
+    (jsonc / "kilo.jsonc").write_text('{ // comment\n "mcp": {} }')
+    out = runner.invoke(app, ["mcp-install", str(jsonc), "--target", "kilo-code", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert "would skip" in out.stdout and "kilo.jsonc" in out.stdout
+    assert not (jsonc / ".kilo").exists()
+
+
+def test_mcp_install_dry_run_reports_create_merge_and_unchanged_without_writing(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # 1) Create case: no .cursor directory yet; dry-run must not create it.
+    create_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert create_out.exit_code == 0, create_out.output
+    assert "would create" in create_out.stdout
+    assert "aletheore" in create_out.stdout
+    assert not (repo / ".cursor").exists()
+
+    # 2) Merge case: existing config with another server; dry-run must leave file untouched.
+    cursor_dir = repo / ".cursor"
+    cursor_dir.mkdir()
+    cursor_file = cursor_dir / "mcp.json"
+    original = json.dumps({"mcpServers": {"other-tool": {"command": "npx", "args": []}}})
+    cursor_file.write_text(original)
+    merge_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert merge_out.exit_code == 0, merge_out.output
+    assert "would merge" in merge_out.stdout
+    assert cursor_file.read_text() == original
+
+    # 3) Already-present case: install once, then dry-run reports unchanged / already present.
+    assert runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor"]).exit_code == 0
+    installed = cursor_file.read_text()
+    same_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert same_out.exit_code == 0, same_out.output
+    assert "already" in same_out.stdout.lower()
+    assert cursor_file.read_text() == installed
 
 
 def test_progress_printer_prints_each_distinct_phase_on_its_own_line(capsys):
@@ -2598,6 +2927,14 @@ def test_main_dashboard_threads_custom_port(tmp_path):
     mock_dashboard.assert_called_once_with(str(tmp_path), 9000)
 
 
+def test_dashboard_with_an_invalid_port_prints_the_error_to_stderr(tmp_path):
+    result = runner.invoke(app, ["dashboard", str(tmp_path), "--port", "70000"])
+
+    assert result.exit_code == 1
+    assert "--port must be between 1 and 65535 (got 70000)." in result.stderr
+    assert "--port must be between" not in result.stdout
+
+
 def test_dashboard_refuses_to_start_when_port_already_bound(tmp_path, capsys):
     import socket
 
@@ -2617,7 +2954,7 @@ def test_dashboard_refuses_to_start_when_port_already_bound(tmp_path, capsys):
     assert exit_code == 1
     mock_open.assert_not_called()
     captured = capsys.readouterr()
-    assert "already in use" in captured.out
+    assert "already in use" in captured.err
     assert "Dashboard running at" not in captured.out
 
 
@@ -2657,6 +2994,31 @@ def test_main_healthcheck_fails_when_every_endpoint_is_unreachable(tmp_path):
     assert result.exit_code == 1
     assert "0 of 1 endpoint(s) healthy" in result.output
     assert "UNREACHABLE: connection refused" in result.output
+    # A crash also gives exit code 1 here, so check the line after the summary and how it exited.
+    assert "1 unreachable (no HTTP response)." in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_main_healthcheck_summary_counts_error_statuses(tmp_path):
+    evidence = {
+        "repository": {
+            "api_endpoints": {"endpoints": [{"method": "GET", "path": "/health", "file": "app.py"}]}
+        }
+    }
+    error = urllib.error.HTTPError("http://localhost:5000/health", 500, "Server Error", {}, None)
+
+    with (
+        patch("aletheore.cli.load_evidence", return_value=evidence),
+        patch("aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=error),
+    ):
+        result = runner.invoke(
+            app, ["healthcheck", str(tmp_path), "--base-url", "http://localhost:5000"]
+        )
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "0 of 1 endpoint(s) healthy" in result.output
+    assert "1 responded with an error status (4xx or 5xx)." in result.output
 
 
 def test_main_healthcheck_without_evidence_errors_clearly(tmp_path):
@@ -3165,6 +3527,7 @@ def test_init_writes_aletheore_json_with_defaults(tmp_path):
     result = runner.invoke(app, ["init", str(tmp_path)])
 
     assert result.exit_code == 0
+    assert "exact_edges" in result.output
     config_path = tmp_path / ".aletheore.json"
     assert config_path.exists()
     data = json.loads(config_path.read_text())
@@ -3176,7 +3539,24 @@ def test_init_writes_aletheore_json_with_defaults(tmp_path):
         "ignored_paths": [],
         "disabled_checks": [],
         "severity_threshold": None,
+        "exact_edges": {"index": [], "mode": "all"},
     }
+
+
+def test_init_config_loads_without_warnings_and_matches_empty(tmp_path):
+    from aletheore.repo_config import DEFAULT_CONFIG, load_repo_config, load_repo_config_warnings
+
+    scaffolded = tmp_path / "scaffolded"
+    empty = tmp_path / "empty"
+    scaffolded.mkdir()
+    empty.mkdir()
+
+    result = runner.invoke(app, ["init", str(scaffolded)])
+
+    assert result.exit_code == 0
+    assert load_repo_config_warnings(scaffolded) == []
+    assert load_repo_config(scaffolded) == load_repo_config(empty)
+    assert load_repo_config(scaffolded) == DEFAULT_CONFIG
 
 
 def test_init_refuses_to_overwrite_existing_config(tmp_path):
@@ -3187,6 +3567,17 @@ def test_init_refuses_to_overwrite_existing_config(tmp_path):
 
     assert result.exit_code == 1
     assert json.loads(config_path.read_text()) == {"cluster_resolution": 2.0}
+
+
+def test_init_on_an_existing_config_prints_the_error_to_stderr(tmp_path):
+    (tmp_path / ".aletheore.json").write_text("{}")
+
+    result = runner.invoke(app, ["init", str(tmp_path)])
+
+    assert result.exit_code == 1
+    # Joined back up because a long tmp_path can wrap the message onto another line.
+    assert "already exists - not overwriting it." in " ".join(result.stderr.split())
+    assert "already exists" not in " ".join(result.stdout.split())
 
 
 def test_check_for_update_reports_up_to_date():
@@ -3913,6 +4304,125 @@ def test_unknown_query_kind_with_no_close_match_still_lists_the_kinds():
     assert result.exit_code == 1
     assert "is not a valid query kind" in result.output
     assert "Structure" in result.output
+
+
+def test_index_errors_go_to_stderr_not_stdout(tmp_path):
+    missing = runner.invoke(app, ["index", str(tmp_path)])
+    assert missing.exit_code == 1
+    assert missing.stdout == ""
+    assert "error:" in missing.stderr
+
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hi'\n")
+    scan_result = runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+    assert scan_result.exit_code == 0
+
+    with patch("aletheore.search_index.build_index", side_effect=RuntimeError("boom")):
+        failed = runner.invoke(app, ["index", str(tmp_path)])
+
+    assert failed.exit_code == 1
+    assert "boom" in failed.stderr
+    assert "boom" not in failed.stdout
+
+
+def test_query_schema_missing_evidence_error_goes_to_stderr(tmp_path):
+    result = runner.invoke(app, ["query", "schema", "--path", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "error:" in result.stderr
+
+
+def test_query_changes_errors_go_to_stderr_while_no_prior_notice_stays_on_stdout(tmp_path):
+    (tmp_path / "main.py").write_text("x = 1\n")
+    runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+
+    first = runner.invoke(app, ["query", "changes", "--path", str(tmp_path)])
+    assert first.exit_code == 0
+    assert "no prior snapshot" in first.stdout
+    assert "no prior snapshot" not in first.stderr
+
+    runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+    oldest = sorted((tmp_path / ".aletheore" / "history").glob("*.json"))[0]
+    oldest.write_text("{not valid json")
+
+    corrupt = runner.invoke(app, ["query", "changes", "--path", str(tmp_path)])
+    assert corrupt.exit_code == 1
+    assert corrupt.stdout == ""
+    assert "unreadable" in corrupt.stderr
+
+
+def test_query_unknown_kind_and_subcommand_errors_go_to_stderr(tmp_path):
+    from aletheore.search_index import IndexNotFoundError
+
+    unknown = runner.invoke(app, ["query", "secret", "--path", str(tmp_path)])
+    assert unknown.exit_code == 1
+    assert unknown.stdout == ""
+    assert "not a valid query kind" in unknown.stderr
+    assert "Did you mean" in unknown.stderr
+
+    search_missing = runner.invoke(app, ["query", "search-codebase", "--path", str(tmp_path)])
+    assert search_missing.exit_code == 1
+    assert search_missing.stdout == ""
+    assert "search-codebase" in search_missing.stderr
+
+    with patch("aletheore.search_index.search_index", side_effect=IndexNotFoundError("no index")):
+        search_no_index = runner.invoke(
+            app, ["query", "search-codebase", "auth", "--path", str(tmp_path)]
+        )
+    assert search_no_index.exit_code == 1
+    assert search_no_index.stdout == ""
+    assert "no index" in search_no_index.stderr
+
+    ast_no_target = runner.invoke(
+        app, ["query", "ast-pattern", "--language", "python", "--path", str(tmp_path)]
+    )
+    assert ast_no_target.exit_code == 1
+    assert ast_no_target.stdout == ""
+    assert "requires a tree-sitter query" in ast_no_target.stderr
+
+    ast_no_lang = runner.invoke(
+        app, ["query", "ast-pattern", "(function_definition) @f", "--path", str(tmp_path)]
+    )
+    assert ast_no_lang.exit_code == 1
+    assert ast_no_lang.stdout == ""
+    assert "--language" in ast_no_lang.stderr
+
+    ast_unknown_lang = runner.invoke(
+        app, ["query", "ast-pattern", "(anything)", "--language", "cobol", "--path", str(tmp_path)]
+    )
+    assert ast_unknown_lang.exit_code == 1
+    assert ast_unknown_lang.stdout == ""
+    assert "unknown language" in ast_unknown_lang.stderr.lower()
+
+    (tmp_path / "app.py").write_text("def f():\n    pass\n")
+    ast_invalid = runner.invoke(
+        app,
+        [
+            "query",
+            "ast-pattern",
+            "(this_node_type_does_not_exist)",
+            "--language",
+            "python",
+            "--path",
+            str(tmp_path),
+        ],
+    )
+    assert ast_invalid.exit_code == 1
+    assert ast_invalid.stdout == ""
+    assert "invalid tree-sitter query" in ast_invalid.stderr.lower()
+
+    answer_no_target = runner.invoke(app, ["query", "answer", "--path", str(tmp_path)])
+    assert answer_no_target.exit_code == 1
+    assert answer_no_target.stdout == ""
+    assert "requires a natural-language question" in answer_no_target.stderr
+
+    with patch("aletheore.cli.select_adapter", side_effect=NoAdapterAvailableError("no agent")):
+        answer_no_agent = runner.invoke(
+            app, ["query", "answer", "how does auth work", "--path", str(tmp_path)]
+        )
+    assert answer_no_agent.exit_code == 1
+    assert answer_no_agent.stdout == ""
+    assert "no agent" in answer_no_agent.stderr
 
 
 def test_every_path_taking_command_accepts_the_path_option():

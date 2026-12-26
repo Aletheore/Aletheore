@@ -33,8 +33,16 @@
         "title": "Aletheore: Show Dependents of This File"
       },
       {
+        "command": "aletheore.showBlastRadius",
+        "title": "Aletheore: Show Blast Radius"
+      },
+      {
         "command": "aletheore.showTests",
         "title": "Aletheore: Show Tests for This File"
+      },
+      {
+        "command": "aletheore.showFacts",
+        "title": "Aletheore: Show Function Facts for This File"
       },
       {
         "command": "aletheore.showCallers",
@@ -43,6 +51,14 @@
       {
         "command": "aletheore.showCallees",
         "title": "Aletheore: Show Callees of Symbol Under Cursor"
+      },
+      {
+        "command": "aletheore.showUsages",
+        "title": "Aletheore: Show Usages of Symbol Under Cursor"
+      },
+      {
+        "command": "aletheore.explainSymbol",
+        "title": "Aletheore: Explain Symbol Under Cursor"
       },
       {
         "command": "aletheore.refreshFindings",

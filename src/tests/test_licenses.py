@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import urllib.error
 from unittest.mock import MagicMock, patch
@@ -36,6 +37,21 @@ def test_categorize_license_recognizes_permissive_spdx_identifiers_missing_from_
     assert categorize_license("Python-2.0") == "permissive"  # PSF license, argparse
     assert categorize_license("BlueOak-1.0.0") == "permissive"  # Blue Oak Model License, tar/minipass/etc
     assert categorize_license("WTFPL") == "permissive"  # truncate-utf8-bytes
+
+
+def test_categorize_license_recognizes_common_permissive_spdx_ids():
+    # #1976: these SPDX ids contain none of the older marker words.
+    for spdx_id in (
+        "BSL-1.0", "PostgreSQL", "X11", "NCSA", "UPL-1.0",
+        "Unicode-3.0", "Unicode-DFS-2016", "curl", "HPND",
+        "libpng-2.0", "bzip2-1.0.6",
+    ):
+        assert categorize_license(spdx_id) == "permissive", spdx_id
+
+
+def test_categorize_license_keeps_business_source_license_unknown():
+    # BUSL-1.1 is not open source; the "bsl-1.0" marker must not match it.
+    assert categorize_license("BUSL-1.1") == "unknown"
 
 
 def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
@@ -171,6 +187,61 @@ def test_deeply_nested_pyproject_toml_is_skipped_without_recursion_error(tmp_pat
 
     assert result["category"] == "unknown"
     assert result["detected_from"] is None
+def test_detect_repo_license_from_pyproject_toml_poetry_field(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "x"\nlicense = "MIT"\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "pyproject.toml: MIT"}
+
+
+def test_detect_repo_license_prefers_project_over_poetry_in_pyproject_toml(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = "Apache-2.0"\n'
+        '[tool.poetry]\nname = "x"\nlicense = "GPL-3.0"\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "pyproject.toml: Apache-2.0"}
+
+
+def test_detect_repo_license_from_setup_cfg_license(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text("[metadata]\nname = x\nlicense = BSD-3-Clause\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "setup.cfg: BSD-3-Clause"}
+
+
+def test_detect_repo_license_from_setup_cfg_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text(
+        "[metadata]\nname = x\nlicense_expression = Apache-2.0\n"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "setup.cfg: Apache-2.0"}
+
+
+def test_detect_repo_license_skips_malformed_setup_cfg(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text("not a valid ini header\nlicense = MIT\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "unknown", "detected_from": None}
 
 
 def test_detect_repo_license_from_package_json(tmp_path):
@@ -406,6 +477,118 @@ def test_detect_repo_license_from_license_rst_file(tmp_path):
 
     assert result["category"] == "permissive"
     assert result["detected_from"] == "LICENSE.rst text match"
+
+
+def test_detect_repo_license_reads_licence_and_lower_case_filenames(tmp_path):
+    # #2026: LICENCE (British spelling), COPYING variants, and
+    # lower-case names are real conventions this list used to miss
+    # entirely, so a repo licensed only under one of those names
+    # reported "unknown". Each name gets its own directory so the
+    # lower-case cases stay meaningful on case-insensitive filesystems.
+    for index, filename in enumerate(
+        (
+            "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+            "COPYING.md", "COPYING.txt",
+            "license", "license.md", "License.txt", "licence", "licence.txt", "copying",
+        )
+    ):
+        repo = tmp_path / f"repo{index}"
+        repo.mkdir()
+        (repo / filename).write_text("MIT License")
+        result = detect_repo_license(repo)
+        assert result["category"] == "permissive", filename
+        assert result["detected_from"] == f"{filename} text match"
+
+
+def test_detect_repo_license_reads_rust_dual_license_files(tmp_path):
+    # #2026: the Rust dual-license convention ships LICENSE-MIT and
+    # LICENSE-APACHE side by side with no plain LICENSE at all.
+    mit_only = tmp_path / "mit_only"
+    mit_only.mkdir()
+    (mit_only / "LICENSE-MIT").write_text("MIT License")
+    result = detect_repo_license(mit_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT text match"
+
+    apache_only = tmp_path / "apache_only"
+    apache_only.mkdir()
+    (apache_only / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(apache_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-APACHE text match"
+
+    both = tmp_path / "both"
+    both.mkdir()
+    (both / "LICENSE-MIT").write_text("MIT License")
+    (both / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(both)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+    # The pair is a choice, so the more permissive of the two contents
+    # wins even when it is not the first file checked.
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "LICENSE-MIT").write_text("GNU GENERAL PUBLIC LICENSE")
+    (mixed / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(mixed)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+
+def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_path):
+    # A scanned repo is untrusted input: a directory (or FIFO/device)
+    # carrying a license filename must be skipped, not opened -
+    # read_text() on a directory raises, and on a FIFO it blocks.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "LICENSE").mkdir()
+    (repo / "LICENCE").write_text("MIT License")
+    result = detect_repo_license(repo)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENCE text match"
+
+
+def test_detect_repo_license_falls_back_to_case_variant_candidates(tmp_path, monkeypatch):
+    # Simulate case-only collisions because Windows and default macOS filesystems
+    # cannot create these entries side by side on disk.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    original_iterdir = Path.iterdir
+
+    class Entry:
+        def __init__(self, name, is_file, content=""):
+            self.name = name
+            self._is_file = is_file
+            self.content = content
+
+        def is_file(self):
+            return self._is_file
+
+        def read_text(self, encoding=None, errors=None):
+            return self.content
+
+    def run(entries):
+        def iterdir(path):
+            if path == repo:
+                return iter(entries)
+            return original_iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+        return detect_repo_license(repo)
+
+    # An exact-case directory must not shadow a readable lower-case file.
+    result = run([Entry("LICENSE", False), Entry("license", True, "MIT License")])
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+    # Nor should an exact-case but unrecognized file prevent trying a
+    # differently-cased file that contains a recognized license.
+    result = run(
+        [Entry("LICENSE", True, "unrecognized license text"), Entry("license", True, "MIT License")]
+    )
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
 
 
 def test_detect_repo_license_from_mit_license_file_text(tmp_path):
@@ -860,7 +1043,10 @@ def test_check_dependency_licenses_does_not_hang_on_one_slow_drip_registry_respo
 def test_check_dependency_licenses_reports_a_rust_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "Cargo.lock").write_text('[[package]]\nname = "somegpl"\nversion = "1.0.0"\n')
+    (repo / "Cargo.lock").write_text(
+        '[[package]]\nname = "somegpl"\nversion = "1.0.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
 
     response = _mock_response({"version": {"license": "GPL-3.0"}})
 
@@ -1185,3 +1371,23 @@ def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path)
         result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
     fetch.assert_not_called()
     assert result["checked"] is True
+
+
+def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerror(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pubspec.lock").write_text(
+        "packages:\n"
+        "  http:\n"
+        "    dependency: \"direct main\"\n"
+        "    description:\n"
+        "      name: http\n"
+        "      url: \"https://pub.dev\"\n"
+        "    source: hosted\n"
+        "    version: \"1.2.0\"\n"
+    )
+    result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    assert result["checked"] is True
+    assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
+        ("Pub", "http", None, "unknown")
+    ]

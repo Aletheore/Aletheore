@@ -1089,3 +1089,30 @@ def test_invoke_raises_adapter_error_on_empty_choices(mock_openai_class, tmp_pat
     with patch("aletheore.adapters.openai_compatible.get_api_key", return_value="sk-test"):
         with pytest.raises(AdapterInvocationError):
             adapter.invoke("audit this repo", cwd=str(repo))
+
+
+@patch("openai.OpenAI")
+def test_invoke_survives_unclosed_bracket_dot_path_and_non_dict_tool_arguments(mock_openai_class, tmp_path):
+    from aletheore.adapters.openai_compatible import _get_by_dot_path
+
+    assert _get_by_dot_path({"repository": {"modules": [1]}}, "repository.modules[0") is None
+    assert _get_by_dot_path({"repository": {"modules": [1]}}, 123) is None
+
+    repo = _make_repo_with_evidence(tmp_path, {"repository": {"modules": []}})
+    mock_client = MagicMock()
+    mock_openai_class.return_value = mock_client
+
+    bad_path_call = _mock_tool_call("read_evidence_section", {"path": "repository.modules[0"})
+    null_args_call = MagicMock()
+    null_args_call.id = "call_null"
+    null_args_call.function.name = "write_report_section"
+    null_args_call.function.arguments = "null"
+
+    mock_client.chat.completions.create.side_effect = [
+        _mock_response(tool_calls=[bad_path_call, null_args_call]),
+        *_write_all_sections_then_finish_responses(),
+    ]
+    adapter = _adapter(tmp_path)
+    with patch("aletheore.adapters.openai_compatible.get_api_key", return_value="sk-test"):
+        out = adapter.invoke("audit this repo", cwd=str(repo))
+    assert "Summary" in out

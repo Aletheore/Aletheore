@@ -1,5 +1,7 @@
+import copy
 import fnmatch
 import json
+import math
 from pathlib import Path
 
 from aletheore.safe_io import read_text_or_none
@@ -20,13 +22,23 @@ DEFAULT_CONFIG = {
 }
 
 
+def _as_finite_float(value: object) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        converted = float(value)
+    except OverflowError:
+        return None
+    return converted if math.isfinite(converted) else None
+
+
 def load_repo_config(repo_path: Path) -> dict:
     """Reads .aletheore.json if present, returns DEFAULT_CONFIG merged with
     whatever valid keys/types it contains. Never raises - malformed JSON, a
     missing file, or a wrong-typed value for a key all fall back to that
     key's default rather than surfacing an error mid-scan.
     """
-    result = dict(DEFAULT_CONFIG)
+    result = copy.deepcopy(DEFAULT_CONFIG)
     config_file = repo_path / ".aletheore.json"
     if not config_file.exists():
         return result
@@ -47,7 +59,7 @@ def parse_repo_config(raw_text: str | None) -> dict:
     ref" (GitHub's Contents API 404), same as load_repo_config's missing-
     file case.
     """
-    result = dict(DEFAULT_CONFIG)
+    result = copy.deepcopy(DEFAULT_CONFIG)
     if raw_text is None:
         return result
 
@@ -78,9 +90,9 @@ def parse_repo_config(raw_text: str | None) -> dict:
             if isinstance(name, str) and isinstance(rank, int) and not isinstance(rank, bool)
         }
 
-    cluster_resolution = data.get("cluster_resolution", 1.0)
-    if isinstance(cluster_resolution, (int, float)) and not isinstance(cluster_resolution, bool):
-        result["cluster_resolution"] = float(cluster_resolution)
+    resolved_cluster = _as_finite_float(data.get("cluster_resolution", 1.0))
+    if resolved_cluster is not None and resolved_cluster > 0:
+        result["cluster_resolution"] = resolved_cluster
 
     dead_code_entry_points = data.get("dead_code_entry_points", [])
     if isinstance(dead_code_entry_points, list):
@@ -136,6 +148,10 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         ]
     problems: list[str] = []
     for key in data:
+        if key == "$schema":
+            if not isinstance(data[key], str):
+                problems.append(".aletheore.json: $schema must be a string; ignored")
+            continue
         if key not in DEFAULT_CONFIG:
             problems.append(
                 f".aletheore.json: unknown key {key!r} ignored (known keys: {', '.join(sorted(DEFAULT_CONFIG))})"
@@ -158,8 +174,12 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         value = data["cluster_resolution"]
         if not is_number(value):
             problems.append(f".aletheore.json: cluster_resolution must be a number, got {value!r}; using 1.0")
-        elif value <= 0:
-            problems.append(f".aletheore.json: cluster_resolution must be greater than 0, got {value!r}")
+        else:
+            finite_value = _as_finite_float(value)
+            if finite_value is None:
+                problems.append(f".aletheore.json: cluster_resolution must be a finite number, got {value!r}; using 1.0")
+            elif finite_value <= 0:
+                problems.append(f".aletheore.json: cluster_resolution must be greater than 0, got {value!r}")
     for key, item_type in (("dead_code_entry_points", str), ("ignored_paths", str), ("accepted_secrets", dict)):
         if key not in data:
             continue
@@ -204,12 +224,24 @@ def config_scip_paths(repo_path: Path) -> tuple[list[Path], list[str]]:
     """(index files named by exact_edges.index that lie inside the repository, a problem line for each that does not).
     A checked-in config must not be able to point the scanner at a file elsewhere on the machine, and the hosted
     worker reads the same config."""
-    root = repo_path.resolve()
+    try:
+        root = repo_path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return [], [".aletheore.json: repository root could not be resolved for exact_edges.index"]
     inside: list[Path] = []
     problems: list[str] = []
     for entry in load_repo_config(repo_path)["exact_edges"]["index"]:
-        full = (root / entry).resolve()
-        if full == root or root in full.parents:
+        if "\x00" in entry:
+            problems.append(f".aletheore.json: exact_edges.index entry {entry!r} contains a NUL byte; ignored")
+            continue
+        try:
+            full = (root / entry).resolve()
+        except (OSError, RuntimeError, ValueError):
+            problems.append(f".aletheore.json: exact_edges.index entry {entry!r} could not be resolved; ignored")
+            continue
+        if full == root:
+            problems.append(f".aletheore.json: exact_edges.index entry {entry!r} resolves to the repository root; ignored")
+        elif root in full.parents:
             inside.append(full)
         else:
             problems.append(f".aletheore.json: exact_edges.index entry {entry!r} is outside the repository; ignored")

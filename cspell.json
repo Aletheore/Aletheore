@@ -21,6 +21,12 @@
   ],
   "words": [
     "Alamofire",
+    "callees",
+    "dataclasses",
+    "getattr",
+    "ifdef",
+    "jbuilder",
+    "rescan",
     "clikt",
     "IDOR",
     "nanosleep",
@@ -628,5 +634,13 @@
     "iovec",
     "msghdr",
     "JAXP"
+    "colour",
+    "renv",
+    "CRAN",
+    "Bioconductor",
+    "callees",
+    "Junie",
+    "rebar",
+    "noprefix"
   ]
 }

@@ -4,7 +4,7 @@
 
 # Aletheore
 
-<!-- mcp-name: io.github.aletheore/aletheore -->
+<!-- mcp-name: io.github.Aletheore/aletheore -->
 
 Evidence-grounded repository intelligence: a deterministic scanner (tree-sitter + git log, no
 LLM, fully unit-tested) reads a repository and writes `.aletheore/air.json` — languages, module
@@ -146,16 +146,25 @@ doesn't break reproducibility: same repo content in, same evidence out).
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/Aletheore/Aletheore/master/schemas/aletheore-config.schema.json",
   "layer_markers": { "biz": 1 },
   "cluster_resolution": 1.5,
   "dead_code_entry_points": ["scripts/migrate.py"],
   "accepted_secrets": [
     { "path": "tests/fixtures/sample.py", "pattern": "aws_access_key_id", "match_preview": "AKIA****...MNOP" }
-  ]
+  ],
+  "ignored_paths": ["vendor/**", "*.gen.go"],
+  "disabled_checks": ["endpoints"],
+  "severity_threshold": "high",
+  "exact_edges": { "index": [], "mode": "all" }
 }
 ```
 
-`aletheore init [path]` scaffolds this file with all four keys present (empty/default), plus
+A [JSON Schema](https://github.com/Aletheore/Aletheore/blob/master/schemas/aletheore-config.schema.json)
+(`schemas/aletheore-config.schema.json`) is published for editor autocomplete and validation;
+add the `"$schema"` line above to catch typos like `"ignore_paths"` while editing.
+
+`aletheore init [path]` scaffolds this file with all eight keys present (empty/default), plus
 a one-line explanation of each printed to the console.
 
 - `layer_markers` — extends/overrides the built-in folder-name -> layer-rank table used by
@@ -178,8 +187,23 @@ a one-line explanation of each printed to the console.
   `aletheore query secrets`, the dashboard, and the PR comment, each flagged
   `"accepted": true`/labeled "accepted (in .aletheore.json baseline)" - only the fail-gates and
   inline PR annotations skip them.
+- `ignored_paths` — glob patterns excluded from every check (e.g. `["vendor/**", "*.gen.go"]`
+  for vendored or generated code the repo does not own). Non-string entries are ignored.
+- `disabled_checks` — checks skipped by default, as if their `--no-...` flag had been passed;
+  an explicit CLI flag still wins. The allowed values are `vulnerabilities`, `licenses`,
+  `endpoints`, `secrets_history`, `schema` and `static_analysis`; anything else is ignored
+  (and reported by config validation).
+- `severity_threshold` — one of `critical`, `high`, `medium` or `low` (default `null`, no
+  threshold). It filters dependency-vulnerability findings in PR comments only, so a comment
+  can show just the findings at or above that severity — `air.json` always keeps everything.
+- `exact_edges` — an object with `index` and `mode`, for resolving calls exactly with each
+  language's own tooling. `index` lists prebuilt index files (paths inside the repo) to read
+  exact call edges from; a repository's named indexes are read only with `--exact-edges` (or
+  `ALETHEORE_TRUST_REPO_INDEXES=1`), because a repo could otherwise plant exact edges. `mode`
+  is `"all"` (default), `"safe"` or `"off"`, and can only lower what a scan is allowed to do —
+  a repository cannot raise it above what the person running the scan consented to.
 
-All four keys are optional and independently defaulted/empty if the file is missing,
+All eight keys are optional and independently defaulted/empty if the file is missing,
 malformed, or only sets some of them. `layer_markers`/`cluster_resolution` (or `null` if
 there's no config file at all) are recorded verbatim in `air.json` at
 `architecture.config_applied`, so a report can cite exactly what convention was in effect for
@@ -209,8 +233,9 @@ Normal CLI crash-reporting preferences still apply.
 
 ### `aletheore init [path]`
 
-Scaffolds a `.aletheore.json` at the repository root with all four Configuration keys above
-present (empty/default), refusing to overwrite an existing one. Entirely optional - `scan`/
+Scaffolds a `.aletheore.json` at the repository root with all eight Configuration keys above
+present (empty/default), refusing to overwrite an
+existing one. Entirely optional - `scan`/
 `audit` work identically with no config file at all.
 
 ```bash
@@ -469,9 +494,12 @@ managed-audit token is saved - who it's logged in as and which plan that install
 
 Reports what Aletheore can find on this machine: the Python version, git, each agent CLI
 (`claude`, `opencode`, `codex`, `mistral-vibe`, `grok-build`, `gemini-cli`) and each optional scanner
-(the static-analysis scanners and their helpers), with the resolved path of what was
-found and an install hint for each missing scanner. It only locates executables: nothing is run, no
-network calls are made, and the exit code is always 0. `--json` prints the same report as JSON.
+(the static-analysis scanners and their helpers), plus the Ollama CLI used for the semantic search
+index. It shows the resolved path of each tool found and an install hint for missing scanners
+or Ollama. The semantic index check only locates the executable; it does not check the Ollama
+server or whether an embedding model is installed. `aletheore index` falls back to OpenAI when
+Ollama is unavailable. Nothing is run, no network calls are made, and the exit code is always 0.
+`--json` prints the same report as JSON, with Ollama in the separate `semantic_index` key.
 
 ### Crash reporting
 
@@ -741,6 +769,25 @@ room, make an invitation and define an area but cannot approve anyone. **All Cou
 commands are in **All commands → Agents and skills → council**. The `council` command alone does the same job as
 `aletheore council`. Council has not had an independent security review yet; see `council/docs/security-model.md`.
 
+### `aletheore hallbook <subcommand>`
+
+Browse, search, inspect and manage Aletheore Hallbook, the bundled library of vetted coding-agent skills and your own custom skills.
+
+- **`list [--category CATEGORY] [--json]`** — list curated and custom skills, optionally filtered to one category.
+- **`get <skill_id>`** — print a skill's markdown content.
+- **`categories [--json]`** — show the shelves and categories with skill counts.
+- **`search <query...> [--category CATEGORY] [--limit N] [--json]`** — find skills by what you are about to do (for example `aletheore hallbook search "flaky test"`); `--limit` accepts `1` to `50` (default `10`).
+- **`snippet`** — print the short instruction to paste into `AGENTS.md` or `CLAUDE.md` so your coding agent uses Hallbook.
+- **`suggest [--mode hint|inject]`** — read a `UserPromptSubmit` hook JSON payload from stdin and suggest a matching skill (`--mode` defaults to `hint`). Intended for a coding agent's `UserPromptSubmit` hook rather than typing by hand.
+- **`hook [--mode hint|inject]`** — print the Claude Code `UserPromptSubmit` settings JSON snippet to paste into `.claude/settings.json` or `~/.claude/settings.json` (`--mode` defaults to `hint`). Intended for setting up a coding agent's `UserPromptSubmit` hook rather than typing by hand.
+- **`files <skill_id> [--json]`** — list a skill's companion files (references, scripts and templates).
+- **`get-file <skill_id> <path>`** — print one companion file of a skill.
+- **`info [skill] [--licence | --license] [--json]`** — show a skill's licence, copyright holder and source (or, with no argument, the catalogue summary in numbers). Pass `--licence` (alias `--license`) with a skill id or unambiguous bare name to print its full licence text; `--json` cannot be combined with `--licence`.
+- **`add <name> <file>`** — add a custom skill from a local UTF-8 markdown file (up to 1 MB; front matter optional), stored as `custom/<name>` (letters, digits, `-` and `_`, up to 64 characters).
+- **`remove <name>`** — remove a custom skill (`custom/<name>`).
+
+Five subcommands accept `--json` for machine-readable output: `list`, `categories`, `search`, `files` and `info`. `suggest` and `hook` exist to wire Hallbook into a coding agent's `UserPromptSubmit` hook (for example Claude Code's settings file) rather than for everyday interactive use.
+
 ### `aletheore query <kind> [target]`
 
 Answers one targeted question from an existing `air.json`, without re-scanning or an LLM
@@ -789,6 +836,15 @@ scan was written (`truncated`). Other kinds reject these flags.
 `answer` retrieves code chunks from that same index, gates low-confidence matches, and then
 uses the selected provider's simple completion path to answer with citations.
 
+**Exit codes.** `query` exits 0 when it printed an answer, including an empty one, when no kind was
+given and it listed them, when `changes` has no earlier snapshot to compare against, and when you
+decline the consent prompt of `answer`. It exits 1 when there is no answer to give: the kind is
+unknown, the path does not exist, there is no usable scan (or no search index, for
+`search-codebase` and `answer`), a required target or `--language` is missing or not valid, the
+target is not in the scan, `schema` was not mapped by the scan, no agent is available for `answer`,
+or `--under`, `--exclude` or `--no-tests` is used with a kind that does not support it. It exits 2
+when an option value or the path itself is invalid, such as `--k 0`.
+
 ### `aletheore locate <query> [path] [--json]`
 
 Finds where the names in `query` are defined and prints the code for each match: a `path::Name Lstart-end` header and the
@@ -823,6 +879,11 @@ aletheore dependents src/click/_compat.py --under src --exclude tests
   modules were indexed, how many files could not be parsed, and whether any listed file changed after the scan.
   Imports built at run time (`importlib`, `__import__`) are not tracked.
 
+**Exit codes.** `dependents` exits 0 when it printed the list, also when nothing imports the file. It
+exits 1 when the path does not exist or is not a directory, when there is no usable scan, or when
+`<file>` is not in the scan. It exits 2 when `<file>` is missing, the positional PATH and `--path`
+name different folders, or the path is invalid.
+
 ### `aletheore cycles [path]`
 
 Lists every circular import dependency in the repo, with an example chain for each group of files that
@@ -839,6 +900,124 @@ aletheore cycles --under src/billing --exclude tests
 - `--exclude` matches whole path parts, so `--exclude locale` does not drop `middleware/locale.py`.
 - The closing paragraph states the coverage: static imports only, modules considered, and whether any listed file
   changed after the scan. Imports built at run time (`importlib`, `__import__`) are not tracked.
+
+**Exit codes.** `cycles` exits 0 when it printed the report, whether or not it found any cycles, so the
+exit code alone cannot be used to fail a build on a cycle. It exits 1 when the path does not exist or
+is not a directory, or when there is no usable scan. It exits 2 when the positional PATH and `--path`
+name different folders, or the path is invalid.
+
+### `aletheore usages <symbol> [path] [--under DIR] [--exclude NAME] [--resolved-only] [--json]`
+
+Lists every call site and reference to a function or class across the repo, with the matching source line, grouped per
+definition. Needs a prior `aletheore scan`.
+
+```bash
+aletheore usages add_tax
+```
+
+The report ends with a `Coverage` paragraph, left out here:
+
+```text
+Defined (1):
+shop/prices.py:10 (function)
+
+shop/prices.py:10 (function) - Resolved calls (2):
+  shop/cart.py:5: return sum(add_tax(SalePrice(a)) for a in amounts)   in cart_total   [resolved]
+  tests/test_prices.py:5: assert add_tax(Price(10)) == 12.0   in test_add_tax   [resolved]
+
+Textual matches not resolved to a call or reference (2):
+  shop/cart.py:1: from shop.prices import SalePrice, add_tax
+  tests/test_prices.py:1: from shop.prices import Price, add_tax
+```
+
+- The symbol is a function or class name as it appears in the scan; `FILE:NAME` or `Class.method` picks one definition.
+  An unknown name is an error (exit code 1).
+- Resolved calls come from the call graph and show the calling function and the edge's confidence. References that are
+  not calls (a base class, a type annotation, a function handed on as a value) are listed apart. Textual matches are
+  other places the name appears, so they can include comments, strings and unrelated symbols with the same name.
+- `--resolved-only` hides the textual matches and says how many it hid. A definition the call graph cannot answer keeps
+  them.
+- `--under <dir>` and `--exclude <name>` (both repeatable) scope the hits, as in `dependents`.
+- `--json` prints one object: `definitions`, `usages` (every hit with `path`, `line` and `text`), `groups` (per
+  definition: `resolved` calls with `caller` and `confidence`, and `references`), `remainder` (the textual matches),
+  counts such as `total`, `left_out` and `truncated`, and `coverage`.
+
+### `aletheore tests-for <file> [path] [--since REF] [--call-depth N] [--json]`
+
+Lists the test files that exercise a file, found through the import graph, the file's naming convention or a resolved
+call path. It selects tests; it does not run them or measure coverage. Needs a prior `aletheore scan`.
+
+```bash
+aletheore tests-for shop/prices.py
+```
+
+The report ends with a `Coverage` paragraph, left out here:
+
+```text
+1 test file(s) likely exercise shop/prices.py (direct import or naming match):
+tests/test_prices.py
+
+1 test file(s) also call into shop/prices.py through a resolved call path (depth 2), all listed above.
+
+1 more test file(s) reach it only through other imports - lower confidence, some may not actually run code from this file (see Coverage):
+tests/test_checkout.py
+```
+
+- Two confidence tiers. **Likely**: the test imports the file directly or is named for it (`test_prices.py`,
+  `prices.test.ts`). **Lower confidence**: the test reaches the file only through other imports, which does not prove
+  that the file's code runs. Tests that call into the file through a resolved call path are reported on their own
+  line, between the two.
+- `--call-depth N` (default 2): how many resolved call hops to follow. With `--call-depth 3`,
+  `tests/test_checkout.py` above moves from the lower tier to the resolved call path group.
+- `--since <ref>` takes the place of the file: it selects the tests for every file changed since a git ref, committed
+  or not, and shows which changed file each test is for. Example: `aletheore tests-for --since main`. Giving both a
+  file and `--since` is an error.
+- `--json` for a file prints `likely`, `via_calls`, `transitive_only` and `all` (lists of test files; one test can be
+  in more than one of the first three), `tests` (each with its `signals` and `call_hops`), the `signals` counts and
+  `coverage`. With `--since` it prints `changed`, `files`, `unscanned`, `tests` (each with `for`, the changed files it
+  covers) and `suite`.
+
+### `aletheore coverage-diff [path] [--base REF] [--coverage PATH] [--fail-under N] [--json]`
+
+Which added or changed lines did no test run? Reads a coverage report you already produced and the git diff: the working
+tree against `HEAD`, or `BASE...HEAD` with `--base`. It does not run tests and needs no scan.
+
+```bash
+pytest --cov --cov-report=lcov:lcov.info
+aletheore coverage-diff --base main --fail-under 80
+```
+
+- Only lines the report measured count, so comments and blank lines never count against a change.
+- Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
+  so read that list.
+- With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
+- A file edited after the report was written is listed too: its line numbers may no longer match.
+- Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
+### `aletheore watch [path] [--debounce SECONDS] [--yes]`
+
+Keeps the evidence current while you work: re-scans whenever source files change, and refreshes the search index if one
+already exists (it never builds a first one). Runs in the foreground until Ctrl-C. If the repository has no scan yet,
+it runs one first.
+
+```bash
+aletheore watch --debounce 1
+```
+
+After one saved edit:
+
+```text
+17:18:00 watching /path/to/shop - Ctrl-C to stop
+17:18:06 1 file(s) changed (cart.py)
+17:18:07 evidence updated
+```
+
+- `--debounce <seconds>` (default 2.0): how long files must be quiet before the re-scan starts, so a burst of saves is
+  one re-scan.
+- `--yes` (`-y`): do not ask before using a folder that does not look like a project, such as your home folder.
+- These re-scans are lighter than a full `aletheore scan`;
+  [Keeping evidence current](#keeping-evidence-current-on-by-default) lists what they skip, and covers the background
+  watcher in `aletheore mcp`.
 
 ### `aletheore diff <old.json> <new.json>`
 
@@ -1056,6 +1235,13 @@ allowlist supplied by the operator.
 
 
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>]`
+**Exit codes.** `healthcheck` exits 0 when every endpoint it probed answered with a 2xx or 3xx status,
+and when there was nothing to probe. It exits 1 when any probed endpoint was unreachable or answered
+with another status, and when it could not run: the path does not exist or is not a directory,
+`--base-url` is missing or is not an http(s) URL, or there is no usable scan. It exits 2 when the
+positional PATH and `--path` name different folders, or the path is invalid.
+
+### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
 Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
 repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
@@ -1065,13 +1251,14 @@ then `caused by:` and the earlier ones.
 
 Frames print innermost first with a confidence: `exact` (the enclosing function was found), `inferred` (the file matched but
 no function covers the line, or the code may have changed), `weak` (several files share the name, or the code changed so that
-no function can be named) or a note that the frame is a library frame or not in this scan. Exit code 1 means no stack frame
-was found.
+no function can be named) or a note that the frame is a library frame or not in this scan. Pass `--json` for machine-readable
+JSON containing the exception, resolved frames, and any chained `causes`. Exit code 1 means no stack frame was found.
 
 ```bash
 pytest 2>&1 | aletheore runtime-error .
 aletheore runtime-error . --file crash.txt
 aletheore runtime-error . --file crash.txt --commit 3f2a9c1    # the commit the crashing code was built from
+aletheore runtime-error . --file crash.txt --json              # machine-readable JSON output
 ```
 
 **A trace from older code than the scan.** A line number points at whatever is there now, so the answer is checked three ways
@@ -1124,7 +1311,104 @@ A diff is mapped onto the scanned symbols only when the scan is of the code the 
 at scan time, ends at). Otherwise only the files are listed and the answer says to run `aletheore scan` first. The scan records the
 commit it describes and whether the working tree was dirty (evidence 0.11.0) for this.
 
-### `aletheore ingest-traces <files...> [--path <repo>]`
+### `aletheore explain <symbol> [path] [--json]`
+
+What a symbol is, who calls it, what it calls, the tests that reach it within two calls, and its file's churn and owners.
+Each edge shows its confidence. All three graph commands in this group read only the code graph index,
+`.aletheore/graph.db`, which `aletheore scan` writes; without it they print `error: no code graph index; run 'aletheore scan'
+first` and exit 1. A symbol is a name, `FILE:NAME`, `Class.method` or a full `path::name` id; an unknown one prints
+`error: no symbol matches 'Nope'` and exits 1. `ALETHEORE_NO_CODE_GRAPH_READS=1` makes the commands that can also answer
+from `air.json` (`usages`, `dependents`, `tests-for`, `impact`) ignore the index; it does not change these three, which have
+no other source. `--path` is an alias for the repository path argument.
+
+```bash
+aletheore explain cart_total
+```
+
+```text
+shop/cart.py::cart_total  (function, shop/cart.py:4-5, public)
+
+Callers (1: 1 resolved):
+  shop/checkout.py::checkout  [resolved]  line 5
+
+Callees (2: 2 resolved):
+  shop/prices.py::add_tax  [resolved]  line 5
+  shop/prices.py::SalePrice  [resolved]  line 5
+
+Tests reaching it: tests/test_checkout.py
+File churn: 1 changes; owners: t@example.com
+```
+
+- **`--json`** prints one object: `symbol`, `callers` and `callees` (each with `total`, `by_confidence`, `rows` and
+  `left_out`), `tests`, `signals` (churn and owners), `facts`, `note`, and `referenced_by` and `references`.
+
+### `aletheore path <source> <target> [repo_path] [--any-direction] [--max-hops N] [--references] [--json]`
+
+The chain of calls from one symbol to another, with each hop's confidence and call site, and the weakest hop. It reads the
+same code graph index (`.aletheore/graph.db`) as `explain` above.
+
+```bash
+aletheore path checkout add_tax
+```
+
+```text
+shop/checkout.py::checkout -> shop/prices.py::add_tax: 2 call(s)
+  shop/checkout.py::checkout -> shop/cart.py::cart_total  [resolved]  shop/checkout.py:5
+  shop/cart.py::cart_total -> shop/prices.py::add_tax  [resolved]  shop/cart.py:5
+Weakest hop: shop/checkout.py::checkout -> shop/cart.py::cart_total [resolved] at shop/checkout.py:5
+```
+
+- Calls are followed from caller to callee, so swapping the two finds nothing: `No path from ... within 12 calls`. That is
+  an answer, not an error: exit code 0.
+- **`--any-direction`** also walks calls backwards: it shows the two are related, not that one calls the other.
+- **`--max-hops N`** (default 12): longest chain to look for.
+- **`--references`** also steps through references: base classes, type annotations and functions handed on as values.
+  Example: `aletheore path cart_total Price` finds no path, but with `--references` it goes through `SalePrice`, which
+  inherits from `Price`, and that hop is marked `[resolved inherits]`.
+- **`--json`** prints one object with `found`, `src`, `dst`, `hops` (each with `src`, `dst`, `kind`, `confidence`, `path`,
+  `line`), `weakest` and `searched` (edges searched).
+
+### `aletheore neighbors <symbol> [path] [--depth N] [--up | --down] [--references] [--json]`
+
+The symbols within a few calls of one symbol, grouped by distance. It reads the same code graph index
+(`.aletheore/graph.db`) as `explain` above.
+
+```bash
+aletheore neighbors cart_total
+```
+
+```text
+shop/cart.py::cart_total: both, depth 2
+
+Depth 1 (3):
+  shop/checkout.py::checkout  [resolved]
+  shop/prices.py::SalePrice  [resolved]
+  shop/prices.py::add_tax  [resolved]
+
+Depth 2 (1):
+  tests/test_checkout.py::test_checkout  [resolved]
+```
+
+- **`--depth N`** (default 2): how many calls out to look.
+- **`--up`** only callers, **`--down`** only callees. Default is both.
+- **`--references`** also follows references (same meaning as in `path`), so a base class such as `Price` appears next to
+  `SalePrice`.
+- **`--json`** prints one object with `symbol`, `direction` (`up`, `down` or `both`), `depth` and `levels`; each level has
+  `depth`, `total`, `nodes` (`id` and `confidence`) and `left_out`.
+
+### `aletheore facts <target> [path] [--json]`
+
+Prints per-function facts (signature, decorators, ordered calls resolved against the call graph, early-exit guards, returns, raises with HTTP statuses, and `self`/`this` field accesses) extracted deterministically during `aletheore scan`. `<target>` can be a repository-relative file path or a function name (`Class.method` or `method`), and `--path` is an alias for `[path]`.
+
+```bash
+aletheore facts shop/cart.py
+aletheore facts Cart.total --json
+```
+
+- **`--json`** prints a JSON array of `FunctionFacts` entries (`file`, `qualified_name`, `start_line`, `end_line`, `signature`, `decorators`, `docstring`, `calls`, `guards`, `returns`, `raises`, `fields`, `flags`, `omitted`).
+- See [the function-facts guide](../docs/function-facts.md) for language coverage, credential redaction, and `ALETHEORE_NO_FUNCTION_FACTS=1`.
+
+### `aletheore ingest-traces <files...> [--path <repo>] [--listen PORT] [--json]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
 handler ever called?" has an answer from evidence. It needs a prior `aletheore scan` of the repository the traces came
@@ -1190,9 +1474,40 @@ A scan matches HTTP calls with literal or partly resolved paths in JavaScript/Ty
 
 These are static path matches: they do not establish a service's identity or that a call runs. Absolute origins and partly resolved URL prefixes yield inferred candidates. Dynamic segments may match fixed route segments; case, trailing slash and negative integer handling can vary by framework, so those uncertain links are inferred. Some configured base URLs, dynamic methods, aliases and dynamic path fragments remain unresolved; catch-all routes are inferred candidates and can represent error handlers. A missing link is not proof that no client exists; route mapping must be enabled.
 
-### Cross-repository service candidates
+### `aletheore service-graph <repo> <repo> [<repo> ...] [--json]`
 
-Run `aletheore scan` in each repository, then run `aletheore service-graph path/to/frontend path/to/backend --json`. The graph uses each scan's HTTP call and route evidence and preserves source locations and scan revisions. Links are inferred candidates: method and path alone do not establish the destination service. The output includes scan coverage, calls without a cross-repository candidate, ambiguous matches, and a comparison of scan and current Git states; a clean matching commit does not establish freshness for ignored files or external configuration. Unmatched calls may be local, external, or outside the available route coverage.
+Map cross-repository service candidates between repositories that have each been scanned. Run `aletheore scan` in every repository first, then pass two or more distinct paths:
+
+```bash
+aletheore scan path/to/frontend
+aletheore scan path/to/backend
+aletheore service-graph path/to/frontend path/to/backend
+```
+
+The graph uses each scan's HTTP call and route evidence and preserves source locations and scan revisions. Links are inferred candidates: method and path alone do not establish the destination service. The output includes scan coverage, calls without a cross-repository candidate, ambiguous matches, and a comparison of scan and current Git states; a clean matching commit does not establish freshness for ignored files or external configuration. Unmatched calls may be local, external, or outside the available route coverage.
+
+Example output (trimmed, paths shortened), where the frontend calls `GET /api/users` and `POST /api/orders` and the backend only serves the first:
+
+```text
+2 repositories, 1 cross-repository dependency candidates:
+  /work/frontend/app.js:2 -> /work/backend/app.py:4 GET /api/users [inferred]
+  1 call sites without cross-repository candidates (see --json for details)
+```
+
+Markers in the text output:
+
+- `[inferred]`: a candidate from static evidence, not proof of a call.
+- `[contract]`: the match comes from a contract definition, such as a Protocol Buffer or GraphQL schema.
+- `[ambiguous]`: more than one target matches the same source.
+- `[matched]`: an event producer and consumer use the same literal destination.
+
+A `scan freshness` note appears when a repository's scan is not from the same clean commit as its current state: `different commit`, `uncommitted changes` or `unknown`.
+
+Exit codes:
+
+- `0`: success.
+- `1`: a path does not exist, is not a directory, or has no usable scan.
+- `2`: fewer than two repositories were given, or the same repository was given twice.
 
 ### Configuration evidence
 
@@ -1438,19 +1753,24 @@ recurring cost:
 
 `lean`, `router` and `nav` do not watch for file changes; re-run the scan yourself after edits.
 
-### `aletheore mcp-install [path]`
+### `aletheore mcp-install [path] [--target <client>] [--dry-run]`
 
 Writes the MCP server registration into your coding tool's own config, so it launches
 `aletheore mcp` for you automatically instead of you running it by hand. By default writes for
 every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), VS Code
 (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
-(`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`), and OpenAI
-Codex CLI (`.codex/config.toml`). Use `--target` to restrict to one or more
-(e.g. `--target cursor --target vscode`). Safe to re-run - it merges into any existing config
-file rather than overwriting it, so other MCP servers you've already configured are left alone.
+(`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`),
+Qwen Code (`.qwen/settings.json`), JetBrains Junie (`.junie/mcp/mcp.json`), Kilo Code
+(`.kilo/kilo.json`, or `kilo.json` if one already exists), and OpenAI Codex CLI (`.codex/config.toml`).
+Use `--target` to restrict to one or more
+(e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
+created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into
+any existing config file rather than overwriting it, so other MCP servers you've already configured
+are left alone.
 
 ```bash
 aletheore mcp-install .
+aletheore mcp-install . --dry-run
 ```
 
 **PyCharm / other JetBrains IDEs:** not auto-configured. There's no single stable, publicly
@@ -1477,6 +1797,12 @@ MCP tools available for the repo.
 ```bash
 aletheore dashboard . --port 8420
 ```
+
+**Exit codes.** `dashboard` runs until you stop it. It exits 1 when it cannot start: the path does not
+exist or is not a directory, `--port` is outside 1-65535 or already in use, or there is no scan and
+none was made. It exits 2 when the positional PATH and `--path` name different folders, the path is
+invalid, or a broad non-project folder is used without `--yes` when there is no terminal to ask. With
+`--export` it exits 0 when the file was written and 1 when there is no usable scan to export.
 
 ## GitHub Action
 

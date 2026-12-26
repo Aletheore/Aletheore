@@ -274,10 +274,14 @@ sections and check that every claim traces back to evidence fields you read.
 
 
 def _get_by_dot_path(data, path: str):
+    if not isinstance(path, str):
+        return None
     current = data
     for part in path.split("."):
         while "[" in part:
             key, rest = part.split("[", 1)
+            if "]" not in rest:
+                return None
             index_str, part = rest.split("]", 1)
             if key:
                 if not isinstance(current, dict) or key not in current:
@@ -591,7 +595,9 @@ class OpenAICompatibleAdapter(AgentAdapter):
                 tool_name = tool_call.function.name
                 try:
                     args = json.loads(tool_call.function.arguments)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, TypeError):
+                    args = {}
+                if not isinstance(args, dict):
                     args = {}
 
                 if tool_name == "read_evidence_section":

@@ -29,7 +29,10 @@ class FileChange:
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_HEADER = re.compile(r'^diff --git "?a/(?P<a>.+?)"? "?b/(?P<b>.+?)"?$')
+_HEADER = re.compile(
+    r'^diff --git (?:"a/(?P<aq>(?:[^"\\]|\\.)+)"|a/(?P<a>.+?)) '
+    r'(?:"b/(?P<bq>(?:[^"\\]|\\.)+)"|b/(?P<b>.+?))$'
+)
 
 
 _ESCAPE = re.compile(r'\\([0-7]{3}|.)', re.DOTALL)
@@ -45,19 +48,43 @@ def _unquote(body: str) -> str:
     return _ESCAPE.sub(one, body.encode("utf-8").decode("latin-1")).encode("latin-1").decode("utf-8", errors="replace")
 
 
-def _clean_path(raw: str, *, strip_prefix: bool = True) -> str | None:
-    """A `---`/`+++` path: no `a/`/`b/` prefix, no trailing tab, no C quoting; None for /dev/null.
+def _clean_path(raw: str, *, strip_prefix: bool = True, strip_tab: bool = True) -> str | None:
+    """A `---`/`+++` path: optional `a/`/`b/` prefix strip, no trailing tab, no C quoting; None for /dev/null.
 
-    `rename from`/`rename to` paths carry no prefix, so for those strip_prefix=False: a file
-    renamed from a/x.py to b/x.py really is under directories named a and b."""
+    `rename from`/`rename to` paths carry no prefix or tab, so pass strip_prefix=False, strip_tab=False:
+    a file renamed from a/x.py to b/x.py really is under directories named a and b."""
     # Rename lines are not padded and carry no tab/timestamp, so only the line
     # ending goes: a name that itself ends in a space keeps it.
-    path = raw.split("\t")[0].strip() if strip_prefix else raw.rstrip("\r\n")
+    path = raw.split("\t")[0].strip() if strip_tab else raw.rstrip("\r\n")
     if path == "/dev/null":
         return None
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
         path = _unquote(path[1:-1])
     return path[2:] if strip_prefix and path[:2] in ("a/", "b/") else path
+
+
+def _parse_header(line: str) -> tuple[str | None, str | None, bool]:
+    """Return `(old_path, new_path, has_prefix)` from a `diff --git` header line.
+
+    An unprefixed header cannot be told apart from a prefixed one with certainty
+    (for example, an unprefixed rename or copy from `a/...` to `b/...`). That is
+    acceptable here because `git_diff_text()` always forces `a/` and `b/` prefixes,
+    so only externally supplied diffs rely on this heuristic, and renames take
+    their paths from `rename from`/`rename to`.
+    """
+    # Check unprefixed symmetric headers (`git diff --no-prefix` / `diff.noprefix=true`)
+    # first so a path like `a/foo b/bar.py` is not mistaken for prefixed `a/... b/...`.
+    body = line[len("diff --git "):]
+    mid = (len(body) - 1) // 2
+    if len(body) % 2 == 1 and body[mid] == " " and body[:mid] == body[mid + 1:]:
+        path = _clean_path(body[:mid], strip_prefix=False, strip_tab=False)
+        return path, path, False
+    header = _HEADER.match(line)
+    if header:
+        old = _unquote(header["aq"]) if header["aq"] is not None else header["a"]
+        new = _unquote(header["bq"]) if header["bq"] is not None else header["b"]
+        return old, new, True
+    return None, None, False
 
 
 def parse_unified_diff(text: str) -> list[FileChange]:
@@ -89,9 +116,9 @@ def parse_unified_diff(text: str) -> list[FileChange]:
     for line in text.splitlines():
         if line.startswith("diff --git "):
             finish()
-            header = _HEADER.match(line)
+            header_a, header_b, has_prefix = _parse_header(line)
             cur = {"status": "modified", "old": None, "new": None, "hunks": [], "binary": False, "rename_from": None,
-                   "rename_to": None, "header": (header["a"], header["b"]) if header else (None, None)}
+                   "rename_to": None, "header": (header_a, header_b), "has_prefix": has_prefix}
         elif cur is None:
             continue
         elif line.startswith("new file mode"):
@@ -99,15 +126,18 @@ def parse_unified_diff(text: str) -> list[FileChange]:
         elif line.startswith("deleted file mode"):
             cur["status"] = "deleted"
         elif line.startswith("rename from "):
-            cur["status"], cur["rename_from"] = "renamed", _clean_path(line[len("rename from "):], strip_prefix=False)
+            cur["status"], cur["rename_from"] = (
+                "renamed",
+                _clean_path(line[len("rename from "):], strip_prefix=False, strip_tab=False),
+            )
         elif line.startswith("rename to "):
-            cur["rename_to"] = _clean_path(line[len("rename to "):], strip_prefix=False)
+            cur["rename_to"] = _clean_path(line[len("rename to "):], strip_prefix=False, strip_tab=False)
         elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
             cur["binary"] = True
         elif line.startswith("--- ") and not cur["hunks"]:
-            cur["old"] = _clean_path(line[4:])
+            cur["old"] = _clean_path(line[4:], strip_prefix=cur["has_prefix"])
         elif line.startswith("+++ ") and not cur["hunks"]:
-            cur["new"] = _clean_path(line[4:])
+            cur["new"] = _clean_path(line[4:], strip_prefix=cur["has_prefix"])
         else:
             hunk = _HUNK.match(line)
             if hunk:
@@ -139,17 +169,28 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     if base is not None:
         _check_ref(base)
     done = _git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames",
+                "--no-relative", "--inter-hunk-context=0",      # whatever the user's git config says
+                "--src-prefix=a/", "--dst-prefix=b/",
                 "HEAD" if base is None else f"{base}...HEAD", "--")
     if done.returncode != 0:
         raise DiffError((done.stderr or "git diff failed").strip())
     return done.stdout
 
 
-def git_changes(repo: Path, base: str | None) -> list[FileChange]:
+def git_prefix(repo: Path) -> str:
+    """Where `repo` sits below the top of its git repository: "" at the top, "pkg/" one level down."""
+    done = _git(repo, "rev-parse", "--show-prefix")
+    if done.returncode != 0:
+        raise DiffError((done.stderr or "not a git repository").strip())
+    return done.stdout.rstrip("\n")
+
+
+def git_changes(repo: Path, base: str | None, untracked_from_top: bool = False) -> list[FileChange]:
     """The parsed diff, plus (for the working tree) untracked files as added: `git diff` cannot see them."""
     changes = parse_unified_diff(git_diff_text(repo, base))
     if base is None:
-        listed = _git(repo, "ls-files", "--others", "--exclude-standard", "-z")
+        listed = _git(repo, "ls-files", "--others", "--exclude-standard",
+                      *(["--full-name"] if untracked_from_top else []), "-z")
         if listed.returncode == 0:
             changes.extend(FileChange(name, None, "added", []) for name in listed.stdout.split("\0") if name)
     return changes

@@ -165,3 +165,23 @@ def test_a_listing_left_by_a_generator_resumed_after_its_scope_is_not_used_by_th
     with tree_walk.scan_scope():
         top = next(tree_walk.walk(str(tmp_path)))
     assert sorted(top[1]) == ["a", "b"]
+
+
+def test_concurrent_walkers_and_scope_teardown_never_raise_keyerror(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = _small_repo(tmp_path / "repo")
+    for i in range(4):
+        d = root / f"sub_{i}" / "nested"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "mod.py").write_text(f"x = {i}\n", encoding="utf-8")
+
+    def run_scoped(_idx: int):
+        for _ in range(10):
+            with tree_walk.scan_scope():
+                assert _collect(tree_walk.walk, root) == _collect(os.walk, root)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(run_scoped, range(6)))
+
+    assert tree_walk._listings == {}

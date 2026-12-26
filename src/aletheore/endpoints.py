@@ -11,6 +11,7 @@ from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_
                                          extract_yii2_routes)
 from aletheore.api_protocols import extract_pact_interactions, is_pact_file
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
+from aletheore import servlet_routes
 from aletheore.text_routes import (extract_c_routes, extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
                                    extract_webpy_routes, groovy_ratpack_mounts, webman_require_mounts)
@@ -6764,6 +6765,19 @@ def map_api_endpoints(
         jaxrs_constants = _string_constants(texts)
     jaxrs_ambiguous_application_path = len(jaxrs_application_paths) > 1
 
+    # web.xml maps a servlet class declared in another file: read the mapped classes' handlers first.
+    web_xmls = [path for path in source_paths if path.name == "web.xml" and b"<servlet-mapping" in (read_bytes_or_none(path) or b"")]
+    servlets: dict[str, list[tuple[str, str]]] = {}
+    if web_xmls:
+        mapped = b"\n".join(read_bytes_or_none(path) or b"" for path in web_xmls)
+        for path in web_xmls:
+            cross_file_mount_defining_files.add(_rel(repo_path, path))
+        for path in source_paths:
+            if path.suffix == ".java" and path.stem.encode() in mapped:
+                data = read_bytes_or_none(path)
+                if data is not None:
+                    servlets.update(servlet_routes.declared_servlets(parsers["java"].parse(data).root_node, data))
+
     # Hono: `app.route('/api', sub)` mounts a sub-app that can live in another file, so every file that mentions Hono
     # is read afresh each scan, never reused from the cache.
     hono_facts: list[dict] = []
@@ -7038,7 +7052,18 @@ def map_api_endpoints(
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
             if b"WebServlet" in source:
-                endpoints.extend(_extract_servlet_routes(tree.root_node, source, rel_path))
+                # Preserve the legacy extractor's unresolved-path fallback,
+                # while preferring the shared parser's qualified handler names.
+                servlet_candidates = _extract_servlet_routes(tree.root_node, source, rel_path)
+                servlet_candidates.extend(servlet_routes.annotation_routes(tree.root_node, source, rel_path))
+                merged_servlet_routes: dict[tuple, dict] = {}
+                for route in servlet_candidates:
+                    key = (route.get("method"), route.get("path"), route.get("file"), route.get("line"))
+                    previous = merged_servlet_routes.get(key)
+                    if previous is None or ("." in str(route.get("handler", "")) and
+                                             "." not in str(previous.get("handler", ""))):
+                        merged_servlet_routes[key] = route
+                endpoints.extend(merged_servlet_routes.values())
             if b"ws.rs" in source:
                 endpoints.extend(
                     _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants)
@@ -7051,6 +7076,10 @@ def map_api_endpoints(
                 endpoints.extend(extract_nutz_routes(source.decode(errors="replace"), rel_path))
             if b"org.rapidoid" in source:
                 endpoints.extend(extract_rapidoid_routes(source.decode(errors="replace"), rel_path))
+        elif path.name == "web.xml":
+            source = read_bytes_or_none(path)
+            if source is not None:
+                endpoints.extend(servlet_routes.web_xml_routes(source.decode(errors="replace"), rel_path, servlets))
         elif suffix == ".swift":
             source = read_bytes_or_none(path)
             if source is None:

@@ -142,7 +142,8 @@ def detect_env_reads(repo_path, ignored_paths=None):
             # inner call's text. Only the inner call is the environment read.
             function = node.child_by_field_name("function")
             receiver = node.child_by_field_name("receiver")
-            if any(part and b"(" in source[part.start_byte:part.end_byte] for part in (function, receiver)):
+            obj = node.child_by_field_name("object")
+            if any(part and b"(" in source[part.start_byte:part.end_byte] for part in (function, receiver, obj)):
                 continue
             text = source[node.start_byte:min(node.end_byte, node.start_byte + 512)].decode("utf-8", "replace")
             for pattern, kind in patterns:

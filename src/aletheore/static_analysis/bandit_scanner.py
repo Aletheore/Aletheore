@@ -108,8 +108,8 @@ def _root_binop(node: ast.BinOp) -> ast.BinOp:
 
 
 def _enclosing_call(node: ast.AST) -> ast.Call | None:
-    """Climbs past the string-building expression `node` participates in (a
-    +/%-chain, or a .format()/.replace() call) to whatever directly
+    """Climbs past the string-building expression `node` participates in (an
+    f-string, +/%-chain, or a .format()/.replace() call) to whatever directly
     consumes the resulting value. A real db.execute(...)/executemany(...)
     call there is a strong, independent signal that this really is a SQL
     query, regardless of whether its literal text alone looks SQL-shaped -
@@ -117,16 +117,17 @@ def _enclosing_call(node: ast.AST) -> ast.Call | None:
     confidence scoring asks, used here to decide whether to flag at all.
     """
     current = node
-    parent = getattr(current, "_sql_parent", None)
-    while isinstance(parent, ast.BinOp):
-        current, parent = parent, getattr(parent, "_sql_parent", None)
-    if (
-        isinstance(current, ast.Constant)
-        and isinstance(parent, ast.Attribute)
-        and parent.attr in ("format", "replace")
-    ):
-        current, parent = parent, getattr(parent, "_sql_parent", None)
-    return parent if isinstance(parent, ast.Call) else None
+    while True:
+        parent = getattr(current, "_sql_parent", None)
+        if isinstance(parent, (ast.BinOp, ast.JoinedStr)):
+            current = parent
+            continue
+        if isinstance(parent, ast.Attribute) and parent.attr in ("format", "replace"):
+            fmt_call = getattr(parent, "_sql_parent", None)
+            if isinstance(fmt_call, ast.Call) and fmt_call.func is parent:
+                current = fmt_call
+                continue
+        return parent if isinstance(parent, ast.Call) else None
 
 
 def _sql_injection_is_plausible(source: str, line: int) -> bool:

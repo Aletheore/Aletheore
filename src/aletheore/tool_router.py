@@ -566,12 +566,13 @@ def route(question: str, explicit_target: str | None, paths: list[str]) -> Route
             return Route("high", "impact", "aletheore_get_blast_radius", target, reason="a file with no stated intent")
         return Route("none", reason="no intent matched", candidates=_menu())
     top_score, top = scored[0]
+    if top.name == "skill" and target:
+        # A concrete file in the question means a code question, not a how-to.
+        scored = [pair for pair in scored if pair[1].name != "skill"] or [(1.0, _INTENTS_BY_NAME["impact"])]
+        top_score, top = scored[0]
     # "tests" and "impact" often co-occur ("which tests break if I change x"): tests wins when it is named explicitly.
     if top.name == "impact" and any(i.name == "tests" for _, i in scored) and re.search(r"\btests?\b", intent_text, re.I):
         top = _INTENTS_BY_NAME["tests"]
-    if top.name == "skill" and target:
-        # A concrete file in the question means a code question, not a how-to.
-        top = _INTENTS_BY_NAME["impact" if len(scored) == 1 else scored[1][1].name]
     runner_up = scored[1][0] if len(scored) > 1 else 0.0
     if top.needs_file and target is None:
         reason = "needs a file path"
@@ -678,6 +679,19 @@ def reads_call_graph(question: str, target: str | None, evidence: dict) -> bool:
     return decision.confidence not in ("none", "low") and decision.intent in CALL_GRAPH_INTENTS
 
 
+def _facts_pack(question: str, repo_path: Path) -> str | None:
+    """The deterministic function-facts pack for an open-ended question, or None when the index holds no facts."""
+    try:
+        from aletheore.function_facts.render import render_pack
+        from aletheore.function_facts.retrieve import load_functions
+
+        if not load_functions(repo_path):
+            return None
+        return render_pack(question, repo_path, budget_tokens=2500)
+    except Exception:  # noqa: BLE001 - facts are an extra; never break the router
+        return None
+
+
 def answer(
     question: str,
     target: str | None,
@@ -710,6 +724,14 @@ def answer(
     # An explicit target that did not resolve must not quietly turn into a repo-wide search: the low-confidence reply below tells
     # the caller its file was not recognised.
     target_dropped = bool(target) and decision.target is None
+    # Rendering the pack loads every indexed function, and only two branches below use it: build it on first use.
+    facts_memo: list[str | None] = []
+
+    def facts_pack() -> str | None:
+        if not facts_memo:
+            facts_memo.append(_facts_pack(question, repo_path) if open_ended and not target_dropped else None)
+        return facts_memo[0]
+
     if semantic and open_ended and not target_dropped:
         hits, unavailable = _semantic_answer(question, repo_path, search, allow_hosted)
         if hits:
@@ -719,6 +741,7 @@ def answer(
             return {
                 "routed_to": "aletheore_search_codebase",
                 "confidence": "low" if keyword_only else "medium",
+                **({"function_facts": pack} if (pack := facts_pack()) else {}),
                 "answer": hits,
                 "note": (
                     "keyword matches only: the semantic index is incomplete or unreadable, so these are not ranked by meaning; "
@@ -729,6 +752,13 @@ def answer(
             }
         if unavailable:
             result["next"] = unavailable
+    if decision.confidence == "none" and (pack := facts_pack()):
+        return {
+            "routed_to": "aletheore_explain",
+            "confidence": "medium",
+            "answer": pack,
+            "note": "from static analysis of the indexed code, not a model; call aletheore_explain on a function for its full card",
+        }
     if decision.confidence == "none":
         result["answer"] = "No clear match for this question."
         result["try"] = decision.candidates

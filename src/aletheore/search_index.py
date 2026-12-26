@@ -2182,15 +2182,15 @@ def _fts_candidates(
 # accepted next to a cue that makes it a language reference - "the Go library",
 # "in C", "the Java implementation".
 _UNAMBIGUOUS_QUERY_LANGUAGES = (
-    (r"golang", "go"),
-    (r"c\+\+|cpp", "cpp"),
-    (r"c#|csharp|\.net", "csharp"),
-    (r"typescript", "typescript"),
-    (r"javascript", "javascript"),
-    (r"python", "python"),
-    (r"ruby", "ruby"),
-    (r"rust", "rust"),
-    (r"php", "php"),
+    (r"\bgolang\b", "go"),
+    (r"\bcpp\b|\bc\+\+(?:\d\d)?(?![\w+])", "cpp"),
+    (r"\bcsharp\b|\bc#(?![\w#])|(?<!\w)\.net\b|\b(?:asp|vb|ado)\.net\b", "csharp"),
+    (r"\btypescript\b", "typescript"),
+    (r"\bjavascript\b", "javascript"),
+    (r"\bpython[23]?\b", "python"),
+    (r"\bruby\b", "ruby"),
+    (r"\brust\b", "rust"),
+    (r"\bphp\b", "php"),
 )
 
 # "library", "implementation", "side", "code", "binding", "port" - the words that

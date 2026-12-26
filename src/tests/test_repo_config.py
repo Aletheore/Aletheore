@@ -1,7 +1,16 @@
 import json
 from pathlib import Path
 
-from aletheore.repo_config import DEFAULT_CONFIG, is_ignored, load_repo_config, parse_repo_config
+from aletheore.repo_config import (
+    DEFAULT_CONFIG,
+    DISABLEABLE_CHECKS,
+    SEVERITY_LEVELS,
+    config_scip_paths,
+    is_ignored,
+    load_repo_config,
+    parse_repo_config,
+    validate_repo_config_text,
+)
 
 
 def test_load_repo_config_returns_defaults_when_no_file(tmp_path: Path):
@@ -212,3 +221,160 @@ def test_is_ignored_multiple_wildcard_segments_does_not_blow_up():
 
     assert result is False
     assert elapsed < 1.0
+
+
+def _schema_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "schemas" / "aletheore-config.schema.json"
+
+
+def _matches_type(value: object, expected: str) -> bool:
+    if expected == "null":
+        return value is None
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    raise AssertionError(f"Unsupported schema type {expected!r}")
+
+
+def _validate_against_schema(instance: object, schema: dict, path: str = "$") -> list[str]:
+    errors: list[str] = []
+    expected_types = schema.get("type")
+    if isinstance(expected_types, str):
+        expected_types = [expected_types]
+    if expected_types is not None and not any(_matches_type(instance, t) for t in expected_types):
+        errors.append(f"{path}: expected type {expected_types}, got {type(instance).__name__}")
+        return errors
+
+    if "enum" in schema and instance not in schema["enum"]:
+        errors.append(f"{path}: {instance!r} not in {schema['enum']!r}")
+
+    if "exclusiveMinimum" in schema and isinstance(instance, (int, float)) and not isinstance(instance, bool):
+        if not (instance > schema["exclusiveMinimum"]):
+            errors.append(f"{path}: {instance!r} must be > {schema['exclusiveMinimum']!r}")
+
+    if isinstance(instance, dict):
+        props = schema.get("properties", {})
+        for req in schema.get("required", []):
+            if req not in instance:
+                errors.append(f"{path}.{req}: missing required key")
+        additional = schema.get("additionalProperties", True)
+        for key, val in instance.items():
+            if key in props:
+                errors.extend(_validate_against_schema(val, props[key], f"{path}.{key}"))
+            elif additional is False:
+                errors.append(f"{path}.{key}: unknown key not allowed")
+            elif isinstance(additional, dict):
+                errors.extend(_validate_against_schema(val, additional, f"{path}.{key}"))
+
+    if isinstance(instance, list):
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for idx, entry in enumerate(instance):
+                errors.extend(_validate_against_schema(entry, item_schema, f"{path}[{idx}]"))
+        if schema.get("uniqueItems") and len(instance) != len({json.dumps(x, sort_keys=True) for x in instance}):
+            errors.append(f"{path}: duplicate items not allowed")
+
+    return errors
+
+
+def test_config_schema_is_draft_2020_12_and_serializable():
+    schema_file = _schema_path()
+    assert schema_file.exists()
+    schema = json.loads(schema_file.read_text(encoding="utf-8"))
+    assert json.loads(json.dumps(schema)) == schema
+    assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    assert schema["$id"] == "https://raw.githubusercontent.com/Aletheore/Aletheore/master/schemas/aletheore-config.schema.json"
+    assert schema["additionalProperties"] is False
+
+
+def test_config_schema_matches_repo_config_keys_and_enums():
+    schema = json.loads(_schema_path().read_text(encoding="utf-8"))
+    props = schema["properties"]
+    assert set(props) - {"$schema"} == set(DEFAULT_CONFIG)
+    assert set(props["disabled_checks"]["items"]["enum"]) == DISABLEABLE_CHECKS
+    assert set(props["severity_threshold"]["enum"]) - {None} == set(SEVERITY_LEVELS)
+    assert set(props["exact_edges"]["properties"]["mode"]["enum"]) == {"safe", "all", "off"}
+
+
+def test_repo_aletheore_json_and_init_output_validate_against_schema(tmp_path: Path):
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    schema = json.loads(_schema_path().read_text(encoding="utf-8"))
+    repo_config_file = Path(__file__).resolve().parents[2] / ".aletheore.json"
+    repo_data = json.loads(repo_config_file.read_text(encoding="utf-8"))
+    assert _validate_against_schema(repo_data, schema) == []
+
+    res = CliRunner().invoke(app, ["init", str(tmp_path), "--yes"])
+    assert res.exit_code == 0, res.output
+    init_data = json.loads((tmp_path / ".aletheore.json").read_text(encoding="utf-8"))
+    assert _validate_against_schema(init_data, schema) == []
+
+
+def test_config_schema_rejects_typos_and_allows_schema_key():
+    schema = json.loads(_schema_path().read_text(encoding="utf-8"))
+    assert _validate_against_schema({"ignore_paths": ["vendor/**"]}, schema)
+    assert _validate_against_schema({"cluster_resolution": 0}, schema)
+    assert _validate_against_schema({"disabled_checks": ["bogus"]}, schema)
+    assert _validate_against_schema({"severity_threshold": "extreme"}, schema)
+    assert _validate_against_schema({"exact_edges": {"mode": "unsafe"}}, schema)
+    assert _validate_against_schema({"layer_markers": {"domain": True}}, schema)
+
+    with_schema = json.dumps({"$schema": "https://aletheore.com/schemas/aletheore-config.schema.json"})
+    assert _validate_against_schema(json.loads(with_schema), schema) == []
+    assert validate_repo_config_text(with_schema) == []
+
+
+def test_returned_configs_do_not_share_mutable_defaults(tmp_path: Path):
+    parsed = parse_repo_config(None)
+    parsed["ignored_paths"].append("mutated/**")
+    parsed["layer_markers"]["custom"] = 9
+    parsed["exact_edges"]["index"].append("bad.scip")
+
+    loaded = load_repo_config(tmp_path)
+    assert loaded["ignored_paths"] == []
+    assert loaded["layer_markers"] == {}
+    assert loaded["exact_edges"]["index"] == []
+
+
+def test_parse_and_validate_reject_non_positive_and_non_finite_cluster_resolution():
+    for bad in ("0", "-1.5", "NaN", "Infinity", "-Infinity", "1" + "0" * 309, "-1" + "0" * 309):
+        raw = f'{{"cluster_resolution": {bad}}}'
+        assert parse_repo_config(raw)["cluster_resolution"] == 1.0
+        problems = validate_repo_config_text(raw)
+        assert problems and any("cluster_resolution" in p for p in problems)
+
+
+def test_config_scip_paths_rejects_repo_root_and_outside_paths(tmp_path: Path, monkeypatch):
+    (tmp_path / ".aletheore.json").write_text(
+        json.dumps({"exact_edges": {"index": ["", ".", "sub/index.scip", "../escape.scip", "bad\x00entry.scip"]}}),
+        encoding="utf-8",
+    )
+    inside, problems = config_scip_paths(tmp_path)
+    assert inside == [(tmp_path / "sub" / "index.scip").resolve()]
+    assert len(problems) == 4
+
+    real_resolve = Path.resolve
+
+    def flaky_resolve(self, *args, **kwargs):
+        if self.name == "broken.scip":
+            raise OSError("symlink loop")
+        return real_resolve(self, *args, **kwargs)
+
+    (tmp_path / ".aletheore.json").write_text(
+        json.dumps({"exact_edges": {"index": ["broken.scip"]}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "resolve", flaky_resolve)
+    inside2, problems2 = config_scip_paths(tmp_path)
+    assert inside2 == []
+    assert len(problems2) == 1

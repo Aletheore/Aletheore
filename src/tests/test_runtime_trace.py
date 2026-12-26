@@ -359,3 +359,26 @@ def test_sentry_event_of_an_unexpected_shape_is_none_not_an_exception():
     for payload in ({"exception": "x"}, {"exception": {"values": [5]}}, {"exception": {"values": [{"stacktrace": []}]}},
                     {"exception": {"values": [{"stacktrace": {"frames": ["a"]}}]}}, {"request": 3}):
         assert parse_sentry_event(payload) is None
+
+
+def test_node_file_localhost_uri_and_crlf_escaped_trace_decode_cleanly():
+    node_trace = (
+        "TypeError: boom\n"
+        "    at run (file://localhost/srv/app/server.js:12:5)\n"
+        "    at win (file://localhost/C:/srv/my%20app/index.js:4:2)\n"
+    )
+    parsed = parse_stack_trace(node_trace)
+    assert [(f["file"], f["line"]) for f in parsed["frames"]] == [
+        ("C:/srv/my app/index.js", 4),
+        ("/srv/app/server.js", 12),
+    ]
+
+    crlf_escaped = (
+        'Traceback (most recent call last):\\r\\n'
+        '  File "C:\\\\app\\\\main.py", line 7, in handle\\r\\n'
+        'ValueError: say "hi"\\r\\n'
+    )
+    py_parsed = parse_stack_trace(crlf_escaped)
+    assert py_parsed["exception_type"] == "ValueError"
+    assert py_parsed["exception_value"] == 'say "hi"'
+    assert py_parsed["frames"] == [{"file": "C:\\app\\main.py", "line": 7, "function": "handle", "in_app": True}]

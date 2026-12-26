@@ -811,6 +811,9 @@
             },
             "entry_points_detected": {
               "type": "array"
+            },
+            "reachable_by_call": {
+              "type": "array"
             }
           },
           "required": [

@@ -403,6 +403,26 @@ _BLAST_TEST_PATH = re.compile(
 )
 
 
+def _symbol_callers(evidence: dict, target: str, symbol: str) -> dict:
+    from aletheore.change_impact import CallIndex, ImpactError, resolve_seeds, attach_quals, walk_callers
+
+    index = CallIndex.from_evidence(evidence)
+    if not index.available:
+        return {"available": False, "reason": "this scan has no call graph; run `aletheore scan` again", "callers": []}
+    try:
+        seeds, _notes = resolve_seeds(evidence, Path("."), targets=[f"{target}:{symbol}"])
+    except ImpactError as exc:
+        return {"available": False, "reason": str(exc), "callers": []}
+    walk = walk_callers(index, attach_quals(seeds, index), depth=3, limit=_BLAST_RADIUS_CONFIRMED_CALLERS_SHOWN)
+    return {
+        "available": True,
+        "callers": [{k: c[k] for k in ("file", "symbol", "depth", "call_site", "confidence")} for c in walk["callers"]],
+        **{k: walk[k] for k in ("total_found", "truncated", "depth_capped")},
+        "note": "calls the call graph could resolve, up to 3 deep. It is not proof that nothing else calls this: "
+                "dynamic and unresolved calls are missing.",
+    }
+
+
 def find_blast_radius(
     evidence: dict, repo_path: Path, target: str, symbol: str | None = None
 ) -> dict:
@@ -437,6 +457,9 @@ def find_blast_radius(
     it by name) while the actual caller, Flask.__call__, sits one class
     away in the same file. Excludes matches on `symbol`'s own def/class
     line so the symbol's own definition never counts as calling itself.
+
+    `symbol_callers` comes from the call graph: every function that reaches the symbol within 3 resolved calls, in any
+    file. It says when it cannot answer (no call graph, unknown name); an empty list is not proof of no callers.
 
     layer_violations reports EXISTING violations (evidence's own
     architecture.layer_violations) that already touch a module in this
@@ -526,6 +549,7 @@ def find_blast_radius(
         result["symbol"] = symbol
         result["confirmed_callers"] = confirmed_callers
         result["same_file_caller"] = same_file_caller
+        result["symbol_callers"] = _symbol_callers(evidence, module["path"], symbol)
 
     blast_radius_modules = {target, *direct_dependents, *all_transitive}
     violations = evidence.get("architecture", {}).get("layer_violations", {}).get("violations") or []

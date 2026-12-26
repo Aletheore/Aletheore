@@ -1,11 +1,13 @@
 {
   "source": "aletheore package build_server() and cli.QUERY_KIND_GROUPS",
-  "version": "0.18.1",
+  "version": "0.19.1",
   "default": [
     "aletheore_add_custom_skill",
     "aletheore_ask",
     "aletheore_ast_pattern",
     "aletheore_branch",
+    "aletheore_calls",
+    "aletheore_change_impact",
     "aletheore_changes",
     "aletheore_cluster",
     "aletheore_database",
@@ -13,6 +15,7 @@
     "aletheore_endpoints",
     "aletheore_environment_variables",
     "aletheore_error_handling",
+    "aletheore_explain",
     "aletheore_find_evidence_for_dependency",
     "aletheore_find_evidence_for_endpoint",
     "aletheore_find_evidence_for_symbol",
@@ -23,6 +26,7 @@
     "aletheore_get_skill_file",
     "aletheore_healthcheck",
     "aletheore_hotspots",
+    "aletheore_http_clients",
     "aletheore_imported_by",
     "aletheore_imports",
     "aletheore_index",
@@ -37,6 +41,7 @@
     "aletheore_ownership",
     "aletheore_page",
     "aletheore_remove_custom_skill",
+    "aletheore_runtime_error",
     "aletheore_scan",
     "aletheore_search",
     "aletheore_search_codebase",
@@ -62,7 +67,8 @@
       "layer-violations",
       "dead-code",
       "schema",
-      "ast-pattern"
+      "ast-pattern",
+      "calls"
     ],
     "Security": [
       "secrets",
@@ -72,6 +78,8 @@
     ],
     "Runtime": [
       "endpoints",
+      "http-clients",
+      "observed",
       "database",
       "infrastructure",
       "environment-variables",
@@ -84,6 +92,7 @@
       "changes"
     ],
     "Evidence": [
+      "coverage",
       "evidence-for-symbol",
       "evidence-for-endpoint",
       "evidence-for-dependency"
@@ -103,12 +112,12 @@
     {
       "name": "aletheore_answer",
       "group": "AI-assisted",
-      "description": "Answer a natural-language question about this repository from the semantic index."
+      "description": "Answer a \"how does X work\" style question about this repository from the semantic index, citing the code it used."
     },
     {
       "name": "aletheore_ask",
       "group": "Other",
-      "description": "One entry point for code evidence."
+      "description": "Ask about this codebase in plain language and get the relevant code back with file paths and line ranges."
     },
     {
       "name": "aletheore_ast_pattern",
@@ -119,6 +128,16 @@
       "name": "aletheore_branch",
       "group": "History",
       "description": "Git branch metadata (head commit, tracking info)."
+    },
+    {
+      "name": "aletheore_calls",
+      "group": "Structure",
+      "description": "Callers and callees of a function, method (\"Class.method\") or class in file; empty symbol means the whole file."
+    },
+    {
+      "name": "aletheore_change_impact",
+      "group": "Other",
+      "description": "Callers, endpoints, HTTP clients and tests a change reaches; lists limits."
     },
     {
       "name": "aletheore_changes",
@@ -148,12 +167,17 @@
     {
       "name": "aletheore_environment_variables",
       "group": "Runtime",
-      "description": "Environment variables referenced in the codebase."
+      "description": "Config reads and declarations, names only."
     },
     {
       "name": "aletheore_error_handling",
       "group": "Runtime",
       "description": "Where the code defines, raises and catches errors: error types, raise or throw sites and catch handlers (file and line), plus per-type counts."
+    },
+    {
+      "name": "aletheore_explain",
+      "group": "Other",
+      "description": "One symbol: callers, callees, tests, churn, owners, what the scan found inside it and what it does (calls, guards, returns)."
     },
     {
       "name": "aletheore_find_evidence_for_dependency",
@@ -206,6 +230,11 @@
       "description": "Files with the most git churn/co-change activity."
     },
     {
+      "name": "aletheore_http_clients",
+      "group": "Runtime",
+      "description": "HTTP and WebSocket calls, route candidates, gRPC and GraphQL contract links, and unmatched evidence."
+    },
+    {
       "name": "aletheore_imported_by",
       "group": "Structure",
       "description": "Which modules import this one."
@@ -223,7 +252,7 @@
     {
       "name": "aletheore_infrastructure",
       "group": "Runtime",
-      "description": "Detected infrastructure config: Docker, CI, IaC files."
+      "description": "Infrastructure config and Terraform references."
     },
     {
       "name": "aletheore_layer_violations",
@@ -281,6 +310,11 @@
       "description": "Deletes a custom skill by name: the local file (a <name>.md.deleted-<time>.bak copy is kept next to it) and, when signed in, the copy on your account, which is removed for every machine."
     },
     {
+      "name": "aletheore_runtime_error",
+      "group": "Other",
+      "description": "Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."
+    },
+    {
       "name": "aletheore_scan",
       "group": "Run",
       "description": "Run the deterministic Aletheore scanner and save evidence for this repository."
@@ -293,7 +327,7 @@
     {
       "name": "aletheore_search_codebase",
       "group": "Search",
-      "description": "Hybrid search (meaning + exact identifiers) over the repository's indexed code."
+      "description": "Find the code that implements a behaviour or concept from a plain-language query."
     },
     {
       "name": "aletheore_search_skills",

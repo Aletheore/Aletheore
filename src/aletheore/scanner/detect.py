@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 from aletheore import safe_yaml, tree_walk
-from aletheore.safe_io import mapped_or_read, read_bytes_or_none, read_text_lenient
+from aletheore.safe_io import decode_requirements, mapped_or_read, read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.source_io import MAX_SOURCE_FILE_BYTES
 
@@ -255,7 +255,8 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
 
     requirements = repo_path / "requirements.txt"
     if requirements.exists():
-        for line in read_text_lenient(requirements, max_bytes=MAX_CONFIG_FILE_BYTES).splitlines():
+        raw_requirements = read_bytes_or_none(requirements, max_bytes=MAX_CONFIG_FILE_BYTES)
+        for line in decode_requirements(raw_requirements or b"").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue

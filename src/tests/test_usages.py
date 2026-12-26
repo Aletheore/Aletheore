@@ -189,3 +189,22 @@ def test_renamed_import_alias_is_an_honest_gap(tmp_path: Path):
     text = usages_report(ev, repo, "f")
     assert "Used 1 time(s)" in text  # only the import line, "g()" is not found
     assert "renamed imports" in text
+
+
+def test_git_grep_strips_crlf_and_ignores_cwd_or_relative_path_git(tmp_path: Path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from aletheore import usages
+
+    fake = MagicMock(returncode=0, stdout=b"a.py\x001:f()\r\n")
+    monkeypatch.setattr(usages.subprocess, "run", lambda *a, **k: fake)
+    assert usages._git_grep_usages(tmp_path, "f") == [("a.py", 1, "f()")]
+
+    # Planted git binary inside cwd/relative PATH must never be resolved by _git_grep_usages.
+    for name in ("git", "git.exe", "git.cmd"):
+        p = tmp_path / name
+        p.write_text("", encoding="utf-8")
+        p.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", ".")
+    assert usages._git_grep_usages(tmp_path, "f") is None

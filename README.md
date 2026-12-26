@@ -134,6 +134,10 @@ Run a scan first. Replace the example paths and symbol with names from your repo
 | Where is this symbol referenced? | `aletheore usages parse_config` |
 | Which tests are related to this file? | `aletheore tests-for src/example.py` |
 | Which tests should I run for my change? | `aletheore tests-for --since main` |
+| How do I keep the index fresh as files change? | `aletheore watch` |
+| How do I get a quick explanation of a symbol or file? | `aletheore explain src/example.py` |
+| How do two symbols or files connect? | `aletheore path src/a.py src/b.py` |
+| What are a symbol's immediate callers and callees? | `aletheore neighbors parse_config` |
 | Which files change frequently? | `aletheore query hotspots` |
 | Who has contributed to a file? | `aletheore query ownership src/example.py` |
 | Which endpoints are mapped? | `aletheore query endpoints` |
@@ -155,7 +159,7 @@ aletheore mcp-install . --target cursor
 
 This writes client configuration so Cursor can launch the repository's MCP server.
 Restart or reload the client as needed. Other supported targets include Claude Code,
-VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Codex CLI, Claude Desktop, and Windsurf; list the current
+VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Qwen Code, JetBrains Junie, Kilo Code, Codex CLI, Claude Desktop, and Windsurf; list the current
 options with `aletheore mcp-install --help`.
 
 An agent can inspect symbols, imports, dependents, owners, endpoints, and related evidence
@@ -274,7 +278,7 @@ Council has not had an independent security review yet, so treat its encryption 
 | Local dashboard | Explore dependency and cluster graphs and scan history | `aletheore dashboard .` |
 | MCP server | Let a coding agent query repository evidence | `aletheore mcp-install --help` |
 | AI audit | Generate a report using a configured coding-agent CLI or API provider | `aletheore audit --help` |
-| Hallbook | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
+| [Hallbook](src/README.md#aletheore-hallbook-subcommand) | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
 | Shield | Check and undo what a coding agent changes in a Git repository | `aletheore shield` |
 | Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
@@ -316,7 +320,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.18.1
+      - uses: Aletheore/Aletheore@v0.19.1
         with:
           fail-on-new-secrets: true
 ```
@@ -331,7 +335,7 @@ To use the diff in a later step, give the Action an `id` and read its `diff-json
 
 ```yaml
 steps:
-  - uses: Aletheore/Aletheore@v0.18.1
+  - uses: Aletheore/Aletheore@v0.19.1
     id: evidence
     with:
       fail-on-new-vulnerabilities: true

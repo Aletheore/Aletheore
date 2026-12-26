@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Cta } from "@/components/site/cta";
 import { DevFlow, type FlowStep } from "@/components/site/dev-flow";
 import { Chip, CopyPre, PageHero, Section, Shead, Small } from "@/components/site/kit";
@@ -41,6 +42,10 @@ export default function DevelopersPage() {
       <Section id="try-the-demo">
         <Shead eyebrow="No project required" title="Try the local demo" intro="With uv installed, run a scan on a bundled example repository and see the evidence Aletheore returns. No account, API key, or repository setup needed." />
         <CopyPre code="uvx --python 3.12 aletheore demo --plain" />
+        <div className="callout" style={{ marginTop: "1.5rem" }}>
+          <b>Worked Python example</b>
+          <p><Link href="/guides/python-change-impact">Which tests should I run after changing a file?</Link> Trace indirect imports and candidate tests with a disposable sample.</p>
+        </div>
       </Section>
       <DevFlow steps={steps} />
 

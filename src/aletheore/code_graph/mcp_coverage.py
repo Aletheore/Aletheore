@@ -48,6 +48,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_managed_audit": _t(_FED, "uploads the evidence, which is index-built"),
     "aletheore_changes": _t("history", "compares older scan snapshots"),
     "aletheore_add_custom_skill": _t("not-graph"), "aletheore_remove_custom_skill": _t("not-graph"),
+    "aletheore_decisions": _t("not-graph", "ADR files, git log and comments, read on demand"),
     "aletheore_ast_pattern": _t("not-graph", "parses source on demand"), "aletheore_find_external_skills": _t("not-graph"),
     "aletheore_find_skill": _t("not-graph"), "aletheore_get_skill": _t("not-graph"), "aletheore_get_skill_file": _t("not-graph"),
     "aletheore_list_skills": _t("not-graph"), "aletheore_search_skills": _t("not-graph"),

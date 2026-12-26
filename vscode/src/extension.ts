@@ -8,6 +8,7 @@ import * as vscode from 'vscode';
 import { AletheoreCliError, Executable, resolveExecutable, runJson, runText, UntrustedWorkspaceError } from './cli';
 import {
   AletheoreNotFoundError,
+  isNoIndexToolError,
   isNoScanToolError,
   McpClient,
   McpClientPool,
@@ -65,6 +66,13 @@ export function activate(context: vscode.ExtensionContext): void {
     show('Dependents', model.formatDependents(dependents));
   });
 
+  register('aletheore.showBlastRadius', async (target) => {
+    const payload = await tool<model.BlastRadiusPayload>(target, 'aletheore_get_blast_radius', {
+      target: target.relPath,
+    });
+    show('Blast radius', model.formatBlastRadius(payload));
+  });
+
   // `tests-for` is a 400-600 ms subprocess (see the benchmark's results), so the
   // command shows a status-bar spinner instead of looking dead until it lands.
   // `ProgressLocation.Window` is the status bar: nothing to dismiss, no dialog
@@ -83,8 +91,58 @@ export function activate(context: vscode.ExtensionContext): void {
     show('Tests', model.formatTestsFor(payload));
   });
 
+  register('aletheore.showFacts', async (target) => {
+    if (!hasScan(target.repoPath)) {
+      throw new NoScanError();
+    }
+    const executable = executableFor(target);
+    let payload: model.FunctionFactItem[] = [];
+    try {
+      payload = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Window,
+          title: `Aletheore: loading function facts for ${target.relPath}`,
+        },
+        () => runJson<model.FunctionFactItem[]>(executable, ['facts', target.relPath, '--json'], {
+          cwd: target.repoPath,
+        }),
+      );
+    } catch (error) {
+      // A scanned file with no extracted functions makes `aletheore facts` exit 1
+      // with `no facts for <file>`; treat that as empty rather than an error.
+      if (!(error instanceof AletheoreCliError && error.message.startsWith('no facts for '))) {
+        throw error;
+      }
+    }
+    show(`Function facts (${target.relPath})`, model.formatFacts(payload));
+  });
+
   register('aletheore.showCallers', (target) => showCalls(target, 'callers'));
   register('aletheore.showCallees', (target) => showCalls(target, 'callees'));
+  register('aletheore.explainSymbol', (target) => explainSymbol(target));
+  register('aletheore.showUsages', async (target) => {
+    const symbol = await symbolAtCursor();
+    if (!symbol) {
+      void vscode.window.showInformationMessage(
+        'Place the cursor on a function, method or class to ask Aletheore about its usages.',
+      );
+      return;
+    }
+    if (!hasScan(target.repoPath)) {
+      throw new NoScanError();
+    }
+    const executable = executableFor(target);
+    const payload = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `Aletheore: finding usages of ${symbol}`,
+      },
+      () => runJson<model.UsagesPayload>(executable, ['usages', symbol, '--json'], {
+        cwd: target.repoPath,
+      }),
+    );
+    show(`Usages of ${symbol}`, model.formatUsages(payload));
+  });
   register('aletheore.refreshFindings', async (target) => {
     await refreshFindings(target);
   });
@@ -248,6 +306,11 @@ async function tool<T>(target: Target, name: string, args: Record<string, unknow
       // client and any concurrent requests on it are kept.
       throw new NoScanError();
     }
+    if (isNoIndexToolError(error)) {
+      // A tool that reads the code graph index without an index yet gets the
+      // same scan prompt instead of a raw error or stack trace.
+      throw new NoIndexError();
+    }
     throw error;
   }
 }
@@ -256,6 +319,13 @@ class NoScanError extends Error {
   constructor() {
     super(model.NO_SCAN_MESSAGE);
     this.name = 'NoScanError';
+  }
+}
+
+class NoIndexError extends Error {
+  constructor() {
+    super(model.NO_INDEX_MESSAGE);
+    this.name = 'NoIndexError';
   }
 }
 
@@ -273,6 +343,32 @@ async function showCalls(target: Target, direction: 'callers' | 'callees'): Prom
     direction,
   });
   show(direction === 'callers' ? `Callers of ${symbol}` : `Callees of ${symbol}`, model.formatCalls(payload, direction));
+}
+
+async function explainSymbol(target: Target): Promise<void> {
+  const symbol = await symbolAtCursor();
+  if (!symbol) {
+    void vscode.window.showInformationMessage(
+      'Place the cursor on a function, method or class to ask Aletheore to explain it.',
+    );
+    return;
+  }
+  const payload = await fetchExplain(target, symbol);
+  show(`Explain ${symbol}`, model.formatExplain(payload));
+}
+
+async function fetchExplain(target: Target, symbol: string): Promise<model.ExplainPayload> {
+  const scoped = !symbol.includes(':') && target.relPath ? `${target.relPath}:${symbol}` : symbol;
+  try {
+    return await tool<model.ExplainPayload>(target, 'aletheore_explain', { symbol: scoped });
+  } catch (error) {
+    // When the cursor is on a call to a symbol defined in another file, retry
+    // without the current file prefix so the index can still resolve it.
+    if (scoped !== symbol && error instanceof McpToolError && !(error instanceof McpTransportError)) {
+      return tool<model.ExplainPayload>(target, 'aletheore_explain', { symbol });
+    }
+    throw error;
+  }
 }
 
 /** `Class.method` for a method, the plain name for a top-level symbol. */
@@ -427,20 +523,28 @@ function show(title: string, lines: string[]): void {
   output.show(true);
 }
 
+async function offerScan(message: string, target: Target): Promise<void> {
+  const action = await vscode.window.showInformationMessage(message, 'Scan now');
+  if (action === 'Scan now') {
+    try {
+      await scan(target);
+      await refreshFindings(target);
+    } catch (scanError) {
+      await report(scanError, target);
+    }
+  }
+}
+
 async function report(error: unknown, target: Target): Promise<void> {
   if (error instanceof NoScanError) {
     // Told once per repository per session, whichever path noticed first: the
     // save handler should not repeat what a command already said.
     noScanNotified.add(target.repoPath);
-    const action = await vscode.window.showInformationMessage(model.NO_SCAN_MESSAGE, 'Scan now');
-    if (action === 'Scan now') {
-      try {
-        await scan(target);
-        await refreshFindings(target);
-      } catch (scanError) {
-        await report(scanError, target);
-      }
-    }
+    await offerScan(model.NO_SCAN_MESSAGE, target);
+    return;
+  }
+  if (error instanceof NoIndexError) {
+    await offerScan(model.NO_INDEX_MESSAGE, target);
     return;
   }
   if (error instanceof UntrustedWorkspaceError) {

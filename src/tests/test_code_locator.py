@@ -274,3 +274,27 @@ def test_identifier_at_scan_window_boundary_keeps_its_preceding_character(tmp_pa
     later_line = "\n" * (safe_end - 1) + " " + identifier + "\n"
     path.write_text(later_line + "\n" * code_locator._FILE_SCAN_CHARS)
     assert list(code_locator._iter_identifier_hits(path, [identifier])) == [(safe_end, identifier)]
+
+def test_locate_path_mention_requires_segment_boundary(tmp_path):
+    files = {
+        "src/app.py": "def run_app():\n    return 1\n",
+        "src/webapp.py": "def run_webapp():\n    return 2\n",
+        "src/whatsapp.py": "def run_whatsapp():\n    return 3\n",
+    }
+    repo = make_repo(tmp_path, files)
+    cands = locate("check src/app.py and app.py", repo, modules_for(files), all_words=True)
+    assert [c.path for c in cands] == ["src/app.py"]
+    assert cands[0].path_hit is True
+
+
+def test_locate_path_mention_keeps_the_dot_of_a_dot_folder_or_file(tmp_path):
+    files = {".github/scripts/build.py": "x = 1\n", ".eslintrc.js": "y\n", "src/app.py": "z = 1\n"}
+    repo = make_repo(tmp_path, files)
+    for mention, path in (
+        (".github/scripts/build.py", ".github/scripts/build.py"),
+        ("./.github/scripts/build.py", ".github/scripts/build.py"),
+        (".eslintrc.js", ".eslintrc.js"),
+        ("../src/app.py", "src/app.py"),
+        ("/src/app.py", "src/app.py"),
+    ):
+        assert [c.path for c in locate(f"fix {mention}", repo, modules_for(files)) if c.path_hit] == [path], mention

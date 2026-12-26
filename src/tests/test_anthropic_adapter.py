@@ -547,3 +547,22 @@ def test_invoke_releases_reservation_when_a_round_has_no_usage(mock_anthropic_cl
         adapter.invoke("audit this repo", cwd=str(repo))
 
     assert len(released) == len(responses)
+
+
+@patch("anthropic.Anthropic")
+def test_invoke_calls_on_usage_once_per_round_with_real_totals(mock_anthropic_class, tmp_path):
+    repo = _make_repo_with_evidence(tmp_path, {"repository": {"modules": []}})
+    mock_client = MagicMock()
+    mock_anthropic_class.return_value = mock_client
+    responses = _write_all_sections_then_finish_responses()
+    for response in responses:
+        response.usage.input_tokens = 120
+        response.usage.output_tokens = 30
+    mock_client.messages.create.side_effect = responses
+
+    usage_calls = []
+    adapter = _adapter(tmp_path, on_usage=lambda inp, out: usage_calls.append((inp, out)))
+    with patch("aletheore.adapters.anthropic_native.get_api_key", return_value="sk-ant-test"):
+        adapter.invoke("audit this repo", cwd=str(repo))
+
+    assert usage_calls == [(120, 30)] * len(responses)

@@ -9,9 +9,7 @@ in one call, so it does not need to be re-derived with grep plus a read per hit.
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +17,7 @@ from pathlib import Path
 from aletheore.call_edges.store import language_for
 from aletheore.fuzzy import close_matches
 from aletheore.safe_io import read_text_or_none
+from aletheore.git_exec import git_executable
 from aletheore.scope_filter import normalize_under
 from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 
@@ -72,12 +71,11 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
     `-z` NUL-delimits the pathname field, so a colon inside the path itself (legal on POSIX filesystems) can no
     longer be mistaken for the field separator. git versions differ on whether the line-number/text separator
     that follows is also NUL'd or stays a colon, so both are accepted here rather than assuming one."""
-    # Bandit B607: pass the path shutil.which just resolved, not a bare "git" - same pattern as
-    # credentials.py's icacls resolution and search_index.py's ollama/sh resolution.
-    git = shutil.which("git")
-    if not git:
+    # Use absolute PATH entries only so an untrusted scanned repo cannot shadow `git` via cwd or relative PATH.
+    try:
+        git = git_executable(absolute_path_only=True)
+    except FileNotFoundError:
         return None
-    git = os.path.abspath(git)
     try:
         result = subprocess.run(
             [git, "grep", "-n", "-w", "-I", "-F", "-z", "-e", symbol],
@@ -98,7 +96,7 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
             continue
         match = _GIT_GREP_Z_LINE.match(rest)
         if match:
-            out.append((path, int(match.group(1)), match.group(2)))
+            out.append((path, int(match.group(1)), match.group(2).rstrip("\r")))
     return out
 
 

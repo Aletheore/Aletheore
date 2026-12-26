@@ -287,3 +287,44 @@ def test_hash_memo_survives_a_concurrent_eviction_between_lookup_and_recency_bum
 
     assert file_cache.content_hashes([path])[path] == expected
 
+
+def test_content_hashes_is_thread_safe_under_concurrent_eviction(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(file_cache, "_HASH_MEMO_MAX_ENTRIES", 2)
+    file_cache._hash_memo.clear()
+    files = []
+    for i in range(6):
+        p = tmp_path / f"f{i}.py"
+        p.write_text(f"val = {i}\n", encoding="utf-8")
+        files.append(p)
+    expected = {p: file_cache._hash_one(p) for p in files}
+
+    def worker(_idx: int):
+        for _ in range(15):
+            got = file_cache.content_hashes(files)
+            assert got == expected
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(worker, range(6)))
+
+    assert len(file_cache._hash_memo) <= 2
+
+
+def test_file_cache_closes_connection_when_schema_setup_fails(tmp_path, monkeypatch):
+    import sqlite3
+
+    closed = {"called": False}
+
+    class _FakeConn:
+        def execute(self, *_a, **_k):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        def close(self):
+            closed["called"] = True
+
+    monkeypatch.setattr(file_cache.sqlite3, "connect", lambda *_a, **_k: _FakeConn())
+    with pytest.raises(sqlite3.OperationalError):
+        file_cache.FileCache(tmp_path / "broken.db")
+    assert closed["called"] is True
+

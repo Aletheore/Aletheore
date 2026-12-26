@@ -357,6 +357,8 @@ def _carry_forward_skipped_analysis(evidence: dict, repo_path: Path) -> None:
     if previous_high_risk is not None:
         evidence.setdefault("git", {})["high_risk_files"] = previous_high_risk
 
+    _carry_forward_call_rescues(evidence, previous, repo_path)
+
     previous_security = previous.get("security") or {}
     previous_vulnerabilities = previous_security.get("dependency_vulnerabilities")
     if previous_vulnerabilities and previous_vulnerabilities.get("checked"):
@@ -392,6 +394,31 @@ def _carry_forward_skipped_analysis(evidence: dict, repo_path: Path) -> None:
         current_secrets = evidence.setdefault("security", {}).setdefault("secrets", {})
         current_secrets["history_findings"] = previous_secrets.get("history_findings", [])
         current_secrets["history_scanned_commits"] = previous_history_scanned_commits
+
+
+def _carry_forward_call_rescues(evidence: dict, previous: dict, repo_path: Path) -> None:
+    """A rebuild maps no call edges, so it reports again the files the last full scan found to be called.
+    Keep that answer while the file it was called from still exists."""
+    current = evidence.get("dead_code")
+    before = previous.get("dead_code") or {}
+    if not current:
+        return
+
+    def still_there(at: str) -> bool:
+        return (repo_path / at.rsplit(":", 1)[0]).is_file()
+
+    called = {e["path"]: e for e in before.get("reachable_by_call", []) if still_there(e["called_from"])}
+    inferred = {e["path"]: e["inferred_caller"] for e in before.get("unreachable_modules", [])
+                if "inferred_caller" in e and still_there(e["inferred_caller"])}
+    kept, rescued = [], []
+    for entry in current.get("unreachable_modules", []):
+        path = entry["path"]
+        if path in called:
+            rescued.append(called[path])
+        else:
+            kept.append({**entry, "inferred_caller": inferred[path]} if path in inferred else entry)
+    current["unreachable_modules"] = kept
+    current["reachable_by_call"] = sorted(rescued, key=lambda e: e["path"])
 
 
 def rebuild(

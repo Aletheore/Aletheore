@@ -254,6 +254,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_layer_violations",
         "aletheore_dead_code",
         "aletheore_hotspots",
+        "aletheore_decisions",
         "aletheore_database",
         "aletheore_infrastructure",
         "aletheore_environment_variables",
@@ -294,7 +295,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 53
+    assert len(names) == 54
     assert "aletheore_answer" not in names
 
 
@@ -2738,6 +2739,9 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # The full profile now also includes the permission-gated DAST tool and its
 # bounded target/request parameters.
 FULL_PROFILE_DEFINITION_CHAR_BUDGET = 32_000
+# aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
+# aletheore_decisions adds one more tool, 53 in all: 30,271 characters measured with the symbol blast radius description.
+# The decisions target argument is described: 30,332 measured.
 
 
 async def _full_profile_tools(tmp_path):
@@ -2791,6 +2795,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_branch": {"target": "no/such/module.py"},
     "aletheore_calls": {"file": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
     "aletheore_cluster": {"target": "no/such/module.py"},
+    "aletheore_decisions": {"target": "no/such/module.py"},
     "aletheore_environment_variables": {"target": "NONEXISTENT_ENV_XYZ"},
     "aletheore_http_clients": {"target": "/nonexistent/endpoint/xyz"},
     "aletheore_find_evidence_for_dependency": {"dependency": "nonexistent-pkg-xyz"},
@@ -2834,7 +2839,6 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
     "aletheore_find_external_skills": "network skill search tool",
     "aletheore_find_skill": "task-description matcher, not a repo target lookup",
-    "aletheore_dast": "live DAST against a base_url (network)",
     "aletheore_healthcheck": "live HTTP healthcheck against a base_url (network)",
     "aletheore_hotspots": "repo-wide hotspots summary without a target parameter",
     "aletheore_index": "builds semantic search index for the repo",

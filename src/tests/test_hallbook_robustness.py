@@ -434,6 +434,20 @@ def test_unknown_category_is_an_error_with_the_valid_ones(monkeypatch):
     assert runner.invoke(app, ["hallbook", "list", "--category", "custom"]).exit_code == 0
 
 
+def test_hallbook_errors_are_printed_to_stderr():
+    result = runner.invoke(app, ["hallbook", "list", "--category", "nope"])
+    assert result.exit_code == 1
+    assert "unknown category 'nope'" in result.stderr
+    assert "unknown category" not in result.stdout
+
+
+def test_hallbook_hook_with_a_bad_mode_prints_the_error_to_stderr():
+    result = runner.invoke(app, ["hallbook", "hook", "--mode", "nope"])
+    assert result.exit_code == 2
+    assert "error: unknown mode 'nope'; use one of:" in result.stderr
+    assert result.stdout == ""
+
+
 def test_add_help_documents_both_arguments():
     out = runner.invoke(app, ["hallbook", "add", "--help"]).output
     assert "letters, digits" in out and "64" in out and "markdown" in out and "frontmatter" in out

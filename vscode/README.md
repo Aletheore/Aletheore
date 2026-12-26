@@ -7,18 +7,22 @@ analysis.
 | Feature | Command | Transport |
 | --- | --- | --- |
 | Dependents of this file | `Aletheore: Show Dependents of This File` | MCP `aletheore_imported_by` |
+| Blast radius of this file | `Aletheore: Show Blast Radius` | MCP `aletheore_get_blast_radius` |
 | Tests for this file | `Aletheore: Show Tests for This File` | CLI `aletheore tests-for --json` |
+| Function facts for this file | `Aletheore: Show Function Facts for This File` | CLI `aletheore facts --json` |
 | Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
+| Usages of the symbol under the cursor | `Aletheore: Show Usages of Symbol Under Cursor` | CLI `aletheore usages --json` |
+| Explain the symbol under the cursor | `Aletheore: Explain Symbol Under Cursor` | MCP `aletheore_explain` |
 | Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
 
-Why MCP for four of the five: the server returns structured answers (path
-lists, call edges with `from`/`to`/`confidence`, findings with severity and
-line), so nothing parses the CLI's human-readable text. `tests-for` has no MCP
-tool yet, and its `--json` output is the same data the text report renders from.
+Why MCP for six of the nine: the server returns structured answers (path
+lists, call edges with `from`/`to`/`confidence`, symbol explanations with
+callers/callees/tests, findings with severity and line), so nothing parses the
+CLI's human-readable text. `tests-for`, `facts`, and `usages` have no MCP tool
+yet, and their `--json` output is the same data the text reports render from.
 
-`tests-for --json` is not in a release yet: 0.17.0 is the latest, so this command
-needs the next release after 0.17.0 (or a checkout of `master`). A CLI without
+`tests-for --json` requires Aletheore **0.18.0** or newer. A CLI without
 the flag gets "update Aletheore" instead of a parse error. The command costs
 about 400–600 ms (420–580 ms p50 in the benchmark), because the extension runs
 the CLI as a subprocess: that is process start, not analysis.
@@ -38,6 +42,10 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
   scan command. A save says the same once per repository and session, and never
   starts a scan. A scan that scan-on-open starts refreshes the active file's findings when
   it finishes.
+- `Aletheore: Explain Symbol Under Cursor` reads the code graph index built by
+  `aletheore scan`. With no code graph index (or an empty one), the server's
+  error reaches you as a readable message offering **Scan now**, never a stack
+  trace.
 
 Findings are those of the last `aletheore scan`, not of the text you are
 editing. After each refresh the Aletheore output channel gives the time of that
