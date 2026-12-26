@@ -40,6 +40,82 @@ def test_java_graph_does_not_treat_constant_helper_as_request_source(tmp_path):
     assert java_graph_xss_findings(tmp_path) == []
 
 
+def test_java_graph_does_not_propagate_taint_through_proven_constant_helper_return(tmp_path):
+    _repo(tmp_path, "return request.getParameter(key);")
+    (tmp_path / "ConstantOutput.java").write_text(
+        "package sample;\n"
+        "class ConstantOutput {\n"
+        " static String clean(String value) {\n"
+        "  String ignored = value; String fixed = \"fixed\"; return fixed;\n"
+        " }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            "response.getWriter().println(value);",
+            "String output = ConstantOutput.clean(value); response.getWriter().println(output);",
+        ),
+        encoding="utf-8",
+    )
+
+    assert java_graph_xss_findings(tmp_path) == []
+
+
+def test_java_graph_keeps_taint_through_helper_that_returns_its_parameter(tmp_path):
+    _repo(tmp_path, "return request.getParameter(key);")
+    (tmp_path / "Echo.java").write_text(
+        "package sample;\n"
+        "class Echo {\n"
+        " static String pass(String value) { return value; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            "response.getWriter().println(value);",
+            "String output = Echo.pass(value); response.getWriter().println(output);",
+        ),
+        encoding="utf-8",
+    )
+
+    findings = java_graph_xss_findings(tmp_path)
+
+    assert [(item["check_id"], item["start"]["line"]) for item in findings] == [
+        ("java-xss-taint", 7)
+    ]
+
+
+def test_java_graph_keeps_taint_through_helper_collection_mutation(tmp_path):
+    _repo(tmp_path, "return request.getParameter(key);")
+    (tmp_path / "CollectionEcho.java").write_text(
+        "package sample;\n"
+        "class CollectionEcho {\n"
+        " static String pass(String value) {\n"
+        "  java.util.List<String> values = new java.util.ArrayList<>();\n"
+        "  values.add(value); return values.get(0);\n"
+        " }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    handler = tmp_path / "Handler.java"
+    handler.write_text(
+        handler.read_text(encoding="utf-8").replace(
+            "response.getWriter().println(value);",
+            "String output = CollectionEcho.pass(value); response.getWriter().println(output);",
+        ),
+        encoding="utf-8",
+    )
+
+    findings = java_graph_xss_findings(tmp_path)
+
+    assert [(item["check_id"], item["start"]["line"]) for item in findings] == [
+        ("java-xss-taint", 7)
+    ]
+
+
 def test_java_graph_does_not_report_request_value_without_response_sink(tmp_path):
     _repo(tmp_path, "return request.getParameter(key);")
     handler = tmp_path / "Handler.java"

@@ -175,9 +175,16 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             return True
         if _helper_returns_safe_literal_map_value(method, source, parameters):
             return True
+        returns = [node for node in _walk(method) if node.type == "return_statement" and node.named_children]
+        if returns and _helper_return_is_independent_of_parameters(method, parameters, returns):
+            # Do not carry a caller's request taint through a helper unless
+            # that argument can reach one of its returns. Other source-return
+            # edges are still analyzed independently. The dependency walk is
+            # a may-flow union across writes, so overwrites can keep a hint
+            # alive but cannot erase a possible parameter-to-return flow.
+            return True
         cookie_source = "getCookies(" in _text(source, method) and "getValue(" in _text(source, method)
         dead = _dead_assignments(method, source, cookie_source, parameters)
-        returns = [node for node in _walk(method) if node.type == "return_statement" and node.named_children]
         if len(returns) != 1:
             return False
         returned = _identifier(returns[0].named_children[0])
@@ -193,6 +200,49 @@ def java_graph_xss_findings(repo_path: Path) -> list[dict]:
             )
             for name, branch_end, branch_line in dead
         )
+
+    def _helper_return_is_independent_of_parameters(
+        method: Node,
+        parameters: set[str],
+        returns: list[Node],
+    ) -> bool:
+        if any(
+            node.type in {"method_invocation", "object_creation_expression", "array_access", "field_access"}
+            for node in _walk(method)
+        ):
+            # Mutating containers and opaque calls can carry values without
+            # appearing as assignments. Existing list/map proofs handle their
+            # narrowly modelled cases; all other such helpers stay unknown.
+            return False
+        dependencies: dict[str, set[str]] = {name: {name} for name in parameters}
+        assignments = _assignment_pairs(method)
+        changed = True
+        while changed:
+            changed = False
+            for name, expression in assignments:
+                stack = [expression]
+                names: set[str] = set()
+                while stack:
+                    current = stack.pop()
+                    if current.type == "identifier":
+                        names.add(current.text.decode("utf-8", errors="replace"))
+                    stack.extend(_children(current))
+                propagated = set().union(*(dependencies.get(item, set()) for item in names))
+                target = dependencies.setdefault(name, set())
+                before = len(target)
+                target.update(propagated)
+                changed |= len(target) != before
+
+        for returned in returns:
+            stack = [returned.named_children[0]]
+            while stack:
+                current = stack.pop()
+                if current.type == "identifier":
+                    name = current.text.decode("utf-8", errors="replace")
+                    if dependencies.get(name):
+                        return False
+                stack.extend(_children(current))
+        return True
 
     sanitizer_call_sites = {
         (edge.caller_file, edge.caller, edge.line)
