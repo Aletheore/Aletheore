@@ -899,6 +899,7 @@ class GuardAnalysis:
         # A macro can replace even a standard-library call. Conservatively
         # reject an earlier define; a later directive cannot affect this use.
         prefix = self.source[:use.start_byte]
+        prefix = re.sub(rb"\\\r?\n", b"", prefix)
         if re.search(rb"^\s*#\s*define\s+strcmp\b", prefix, re.MULTILINE):
             return False
         root = self.function.node
