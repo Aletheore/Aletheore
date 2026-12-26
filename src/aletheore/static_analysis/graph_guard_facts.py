@@ -909,7 +909,7 @@ class GuardAnalysis:
 
     def _c_cpp_uses_standard_strcmp(self) -> bool:
         """Require a standard string header and no local declaration that shadows strcmp."""
-        if re.search(rb"^\\s*#\\s*include\\s*[<\\\"](?:string\\.h|cstring)[>\\\"]", self.source, re.MULTILINE) is None:
+        if re.search(rb"^\s*#\s*include\s*[<\"](?:string\.h|cstring)[>\"]", self.source, re.MULTILINE) is None:
             return False
         root = self.function.node
         while root.parent is not None:
