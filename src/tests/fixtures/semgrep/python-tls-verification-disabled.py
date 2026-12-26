@@ -1,5 +1,8 @@
 import httpx
 import requests
+import ssl
+import urllib3
+from urllib3 import HTTPSConnectionPool, PoolManager
 
 
 def disabled(url):
@@ -20,3 +23,31 @@ def disabled_session(session):
 
 def verified(url):
     return requests.get(url, verify=True)  # ok: python-tls-verification-disabled
+
+
+def urllib3_unverified_pool():
+    return urllib3.PoolManager(cert_reqs=ssl.CERT_NONE)  # ruleid: python-tls-verification-disabled
+
+
+def urllib3_unverified_https_pool():
+    return urllib3.HTTPSConnectionPool("example.test", cert_reqs=ssl.CERT_NONE)  # ruleid: python-tls-verification-disabled
+
+
+def imported_unverified_pool():
+    return PoolManager(cert_reqs=ssl.CERT_NONE)  # ruleid: python-tls-verification-disabled
+
+
+def imported_unverified_https_pool():
+    return HTTPSConnectionPool("example.test", cert_reqs=ssl.CERT_NONE)  # ruleid: python-tls-verification-disabled
+
+
+def unverified_ssl_context():
+    return ssl._create_unverified_context()  # ruleid: python-tls-verification-disabled
+
+
+def verified_urllib3_pool():
+    return urllib3.PoolManager(cert_reqs=ssl.CERT_REQUIRED)  # ok: python-tls-verification-disabled
+
+
+def verified_ssl_context():
+    return ssl.create_default_context()  # ok: python-tls-verification-disabled

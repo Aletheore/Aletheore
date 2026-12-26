@@ -17,3 +17,12 @@ rules:
       - pattern: httpx.$CLIENT(..., verify=False, ...)
       - pattern: aiohttp.TCPConnector(..., ssl=False, ...)
       - pattern: $SESSION.verify = False
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: urllib3.PoolManager(..., cert_reqs=ssl.CERT_NONE, ...)
+      - pattern: urllib3.HTTPSConnectionPool(..., cert_reqs=ssl.CERT_NONE, ...)
+      - patterns:
+          - pattern: PoolManager(..., cert_reqs=ssl.CERT_NONE, ...)
+          - pattern-inside: from urllib3 import PoolManager
+      - patterns:
+          - pattern: HTTPSConnectionPool(..., cert_reqs=ssl.CERT_NONE, ...)
+          - pattern-inside: from urllib3 import HTTPSConnectionPool

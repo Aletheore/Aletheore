@@ -8838,3 +8838,10 @@ filters are modeled.
 - Extended the CWE-295 empty-callback rule to anonymous `X509ExtendedTrustManager` implementations, including the socket and engine `checkServerTrusted` overloads and the two-argument overload inherited from the base API.
 - The fixture contains three unsafe empty overloads and three fail-closed `CertificateException` controls. Semgrep 1.177.0 found all three unsafe sites and no fail-closed controls, with one rule and one Java file scanned and no scan errors.
 - This remains a narrow structural check; it does not infer custom validation delegated through helpers or non-empty callbacks.
+
+
+### Python urllib3 and ssl verification bypasses (2026-12-26)
+
+- Extended the existing CWE-295 Python TLS rule to cover urllib3 `PoolManager` and `HTTPSConnectionPool` configured with `ssl.CERT_NONE`, including direct and explicit imported names, plus `ssl._create_unverified_context()`.
+- Added positive fixtures for each bypass and safe controls for `ssl.CERT_REQUIRED` and `ssl.create_default_context()`. A focused Semgrep 1.177.0 replay found all five unsafe forms and no safe controls, with no errors or skipped rules.
+- This remains explicit API-shape coverage; dynamically assembled SSL contexts and helper-return aliases need graph-backed flow modeling.
