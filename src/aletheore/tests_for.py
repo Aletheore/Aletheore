@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from aletheore.fuzzy import close_matches
-from aletheore.call_edges.store import language_for, stored_edges
+from aletheore.call_edges.store import carried_note, language_for, stored_edges
 from aletheore.mocha_spec import DEFAULT_SPEC_PATH, mocha_default_extensions
 from aletheore.scope_filter import ignored_test_patterns, resolve_target
 
@@ -365,6 +365,7 @@ def tests_for_data(
         "tests": [{"path": p, "signals": labels[p], "call_hops": calls.get(p)} for p in everything],
         "coverage": {
             "changed_since_scan": _files_changed_since_scan(repo_path, [target, *everything], evidence.get("scanned_at")),
+            "calls_from_scan": index.section.get("carried_from"),
         },
         "not_covered": ignored_test_patterns(repo_path),
         # test files that name something in the target without calling it (subclass it, annotate with it, hand it on)
@@ -429,6 +430,8 @@ def tests_for_report(
 
     if not data["all"]:
         none_found = f"No test file imports {target} (directly or transitively) or matches its naming convention."
+        if (carried := carried_note(evidence)) and data["signals"]["call_graph_state"] == "ok":
+            none_found += f" Note: {carried}."
         if blind:
             none_found += " That does not mean it is untested: " + blind_note
         if summary_only:
@@ -505,6 +508,7 @@ def tests_for_report(
         f"Coverage: {data['signals']['direct_imports']} found via direct import, {data['signals']['naming']} via filename convention "
         f"(test_{stem}, {stem}_test, {stem}_spec, {stem}.test, {stem}.spec, {stem}Test, {stem}Tests), {call_note}, {transitive_note}. Not tracked: tests that reach this file only through a "
         f"fixture, a dynamic import, or a parametrize id that never names it or matches its filename. {fresh}."
+        + (f" Note: {carried}." if (carried := carried_note(evidence)) and call_state == "ok" else "")
         + (f" {blind_note}" if blind_note else "")
     )
     return "\n".join(lines)

@@ -893,3 +893,16 @@ def test_push_key_is_only_used_up_by_a_real_upload(tmp_path, monkeypatch):
     _fake_case_server(monkeypatch, [], puts=puts)
     skill_hub_sync.pull_merge_custom_skills()
     assert puts == {"alpha": "text"}
+
+
+def test_pull_and_is_newer_handle_mixed_naive_and_aware_timestamps(tmp_path, monkeypatch):
+    assert skill_hub_sync._is_newer("2026-01-02T00:00:00+00:00", "2026-01-01T00:00:00") is True
+    assert skill_hub_sync._is_newer("2026-01-01T00:00:00", "2026-01-02T00:00:00Z") is False
+
+    _case_setup(tmp_path, monkeypatch)
+    _fake_case_server(monkeypatch, [
+        {"name": "Review", "updated_at": "2026-01-02T00:00:00+00:00"},
+        {"name": "review", "updated_at": "2026-01-01T00:00:00"},
+    ])
+    skill_hub_sync.pull_merge_custom_skills()
+    assert skill_hub.list_custom_skill_names() == ["Review"]

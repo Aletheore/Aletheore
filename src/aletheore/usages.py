@@ -14,7 +14,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from aletheore.call_edges.store import language_for
+from aletheore.call_edges.store import carried_note, language_for
 from aletheore.fuzzy import close_matches
 from aletheore.git_exec import git_executable, git_grep_commands
 from aletheore.scope_filter import normalize_under
@@ -407,6 +407,7 @@ def usages_data(
                 "truncated": bool(call_graph.get("truncated")),
                 "source": edge_source,
                 "failed_languages": list(call_graph.get("failed_languages") or []),
+                "carried_from": call_graph.get("carried_from"),
                 "by_language": {k: v for k, v in by_language.items() if k in ok_languages},
             },
         },
@@ -518,6 +519,7 @@ def usages_report(
         "that need a receiver's type to resolve, and renamed imports may not be resolved; they appear under the "
         f"textual matches (found by {search_method}), which also include comments, strings and docstrings, "
         f"and any unrelated symbol that happens to share this exact name in another scope. {fresh[0].upper()}{fresh[1:]}."
+        + (f" Note: {carried}." if (carried := carried_note(evidence)) else "")
         + (" References (a base class, a type annotation, a function or class handed on as a value) come from the same "
            "scan's code graph index and are listed apart from calls." if any(g.get("references") is not None for g in groups) else "")
     )

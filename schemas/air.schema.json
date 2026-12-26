@@ -518,6 +518,9 @@
         },
         "call_graph": {
           "properties": {
+            "carried_from": {
+              "type": "string"
+            },
             "checked": {
               "type": "boolean"
             },
