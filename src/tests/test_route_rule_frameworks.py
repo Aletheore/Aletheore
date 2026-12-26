@@ -1670,3 +1670,11 @@ class PlainController implements \Countable
     assert eps["/b"]["handler"] == "App\\Controller\\B@c"
     assert eps["/odd"]["handler"] == "[$controller,'c']"
     assert "parent" in eps["/user/list"]["note"]
+
+
+def test_reitit_nested_routes_after_siblings_or_middleware_do_not_emit_unprefixed_duplicates():
+    from aletheore.more_text_routes import _reitit
+
+    routes = '["/api" {:middleware [[wrap-auth]]} ["/users" {:get list}] ["/users/:id" {:delete rm}]]'
+    got = [(e["method"], e["path"]) for e in _reitit(routes, "w.clj")]
+    assert got == [("GET", "/api/users"), ("DELETE", "/api/users/{id}")]
