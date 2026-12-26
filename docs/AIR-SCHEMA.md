@@ -68,8 +68,14 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.24`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.26`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
+
+Version `0.26.0` declares optional `method` and `client` on entries in
+`repository.http_clients.coverage.unresolved_calls`. Python extraction records
+a method when known (or `null` if dynamic), and the static client/call name
+when available. Older entries and other languages may omit these fields.
+Unresolved entries do not contain a resolved URL or prove execution.
 
 ## Migration rules
 
@@ -134,6 +140,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.26.0` | Declared optional Python unresolved HTTP call evidence: `method` (string or null) and `client` (static call name). Older additive minors remain readable. |
 | `0.25.0` | Added optional `repository.call_graph.carried_from`: the `scanned_at` of the full scan the calls were read in, set when a quick rescan (`aletheore watch`, the MCP server's watcher) kept that scan's call graph. Edges of files and symbols that are gone are dropped and lines follow functions that moved; calls added or removed since are not known. |
 | `0.24.0` | Added optional `repository.dead_code.reachable_by_call`: files that nothing imports but a resolved or exact call reaches from a file in use, each with the call site. They are no longer in `unreachable_modules`. A finding whose only callers are inferred stays and carries `inferred_caller`. |
 | `0.23.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |

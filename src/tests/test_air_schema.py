@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "32b5286278ac0bdb"
-EXPECTED_EVIDENCE_VERSION = "0.25.0"
+EXPECTED_SCHEMA_FINGERPRINT = "b6a5ddcb82d07cdb"
+EXPECTED_EVIDENCE_VERSION = "0.26.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -252,3 +252,20 @@ def test_published_schema_file_matches_the_module():
     published = Path(__file__).resolve().parents[2] / "schemas" / "air.schema.json"
     assert published.exists(), f"{published} is missing - regenerate it from AIR_JSON_SCHEMA"
     assert json.loads(published.read_text()) == AIR_JSON_SCHEMA
+
+
+def test_http_client_unresolved_metadata_is_optional_and_typed():
+    evidence = _valid_evidence()
+    http_clients = {
+        "checked": True, "routes_checked": True, "calls": [], "matches": [],
+        "coverage": {"unresolved_calls": [
+            {"file": "app.py", "line": 2, "reason": "dynamic or unsupported URL"},
+            {"method": "GET", "client": "get", "reason": "dynamic or unsupported URL"},
+            {"method": None, "client": "request"},
+        ]},
+    }
+    evidence["repository"]["http_clients"] = http_clients
+    assert validate_evidence(evidence, deep=True) == []
+    http_clients["coverage"]["unresolved_calls"][1]["method"] = 7
+    assert any("unresolved_calls" in error and "method" in error
+               for error in validate_evidence(evidence, deep=True))

@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
 - Fixed: the MCP `aletheore_search` tool's `path_glob` reads `**` as any number of folders. `src/**/*.py` searched only files exactly one folder below `src`, without saying the rest was left out. `{a,b}`, a folder name and paths with brackets such as `app/[id]/*` work too.
 - Fixed: file and folder arguments written as `./src/app.py` or as an absolute path work in every query. `query secrets` and `query ownership` answered that there was nothing, and blast radius, symbol path and import cycle answers were wrong.
 - Fixed: `aletheore locate` and `usages` find code in files not yet added to git, and no longer lose their results when git is set to `color.ui=always`.

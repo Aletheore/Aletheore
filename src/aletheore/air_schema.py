@@ -271,7 +271,10 @@ AIR_JSON_SCHEMA: dict = {
                                        "truncated": _BOOL, "total": _INT, "total_is_lower_bound": _BOOL, "contract_drift": _ANY_OBJECT},
                                       required=["checked", "endpoints"]),
                 "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST,
-                                       "websocket_calls": _ANY_LIST, "websocket_matches": _ANY_LIST, "coverage": _ANY_OBJECT},
+                                       "websocket_calls": _ANY_LIST, "websocket_matches": _ANY_LIST,
+                                       "coverage": _obj({"unresolved_calls": _arr(_obj({
+                                           "method": {"type": ["string", "null"]}, "client": _STR,
+                                       }, required=[]))}, required=[])},
                                       required=["checked", "routes_checked", "calls", "matches", "coverage"]),
                 "api_protocol_clients": _obj({"checked": _BOOL, "grpc_calls": _ANY_LIST, "grpc_matches": _ANY_LIST,
                                                "graphql_calls": _ANY_LIST, "graphql_matches": _ANY_LIST,

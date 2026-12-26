@@ -196,7 +196,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "http-clients", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "client-calls", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes", "decisions"],
     "Evidence": [
         "coverage",
@@ -1215,6 +1215,7 @@ _QUERY_TARGET_HINTS = {
     "environment-variables": "an exact setting name; omit for all settings",
     "column-use": "a database column as TABLE.COLUMN, e.g. users.email",
     "http-clients": "an exact source file or route path; omit for all HTTP evidence",
+    "client-calls": "an exact source file or route path; omit for all HTTP evidence",
 }
 
 

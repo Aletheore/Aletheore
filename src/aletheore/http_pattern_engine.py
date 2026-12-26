@@ -522,6 +522,19 @@ def _collect_constants(root: Any, language: str) -> dict[str, Any]:
     }
 
 
+def _python_literal_mappings(root: Any) -> frozenset[str]:
+    """Unambiguous literal dictionaries, not merely mapping-like names."""
+    assignments: dict[str, list[bool]] = {}
+    for node in _walk(root):
+        if node.type != "assignment":
+            continue
+        target, value = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if target is not None and target.type == "identifier":
+            assignments.setdefault(_text(target), []).append(
+                value is not None and value.type in {"dictionary", "dictionary_comprehension"})
+    return frozenset(name for name, values in assignments.items() if values == [True])
+
+
 _CLIENT_CLASSES = {"AsyncClient", "Client", "Session", "ClientSession", "PoolManager", "HTTPConnection", "HTTPSConnection"}
 _HTTP_CLIENT_MODULES = {"httpx", "requests", "aiohttp", "urllib3", "urllib", "http"}
 
@@ -694,6 +707,7 @@ class _FileExtractor:
         self.http_imports = bool(imports & _HTTP_CLIENT_MODULES) and language == "python"
         #: Receiver tokens bound in this file to an HTTP library client (see run()).
         self.http_clients: frozenset[str] = frozenset()
+        self.python_mappings: frozenset[str] = frozenset()
         self.resolver = _Resolver({})
         self.symbol: str | None = None  # enclosing symbol of the call being visited
         self.parent: Any = None  # parent node of the call being visited
@@ -920,9 +934,13 @@ class _FileExtractor:
                 parts = self.resolver.parts(target)
                 rendered = _render(parts)
                 client = self._http_client(receiver, name)
-                if _path_shaped(parts):
+                if self._dict_get(name, token, positional, keywords) or (
+                    self.language == "python" and name == "get" and receiver in self.python_mappings and not typed
+                ):
+                    pass  # A mapping key may be shaped like a URL.
+                elif _path_shaped(parts):
                     self._http(call, name.upper(), target, client, known=http_receiver)
-                elif not http_receiver or self._dict_get(name, token, positional, keywords):
+                elif not http_receiver:
                     # `cache.get("k")`, Python `x.get(key, default)`: a mapping read.
                     pass
                 elif rendered is None:
@@ -1071,6 +1089,8 @@ class _FileExtractor:
     def run(self, root: Any) -> FileResult:
         self.resolver = _Resolver(_collect_constants(root, self.language))
         self.http_clients = _collect_http_clients(root, self.http_imports)
+        if self.language == "python":
+            self.python_mappings = _python_literal_mappings(root)
         call_type = "call" if self.language == "python" else "call_expression"
         for node, parent, symbol in walk_with_symbols(root):
             # A call inside a parse error is not a reliable reading of anything.
