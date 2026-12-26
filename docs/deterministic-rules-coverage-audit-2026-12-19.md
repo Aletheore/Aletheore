@@ -8901,3 +8901,12 @@ filters are modeled.
 - Native Rust path taint now suppresses a candidate only when `root.join(input)` is canonicalized and a fail-closed `starts_with(&root)` check dominates the sink. It supports rejection before the sink and a sink inside the checked branch with a terminal alternative.
 - Root taint and candidate/root reassignment prevent suppression. Missing candidate canonicalization and non-dominating checks remain findings.
 - Shared-model, Rust path, and existing filesystem-path regressions: **104 passed**; Ruff and Python compilation passed. The proof does not model filesystem changes between canonicalization and use or path checks hidden in helper methods.
+
+
+
+### Go lexical path guard proof (2026-12-26)
+
+- The native Go graph now traces a filesystem sink through one local standard-library `filepath.Join` assignment to the untrusted path component.
+- A CWE-22 candidate is suppressed only when standard-library `filepath.IsLocal` checks that exact component, the rejection branch returns, the check and sink share a block with the check first, and the checked input/candidate are not overwritten before use. Import aliases are resolved; non-terminating or later checks, different values, shadowed packages, and reassignment remain findings.
+- `filepath.IsLocal` is lexical and does not account for symlinks. This proof covers lexical traversal through absolute or parent-relative input; it does not establish symlink confinement or filesystem race safety.
+- Full Go graph-taint suite: **105 passed**. Ruff and Python compilation passed.

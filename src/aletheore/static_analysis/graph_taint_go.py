@@ -36,7 +36,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
-    is_sensitive_request_source,
+    is_sensitive_request_source, is_path_containment_guard,
     request_source_text,
 )
 
@@ -498,9 +498,189 @@ def _go_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     paths = args[:2] if method_name in {"Rename", "Link"} else args[1:2] if method_name == "Symlink" else args[:1]
     return any(
         not (path.type == "call_expression" and _go_is_path_sanitizer(path, function.source))
-        and (_go_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        and _go_path_expr_is_tainted(function, path, tainted, call)
         for path in paths
     )
+
+
+def _go_path_expr_is_tainted(function: _Function, path, tainted: set[str], sink) -> bool:
+    if _go_is_source(path, function.source):
+        return True
+    input_names, tracked_names = _go_path_input_names(function, path, tainted, sink)
+    if not input_names:
+        return _contains_identifier(path, function.source, tainted)
+    return not all(
+        _go_path_has_containment_guard(function, name, sink, tracked_names)
+        for name in input_names
+    )
+
+
+def _go_path_input_names(function: _Function, path, tainted: set[str], sink) -> tuple[set[str], set[str]]:
+    """Trace a sink path through one local filepath.Join to its untrusted component."""
+    source = function.source
+    tracked: set[str] = set()
+    candidates = []
+    if path.type == "identifier":
+        name = _text(source, path)
+        tracked.add(name)
+        prior = [
+            item for item in function.assignments
+            if item.start_byte < sink.start_byte
+            and item.child_by_field_name("left") is not None
+            and _text(source, item.child_by_field_name("left")) == name
+        ]
+        if prior:
+            assignment = prior[-1]
+            right = assignment.child_by_field_name("right")
+            if right is not None and right.type == "expression_list" and len(right.named_children) == 1:
+                right = right.named_children[0]
+            if right is not None and right.type == "call_expression" and _go_is_filepath_join(function, right):
+                candidates.extend(_go_arguments(right))
+            elif right is not None and right.type == "identifier":
+                candidates.append(right)
+            else:
+                candidates.append(path)
+        else:
+            candidates.append(path)
+    elif path.type == "call_expression" and _go_is_filepath_join(function, path):
+        candidates.extend(_go_arguments(path))
+    else:
+        candidates.append(path)
+
+    inputs = set()
+    for candidate in candidates:
+        for node in _walk(candidate):
+            if node.type != "identifier":
+                continue
+            name = _text(source, node)
+            if name in tainted:
+                inputs.add(name)
+    return inputs, tracked | inputs
+
+
+def _go_path_has_containment_guard(function: _Function, value_name: str, sink, tracked_names: set[str]) -> bool:
+    """Prove a same-block fail-closed filepath.IsLocal check protects this sink."""
+    if not is_path_containment_guard("go", "IsLocal"):
+        return False
+    for control in _walk(function.node):
+        if control.type != "if_statement" or control.start_byte >= sink.start_byte:
+            continue
+        condition = control.child_by_field_name("condition")
+        if condition is None:
+            continue
+        normalized = re.sub(r"\s+", "", _text(function.source, condition))
+        match = re.fullmatch(r"!([A-Za-z_]\w*)\.IsLocal\(([A-Za-z_]\w*)\)", normalized)
+        if match is None:
+            continue
+        package_name, checked_name = match.groups()
+        if checked_name != value_name or not _go_imported_filepath_is_local(function, package_name):
+            continue
+        consequence = control.child_by_field_name("body")
+        if not _go_go_block_terminates(function, consequence):
+            continue
+        container = control.parent
+        if (
+            container is None or container.type != "block"
+            or not container.start_byte <= sink.start_byte < container.end_byte
+            or control.end_byte >= sink.start_byte
+        ):
+            continue
+        established = set(function.parameters)
+        for assignment in function.assignments:
+            if assignment.start_byte >= control.start_byte:
+                continue
+            left = assignment.child_by_field_name("left")
+            if left is not None:
+                established.update(
+                    node_text for node in _walk(left)
+                    if node.type == "identifier"
+                    for node_text in [_text(function.source, node)]
+                )
+        changed = False
+        for assignment in function.assignments:
+            if assignment.start_byte <= control.end_byte or assignment.start_byte >= sink.start_byte:
+                continue
+            left = assignment.child_by_field_name("left")
+            if left is not None and any(
+                node.type == "identifier"
+                and _text(function.source, node) in tracked_names
+                and _text(function.source, node) in established
+                for node in _walk(left)
+            ):
+                changed = True
+                break
+        if not changed:
+            return True
+    return False
+
+
+def _go_go_block_terminates(function: _Function, node) -> bool:
+    if node is None:
+        return False
+    if node.type == "return_statement":
+        return True
+    if node.type == "block" and node.named_children:
+        return _go_go_block_terminates(function, node.named_children[-1])
+    return False
+
+
+def _go_is_filepath_join(function: _Function, call) -> bool:
+    target = call.child_by_field_name("function")
+    if target is None or target.type != "selector_expression":
+        return False
+    receiver = target.child_by_field_name("operand")
+    method = target.child_by_field_name("field")
+    return (
+        receiver is not None and method is not None
+        and _text(function.source, method) == "Join"
+        and _go_imported_filepath_is_local(function, _text(function.source, receiver))
+    )
+
+
+def _go_imported_filepath_is_local(function: _Function, package_name: str) -> bool:
+    """Resolve filepath APIs to the standard-library path/filepath import."""
+    root = function.node
+    while root.parent is not None:
+        root = root.parent
+    imported = set()
+    for declaration in root.named_children:
+        if declaration.type != "import_declaration":
+            continue
+        for spec in declaration.named_children:
+            if spec.type != "import_spec":
+                continue
+            path_node = spec.child_by_field_name("path")
+            if path_node is None:
+                continue
+            import_path = _text(function.source, path_node).strip(chr(34) + chr(96))
+            alias_node = spec.child_by_field_name("name")
+            bound = _text(function.source, alias_node) if alias_node is not None else import_path.rsplit("/", 1)[-1]
+            if bound == package_name:
+                imported.add(import_path)
+    if imported != {"path/filepath"} or package_name in function.parameters:
+        return False
+    body = function.node.child_by_field_name("body")
+    for node in _walk(body) if body is not None else ():
+        if node.type in {"short_var_declaration", "assignment_statement", "assignment"}:
+            left = node.child_by_field_name("left")
+            if left is not None and any(
+                item.type == "identifier" and _text(function.source, item) == package_name
+                for item in _walk(left)
+            ):
+                return False
+        elif node.type == "var_spec" and any(
+            _text(function.source, item) == package_name
+            for item in node.children_by_field_name("name")
+        ):
+            return False
+        elif node.type == "range_clause":
+            left = node.child_by_field_name("left")
+            if left is not None and any(
+                item.type == "identifier" and _text(function.source, item) == package_name
+                for item in _walk(left)
+            ):
+                return False
+    return True
 
 
 def _go_imported_filesystem_sink(function: _Function, package_name: str, method_name: str) -> bool:
