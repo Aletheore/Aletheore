@@ -180,9 +180,9 @@ def test_match_dependency_markers_matches_pip_and_npm():
     from aletheore.scanner.detect import _match_dependency_markers
 
     pip_lines = [("sqlalchemy", "sqlalchemy==2.0.0", "requirements.txt")]
-    npm_deps = {"Prisma": "^5.0.0"}
+    npm_lines = [("prisma", "Prisma@^5.0.0", "package.json")]
     matches = _match_dependency_markers(
-        {"sqlalchemy": "sqlalchemy"}, {"prisma": "prisma"}, pip_lines, npm_deps
+        {"sqlalchemy": "sqlalchemy"}, {"prisma": "prisma"}, pip_lines, npm_lines
     )
     names = {m["name"] for m in matches}
     assert names == {"sqlalchemy", "prisma"}
@@ -302,6 +302,51 @@ def test_detect_languages_does_not_descend_into_a_symlinked_directory_outside_th
     languages = detect_languages(repo)
     by_name = {entry["name"]: entry for entry in languages}
     assert by_name["python"]["file_count"] == 1
+
+
+def _write(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def test_dependencies_of_every_package_in_a_monorepo_are_read(tmp_path):
+    _write(tmp_path, {
+        "backend/requirements.txt": "django==4.2\nopenai==1.0\n",
+        "services/api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["fastapi>=0.110", "sqlalchemy>=2"]\n',
+        "apps/web/package.json": '{"dependencies": {"react": "18.2.0", "@prisma/client": "5.0.0"}}',
+    })
+    assert detect_frameworks(tmp_path) == [
+        {"name": "django", "evidence": "backend/requirements.txt:django==4.2"},
+        {"name": "fastapi", "evidence": "services/api/pyproject.toml:fastapi>=0.110"},
+        {"name": "react", "evidence": "apps/web/package.json:react@18.2.0"},
+    ]
+    assert [p["name"] for p in detect_ai_usage(tmp_path)["providers"]] == ["openai"]
+    assert {o["name"] for o in detect_database(tmp_path)["orm_frameworks"]} == {"django-orm", "sqlalchemy", "prisma"}
+
+
+def test_a_framework_used_by_many_packages_is_listed_once_at_the_shallowest(tmp_path):
+    _write(tmp_path, {
+        "package.json": '{"dependencies": {"react": "18.0.0"}}',
+        "apps/a/package.json": '{"dependencies": {"react": "17.0.0", "vue": "3.0.0"}}',
+        "apps/b/package.json": '{"dependencies": {"react": "17.0.0", "vue": "3.1.0"}}',
+    })
+    assert detect_frameworks(tmp_path) == [
+        {"name": "react", "evidence": "package.json:react@18.0.0"},
+        {"name": "vue", "evidence": "apps/a/package.json:vue@3.0.0"},
+    ]
+
+
+def test_dependencies_of_examples_tests_and_installed_packages_are_not_the_projects(tmp_path):
+    _write(tmp_path, {
+        "requirements.txt": "flask==3.0\n",
+        "examples/chat/requirements.txt": "django==4.2\n",
+        "tests/app/package.json": '{"dependencies": {"vue": "3.0.0"}}',
+        "docs/requirements.txt": "fastapi\n",
+        "web/node_modules/x/package.json": '{"dependencies": {"express": "4.0.0"}}',
+        "vendor/lib/package.json": '{"dependencies": {"next": "14.0.0"}}',
+    })
+    assert [f["name"] for f in detect_frameworks(tmp_path)] == ["flask"]
 
 
 def test_detect_ai_usage_finds_a_provider_in_requirements_txt(tmp_path):
@@ -1133,6 +1178,29 @@ def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
     (tmp_path / "src/node_modules/pkg/index.js").write_text("module.exports = 1\n")
     (tmp_path / "src/a.js").write_text("var a = 1;\n")
     assert _scanned_paths(tmp_path) == ["src/a.js"]
+
+
+def test_package_manifests_respect_exclusions_the_cap_and_depth_across_ecosystems(tmp_path, monkeypatch):
+    from aletheore import manifests
+    from aletheore.scanner.detect import detect_frameworks
+
+    for rel, text in {
+        "services/api/requirements.txt": "fastapi==0.1\n",
+        "web/package.json": '{"dependencies": {"express": "1", "fastapi": "2"}}',
+        "services/api/extra/requirements.txt": "express==1\n",
+        "examples/a/requirements.txt": "django\n",
+        "examples/b/requirements.txt": "django\n",
+        "skip/requirements.txt": "flask\n",
+        "skip/pyproject.toml": "[project]\nname='x'\n",
+        ".aletheore.json": '{"ignored_paths": ["skip/requirements.txt"]}',
+    }.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    monkeypatch.setattr(manifests, "MAX_MANIFEST_DIRS", 5)
+    manifests.clear_manifest_cache()
+    found = {f["evidence"].split(":")[0] for f in detect_frameworks(tmp_path)}
+    assert found == {"web/package.json", "services/api/requirements.txt"}  # express: the shallower one
 
 
 def test_frameworks_are_found_however_the_requirement_is_written(tmp_path):
