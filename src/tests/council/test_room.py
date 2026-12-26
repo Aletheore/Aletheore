@@ -153,3 +153,12 @@ def test_remote_rooms_give_agents_the_council_tools_through_a_localhost_broker(t
         assert "COUNCIL_STORE" not in env and "tok" not in {v for k, v in env.items() if k != "COUNCIL_BROKER_TOKEN"}
     finally:
         room.close_brokers()
+
+
+def test_mcp_config_rejects_path_traversal_outside_mcp_dir(room):
+    sentinel = room.state_dir / "escaped.json"
+    sentinel.write_text('{"keep": true}', encoding="utf-8")
+    for bad_id in ("../../escaped", "../escaped", "sub/agent", "..\\escaped", "."):
+        with pytest.raises(ValueError):
+            room._mcp_config("alice", bad_id)
+    assert sentinel.read_text(encoding="utf-8") == '{"keep": true}'
