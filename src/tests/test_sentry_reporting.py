@@ -21,7 +21,7 @@ def _reset_sentry_client():
     yield
     # Global SDK state (sentry_sdk.init sets a process-wide client) must
     # not leak into whichever test runs next.
-    sentry_sdk.init(dsn=None)
+    sentry_sdk.get_global_scope().set_client(None)
 
 
 @pytest.fixture

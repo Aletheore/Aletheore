@@ -29,7 +29,7 @@ def sent(monkeypatch):
     sentry_sdk.get_client().transport = capture
     monkeypatch.setattr(crash_reports, "_last_report", {})
     yield capture.events
-    sentry_sdk.init(dsn=None)
+    sentry_sdk.get_global_scope().set_client(None)
 
 
 def fail():
