@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: `impact`, `usages`, `tests-for` and the MCP calls and change-impact tools keep their callers after an edit during `aletheore watch` or an MCP session. The first automatic rescan used to drop the call graph, so a function with callers was shown with none until the next full scan. The calls now stay from that full scan, follow functions that moved, and the answer says how old they are.
 - Added: `aletheore query column-use TABLE.COLUMN` and the `aletheore_column_use` MCP tool list the code that uses a database column, in Django, SQLAlchemy, Rails and Laravel. On eight apps not used to write the rules, 98 of 99 sampled lines were right. See `docs/column-use.md`.
 - Added: `aletheore impact --diff --check-columns` lists code that still uses a column the change drops or renames. Off by default: 10 of 33 reports were real problems when measured.
 - Fixed: the database map no longer keeps a Django foreign key column after the field is removed or renamed, and reads more of the ways Rails and Laravel migrations drop columns. The rollback half of an SQL migration is no longer applied.
