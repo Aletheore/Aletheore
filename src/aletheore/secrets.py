@@ -536,15 +536,15 @@ _KEY_ARMOR_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s")
 _KEY_ARMOR_MAX_HEADERS = 10
 
 
-def _private_key_header_has_no_body(lines: list[str], header_line_no: int) -> bool:
-    """header_line_no is the 1-indexed line the header itself matched on;
+def _private_key_header_has_no_body(lines: list[str], header_line_no: int, header_end: int) -> bool:
+    """header_line_no is the 1-indexed line the header itself matched on,
+    and header_end the column where the match ends;
     lines is the full file, 0-indexed - so lines[header_line_no:] is
     everything after it."""
     # JSON and .env files hold the whole key on one line, with its line breaks written as "\\n".
     # Sliced, not split: this runs once per header, and one generated line can hold thousands.
     header_line = lines[header_line_no - 1]
-    start = header_line.find("-----BEGIN ") + len("-----BEGIN ")
-    if _KEY_BODY_RUN_RE.search(header_line[start : start + _KEY_BODY_SAME_LINE_CHARS]):
+    if _KEY_BODY_RUN_RE.search(header_line[header_end : header_end + _KEY_BODY_SAME_LINE_CHARS]):
         return False
     checked = 0
     armor_headers = 0
@@ -787,7 +787,7 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                 if (
                     not likely_placeholder
                     and pattern_name == "private_key_header"
-                    and _private_key_header_has_no_body(lines, line_no)
+                    and _private_key_header_has_no_body(lines, line_no, match.end())
                 ):
                     likely_placeholder = True
                 findings.append(

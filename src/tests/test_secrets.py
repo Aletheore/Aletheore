@@ -1415,6 +1415,21 @@ def test_find_secrets_keeps_a_private_key_stored_on_one_line(tmp_path, name, tex
     assert [f["likely_placeholder"] for f in findings] == [False]
 
 
+def test_find_secrets_judges_each_one_line_key_by_the_text_after_its_own_header(tmp_path):
+    certificate = f"-----BEGIN CERTIFICATE-----\\n{_ONE_LINE_KEY_BODY}\\n-----END CERTIFICATE-----"
+    empty_key = "-----BEGIN PRIVATE KEY-----\\n-----END PRIVATE KEY-----"
+    real_key = f"-----BEGIN PRIVATE KEY-----\\n{_ONE_LINE_KEY_BODY}\\n-----END PRIVATE KEY-----"
+    (tmp_path / "a.json").write_text(f'{{"cert": "{certificate}", "key": "{empty_key}"}}\n')
+    (tmp_path / "b.json").write_text(f'{{"example": "{empty_key}", "pad": "{"x " * 150}", "key": "{real_key}"}}\n')
+
+    placeholders = {
+        path: [f["likely_placeholder"] for f in find_secrets(tmp_path)["findings"] if f["path"] == path and f["pattern"] == "private_key_header"]
+        for path in ("a.json", "b.json")
+    }
+
+    assert placeholders == {"a.json": [True], "b.json": [True, False]}
+
+
 def test_find_secrets_still_flags_one_line_header_and_footer_with_no_key_between(tmp_path):
     (tmp_path / "pem.py").write_text('return "-----BEGIN PRIVATE KEY-----\\n" + body + "\\n-----END PRIVATE KEY-----\\n"\n')
 
