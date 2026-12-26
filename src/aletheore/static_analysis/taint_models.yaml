@@ -1481,6 +1481,7 @@ runtime_models:
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req)\s*\.\s*(?:getParameter|getHeader)\s*\(']
     numeric-sanitizers: [parseInt, parseLong, parseShort, parseByte, parseDouble, parseFloat, valueOf]
     path-sanitizers: [getFileName]
+    path-containment-guards: [startsWith]
     html-sanitizers: [Encode.forHtml, HtmlUtils.htmlEscape, org.apache.commons.lang.StringEscapeUtils.escapeHtml, StringEscapeUtils.escapeHtml4, ESAPI.encoder().encodeForHTML]
     ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
     header-log-sanitizers: [replace, replaceAll]
@@ -1545,6 +1546,7 @@ runtime_models:
     ktor: ['\bcall\s*\.\s*request\s*\.\s*(?:queryParameters|headers)\b', '\bcall\s*\.\s*receive\s*(?:<[^>]+>)?\s*\(']
     spring: ['@(?:RequestParam|PathVariable|RequestBody|RequestHeader)\b', '\b(?:request|req|httpRequest)\s*\.\s*(?:getParameter|getParameterValues|getHeader|getQueryString|getInputStream|getReader)\s*\(']
     path-sanitizers: [name]
+    path-containment-guards: [startsWith]
     html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
     header-log-sanitizers: [replace]
   swift:

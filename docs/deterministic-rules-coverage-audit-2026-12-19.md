@@ -8890,3 +8890,8 @@ filters are modeled.
 - Native Kotlin path taint now suppresses a candidate only when a typed `Path` is built by normalizing `root.resolve(input)`, and a fail-closed `startsWith(root)` check dominates the sink. It supports both a rejecting guard before the sink and a sink inside the checked branch with a terminal alternative.
 - Root taint and candidate/root reassignment prevent suppression. Missing normalization and non-dominating checks remain findings.
 - Five new Kotlin graph regressions passed, covering both safe branch forms and unsafe normalization, dominance, and overwrite controls. Ruff and Python compilation passed. Symlink races, filesystem changes, helper-hidden checks, and untyped/custom path abstractions remain outside this bounded proof.
+
+### Shared Java and Kotlin path guard model (2026-12-26)
+
+- Added Java and Kotlin `startsWith` containment checks to the shared per-language taint model and routed both native graph proofs through that registry. Python's existing `is_relative_to` and `commonpath` entries remain in the same model.
+- Shared model, Java path graph, and Kotlin containment suites: **115 passed**. Ruff and Python compilation passed.

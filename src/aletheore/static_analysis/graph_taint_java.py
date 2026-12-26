@@ -33,7 +33,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_ldap_filter_sanitizer,
-    is_numeric_sanitizer, is_sensitive_request_source, request_source_text,
+    is_numeric_sanitizer, is_path_containment_guard, is_sensitive_request_source, request_source_text,
 )
 from aletheore.static_analysis.java_constant_branch import (
     finding_uses_only_proven_dead_java_input,
@@ -1224,7 +1224,7 @@ def _java_path_has_containment_guard(function: _Function, candidate_name: str, s
             continue
         condition_text = re.sub(r"\s+", "", _text(function.source, condition))
         match = re.fullmatch(r"(!?)([A-Za-z_$][\w$]*)\.startsWith\(([A-Za-z_$][\w$]*)\)", condition_text)
-        if match is None:
+        if match is None or not is_path_containment_guard("java", "startsWith"):
             continue
         negated, checked_name, root_name = match.groups()
         if checked_name != candidate_name:

@@ -32,7 +32,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
-    is_sensitive_request_source, request_source_text,
+    is_path_containment_guard, is_sensitive_request_source, request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
@@ -488,7 +488,7 @@ def _kotlin_path_has_containment_guard(function: _Function, candidate_name: str,
         condition, consequence = children[0], children[1]
         condition_text = re.sub(r"\s+", "", _text(function.source, condition))
         match = re.fullmatch(r"(!?)([A-Za-z_$][\w$]*)\.startsWith\(([A-Za-z_$][\w$]*)\)", condition_text)
-        if match is None:
+        if match is None or not is_path_containment_guard("kotlin", "startsWith"):
             continue
         negated, checked_name, root_name = match.groups()
         if checked_name != candidate_name or root_name in tainted or not _kotlin_declares_path(function, root_name):

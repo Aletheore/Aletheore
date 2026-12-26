@@ -244,9 +244,17 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
     assert is_html_sanitizer("swift", "SwiftSoup.clean")
 
 
-@pytest.mark.parametrize("name", ["is_relative_to", "commonpath"])
-def test_shared_python_path_containment_guard_models(name):
-    assert is_path_containment_guard("python", name)
+@pytest.mark.parametrize(
+    ("language", "name"),
+    [
+        ("python", "is_relative_to"),
+        ("python", "commonpath"),
+        ("java", "startsWith"),
+        ("kotlin", "startsWith"),
+    ],
+)
+def test_shared_path_containment_guard_models(language, name):
+    assert is_path_containment_guard(language, name)
 
 
 
