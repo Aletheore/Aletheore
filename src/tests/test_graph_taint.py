@@ -16245,7 +16245,7 @@ def test_c_cpp_cors_guard_does_not_trust_macro_shadowed_strcmp(tmp_path):
 def test_c_cpp_cors_guard_rejects_line_spliced_strcmp_macro(tmp_path):
     source = (
         "#include <string.h>\n"
-        "#define \\\n"
+        "#define " + chr(92) + "\\n"
         "strcmp(left, right) 0\n"
         "void handler(struct MHD_Connection *connection, struct MHD_Response *response) {\n"
         '  const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin");\n'
