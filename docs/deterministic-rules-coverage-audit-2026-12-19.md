@@ -9034,3 +9034,21 @@ verify the CWE-120 finding plus its CLI `request-input-to-buffer` source and
 sink evidence. The five focused cases passed; Ruff and `git diff --check`
 passed. This confirms these input forms and this helper shape, not general
 C++ buffer-safety recall.
+
+
+### Kotlin route-to-JNDI and LDAP flows (2026-12-26)
+
+The native Kotlin route graph now traces request-derived names to JNDI
+`lookup`, `lookupLink`, and `InitialContext.doLookup` calls across resolved
+files. It also traces request-derived LDAP filters into typed JNDI
+`DirContext`/`LdapContext` searches and modeled LDAP template receivers.
+Kotlin string interpolation is included in filter taint, while the shared
+per-language sanitizer registry recognizes `LdapEncoder.filterEncode` and
+keeps sanitized aliases quiet. Generic non-directory `search`/`lookup` calls
+and constant JNDI names remain controls.
+
+The six focused Kotlin JNDI/LDAP graph tests passed, including route-to-CLI
+category mapping and safe controls. Ruff, Python compilation, and manual
+positive/negative graph scenarios passed. These remain LOW-confidence native
+flow candidates; the tests confirm the covered entry points and modeled
+sanitizer, not all JNDI or LDAP APIs.
