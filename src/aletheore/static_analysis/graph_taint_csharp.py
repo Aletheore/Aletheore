@@ -33,7 +33,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer, is_numeric_sanitizer,
-    is_sensitive_request_source,
+    is_path_containment_guard, is_sensitive_request_source,
     request_source_text,
 )
 
@@ -491,8 +491,133 @@ def _csharp_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(
         not (path.type == "invocation_expression" and _csharp_is_path_sanitizer(path, function.source))
         and (_csharp_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        and not _csharp_path_is_proven_contained(function, path, call, tainted)
         for path in paths
     )
+
+
+def _csharp_path_is_proven_contained(function: _Function, sink_path, sink, tainted: set[str]) -> bool:
+    """Prove a fully-qualified Path.GetFullPath and boundary guard for the sink value."""
+    if sink_path.type == "argument" and sink_path.named_children:
+        sink_path = sink_path.named_children[0]
+    if sink_path.type != "identifier" or not is_path_containment_guard("csharp", "GetFullPath"):
+        return False
+    source = function.source
+    candidate_name = _text(source, sink_path)
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return False
+
+    def call_is(node, qualified_name: str) -> bool:
+        return (
+            node is not None and node.type == "invocation_expression"
+            and _text(source, node.child_by_field_name("function")).casefold() == qualified_name.casefold()
+        )
+
+    def assignment_parts(node):
+        if node.type == "variable_declarator":
+            children = node.named_children
+            return (children[0], children[-1]) if len(children) > 1 else (children[0] if children else None, None)
+        return node.child_by_field_name("left"), node.child_by_field_name("right")
+
+    def argument_value(node):
+        return node.named_children[0] if node.type == "argument" and node.named_children else node
+
+    def block_statement(node, block):
+        current = node
+        while current is not None and current.parent != block:
+            current = current.parent
+        return current if current is not None and current.parent == block else None
+
+    def terminal_exit(node):
+        if node is None:
+            return False
+        if node.type in {"return_statement", "throw_statement"}:
+            return True
+        return node.type == "block" and bool(node.named_children) and terminal_exit(node.named_children[-1])
+
+    assignments = [
+        node for node in _walk(body)
+        if node.type in {"variable_declarator", "assignment_expression"}
+    ]
+    for candidate_assignment in assignments:
+        candidate_left, candidate_right = assignment_parts(candidate_assignment)
+        if (
+            candidate_left is None or candidate_left.type != "identifier" or _text(source, candidate_left) != candidate_name
+            or not call_is(candidate_right, "System.IO.Path.GetFullPath")
+        ):
+            continue
+        candidate_args = _csharp_arguments(candidate_right)
+        candidate_expr = argument_value(candidate_args[0]) if len(candidate_args) == 1 else None
+        if not call_is(candidate_expr, "System.IO.Path.Combine"):
+            continue
+        combine_args = [argument_value(item) for item in _csharp_arguments(candidate_expr)]
+        if len(combine_args) < 2 or combine_args[0].type != "identifier":
+            continue
+        root_name = _text(source, combine_args[0])
+        if not any(_contains_identifier(arg, source, tainted) for arg in combine_args[1:]):
+            continue
+
+        root_assignments = []
+        for assignment in assignments:
+            left, right = assignment_parts(assignment)
+            if (
+                left is None or left.type != "identifier" or _text(source, left) != root_name
+                or not call_is(right, "System.IO.Path.GetFullPath")
+            ):
+                continue
+            args = _csharp_arguments(right)
+            value = argument_value(args[0]) if len(args) == 1 else None
+            if value is not None and value.type == "string_literal" and re.match(r'^"/(?:[^"\\]|\\.)*"$', _text(source, value)):
+                root_assignments.append(assignment)
+        prior_roots = [item for item in root_assignments if item.start_byte < candidate_assignment.start_byte]
+        if not prior_roots:
+            continue
+        root_assignment = max(prior_roots, key=lambda item: item.start_byte)
+
+        for guard in (node for node in _walk(body) if node.type == "if_statement"):
+            condition = guard.child_by_field_name("condition")
+            consequence = guard.child_by_field_name("consequence")
+            if condition is None or consequence is None or not terminal_exit(consequence):
+                continue
+            condition_text = re.sub(r"\s+", "", _text(source, condition))
+            prefix_guard = (
+                rf"!{re.escape(candidate_name)}\.StartsWith\("
+                rf"{re.escape(root_name)}\+System\.IO\.Path\.DirectorySeparatorChar,"
+                r"System\.StringComparison\.Ordinal\)"
+            )
+            if (
+                re.fullmatch(prefix_guard, condition_text) is None
+                or not is_path_containment_guard("csharp", "StartsWith")
+                or not is_path_containment_guard("csharp", "DirectorySeparatorChar")
+            ):
+                continue
+            block = guard.parent
+            if block != body or guard.end_byte >= sink.start_byte or not block.start_byte <= sink.start_byte < block.end_byte:
+                continue
+            if not (
+                block_statement(root_assignment, block)
+                and block_statement(candidate_assignment, block)
+                and block_statement(sink, block)
+                and root_assignment.end_byte <= candidate_assignment.start_byte <= guard.start_byte
+            ):
+                continue
+            changed = False
+            for assignment in assignments:
+                if not root_assignment.start_byte < assignment.start_byte < sink.start_byte:
+                    continue
+                left, _right = assignment_parts(assignment)
+                if left is None or left.type != "identifier":
+                    continue
+                changed_name = _text(source, left)
+                if changed_name == root_name or (
+                    changed_name == candidate_name and assignment.start_byte > candidate_assignment.start_byte
+                ):
+                    changed = True
+                    break
+            if not changed:
+                return True
+    return False
 
 
 def _csharp_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:

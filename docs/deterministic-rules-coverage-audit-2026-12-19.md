@@ -8923,6 +8923,11 @@ filters are modeled.
 - Tests retain candidates for prefix-only checks, missing root failure checks, non-terminating guards, root/candidate overwrites, and a weaker `&&` guard. Cross-file CLI integration confirms the safe flow is omitted. The complete graph-taint suite passed (**1,466 passed**); Ruff, Python compilation, and `git diff --check` passed.
 - This proof depends on the canonical path remaining stable between check and use; concurrent filesystem changes and checks hidden in helper methods are not proven safe.
 
+### C# full-path containment proof (2026-12-26)
+
+- The native C# route graph now suppresses a path candidate only when the exact sink variable comes from fully-qualified `System.IO.Path.GetFullPath(System.IO.Path.Combine(root, request_value))`, the root comes from a normalized absolute literal, and a terminating rejection checks the same candidate against `root + System.IO.Path.DirectorySeparatorChar` using `System.StringComparison.Ordinal`.
+- CLI regressions keep path flows for candidate/root overwrites, a prefix-only guard, case-insensitive comparison, and non-terminating rejection. The full graph-taint suite passed (**1,472 passed**); Ruff, Python compilation, and `git diff --check` passed. The proof is lexical and does not establish symlink confinement or race-free check/use behavior.
+
 ### Prove bounded C/C++ copies into local arrays (2026-12-26)
 
 The native C/C++ graph no longer treats a tainted memcpy, memmove, or bcopy as

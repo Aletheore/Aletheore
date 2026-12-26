@@ -8167,6 +8167,44 @@ def test_csharp_local_url_proof_does_not_escape_its_true_branch(tmp_path):
     assert finding["line"] == 4
 
 
+@pytest.mark.parametrize(
+    ("guard", "root_overwrite", "candidate_overwrite", "reject_action", "expected"),
+    [
+        ("candidate.StartsWith(root + System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)", "", "", "return;", False),
+        ("candidate.StartsWith(root + System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)", "", "candidate = name;", "return;", True),
+        ("candidate.StartsWith(root + System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)", "root = name;", "", "return;", True),
+        ("candidate.StartsWith(root, System.StringComparison.Ordinal)", "", "", "return;", True),
+        ("candidate.StartsWith(root + System.IO.Path.DirectorySeparatorChar, System.StringComparison.OrdinalIgnoreCase)", "", "", "return;", True),
+        ("candidate.StartsWith(root + System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)", "", "", "System.Console.WriteLine(\"reject\");", True),
+    ],
+)
+def test_csharp_graph_path_containment_proof_requires_exact_stable_guard(
+    tmp_path, guard, root_overwrite, candidate_overwrite, reject_action, expected,
+):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromRoute] string name) { '
+        'var root = System.IO.Path.GetFullPath("/srv/files"); '
+        f'{root_overwrite} '
+        'var candidate = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, name)); '
+        f'if (!{guard}) {reject_action} {candidate_overwrite} '
+        'System.IO.File.ReadAllText(candidate); } }',
+        encoding="utf-8",
+    )
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{name}"}]
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]),
+    )
+
+    path_findings = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    path_flows = [item for item in evidence["dataflow_paths"] if item.get("category") == "request-input-to-path-traversal"]
+    assert bool(path_findings) is expected
+    assert bool(path_flows) is expected
+    assert evidence["tools_skipped"] == []
+
+
 def test_csharp_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',
