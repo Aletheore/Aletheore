@@ -15993,6 +15993,72 @@ def test_cpp_graph_tracks_crow_credentialed_cors_origin_reflection(tmp_path, ori
     assert skipped == []
 
 
+@pytest.mark.parametrize(
+    "suffix,language,handler_prefix,helper,source_expr,expected",
+    [
+        (
+            ".c", "c",
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *origin = SOURCE_EXPR; set_cors(response, origin); }\n',
+            'void set_cors(struct MHD_Response *response, const char *origin) { '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            'MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin")',
+            True,
+        ),
+        (
+            ".c", "c",
+            'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
+            'const char *origin = SOURCE_EXPR; set_cors(response, origin); }\n',
+            'void set_cors(struct MHD_Response *response, const char *origin) { '
+            'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
+            'MHD_add_response_header(response, "Access-Control-Allow-Credentials", "true"); }\n',
+            'MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "Origin")',
+            False,
+        ),
+        (
+            ".cpp", "cpp",
+            'void handler(const crow::request& request, crow::response& response) { '
+            'auto origin = SOURCE_EXPR; set_cors(response, origin); }\n',
+            'void set_cors(crow::response& response, const std::string& origin) { '
+            'response.add_header("Access-Control-Allow-Origin", origin); '
+            'response.add_header("Access-Control-Allow-Credentials", "true"); }\n',
+            'request.get_header_value("Origin")',
+            True,
+        ),
+        (
+            ".cpp", "cpp",
+            'void handler(const crow::request& request, crow::response& response) { '
+            'auto origin = SOURCE_EXPR; set_cors(response, origin); }\n',
+            'void set_cors(crow::response& response, const std::string& origin) { '
+            'response.add_header("Access-Control-Allow-Origin", origin); '
+            'response.add_header("Access-Control-Allow-Credentials", "true"); }\n',
+            'request.url_params.get("Origin")',
+            False,
+        ),
+    ],
+)
+def test_c_cpp_graph_tracks_credentialed_cors_origin_through_helper(
+    tmp_path, suffix, language, handler_prefix, helper, source_expr, expected,
+):
+    handler = handler_prefix.replace("SOURCE_EXPR", source_expr)
+    repo = _c_repo(tmp_path, suffix, handler, helper)
+    result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, [language]))
+
+    cors = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
+    assert bool(cors) is expected, cors
+    if expected:
+        assert cors[0]["path"] == f"helper{suffix}"
+        assert cors[0]["cwe"] == ["CWE-942"]
+        path, = [item for item in result["dataflow_paths"] if item["rule_id"] == cors[0]["rule_id"]]
+        assert path["category"] == "request-input-to-cors-origin-reflection"
+        assert path["hops"][0]["bindings_complete"] is True
+    assert result["tools_skipped"] == []
+
+
+
 def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

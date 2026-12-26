@@ -8714,11 +8714,14 @@ deterministic Semgrep suite.
   `request-input-to-cors-origin-reflection` dataflow.
 - Positive and quiet controls cover C and C++ syntax, static origins, query
   parameters, fixed overwrites, two-step local Origin aliases, and credentials
-  enabled on a different response object. The C/C++ CORS and CLI mapping
-  selection passed (**77 tests**); the full graph-taint suite passed (**1,308
-  tests**); graph and Semgrep taint-model suites passed (**110 tests**).
-  Python compilation and `git diff --check` passed.
-- This remains same-function coverage. It does not prove response emission,
-  follow helper returns, model other C/C++ web frameworks, or prove
-  branch-sensitive allowlist dominance. Findings remain review candidates,
-  not confirmed vulnerabilities or held-out precision results.
+  enabled on a different response object. The native graph follows exact
+  request-Origin arguments into helper parameters; query and form values passed
+  through the same helpers stay quiet. Cross-file CLI paths assert complete
+  argument bindings. The C/C++ CORS and CLI mapping selection passed (**81
+  tests**); the full graph-taint suite passed (**1,312 tests**); graph and
+  Semgrep taint-model suites passed (**110 tests**). Python compilation and
+  `git diff --check` passed.
+- This does not prove response emission, follow helper returns, model other
+  C/C++ web frameworks, or prove branch-sensitive allowlist dominance.
+  Findings remain review candidates, not confirmed vulnerabilities or
+  held-out precision results.

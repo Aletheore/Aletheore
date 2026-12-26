@@ -3754,8 +3754,28 @@ def _c_header_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
     return False
 
 
-def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
-    """Match libmicrohttpd Origin reflection with credentials on one response.
+def _c_origin_names(function: dict) -> set[str]:
+    """Collect same-function aliases initialized from a modeled Origin header."""
+    source = function["source"]
+    names: set[str] = set()
+    for assignment in sorted(function["assignments"], key=lambda item: item.start_byte):
+        right = assignment.child_by_field_name("right") or assignment.child_by_field_name("value")
+        if right is None:
+            continue
+        left = assignment.child_by_field_name("left") or assignment.child_by_field_name("declarator")
+        ident = _decl_identifier(left)
+        if ident is None:
+            continue
+        expression = _text(source, right)
+        if _c_is_origin_source(expression) or (names and _contains(right, source, names)):
+            names.add(_text(source, ident))
+    return names
+
+
+def _c_cors_origin_sink_tainted(
+    function: dict, call, tainted: set[str], incoming_origin_names: set[str] | None = None,
+) -> bool:
+    """Match modeled C/C++ Origin reflection with credentials on one response.
 
     This intentionally requires the concrete libmicrohttpd header API and an
     explicit Origin lookup in the same function. It avoids turning arbitrary
@@ -3778,7 +3798,7 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
     if literal(args[origin_index]) != "access-control-allow-origin":
         return False
 
-    origin_names: set[str] = set()
+    origin_names: set[str] = set(incoming_origin_names or ())
     origin_lookup = re.compile(
         r"\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)",
         re.IGNORECASE,
@@ -3833,6 +3853,7 @@ def _c_cors_origin_sink_tainted(function: dict, call, tainted: set[str]) -> bool
         ):
             return True
     return False
+
 
 def _c_cpp_html_candidates(
     call_graph: CallGraph,
