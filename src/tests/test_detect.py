@@ -1133,3 +1133,27 @@ def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
     (tmp_path / "src/node_modules/pkg/index.js").write_text("module.exports = 1\n")
     (tmp_path / "src/a.js").write_text("var a = 1;\n")
     assert _scanned_paths(tmp_path) == ["src/a.js"]
+
+
+def test_frameworks_are_found_however_the_requirement_is_written(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "-r base.txt\n--index-url https://example.com/flask\n"
+        "django~=4.2\nuvicorn[standard]==0.30\nfastapi ; python_version > '3'\nFlask # web\n"
+    )
+    assert {f["name"] for f in detect_frameworks(tmp_path)} == {"django", "uvicorn", "fastapi", "flask"}
+
+
+def test_dependencies_are_found_however_pyproject_writes_them(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["openai<2", "mcp>1", "llama_index!=0.1", "Qdrant_Client (>=1)", "anthropic @ https://x/y.whl"]\n'
+    )
+    usage = detect_ai_usage(tmp_path)
+    assert {p["name"] for p in usage["providers"]} == {"openai", "anthropic"}
+    assert [m["name"] for m in usage["mcp"]] == ["mcp"]
+    assert [m["name"] for m in usage["orchestration"]] == ["llama-index"]
+    assert [m["name"] for m in usage["vector_stores"]] == ["qdrant"]
+
+
+def test_exported_variables_in_an_env_example_are_declared(tmp_path):
+    (tmp_path / ".env.example").write_text("export API_URL=x\nPORT=1\nnot a name=2\n")
+    assert [v["name"] for v in detect_environment_variables(tmp_path)["declared"]] == ["API_URL", "PORT"]
