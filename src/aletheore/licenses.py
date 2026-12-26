@@ -582,14 +582,42 @@ def _fetch_packagist_license(name: str, version: str, timeout: int) -> str | Non
     return None
 
 
+_NUGET_REGISTRATION_URL = "https://api.nuget.org/v3/registration5-semver1/"
+
+
+def _fetch_nuget_json(url: str, timeout: int) -> dict:
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout, context=_SSL_CONTEXT) as response:
+        return json.loads(response.read())
+
+
+def _nuget_release(version: str) -> tuple[int, ...] | None:
+    """(3, 1, 1, 0) from "3.1.1-dev-2", or None when it is not a plain numeric version."""
+    parts = version.split("-", 1)[0].split("+", 1)[0].split(".")
+    if not all(part.isdecimal() for part in parts):
+        return None
+    numbers = tuple(int(part) for part in parts)
+    return numbers + (0,) * (4 - len(numbers))
+
+
+def _nuget_page_may_hold(page: dict, version: str) -> bool:
+    # Pre-release suffixes are left out of the comparison, so two neighbouring pages can both qualify.
+    low, wanted, high = (_nuget_release(text) for text in (page.get("lower", ""), version, page.get("upper", "")))
+    if low is None or wanted is None or high is None:
+        return True
+    return low <= wanted <= high
+
+
 def _fetch_nuget_license(name: str, version: str, timeout: int) -> str | None:
-    request = urllib.request.Request(
-        f"https://api.nuget.org/v3/registration5-semver1/{name.lower()}/index.json"
-    )
-    with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
-        data = json.loads(response.read())
+    data = _fetch_nuget_json(f"{_NUGET_REGISTRATION_URL}{name.lower()}/index.json", timeout)
     for page in data.get("items", []):
-        for item in page.get("items", []):
+        items = page.get("items")
+        if items is None:
+            # A package with many versions: the index only links to its pages.
+            url = page.get("@id", "")
+            if not url.startswith(_NUGET_REGISTRATION_URL) or not _nuget_page_may_hold(page, version):
+                continue
+            items = _fetch_nuget_json(url, timeout).get("items", [])
+        for item in items:
             entry = item.get("catalogEntry", {})
             if entry.get("version") == version:
                 return entry.get("licenseExpression") or None
