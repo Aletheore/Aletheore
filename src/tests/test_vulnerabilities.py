@@ -320,6 +320,40 @@ def test_check_vulnerabilities_includes_go_pins(tmp_path):
     } in sent_body["queries"]
 
 
+def test_check_vulnerabilities_attaches_pypi_affected_imports(tmp_path, monkeypatch):
+    import aletheore.vulnerabilities as vulnerabilities
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("Pillow==10.0.0\\n", encoding="utf-8")
+    monkeypatch.setattr(
+        vulnerabilities,
+        "_query_batch",
+        lambda pins, timeout: [{"vulns": [{"id": "PYSEC-2026-1234"}]}],
+    )
+    monkeypatch.setattr(
+        vulnerabilities,
+        "_fetch_vuln_detail",
+        lambda _advisory_id, _timeout: {
+            "summary": "Affected image font loader",
+            "affected": [{
+                "package": {"name": "pillow", "ecosystem": "PyPI"},
+                "ecosystem_specific": {"imports": [
+                    {"attribute": "ImageFont", "modules": ["PIL"]}
+                ]},
+            }],
+        },
+    )
+
+    result = vulnerabilities.check_vulnerabilities(
+        repo, cache_path=tmp_path / "vulnerability-cache.json"
+    )
+
+    assert result["findings"][0]["pypi_affected_imports"] == [
+        {"module": "PIL", "attribute": "ImageFont", "symbol": "PIL.ImageFont"}
+    ]
+
+
 def test_parse_cargo_pins_reads_package_tables(tmp_path):
     from aletheore.vulnerabilities import _parse_cargo_pins
 
