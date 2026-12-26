@@ -125,6 +125,26 @@ def test_check_vulnerabilities_degrades_gracefully_on_network_failure(tmp_path):
     assert result["findings"] == []
 
 
+@pytest.mark.parametrize("body", [b"<html>login</html>", b"{}", b"[]", b'{"results": null}'])
+def test_check_vulnerabilities_degrades_gracefully_on_unreadable_reply(tmp_path, body):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("fastapi==0.100.0\n")
+    cache_path = tmp_path / "cache.json"
+    response = MagicMock()
+    response.read.return_value = body
+    response.__enter__.return_value = response
+    response.__exit__.return_value = False
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", return_value=response):
+        result = check_vulnerabilities(repo, cache_path=cache_path)
+
+    assert result["checked"] is False
+    assert "could not be read" in result["reason"]
+    assert result["findings"] == []
+    assert not cache_path.exists()
+
+
 def test_check_vulnerabilities_degrades_gracefully_when_a_manifest_read_fails(tmp_path):
     # Real gap found via audit: none of the _parse_*_pins() functions guard
     # their own read_text() against a manifest disappearing between its
