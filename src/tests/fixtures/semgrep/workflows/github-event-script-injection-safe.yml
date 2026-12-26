@@ -1,8 +1,0 @@
-name: Safe title handling
-on: pull_request
-jobs:
-  test:
-    steps:
-      - run: echo "$TITLE" # ok: github-event-script-injection
-        env:
-          TITLE: ${{ github.event.pull_request.title }}

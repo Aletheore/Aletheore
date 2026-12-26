@@ -8831,3 +8831,10 @@ filters are modeled.
 
 - Added a CWE-295 security rule for an empty `checkServerTrusted` method inside an anonymous `X509TrustManager`, including fully qualified type names. A callback that delegates validation or fails closed is a quiet control; a same-named method outside a trust manager is also quiet.
 - Semgrep 1.177.0 found both unsafe callback forms and no controls in the fixture (**2 findings, 1 file, no scan errors, skipped rules, or fixpoint timeouts**). The rule remains limited to explicit empty callbacks; inherited, aliased, or helper-based trust implementations require further model coverage.
+
+
+### Java extended trust-manager overloads (2026-12-26)
+
+- Extended the CWE-295 empty-callback rule to anonymous `X509ExtendedTrustManager` implementations, including the socket and engine `checkServerTrusted` overloads and the two-argument overload inherited from the base API.
+- The fixture contains three unsafe empty overloads and three fail-closed `CertificateException` controls. Semgrep 1.177.0 found all three unsafe sites and no fail-closed controls, with one rule and one Java file scanned and no scan errors.
+- This remains a narrow structural check; it does not infer custom validation delegated through helpers or non-empty callbacks.

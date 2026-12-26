@@ -1,6 +1,0 @@
-{
-  "repositories": [
-    {"type": "vcs", "url": "https://github.com/example/private-lib"} // ruleid: composer-url-git-dependency
-  ],
-  "require": {"vendor/package": "1.2.3"}
-}

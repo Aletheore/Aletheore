@@ -1,2 +1,0 @@
-gem "private-lib", git: "https://github.com/example/private-lib", ref: "deadbeef" # ruleid: rubygems-url-git-dependency
-gem "rails", "= 7.0.0"

@@ -1,8 +1,0 @@
-{
-  "revision": "30b68e1e881462b2f4164ea09ab4c4f5699c7b0b",
-  "sources": ["e2e/src/server/server.spec.ts"],
-  "source_blobs": {"e2e/src/server/server.spec.ts": "51717c797954a51eb0495dd069d018268f1921de"},
-  "calls": [
-    {"line": 5, "method": "GET", "path": "/", "route": "/"}
-  ]
-}

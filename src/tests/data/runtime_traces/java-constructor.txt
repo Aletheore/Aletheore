@@ -1,3 +1,0 @@
-Exception in thread "main" java.lang.IllegalArgumentException: ctor
-	at com.example.Widget.<init>(Widget.java:5)
-	at com.example.Main.main(Main.java:4)

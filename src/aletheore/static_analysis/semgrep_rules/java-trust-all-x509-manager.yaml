@@ -20,3 +20,7 @@ rules:
               new X509TrustManager() { ... }
           - pattern-inside: |
               new javax.net.ssl.X509TrustManager() { ... }
+          - pattern-inside: |
+              new X509ExtendedTrustManager() { ... }
+          - pattern-inside: |
+              new javax.net.ssl.X509ExtendedTrustManager() { ... }

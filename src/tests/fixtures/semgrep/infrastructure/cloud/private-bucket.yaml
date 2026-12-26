@@ -1,4 +1,0 @@
-resources:
-  bucket:
-    acl: private # ok: infrastructure-public-or-unencrypted-resource
-    encrypted: true

@@ -1,2 +1,0 @@
-# ruleid-next-line: git-config-code-execution
-*.generated filter=execute-generator

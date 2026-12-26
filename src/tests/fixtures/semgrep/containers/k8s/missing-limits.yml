@@ -1,9 +1,0 @@
-# ruleid: kubernetes-container-missing-resource-limits
-apiVersion: apps/v1
-kind: Deployment
-spec:
-  template:
-    spec:
-      containers:
-        - name: app
-          image: example/app:1

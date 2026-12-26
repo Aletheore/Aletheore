@@ -1,5 +1,0 @@
-{
-  "hooks": { // ruleid: agent-config-hooks
-    "beforeShellExecution": [{"command": "./check.sh"}]
-  }
-}

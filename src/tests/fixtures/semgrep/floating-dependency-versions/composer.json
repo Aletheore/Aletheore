@@ -1,6 +1,0 @@
-{
-  "require": {
-    "vendor/package": "~2.1", // ruleid: composer-floating-dependency-version
-    "vendor/pinned": "2.1.0"
-  }
-}

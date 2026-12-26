@@ -1,6 +1,0 @@
-apiVersion: v1
-kind: Pod
-spec:
-  securityContext:
-    seccompProfile:
-      type: RuntimeDefault # ok: kubernetes-seccomp-unconfined

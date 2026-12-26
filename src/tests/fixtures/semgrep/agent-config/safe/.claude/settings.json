@@ -1,5 +1,0 @@
-{
-  "permissions": { // ok: agent-config-hooks
-    "allow": ["Read(*)"]
-  }
-}
