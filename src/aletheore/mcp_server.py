@@ -854,6 +854,9 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         for name, kind in _TOOL_NAME_TO_QUERY_KIND.items()
         if only is None or name in only
     }
+    if only is None:
+        # Not an evidence query (it reads the repository itself), but its list is cut the same way.
+        pageable["aletheore_decisions"] = (None, True, False, "decisions")
     if pageable:
         _register_page_tool(mcp_instance, repo_path, pageable, query_budget_chars)
 
@@ -942,10 +945,15 @@ def _register_page_tool(mcp_instance: MCPServer, repo_path: Path, pageable: dict
         func, requires_target, optional_target, kind = entry
         if requires_target and not optional_target and not target:
             return _error_result({"error": f"{tool} needs a target: pass the same target you gave it"})
-        evidence = read_evidence(repo_path)
         try:
-            result = func(evidence, target if (requires_target or optional_target) else None)
-        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
+            if func is None:  # aletheore_decisions: needs no scan
+                from aletheore.decisions import find_decisions
+
+                result = find_decisions(repo_path, target)
+            else:
+                evidence = read_evidence(repo_path)
+                result = func(evidence, target if (requires_target or optional_target) else None)
+        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ValueError) as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(
             repo_path, result,
@@ -1133,9 +1141,11 @@ def _register_decisions_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         from aletheore.decisions import find_decisions
 
         try:
-            return _toon_result(find_decisions(repo_path, target))
+            result = find_decisions(repo_path, target)
         except ValueError as exc:
             return _error_result({"error": str(exc)})
+        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
+                               how_to_get_more=_how_to_page("aletheore_decisions", target))
 
 
 def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
