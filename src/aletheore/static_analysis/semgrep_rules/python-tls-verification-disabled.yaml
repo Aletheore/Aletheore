@@ -25,7 +25,7 @@ rules:
               regex: "^(?:PoolManager|HTTPSConnectionPool)$"
           - metavariable-regex:
               metavariable: $REQS
-              regex: '^(?:ssl\\.CERT_NONE|CERT_NONE|["'']CERT_NONE["'']|0)
+              regex: "^(?:ssl\\.CERT_NONE|CERT_NONE|\"CERT_NONE\"|'CERT_NONE'|0)$"
 
       - patterns:
           - pattern: $POOL(..., cert_reqs=$REQS, ...)
@@ -35,5 +35,5 @@ rules:
               regex: "^(?:PoolManager|HTTPSConnectionPool)$"
           - metavariable-regex:
               metavariable: $REQS
-              regex: '^(?:ssl\\.CERT_NONE|CERT_NONE|["'']CERT_NONE["'']|0)
+              regex: "^(?:ssl\\.CERT_NONE|CERT_NONE|\"CERT_NONE\"|'CERT_NONE'|0)$"
 
