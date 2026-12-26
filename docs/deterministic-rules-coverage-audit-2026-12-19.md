@@ -8700,3 +8700,21 @@ deterministic Semgrep suite.
 - This is development evidence on the inspected microbenchmark. It does not
   establish held-out or broad C/C++ repository precision and does not justify
   confidence promotion.
+
+
+### Native C/C++ credentialed CORS Origin reflection (2026-12-26)
+
+- Aletheore's native C/C++ graph now detects a libmicrohttpd request `Origin`
+  flowing into `Access-Control-Allow-Origin` when the same response also sets
+  `Access-Control-Allow-Credentials: true`. It reports CWE-942 as a LOW/INFO
+  candidate and maps the source and sink into CLI
+  `request-input-to-cors-origin-reflection` dataflow.
+- Positive and quiet controls cover C and C++ syntax, static origins, query
+  parameters, and credentials enabled on a different response object. The
+  focused C/C++ CORS and CLI mapping tests passed (**70 tests**); the full
+  graph-taint suite passed (**1,301 tests**). Python compilation and
+  `git diff --check` passed.
+- This is a same-function libmicrohttpd check. It does not prove that the
+  response is sent, follow helper returns, model other C/C++ web frameworks,
+  or prove branch-sensitive allowlist checks. It remains a review candidate,
+  not a confirmed vulnerability or held-out precision result.

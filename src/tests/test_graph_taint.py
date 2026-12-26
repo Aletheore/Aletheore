@@ -15656,9 +15656,9 @@ cleanup(sys + CLEANUP_OFFSET); APPEND_LATER system(sys); } return 0; }
     source = source.replace("CLEANUP_OFFSET", cleanup_offset).replace(
         "APPEND_LATER", "strcat(sys, buff);" if append_after_cleanup else "",
     )
-    repo = _c_repo(tmp_path, ".c", source, "")
+    repo = _c_repo(tmp_path, suffix, source, "")
 
-    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
 
     command_findings = [finding for finding in findings if finding["cwe"] == ["CWE-78"]]
     assert bool(command_findings) is expected_command_finding
@@ -15919,7 +15919,8 @@ def test_c_cpp_native_graph_tracks_http_request_source_to_sql(tmp_path, suffix, 
         ),
     ],
 )
-def test_c_graph_tracks_credentialed_cors_origin_reflection(tmp_path, source, expected):
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+def test_c_graph_tracks_credentialed_cors_origin_reflection(tmp_path, source, expected, suffix, language):
     repo = _c_repo(tmp_path, ".c", source, "")
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
@@ -15932,10 +15933,11 @@ def test_c_graph_tracks_credentialed_cors_origin_reflection(tmp_path, source, ex
     assert skipped == []
 
 
-def test_c_cpp_graph_cors_flow_is_mapped_to_cli_dataflow(tmp_path):
+@pytest.mark.parametrize("suffix,language", [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_graph_cors_flow_is_mapped_to_cli_dataflow(tmp_path, suffix, language):
     repo = _c_repo(
         tmp_path,
-        ".c",
+        suffix,
         'void handler(struct MHD_Connection *connection, struct MHD_Response *response) { '
         'const char *origin = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Origin"); '
         'MHD_add_response_header(response, "Access-Control-Allow-Origin", origin); '
@@ -15944,7 +15946,7 @@ def test_c_cpp_graph_cors_flow_is_mapped_to_cli_dataflow(tmp_path):
     )
     result = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
 
-    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, ["c"]))
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, [language]))
 
     finding, = [item for item in result["findings"] if item["rule_id"] == "c-cpp-graph-cors-origin-reflection"]
     assert finding["cwe"] == ["CWE-942"]
