@@ -384,3 +384,15 @@ def test_many_small_gzip_members_decompress_in_linear_time():
     start = time.monotonic()
     assert receiver._decompress_gzip(body) == large + b"end"
     assert time.monotonic() - start < 5
+
+
+def test_decompress_gzip_allows_trailing_nul_padding_after_member_but_rejects_all_nuls():
+    import gzip
+    import zlib
+
+    from aletheore.trace_evidence import receiver
+
+    assert receiver._decompress_gzip(gzip.compress(b"hello") + b"\x00\x00\x00") == b"hello"
+    assert receiver._decompress_gzip(gzip.compress(b"a") + b"\x00\x00" + gzip.compress(b"b")) == b"ab"
+    with pytest.raises(zlib.error):
+        receiver._decompress_gzip(b"\x00\x00\x00")

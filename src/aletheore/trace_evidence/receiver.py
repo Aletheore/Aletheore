@@ -101,6 +101,8 @@ def _decompress_gzip(data: bytes) -> bytes:
             if len(out) > MAX_BODY_BYTES or decoder.unconsumed_tail:
                 raise OverflowError("decompressed body too large")
         pos -= len(decoder.unused_data)
+        while pos < len(view) and view[pos] == 0:  # zero padding after a complete member
+            pos += 1
     return bytes(out)
 
 
