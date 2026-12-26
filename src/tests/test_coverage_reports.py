@@ -161,6 +161,29 @@ def test_parse_lcov_normalizes_paths_and_checks_line_and_branch_totals(tmp_path)
     assert (report.covered_branches, report.missed_branches) == (1, 1)
 
 
+def test_parse_lcov_skips_function_mcdc_and_call_graph_records(tmp_path):
+    base = "SF:a.c\nDA:1,1\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nBRF:1\nBRH:1\nend_of_record\n"
+    extra = (
+        "SF:a.c\nFNL:0,1,3\nFNA:0,1,main\nFNM:0,main\nFNF:1\nFNH:1\n"
+        "MCDC:1,2,t,1,0,c\nMCF:1\nMCH:1\nFNC:1,0,main\nFNCF:1\nFNCH:1\n"
+        "DA:1,1\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nBRF:1\nBRH:1\nend_of_record\n"
+    )
+    plain = tmp_path / "plain.info"
+    rich = tmp_path / "rich.info"
+    plain.write_text(base, encoding="utf-8")
+    rich.write_text(extra, encoding="utf-8")
+
+    assert parse_lcov(rich, tmp_path).files == parse_lcov(plain, tmp_path).files
+
+
+def test_parse_lcov_still_rejects_unknown_records(tmp_path):
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a.c\nBOGUS:1\nend_of_record\n", encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="unsupported LCOV record BOGUS"):
+        parse_lcov(report, tmp_path)
+
+
 def test_parse_lcov_merges_repeated_source_records_and_keeps_missing_files(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
