@@ -1822,6 +1822,26 @@ def test_javascript_graph_tracks_request_path_to_lodash_set_in_same_function(tmp
     assert all(finding["path"] == "app.js" for finding in findings)
 
 
+def test_javascript_graph_prototype_pollution_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'function handler(req) { const path = req.query.path; _.set(settings, path, "x"); }\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "app.js", "handler": "handler", "path": "/settings", "framework": "express"}],
+        repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "javascript-graph-prototype-pollution"]
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-prototype-pollution"
+
+
 def test_javascript_graph_tracks_request_path_to_cross_file_lodash_set(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -9065,6 +9085,27 @@ def test_go_graph_ldap_candidate_is_added_by_route_reachability_integration(tmp_
     assert path["sink"] == {"file": "db/db.go", "line": 3}
 
 
+def test_go_graph_nosql_flow_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("encoding/json"; "net/http"; "example.test/app/db")\n'
+        'func Handler(w http.ResponseWriter, r *http.Request) { '
+        'var filter map[string]interface{}; json.NewDecoder(r.Body).Decode(&filter); db.Run(filter) }\n',
+        'import "go.mongodb.org/mongo-driver/mongo"\n'
+        'func Run(filter map[string]interface{}) { collection.Find(ctx, filter) }\n',
+    )
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, [], [{"file": "api.go", "handler": "Handler", "path": "/search", "framework": "net_http"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "go-graph-cross-file-nosql-injection"]
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-nosql-injection"
+
+
 @pytest.mark.parametrize(
     ("filter_expression", "expected"),
     [
@@ -10780,6 +10821,27 @@ def test_ruby_native_graph_finds_request_input_written_to_event_stream(tmp_path)
     assert finding["flow_source"] == {"file": "controller.rb", "line": 4}
 
 
+def test_ruby_event_stream_injection_is_mapped_to_cli_dataflow(tmp_path):
+    repo = _ruby_repo(
+        tmp_path,
+        'class Controller\n  def handler\n    connections.each do |out|\n'
+        '      out << "data: #{params[:msg]}\\n\\n"\n    end\n  end\nend\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "controller.rb", "handler": "Controller.handler", "path": "/chat"}],
+        repo, build_call_graph(repo, ["ruby"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "ruby-graph-event-stream-injection"]
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-event-stream-injection"
+
+
 @pytest.mark.parametrize(
     ("origin_value", "credentials", "include_credentials", "expected"),
     [
@@ -11000,6 +11062,8 @@ def test_ruby_native_header_flow_gets_route_context_and_confidence_promotion(tmp
     assert finding["route_taint_candidate"] is True
     assert finding["confidence"] == "MEDIUM"
     assert finding["hint"] is False
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-header-log-injection"
 
 
 def test_ruby_graph_taint_follows_route_parameter_to_cross_file_html_safe(tmp_path):

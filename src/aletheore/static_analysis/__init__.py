@@ -814,6 +814,12 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "ruby-graph-nosql-injection"
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "csharp-graph-nosql-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") == "go-graph-cross-file-nosql-injection"
+                        else "request-input-to-prototype-pollution"
+                        if finding.get("rule_id") == "javascript-graph-prototype-pollution"
+                        else "request-input-to-event-stream-injection"
+                        if finding.get("rule_id") == "ruby-graph-event-stream-injection"
                         else "request-input-to-sql"
                         if finding.get("rule_id") in {
                             "ruby-graph-route-sql-injection",
@@ -849,6 +855,7 @@ def annotate_route_reachable_findings(
                             "kotlin-graph-cross-file-header-log-injection",
                             "swift-graph-cross-file-header-log-injection",
                             "rust-graph-cross-file-header-log-injection",
+                            "ruby-graph-header-log-injection",
                         }
                         else "request-input-to-sensitive-data-in-logs"
                         if finding.get("rule_id") in {
