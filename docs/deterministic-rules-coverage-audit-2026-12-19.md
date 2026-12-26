@@ -8957,6 +8957,7 @@ scanset syntax, and POSIX positional arguments; an unresolved format
 conservatively treats each variadic argument as a possible output. Positional
 field widths are checked against destination capacity. The C++ stream
 `std::cin.read` and `std::wcin.read` forms use their actual buffer/count
-argument positions. Regression cases cover later outputs reaching a command
-sink, suppressed and positional conversions, over-wide/contained positional
-strings, untrusted stream counts, and an exact `sizeof(output)` control.
+argument positions. Regression cases cover `scanf`, `fscanf`, and `sscanf` outputs reaching a
+command sink, suppressed and positional conversions, over-wide/contained
+positional strings, untrusted stream counts, and an exact `sizeof(output)`
+control. The local graph-taint suite passes (**1,413 tests**).

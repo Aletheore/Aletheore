@@ -17682,3 +17682,36 @@ def test_cpp_graph_tracks_untrusted_std_stream_read_count(tmp_path, read_count, 
     assert skipped == []
     candidates = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
     assert bool(candidates) is expected, (findings, skipped)
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "fscanf_name", "sscanf_name", "system_name", "include"),
+    [
+        (".c", "c", "fscanf", "sscanf", "system", "#include <stdio.h>\n#include <stdlib.h>\n"),
+        (".cpp", "cpp", "std::fscanf", "std::sscanf", "std::system", "#include <cstdio>\n#include <cstdlib>\n"),
+    ],
+)
+@pytest.mark.parametrize(
+    "scan_call",
+    [
+        '{fscanf_name}(stdin, "%d %31s", &number, command);',
+        '{sscanf_name}(input, "%d %31s", &number, command);',
+    ],
+)
+def test_c_cpp_graph_taints_later_fscanf_and_sscanf_outputs_into_command_sink(
+    tmp_path, suffix, language, fscanf_name, sscanf_name, system_name, include, scan_call,
+):
+    scan_call = scan_call.format(fscanf_name=fscanf_name, sscanf_name=sscanf_name)
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + f'int main(void) {{ int number; char command[32]; char input[] = "0"; '
+        f'{scan_call} {system_name}(command); return 0; }}\n',
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert any(
+        item["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+        for item in findings
+    ), (findings, skipped)
