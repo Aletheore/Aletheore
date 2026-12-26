@@ -1966,6 +1966,16 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
         return [{"kind": "remove_check", "table": table, "name": name, "expression": expression,
                  "file": rel_path, "line": line}]
 
+    if method == "remove_unique_constraint":
+        table = _rb_symbol_text(positional[0], source) if positional else None
+        columns = _rb_symbol_list(positional[1], source) if len(positional) > 1 else []
+        if table and len(columns) == 1:
+            return [{"kind": "alter_column", "table": table, "name": columns[0],
+                     "changes": {"unique": False}, "file": rel_path, "line": line}]
+        # By name only: which column the constraint covers is not kept.
+        return [{"kind": "unsupported", "file": rel_path, "line": line,
+                 "statement": f"remove_unique_constraint on {table} not modeled"}]
+
     if method == "remove_column":
         if len(positional) < 2:
             return []

@@ -2263,3 +2263,23 @@ end
 end
 """})
     assert extract_schema(repo, ["db/migrate"])["relations"] == []
+
+
+def test_rails_unique_constraint_removal_is_applied_or_reported(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.string :email
+      t.unique_constraint ["email"], name: "one"
+      t.string :slug
+      t.unique_constraint ["slug"], name: "two"
+    end
+    remove_unique_constraint :posts, ["email"]
+    remove_unique_constraint :posts, name: "two"
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    unique = {c["name"]: c["unique"] for c in schema["tables"][0]["columns"]}
+    assert not unique["email"]
+    assert any("remove_unique_constraint" in u["statement"] for u in schema["unsupported"])
