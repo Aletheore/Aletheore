@@ -8994,6 +8994,24 @@ def test_go_graph_taint_does_not_trust_shadowed_ldap_filter_wrapper(tmp_path):
     assert [item for item in findings if item["cwe"] == ["CWE-90"]]
 
 
+def test_go_graph_taint_does_not_treat_filter_wrapper_as_dn_sanitizer(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        'func escapeFilter(value string) string { return ldap.EscapeFilter(value) }\n'
+        'func Search(value string) { ldap.NewDelRequest("uid=" + escapeFilter(value) + ",dc=example,dc=test", nil) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users/{value}"}],
+    )
+
+    assert skipped == []
+    assert [item for item in findings if item["cwe"] == ["CWE-90"]]
+
+
 @pytest.mark.parametrize(
     "ldap_call",
     [
