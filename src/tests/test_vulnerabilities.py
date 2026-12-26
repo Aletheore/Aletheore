@@ -325,7 +325,7 @@ def test_check_vulnerabilities_attaches_pypi_affected_imports(tmp_path, monkeypa
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "requirements.txt").write_text("Pillow==10.0.0\\n", encoding="utf-8")
+    (repo / "requirements.txt").write_text("Pillow==10.0.0\n", encoding="utf-8")
     monkeypatch.setattr(
         vulnerabilities,
         "_query_batch",
