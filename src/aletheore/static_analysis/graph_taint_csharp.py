@@ -800,6 +800,71 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None)
     return False
 
 
+def _csharp_is_ldap_sink(function: _Function, node, tainted: set[str]) -> bool:
+    if node.type == "object_creation_expression":
+        type_node = node.child_by_field_name("type")
+        if type_node is None:
+            return False
+        name = _text(function.source, type_node).rsplit(".", 1)[-1]
+        arguments = _csharp_arguments(node)
+        filter_index = 1 if name == "SearchRequest" else 0
+        if name not in {"DirectorySearcher", "SearchRequest"} or len(arguments) <= filter_index:
+            return False
+        value = arguments[filter_index]
+        return _csharp_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+    if node.type != "assignment_expression":
+        return False
+    left = node.child_by_field_name("left")
+    right = node.child_by_field_name("right")
+    if left is None or right is None or left.type != "member_access_expression":
+        return False
+    if _text(function.source, left.child_by_field_name("name")).casefold() != "filter":
+        return False
+    receiver = left.child_by_field_name("expression")
+    if receiver is None:
+        return False
+    receiver_name = _text(function.source, receiver)
+    declared = _csharp_declared_types(function).get(receiver_name, "").rsplit(".", 1)[-1]
+    if declared not in {"DirectorySearcher", "SearchRequest"}:
+        return False
+    return _csharp_is_source(right, function.source) or _contains_identifier(right, function.source, tainted)
+
+
+def _csharp_is_xpath_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type != "invocation_expression":
+        return False
+    name, receiver = _csharp_call_parts(call, function.source)
+    name = name.casefold()
+    if name not in {"select", "selectsinglenode", "selectnodes", "evaluate", "compile"}:
+        return False
+    function_text = _text(function.source, call.child_by_field_name("function"))
+    if name == "compile":
+        if function_text.rsplit(".", 1)[0].rsplit(".", 1)[-1] != "XPathExpression":
+            return False
+    else:
+        if receiver is None:
+            return False
+        declared_types = _csharp_declared_types(function)
+        receiver_name = _text(function.source, receiver)
+        receiver_type = declared_types.get(receiver_name)
+        current = receiver
+        while receiver_type is None and current.type == "member_access_expression":
+            current = current.child_by_field_name("expression")
+            if current is None:
+                break
+            receiver_type = declared_types.get(_text(function.source, current))
+        receiver_type = (receiver_type or "").rsplit(".", 1)[-1]
+        if receiver_type not in {"XPathNavigator", "XmlNode", "XmlDocument"}:
+            return False
+    arguments = _csharp_arguments(call)
+    if not arguments:
+        return False
+    expression = arguments[0]
+    return _csharp_is_source(expression, function.source) or _contains_identifier(
+        expression, function.source, tainted,
+    )
+
+
 def _csharp_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
     """Match tainted XML passed to XmlReader with explicitly unsafe settings."""
     qualified = _text(function.source, call.child_by_field_name("function"))
@@ -1523,7 +1588,12 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             states_seen.add(state)
             cross_file = flow_source_file != root.path or current.path != root.path or any(hop["file"] != root.path for hop in hops)
             if cross_file or current.key == root.key:
-                for sink in current.calls:
+                ldap_property_assignments = [
+                    item for item in current.assignments
+                    if item.type == "assignment_expression"
+                    and re.search(r"\.\s*Filter\s*$", _text(current.source, item.child_by_field_name("left")), re.IGNORECASE)
+                ]
+                for sink in (*current.calls, *ldap_property_assignments):
                     cors_flow = _csharp_cors_reflection_sink(
                         current, sink, set(origin_names), fx["request_origin"],
                     )
@@ -1541,6 +1611,12 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     nosql_flow = (cross_file or current.key == root.key) and _csharp_is_nosql_sink(
                         current, sink, tainted, fx["general"],
                     )
+                    ldap_flow = (cross_file or current.key == root.key) and _csharp_is_ldap_sink(
+                        current, sink, tainted,
+                    )
+                    xpath_flow = (cross_file or current.key == root.key) and _csharp_is_xpath_sink(
+                        current, sink, tainted,
+                    )
                     path_tainted = _csharp_path_tainted_names_at(current, set(path_seed_names), sink.start_byte, fx["path"])
                     with use_fx(fx["path"]):
                         path_flow = (cross_file or current.key == root.key) and _csharp_is_path_sink(
@@ -1555,7 +1631,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     header_log_flow = _csharp_header_log_sink(current, sink, tainted) if cross_file else None
                     with use_fx(fx["sensitive"]):
                         sensitive_log_flow = _csharp_sensitive_log_sink(current, sink, sensitive_names)
-                    if not sql_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
+                    if not sql_flow and not nosql_flow and not ldap_flow and not xpath_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_args = _csharp_arguments(sink) if cors_flow else []
@@ -1571,6 +1647,8 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "csharp-graph-sensitive-data-in-logs" if sensitive_log_flow else
                         "csharp-graph-cors-origin-reflection" if cors_flow else
                         "csharp-graph-nosql-injection" if nosql_flow else
+                        ("csharp-graph-cross-file-ldap-injection" if cross_file else "csharp-graph-route-ldap-injection") if ldap_flow else
+                        ("csharp-graph-cross-file-xpath-injection" if cross_file else "csharp-graph-route-xpath-injection") if xpath_flow else
                         "csharp-graph-cross-file-ssrf" if ssrf_flow else
                         ("csharp-graph-cross-file-command-injection" if cross_file else "csharp-graph-route-command-injection") if command_flow else
                         ("csharp-graph-cross-file-path-traversal" if cross_file else "csharp-graph-route-path-traversal") if path_flow else
@@ -1602,6 +1680,10 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if cors_flow else
                             "Request-controlled JSON may reach a MongoDB query as a raw BSON filter"
                             if nosql_flow else
+                            "Request input may reach a Directory Services LDAP filter through the native C# graph"
+                            if ldap_flow else
+                            "Request input may reach a typed .NET XPath expression through the native C# graph"
+                            if xpath_flow else
                             "Request input may reach an outbound HTTP URL through a resolved cross-file call path"
                             if ssrf_flow else "Request input may reach shell execution through Aletheore's route-reachable call graph"
                             if command_flow else "Request input may reach a filesystem operation through the native C# graph"
@@ -1612,7 +1694,7 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if header_log_flow else "Request input may reach dynamic SQL through Aletheore's native C# graph"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-943" if nosql_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-943" if nosql_flow else "CWE-90" if ldap_flow else "CWE-643" if xpath_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1623,6 +1705,10 @@ def find_csharp_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if cors_flow else
                             "Request-derived text is parsed as a raw BSON document and reaches a MongoDB collection query; use typed filters and bind values."
                             if nosql_flow else
+                            "Request-derived C# input reaches an LDAP filter; keep the filter structure server-controlled and escape assertion values with a library-specific encoder."
+                            if ldap_flow else
+                            "Request-derived C# input reaches a .NET XPath expression; keep the expression fixed and use an API with bound values where available."
+                            if xpath_flow else
                             "Request-derived C# input reaches an outbound HTTP URL through Aletheore's resolved cross-file call graph; validate the destination against an explicit allowlist."
                             if ssrf_flow else "Request-derived C# input reaches shell execution through Aletheore's route-reachable call graph; avoid shell interpreters or strictly validate command arguments."
                             if command_flow else "Request-derived C# input reaches a filesystem operation through Aletheore's native C# call graph; constrain it to an approved base directory."

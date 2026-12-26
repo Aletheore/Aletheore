@@ -843,6 +843,13 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") in {
                             "java-graph-cross-file-ldap-injection",
                             "kotlin-graph-cross-file-ldap-injection",
+                            "csharp-graph-cross-file-ldap-injection",
+                            "csharp-graph-route-ldap-injection",
+                        }
+                        else "request-input-to-xpath-injection"
+                        if finding.get("rule_id") in {
+                            "csharp-graph-cross-file-xpath-injection",
+                            "csharp-graph-route-xpath-injection",
                         }
                         else "request-input-to-cors-origin-reflection"
                         if finding.get("rule_id") in {

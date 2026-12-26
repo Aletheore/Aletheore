@@ -9055,6 +9055,28 @@ flow candidates; the tests confirm the covered entry points and modeled
 sanitizer, not all JNDI or LDAP APIs.
 
 
+### C# native LDAP and XPath route flows (2026-12-26)
+
+The native C# route graph now follows request values into `DirectorySearcher`
+and `SearchRequest` LDAP filters, including `DirectorySearcher.Filter` and
+`SearchRequest.Filter` property assignments. It also recognizes tainted
+expressions passed to typed `XPathNavigator`, `XmlNode`, and `XmlDocument`
+selection/evaluation methods and `XPathExpression.Compile`. Findings map to
+the CLI's `request-input-to-ldap-injection` and
+`request-input-to-xpath-injection` categories. Generic `Select` methods on
+unrelated receiver types remain quiet.
+
+Six focused C# cases passed for constructor, property, XPath, static compile,
+typed member receiver, and unrelated-method controls. The full native graph
+and shared taint-model suites passed (**1,632 tests**); Ruff and Python
+compilation passed. The
+findings remain LOW-confidence hints. Custom LDAP escaping helpers are not
+modeled, and indirect XPath evaluation APIs remain outside this bounded sink
+set. API references: [DirectorySearcher.Filter](https://learn.microsoft.com/en-us/dotnet/api/system.directoryservices.directorysearcher.filter),
+[SearchRequest.Filter](https://learn.microsoft.com/en-us/dotnet/api/system.directoryservices.protocols.searchrequest.filter),
+and [CA3005 LDAP injection guidance](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca3005).
+
+
 ### Kotlin structured-body NoSQL graph flows (2026-12-26)
 
 The native Kotlin graph now distinguishes structured Ktor `receive<Map<...>>()`

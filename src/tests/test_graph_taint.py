@@ -7078,6 +7078,129 @@ def test_csharp_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.cs"
 
 
+def test_csharp_graph_tracks_route_input_to_cross_file_directorysearcher_filter_and_cli(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string filter) { Db.Search(filter); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'using System.DirectoryServices; using System.DirectoryServices.Protocols; class Db { public static void Search(string filter) {\n var searcher = new DirectorySearcher(filter);\n var request = new SearchRequest("dc=example", filter, SearchScope.Subtree);\n } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/search"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]))
+
+    findings = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-90"]]
+    assert len(findings) == 2
+    assert all(item["rule_id"] == "csharp-graph-cross-file-ldap-injection" for item in findings)
+    assert all(item["category"] == "security" for item in findings)
+    assert all(item["path"] == "Db.cs" for item in findings)
+    assert all(item["rule_id"] in {path["rule_id"] for path in evidence["dataflow_paths"]} for item in findings)
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-ldap-injection"
+
+
+def test_csharp_graph_tracks_tainted_directorysearcher_filter_property(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string filter) { Db.Search(filter); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'using System.DirectoryServices; class Db { public static void Search(string filter) { DirectorySearcher searcher = new DirectorySearcher(); searcher.Filter = filter; } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/search"}],
+    )
+
+    finding, = [item for item in findings if item.get("cwe") == ["CWE-90"]]
+    assert finding["rule_id"] == "csharp-graph-cross-file-ldap-injection"
+    assert skipped == []
+
+
+def test_csharp_graph_tracks_route_input_to_cross_file_typed_xpath_and_cli(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string expression) { Db.Find(expression); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'using System.Xml.XPath; class Db { public static void Find(string expression) { XPathNavigator nav = GetNavigator(); nav.Select(expression); } }\n',
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(tmp_path)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/find"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, tmp_path, build_call_graph(tmp_path, ["csharp"]))
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-643"]]
+    assert finding["rule_id"] == "csharp-graph-cross-file-xpath-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-xpath-injection"
+
+
+def test_csharp_graph_does_not_treat_generic_select_as_xpath(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string expression) { Db.Find(expression); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'class Db { public static void Find(string expression) { SearchCache cache = GetCache(); cache.Select(expression); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/find"}],
+    )
+
+    assert not any(item.get("rule_id", "").endswith("xpath-injection") for item in findings)
+    assert skipped == []
+
+
+def test_csharp_graph_tracks_cross_file_input_to_static_xpath_expression_compile(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string expression) { Db.Compile(expression); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'using System.Xml.XPath; class Db { public static void Compile(string expression) { XPathExpression.Compile(expression); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/find"}],
+    )
+
+    finding, = [item for item in findings if item.get("cwe") == ["CWE-643"]]
+    assert finding["rule_id"] == "csharp-graph-cross-file-xpath-injection"
+    assert skipped == []
+
+
+def test_csharp_graph_resolves_typed_xpath_member_receiver(tmp_path):
+    (tmp_path / "Controller.cs").write_text(
+        'class Controller { public void Handler([FromQuery] string expression) { Db.Find(expression); } }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Db.cs").write_text(
+        'using System.Xml; class Db { public static void Find(string expression) { XmlDocument document = GetDocument(); document.DocumentElement.SelectSingleNode(expression); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_csharp_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["csharp"]),
+        [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/find"}],
+    )
+
+    finding, = [item for item in findings if item.get("cwe") == ["CWE-643"]]
+    assert finding["rule_id"] == "csharp-graph-cross-file-xpath-injection"
+    assert skipped == []
+
+
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
