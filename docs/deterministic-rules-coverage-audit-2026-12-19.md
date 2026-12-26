@@ -8824,4 +8824,4 @@ filters are modeled.
 ### Deserialization confidence tiers (2026-12-26)
 
 - Pattern-only Python, Java, C#, Ruby, and Swift deserialization checks are now MEDIUM/WARNING candidates. They identify dangerous deserialization APIs without proving that attacker-controlled data reaches them, so they no longer claim HIGH confidence. PHP's standalone syntax rule remains a LOW/INFO hint; its separate request-input taint rule remains intact.
-- Added a catalog regression that checks all five syntax-only rules retain the MEDIUM tier. The existing positive and safe-control fixture gate remains the behavior check; targeted Semgrep validation is recorded after the change.
+- Added a catalog regression that checks all five syntax-only rules retain the MEDIUM tier. The existing positive and safe-control fixture gate remains the behavior check. Semgrep 1.177.0 scanned six fixture files with the five rules: it found all eight unsafe call sites, no safe-control findings, no errors or skipped rules, and no taint fixpoint timeouts. The catalog metadata regression module compiled and its five-rule tier assertions passed.
