@@ -8750,6 +8750,6 @@ deterministic Semgrep suite.
   request-Origin value is restricted before credentialed CORS output.
   Conditional-only checks and checks followed by an Origin overwrite remain
   unguarded; bounded `strncmp` comparisons do not prove whole-value equality.
-- Seven positive and negative guard cases cover libmicrohttpd C and Crow C++.
-  The full graph-taint and guard-facts suites passed (**1,630 tests**); Ruff,
+- Eight positive and negative guard cases cover libmicrohttpd C and Crow C++.
+  The full graph-taint and guard-facts suites passed (**1,631 tests**); Ruff,
   Python compilation, and `git diff --check` passed.

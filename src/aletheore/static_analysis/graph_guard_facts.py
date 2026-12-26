@@ -847,6 +847,24 @@ class GuardAnalysis:
             if call is not None and _text(self.source, zero).strip() in {"0", "0L", "0l", "0U", "0u"}:
                 name, receiver = self.adapter.call_parts(call, self.source)
                 positional, keywords = self.adapter.arguments(call, self.source)
+                if (
+                    name == "strcmp" and receiver is None and not keywords and len(positional) == 2
+                    and self._c_cpp_uses_standard_strcmp()
+                ):
+                    left_path = self._path(positional[0])
+                    right_path = self._path(positional[1])
+                    left_literal = _literal_string(_text(self.source, positional[0]))
+                    right_literal = _literal_string(_text(self.source, positional[1]))
+                    path = left_path if right_literal is not None else right_path if left_literal is not None else None
+                    if path is not None:
+                        fact = CheckOccurrence(path, "allowlist", "strong", node)
+                        equal = op in {"==", "==="}
+                        return ([fact], []) if equal else ([], [fact])
+        if self.language == "c_cpp" and op in {"==", "!=", "===", "!=="}:
+            call, zero = (left, right) if "call" in left.type else (right, left) if "call" in right.type else (None, None)
+            if call is not None and _text(self.source, zero).strip() in {"0", "0L", "0l", "0U", "0u"}:
+                name, receiver = self.adapter.call_parts(call, self.source)
+                positional, keywords = self.adapter.arguments(call, self.source)
                 if name == "strcmp" and receiver is None and not keywords and len(positional) == 2:
                     left_path = self._path(positional[0])
                     right_path = self._path(positional[1])
@@ -887,6 +905,25 @@ class GuardAnalysis:
                     # `conv(x) != null` means the conversion succeeded
                     return (false_f, true_f) if positive_null else (true_f, false_f)
         return None
+
+
+    def _c_cpp_uses_standard_strcmp(self) -> bool:
+        """Require a standard string header and no local declaration that shadows strcmp."""
+        if re.search(rb"^\\s*#\\s*include\\s*[<\\\"](?:string\\.h|cstring)[>\\\"]", self.source, re.MULTILINE) is None:
+            return False
+        root = self.function.node
+        while root.parent is not None:
+            root = root.parent
+        for item in _walk(root):
+            if item.type not in {"declaration", "function_definition"}:
+                continue
+            declarator = item.child_by_field_name("declarator")
+            if declarator is not None and any(
+                child.type in self.adapter.identifier_types and _text(self.source, child) == "strcmp"
+                for child in _walk(declarator)
+            ):
+                return False
+        return True
 
     def _conv_facts(self, state: _State, name: str, node: Node):
         """Facts held when the remembered result variable is ok / failed, for values not rewritten since."""
