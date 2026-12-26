@@ -2142,9 +2142,10 @@ def _cargo_affected_functions(detail: dict, package_name: str) -> list[str]:
     """Return RustSec's canonical affected function paths for this crate only.
 
     RustSec's OSV export places function paths in
-    ``affected[].ecosystem_specific.affects.functions``. Newer producers may
-    also use ``affected_functions``; accept both without reading database-
-    specific metadata, whose shape is not portable across advisory sources.
+    ``affected[].ecosystem_specific.affects.functions``. The OSV Rust example
+    also uses ``ecosystem_specific.functions``; accept that flat form and
+    ``affected_functions`` without reading database-specific metadata, whose
+    shape is not portable across advisory sources.
     """
     output: list[str] = []
     affected = detail.get("affected", []) if isinstance(detail, dict) else []
