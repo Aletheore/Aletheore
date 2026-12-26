@@ -8,7 +8,7 @@ rules:
       confidence: MEDIUM
       references:
         - https://cwe.mitre.org/data/definitions/295.html
-      fix: "This verifier accepts every host certificate. Validate the peer hostname and certificate chain before returning true."
+      fix: "Keep hostname and trust-chain validation enabled. Replace trust-all strategies with a narrowly scoped trusted CA."
     message: >
       This TLS verifier accepts every hostname or certificate. Keep hostname
       and trust-chain validation enabled.
@@ -46,13 +46,13 @@ rules:
               }
               ...
           }
-    pattern: |
-      new HostnameVerifier() {
-          ...
-          public boolean verify(... ) {
+      - pattern: |
+          new org.apache.hc.core5.ssl.TrustStrategy() {
               ...
-              return true;
+              public boolean isTrusted(...) {
+                  ...
+                  return true;
+                  ...
+              }
               ...
           }
-          ...
-      }
