@@ -378,3 +378,9 @@ def test_check_semgrep_rejects_non_object_report_and_handles_malformed_results(t
     assert len(res_mixed["findings"]) == 1
     assert res_mixed["findings"][0]["rule_id"] == "rule_1"
 
+
+
+def test_check_semgrep_does_not_call_a_report_without_results_a_clean_scan(tmp_path):
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", return_value=_mock_run(0, stdout='{"results": "oops"}')):
+        assert check_semgrep(tmp_path)["checked"] is False

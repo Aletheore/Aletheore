@@ -214,8 +214,10 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         }
 
     raw_results = payload.get("results")
-    if not isinstance(raw_results, list):
+    if raw_results is None:
         raw_results = []
+    if not isinstance(raw_results, list):
+        return {"checked": False, "reason": "semgrep produced a report whose result list is not a list", "findings": []}
 
     custom_rule_ids = _custom_rule_ids()
     findings = []
