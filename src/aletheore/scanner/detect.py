@@ -524,61 +524,66 @@ def detect_languages(repo_path: Path, ignored_paths: list[str] | None = None) ->
     return sorted(counts.values(), key=lambda entry: entry["name"])
 
 
-def detect_frameworks(repo_path: Path) -> list[dict]:
-    frameworks: list[dict] = []
+def _project_dependency_lines(repo_path: Path) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """(pip, npm) dependencies of the root and of every package below it, as (name, line, manifest path), root first and then
+    shallowest first. Manifests under docs/, examples/, tests/ and similar folders are left out: what a sample app uses is not
+    what the project uses. Vendored, build and ignored folders are skipped as in the dependency checks."""
+    from aletheore.manifests import manifest_dir_paths
 
-    for package_name, line, source in _iter_pip_package_lines(repo_path):
-        if package_name in FRAMEWORK_MARKERS_PY:
-            frameworks.append(
-                {"name": FRAMEWORK_MARKERS_PY[package_name], "evidence": f"{source}:{line}"}
-            )
-
-    for name, version in _npm_dependencies(repo_path).items():
-        key = name.lower()
-        if key in FRAMEWORK_MARKERS_JS:
-            frameworks.append(
-                {"name": FRAMEWORK_MARKERS_JS[key], "evidence": f"package.json:{name}@{version}"}
-            )
-
-    return frameworks
+    pip_lines: list[tuple[str, str, str]] = []
+    npm_lines: list[tuple[str, str, str]] = []
+    for rel_dir, directory in manifest_dir_paths(repo_path):
+        if rel_dir != "." and _is_non_project_dir(rel_dir):
+            continue
+        prefix = "" if rel_dir == "." else f"{rel_dir}/"
+        pip_lines += [(name, line, prefix + source) for name, line, source in _iter_pip_package_lines(directory)]
+        npm_lines += [(name.lower(), f"{name}@{version}", f"{prefix}package.json")
+                      for name, version in _npm_dependencies(directory).items()]
+    return pip_lines, npm_lines
 
 
 def _match_dependency_markers(
     pip_markers: dict[str, str],
     js_markers: dict[str, str],
     pip_lines: list[tuple[str, str, str]],
-    npm_deps: dict[str, str],
+    npm_lines: list[tuple[str, str, str]],
 ) -> list[dict]:
+    """Every match in a root manifest, and one per name for the packages below it: a workspace of fifty React
+    packages says "react" once."""
     matches: list[dict] = []
-    for package_name, line, source in pip_lines:
-        if package_name in pip_markers:
-            matches.append({"name": pip_markers[package_name], "evidence": f"{source}:{line}"})
-    for name, version in npm_deps.items():
-        key = name.lower()
-        if key in js_markers:
-            matches.append({"name": js_markers[key], "evidence": f"package.json:{name}@{version}"})
+    seen: set[str] = set()
+    for markers, lines in ((pip_markers, pip_lines), (js_markers, npm_lines)):
+        for package_name, line, source in lines:
+            name = markers.get(package_name)
+            if name is None or ("/" in source and name in seen):
+                continue
+            seen.add(name)
+            matches.append({"name": name, "evidence": f"{source}:{line}"})
     return matches
 
 
+def detect_frameworks(repo_path: Path) -> list[dict]:
+    return _match_dependency_markers(FRAMEWORK_MARKERS_PY, FRAMEWORK_MARKERS_JS, *_project_dependency_lines(repo_path))
+
+
 def detect_ai_usage(repo_path: Path) -> dict:
-    pip_lines = _iter_pip_package_lines(repo_path)
-    npm_deps = _npm_dependencies(repo_path)
+    pip_lines, npm_lines = _project_dependency_lines(repo_path)
 
     return {
         "providers": _match_dependency_markers(
-            AI_PROVIDER_MARKERS_PY, AI_PROVIDER_MARKERS_JS, pip_lines, npm_deps
+            AI_PROVIDER_MARKERS_PY, AI_PROVIDER_MARKERS_JS, pip_lines, npm_lines
         ),
         "orchestration": _match_dependency_markers(
-            AI_ORCHESTRATION_MARKERS_PY, AI_ORCHESTRATION_MARKERS_JS, pip_lines, npm_deps
+            AI_ORCHESTRATION_MARKERS_PY, AI_ORCHESTRATION_MARKERS_JS, pip_lines, npm_lines
         ),
         "vector_stores": _match_dependency_markers(
-            AI_VECTOR_STORE_MARKERS_PY, {}, pip_lines, npm_deps
+            AI_VECTOR_STORE_MARKERS_PY, {}, pip_lines, npm_lines
         ),
         "local_inference": _match_dependency_markers(
-            AI_LOCAL_INFERENCE_MARKERS_PY, {}, pip_lines, npm_deps
+            AI_LOCAL_INFERENCE_MARKERS_PY, {}, pip_lines, npm_lines
         ),
         "mcp": _match_dependency_markers(
-            AI_MCP_MARKERS_PY, AI_MCP_MARKERS_JS, pip_lines, npm_deps
+            AI_MCP_MARKERS_PY, AI_MCP_MARKERS_JS, pip_lines, npm_lines
         ),
     }
 
@@ -954,12 +959,11 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
 
 
 def detect_database(repo_path: Path) -> dict:
-    pip_lines = _iter_pip_package_lines(repo_path)
-    npm_deps = _npm_dependencies(repo_path)
+    pip_lines, npm_lines = _project_dependency_lines(repo_path)
     pruned_tree = list(_iter_pruned_tree(repo_path))
     return {
         "orm_frameworks": _match_dependency_markers(
-            DB_ORM_MARKERS_PY, DB_ORM_MARKERS_JS, pip_lines, npm_deps
+            DB_ORM_MARKERS_PY, DB_ORM_MARKERS_JS, pip_lines, npm_lines
         ),
         "migration_directories": _detect_migration_directories(repo_path, pruned_tree),
         "schema_files": _detect_schema_files(repo_path),

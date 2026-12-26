@@ -39,6 +39,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: a `requirements.txt` saved as UTF-16, as `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes it, is read as pip reads it. Its packages used to turn into one-letter names, so vulnerability, license and unused-dependency checks never saw them. A UTF-8 byte order mark no longer hides the first package.
 - Fixed: a manifest that parses but has an unexpected shape, such as `"dependencies": "models"` in `package.json` or an empty `services:` in `docker-compose.yml`, no longer stops the scan.
 - Fixed: Shield reads a UTF-16 requirements file the same way. The packages it declares count as declared, and an `--index-url` or `--extra-index-url` line in a file whose name starts with `requirements` marks the private index.
+- Fixed: frameworks, AI libraries and database ORMs are found in every package of a monorepo, such as `backend/requirements.txt` or `apps/web/package.json`. Only manifests in the root folder were read. Manifests under `examples/`, `tests/` and `docs/` are not counted.
 
 ## 0.19.1 - 2026-12-24
 
