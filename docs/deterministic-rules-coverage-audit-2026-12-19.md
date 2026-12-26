@@ -8917,6 +8917,12 @@ filters are modeled.
 - Added direct and cross-file route regressions for safe `path.relative` guards and unsafe candidate/root/relative overwrites, incomplete checks, mismatched values, and non-terminating response calls. CLI integration tests confirm that a proven safe flow is omitted and an overwritten candidate remains a CWE-22 dataflow.
 - The complete graph-taint suite passed (**1,458 passed**); Ruff and `git diff --check` passed. This is lexical containment only: symlink traversal, filesystem races, and checks hidden in helper methods are not proven safe.
 
+### PHP realpath containment proof (2026-12-26)
+
+- The PHP graph now suppresses a route path candidate only when the exact sink variable comes from global `\realpath` under a realpathed absolute literal root, and a terminating guard rejects failed resolution and rejects any candidate that does not start with the same root plus `DIRECTORY_SEPARATOR` using global `\str_starts_with`.
+- Tests retain candidates for prefix-only checks, missing root failure checks, non-terminating guards, root/candidate overwrites, and a weaker `&&` guard. Cross-file CLI integration confirms the safe flow is omitted. The complete graph-taint suite passed (**1,466 passed**); Ruff, Python compilation, and `git diff --check` passed.
+- This proof depends on the canonical path remaining stable between check and use; concurrent filesystem changes and checks hidden in helper methods are not proven safe.
+
 ### Prove bounded C/C++ copies into local arrays (2026-12-26)
 
 The native C/C++ graph no longer treats a tainted memcpy, memmove, or bcopy as

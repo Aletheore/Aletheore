@@ -10773,6 +10773,66 @@ def test_php_route_local_path_flow_and_basename_candidate(tmp_path):
     assert safe_skipped == []
 
 
+@pytest.mark.parametrize(
+    ("operator", "root_check", "prefix_check", "terminal", "root_overwrite", "overwrite", "expected"),
+    [
+        ("||", "$root === false || $candidate === false", "!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)", "return;", "", "", False),
+        ("||", "$root === false || $candidate === false", "!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)", "return;", "", "$candidate = $fileName;", True),
+        ("||", "$root === false || $candidate === false", "!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)", "return;", "$root = $fileName;", "", True),
+        ("||", "$root === false || $candidate === false", "!\\str_starts_with($candidate, $root)", "return;", "", "", True),
+        ("||", "$root === false || $candidate === false", "!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)", "header('Location: /error');", "", "", True),
+        ("||", "$candidate === false", "!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)", "return;", "", "", True),
+        ("&&", "$root === false || $candidate === false", "!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)", "return;", "", "", True),
+    ],
+)
+def test_php_graph_path_realpath_guard_requires_exact_terminal_containment(
+    tmp_path, operator, root_check, prefix_check, terminal, root_overwrite, overwrite, expected,
+):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { '
+        '$root = \\realpath("/srv/files"); '
+        f'{root_overwrite} '
+        '$candidate = \\realpath($root . DIRECTORY_SEPARATOR . $fileName); '
+        f'if ({root_check} {operator} {prefix_check}) {{ {terminal} }} '
+        f'{overwrite} unlink($candidate); }} }}',
+        "",
+    )
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+    )
+
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert bool(path_findings) is expected
+    assert skipped == []
+
+
+def test_php_cross_file_path_realpath_guard_requires_cli_safe_flow_mapping(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        'class Controller { public function handler($fileName) { Storage::remove($fileName); } }',
+        'class Storage { public static function remove($name) { '
+        '$root = \\realpath("/srv/files"); '
+        '$candidate = \\realpath($root . DIRECTORY_SEPARATOR . $name); '
+        'if ($root === false || $candidate === false || '
+        '!\\str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)) { return; } '
+        'unlink($candidate); } }',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules,
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
+        repo, build_call_graph(repo, ["php"]),
+    )
+
+    assert not [item for item in evidence["findings"] if item.get("cwe") == ["CWE-22"]]
+    assert not [item for item in evidence["dataflow_paths"] if item.get("category") == "request-input-to-path-traversal"]
+    assert evidence["tools_skipped"] == []
+
+
 def test_php_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     repo = _php_repo(
         tmp_path,

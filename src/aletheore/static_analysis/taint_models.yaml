@@ -1500,6 +1500,7 @@ runtime_models:
   php:
     common: ['\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b', '\$_SERVER\s*\[\s*(?:\x22HTTP_ORIGIN\x22|\x27HTTP_ORIGIN\x27)\s*\]', '\bfilter_input\s*\(\s*INPUT_(?:GET|POST|COOKIE)\b', '\b(?:request|req)\s*(?:->|\.)\s*(?:query|request|input|all|get)\b', '\bfile_get_contents\s*\(\s*(?:\x22php://input\x22|\x27php://input\x27)\s*\)']
     laravel: ['\b(?:request|req)\s*->\s*(?:input|query|all|get)\b']
+    path-containment-guards: [realpath, str_starts_with]
     html-sanitizers: [htmlspecialchars, htmlentities]
     header-log-sanitizers: [str_replace]
   ruby:

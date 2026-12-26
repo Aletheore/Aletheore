@@ -31,7 +31,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
-    is_sensitive_request_source, request_source_text,
+    is_path_containment_guard, is_sensitive_request_source, request_source_text,
 )
 
 _PHP_FUNCTIONS = {"function_definition", "method_declaration"}
@@ -293,8 +293,144 @@ def _php_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(
         not (arg.type in _PHP_CALLS and _php_is_path_sanitizer(arg, function.source))
         and (_php_is_source(arg, function.source) or _php_contains(arg, function.source, tainted))
+        and not _php_path_is_proven_contained(function, arg, call)
         for arg in paths
     )
+
+
+def _php_path_is_proven_contained(function: _Function, sink_path, sink) -> bool:
+    """Prove realpath plus an exact-root-separator prefix guard for a PHP sink."""
+    if sink_path.type == "argument" and sink_path.named_children:
+        sink_path = sink_path.named_children[0]
+    if sink_path.type != "variable_name" or not is_path_containment_guard("php", "realpath"):
+        return False
+    source = function.source
+    candidate_name = _text(source, sink_path).lstrip("$")
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return False
+
+    def block_statement(node, block):
+        current = node
+        while current is not None and current.parent != block:
+            current = current.parent
+        return current if current is not None and current.parent == block else None
+
+    def terminal_exit(node):
+        if node is None:
+            return False
+        if node.type in {"return_statement", "throw_expression"}:
+            return True
+        return node.type == "compound_statement" and bool(node.named_children) and terminal_exit(node.named_children[-1])
+
+    def is_global_builtin(call, name: str) -> bool:
+        function_node = call.child_by_field_name("function")
+        return function_node is not None and _text(source, function_node).casefold() == f"\\{name}"
+
+    assignments = [item for item in _walk(body) if item.type == "assignment_expression"]
+    for candidate_assignment in assignments:
+        candidate_left = candidate_assignment.child_by_field_name("left")
+        candidate_right = candidate_assignment.child_by_field_name("right")
+        if (
+            candidate_left is None or candidate_left.type != "variable_name"
+            or _text(source, candidate_left).lstrip("$") != candidate_name
+            or candidate_right is None or candidate_right.type != "function_call_expression"
+            or _php_call_name(candidate_right, source).casefold() != "realpath"
+            or not is_global_builtin(candidate_right, "realpath")
+        ):
+            continue
+        if not is_path_containment_guard("php", "realpath"):
+            continue
+        candidate_args = _php_arguments(candidate_right)
+        if len(candidate_args) != 1:
+            continue
+        candidate_expr = re.sub(r"\s+", "", _text(source, candidate_args[0]))
+        if "DIRECTORY_SEPARATOR" not in candidate_expr:
+            continue
+        root_names = re.findall(r"\$([A-Za-z_]\w*)", candidate_expr)
+        if len(root_names) != 2 or root_names[0] == root_names[1]:
+            continue
+        root_name = root_names[0]
+        root_assignments = []
+        for assignment in assignments:
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+            if (
+                left is None or left.type != "variable_name" or _text(source, left).lstrip("$") != root_name
+                or right is None or right.type != "function_call_expression"
+                or _php_call_name(right, source).casefold() != "realpath"
+                or not is_global_builtin(right, "realpath")
+            ):
+                continue
+            args = _php_arguments(right)
+            root_arg = args[0].named_children[0] if len(args) == 1 and args[0].type == "argument" and args[0].named_children else args[0] if len(args) == 1 else None
+            if root_arg is not None and root_arg.type == "encapsed_string":
+                literal = _text(source, root_arg)
+                if re.fullmatch(r"['\"]/[A-Za-z0-9_./ -]*['\"]", literal):
+                    root_assignments.append(assignment)
+        prior_roots = [item for item in root_assignments if item.start_byte < candidate_assignment.start_byte]
+        if not prior_roots:
+            continue
+        root_assignment = max(prior_roots, key=lambda item: item.start_byte)
+
+        for guard in (item for item in _walk(body) if item.type == "if_statement"):
+            condition = guard.child_by_field_name("condition")
+            consequence = guard.child_by_field_name("body") or guard.child_by_field_name("consequence")
+            if condition is None or consequence is None or not terminal_exit(consequence):
+                continue
+            condition_expression = (
+                condition.named_children[0]
+                if condition.type == "parenthesized_expression" and condition.named_children
+                else condition
+            )
+            condition_text = re.sub(r"\s+", "", _text(source, condition_expression))
+            root_false = re.search(rf"\${re.escape(root_name)}(?:===|==)false", condition_text, re.IGNORECASE)
+            candidate_false = re.search(rf"\${re.escape(candidate_name)}(?:===|==)false", condition_text, re.IGNORECASE)
+            if not root_false or not candidate_false:
+                continue
+            root_failed = rf"\${re.escape(root_name)}===false"
+            candidate_failed = rf"\${re.escape(candidate_name)}===false"
+            prefix_rejected = (
+                rf"!\\str_starts_with\(\${re.escape(candidate_name)},"
+                rf"\${re.escape(root_name)}\.DIRECTORY_SEPARATOR\)"
+            )
+            exact_guard = any(
+                re.fullmatch(first + r"\|\|" + second + r"\|\|" + prefix_rejected, condition_text) is not None
+                for first, second in ((root_failed, candidate_failed), (candidate_failed, root_failed))
+            )
+            if not exact_guard or not is_path_containment_guard("php", "str_starts_with"):
+                continue
+            block = guard.parent
+            if block != body or guard.end_byte >= sink.start_byte or not block.start_byte <= sink.start_byte < block.end_byte:
+                continue
+            if not (
+                block_statement(root_assignment, block)
+                and block_statement(candidate_assignment, block)
+                and block_statement(sink, block)
+            ):
+                continue
+            if not (
+                root_assignment.end_byte <= candidate_assignment.start_byte
+                and candidate_assignment.end_byte <= guard.start_byte
+            ):
+                continue
+            changed = False
+            for assignment in assignments:
+                if not root_assignment.start_byte < assignment.start_byte < sink.start_byte:
+                    continue
+                left = assignment.child_by_field_name("left")
+                if left is None or left.type != "variable_name":
+                    continue
+                changed_name = _text(source, left).lstrip("$")
+                if (
+                    (changed_name == root_name)
+                    or (changed_name == candidate_name and assignment.start_byte > candidate_assignment.start_byte)
+                ):
+                    changed = True
+                    break
+            if not changed:
+                return True
+    return False
 
 
 def _php_arguments(call):
