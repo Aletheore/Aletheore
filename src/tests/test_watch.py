@@ -1031,3 +1031,22 @@ def test_shield_refresh_leaves_a_tracked_gitignore_unchanged(tmp_path):
     assert (repo / ".gitignore").read_text() == "*.log\n"
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
     assert ".gitignore" not in status
+
+
+def test_an_ignored_file_beside_source_in_a_build_folder_is_not_watched(tmp_path):
+    import subprocess
+
+    from aletheore.scanner.detect import git_visible_paths
+    from aletheore.watch import _current_mtimes, _is_relevant
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("/build/generated.py\n")
+    (tmp_path / "build").mkdir()
+    for name in ("tasks.py", "generated.py"):
+        (tmp_path / "build" / name).write_text("x = 1\n")
+    git_visible_paths.cache_clear()
+    assert _is_relevant(tmp_path, tmp_path / "build" / "tasks.py")
+    assert not _is_relevant(tmp_path, tmp_path / "build" / "generated.py")
+    assert [p.name for p in _current_mtimes(tmp_path)] == ["tasks.py"]
+    (tmp_path / "build" / "new.py").write_text("x = 1\n")  # made after the file list was read
+    assert _is_relevant(tmp_path, tmp_path / "build" / "new.py")

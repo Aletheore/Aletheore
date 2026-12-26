@@ -15,6 +15,7 @@ with edits rather than repository size.
 
 import errno
 import os
+import subprocess  # nosec B404
 import threading
 import time
 from collections.abc import Callable
@@ -119,6 +120,28 @@ def _skips_dir(repo_path: Path, rel_dir: str, name: str, siblings=None) -> bool:
     return is_ignored_dir_name(name, rel_dir, siblings=siblings)
 
 
+def _is_ignored_output_file(root: Path, parts: tuple[str, ...]) -> bool:
+    """Whether git ignores this file inside a `build`, `out`, `dist` or `release` folder that is otherwise source.
+
+    Asked only there, so an ordinary edit costs no git run. A file the cached list does not know may simply be new."""
+    from aletheore.scanner.detect import AMBIGUOUS_OUTPUT_DIRS, git_visible_paths, visible_key
+
+    if not AMBIGUOUS_OUTPUT_DIRS.intersection(parts[:-1]):
+        return False
+    visible = git_visible_paths(root)
+    rel = "/".join(parts)
+    if visible is None or visible_key(rel) in visible[0]:
+        return False
+    from aletheore.git_exec import git_executable
+
+    try:
+        return subprocess.run(  # nosec B603 - absolute git path, fixed argv
+            [git_executable(), "check-ignore", "-q", "--", rel], cwd=root, capture_output=True, timeout=10
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _is_relevant(repo_path: Path, changed: Path) -> bool:
     """Whether a filesystem event's path is even a candidate for a rebuild.
 
@@ -141,7 +164,7 @@ def _is_relevant(repo_path: Path, changed: Path) -> bool:
         return False
     return ".aletheore" not in parts and not any(
         _skips_dir(root, "/".join(parts[:i]) or ".", part) for i, part in enumerate(parts[:-1])
-    )
+    ) and not _is_ignored_output_file(root, parts)
 
 
 def _current_mtimes(repo_path: Path, limit: int | None = None) -> dict[Path, float] | None:
@@ -172,6 +195,8 @@ def _current_mtimes(repo_path: Path, limit: int | None = None) -> dict[Path, flo
         for filename in filenames:
             path = Path(dirpath) / filename
             if not _is_watched_name(filename) or path.is_symlink():
+                continue
+            if _is_ignored_output_file(root, path.relative_to(root).parts):
                 continue
             try:
                 resolved = path.resolve()
@@ -595,6 +620,8 @@ def watch(
                     # file, a syntax error mid-keystroke - should not end a
                     # session that the next save would fix.
                     report(f"rebuild failed ({type(exc).__name__}: {exc})")
+                # The rebuild read git's file list again, so a new `build/` with source in it can be watched now.
+                watch_new_dir()
             stop.wait(poll_seconds)
     finally:
         observer.stop()
