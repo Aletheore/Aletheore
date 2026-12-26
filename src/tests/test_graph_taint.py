@@ -16601,6 +16601,36 @@ def test_c_cpp_graph_proves_constant_memcpy_extent_against_local_array(
     assert bool(candidates) is expected, (findings, skipped)
 
 
+@pytest.mark.parametrize(
+    ("suffix", "language", "copy_call", "include"),
+    [
+        (".c", "c", "memmove(output + 1, input, 7)", "#include <string.h>\n#include <unistd.h>\n"),
+        (".cpp", "cpp", "std::memmove(output + 1, input, 7)", "#include <cstring>\n#include <unistd.h>\n"),
+        (".c", "c", "bcopy(input, output + 1, 7)", "#include <strings.h>\n#include <unistd.h>\n"),
+    ],
+)
+@pytest.mark.parametrize(("count", "expected"), [(7, False), (8, True)])
+def test_c_cpp_graph_proves_bounded_memmove_and_bcopy_extents(
+    tmp_path, suffix, language, copy_call, include, count, expected,
+):
+    copy_call = copy_call.replace(", 7)", f", {count})")
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + f"int main(void) {{ char input[8]; char output[8]; "
+        f"read(0, input, sizeof(input)); {copy_call}; return 0; }}\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    candidates = [
+        item for item in findings
+        if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+    ]
+    assert bool(candidates) is expected, (findings, skipped)
+
+
 def test_c_graph_memory_flags_direct_gets_into_local_buffer(tmp_path):
     repo = _c_repo(
         tmp_path, ".c",

@@ -1465,7 +1465,8 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
     if name == "gets":
         return bool(args and _contains(args[0], function["source"], tainted)), "CWE-120"
     if name in {"strcpy", "strcat", "memcpy", "memmove", "bcopy"}:
-        return (len(args) > 1 and any(_contains(arg, function["source"], tainted) for arg in args[1:])), "CWE-120"
+        source_args = args[:1] if name == "bcopy" else args[1:2]
+        return (bool(source_args) and _contains(source_args[0], function["source"], tainted)), "CWE-120"
     if name in {"sprintf", "vsprintf"}:
         if len(args) < 2:
             return False, None
