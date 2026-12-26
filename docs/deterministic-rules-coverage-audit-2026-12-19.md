@@ -8813,3 +8813,9 @@ filters are modeled.
 - The schema-index scanner's shared SQL identifier fragments use possessive quantifiers, preventing repeated ambiguous backtracking on malformed qualified identifiers. A regression exercises a 10,000-segment near-match ending in an invalid character.
 - Network-plan hostname disclosure parses configured URLs with `urlsplit` and reports only the parsed hostname; registry-domain coverage uses exact equality rather than substring matching. Credential-bearing URLs and malformed values have explicit controls.
 - The relevant schema-index and network-plan source/test blobs match the current PR head. The two associated CodeQL review threads are resolved. Focused suites passed (**73 tests**): `test_schema_index_scanner.py` and `test_onboarding_network.py`.
+
+
+### Read RustSec's documented flat affected-function metadata (2026-12-26)
+
+- The Cargo SCA extractor now accepts the OSV Rust advisory form `affected[].ecosystem_specific.functions`, as well as RustSec's nested `affects.functions` and `affected_functions` variants. Entries remain scoped to the exact affected crate and are deduplicated before symbol reachability checks.
+- Added a regression for flat metadata, duplicate symbols, malformed entries, and another crate's function. The source and test files are based on the current PR head. The full SCA reachability test file passed (**145 tests**) in an isolated overlay using current PR-head versions of the changed source and test files. This improves advisory-driven precision when RustSec publishes its documented flat function list.

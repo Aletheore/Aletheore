@@ -1069,6 +1069,32 @@ def test_go_advisory_symbols_are_scoped_to_the_exact_affected_module():
     }]
 
 
+def test_rustsec_flat_ecosystem_functions_are_scoped_and_deduplicated():
+    detail = {
+        "affected": [
+            {
+                "package": {"ecosystem": "crates.io", "name": "example-vuln"},
+                "ecosystem_specific": {
+                    "functions": [
+                        "example_vuln::parser::parse",
+                        "example_vuln::parser::parse",
+                        None,
+                        "",
+                    ],
+                },
+            },
+            {
+                "package": {"ecosystem": "crates.io", "name": "other-crate"},
+                "ecosystem_specific": {"functions": ["other_crate::parse"]},
+            },
+        ]
+    }
+
+    assert _cargo_affected_functions(detail, "example-vuln") == [
+        "example_vuln::parser::parse",
+    ]
+
+
 def test_rustsec_affected_functions_are_scoped_to_the_exact_crate():
     detail = {
         "affected": [

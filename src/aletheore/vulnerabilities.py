@@ -2159,9 +2159,10 @@ def _cargo_affected_functions(detail: dict, package_name: str) -> list[str]:
         if name != package_name or not isinstance(specific, dict):
             continue
         values: list[object] = []
-        direct_functions = specific.get("affected_functions")
-        if isinstance(direct_functions, list):
-            values.extend(direct_functions)
+        for key in ("functions", "affected_functions"):
+            direct_functions = specific.get(key)
+            if isinstance(direct_functions, list):
+                values.extend(direct_functions)
         affects = specific.get("affects")
         if isinstance(affects, dict):
             affected = affects.get("functions")
