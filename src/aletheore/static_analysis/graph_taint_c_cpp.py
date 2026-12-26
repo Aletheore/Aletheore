@@ -3766,14 +3766,15 @@ def _c_header_sink_tainted(function: dict, call, tainted: set[str]) -> bool:
 
 
 _C_ORIGIN_SOURCE = re.compile(
-    r"(?:\\bMHD_lookup_connection_value\\s*\\([^;]*\\bMHD_HEADER_KIND\\b[^;]*,\\s*[\\\"']Origin[\\\"']\\s*\\)|"
-    r"\\b(?:req|request)\\s*\\.\\s*get_header_value\\s*\\([\\s]*[\\\"']Origin[\\\"']\\s*\\))",
-    re.IGNORECASE,
+        r"(?:\bMHD_lookup_connection_value\s*\([^;]*\bMHD_HEADER_KIND\b[^;]*,\s*[\"']Origin[\"']\s*\)|"
+        r"\b(?:req|request)\s*\.\s*get_header_value\s*\(\s*[\"']Origin[\"']\s*\))",
+        re.IGNORECASE,
 )
 
 
 def _c_is_origin_source(text: str) -> bool:
     return bool(_C_ORIGIN_SOURCE.search(text))
+
 
 
 def _c_origin_names(function: dict) -> set[str]:
