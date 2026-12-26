@@ -4205,9 +4205,10 @@ graph's bounded helper summaries; it is not a complete C/C++ interprocedural
 taint analysis.
 
 Focused returned-Origin, dominance, overwrite, bounded-comparison,
-missing-header, function-shadow, prior macro, later macro, and line-spliced
-macro controls passed (**16 tests**). The combined exact-PR graph-taint and
-guard-facts suite passed (**1,635 tests in 36.38 seconds**).
+missing-header, function-shadow, prior macro, later macro, line-spliced macro,
+and comment-spaced macro controls passed (**17 tests**). The combined exact-PR
+graph-taint and guard-facts suite passed (**1,636 tests in 39.89 seconds**).
+
 
 ### C/C++ in-place shell allowlist proof (2026-12-24)
 
