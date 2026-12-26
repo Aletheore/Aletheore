@@ -3827,6 +3827,42 @@ def test_java_graph_taint_follows_spring_path_parameter_to_cross_file_sql(tmp_pa
     assert finding["path"] == "Db.java" and finding["line"] == 3
 
 
+def test_java_graph_taint_seeds_spring_request_part_parameter(tmp_path):
+    (tmp_path / "Controller.java").write_text(
+        'class Controller { void handler(@RequestPart("filter") String filter) { '
+        'jdbc.query("SELECT * FROM items WHERE name = \'" + filter + "\'"); } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_java_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["java"]),
+        [{"file": "Controller.java", "handler": "Controller.handler", "path": "/items", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "java-graph-route-sql-injection"
+    assert finding["flow_source"] == {"file": "Controller.java", "line": 1}
+
+
+def test_kotlin_graph_taint_seeds_spring_model_attribute_parameter(tmp_path):
+    (tmp_path / "Controller.kt").write_text(
+        'class Controller { fun handler(@ModelAttribute("filter") filter: SearchForm) { '
+        'database.execSQL("SELECT * FROM items WHERE name = \'" + filter.name + "\'") } }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        tmp_path, build_call_graph(tmp_path, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/items", "framework": "spring"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "kotlin-graph-route-sql-injection"
+    assert finding["flow_source"] == {"file": "Controller.kt", "line": 1}
+
+
 def test_java_graph_follows_request_filter_into_cross_file_mongo_document_query(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(javax.servlet.http.HttpServletRequest request) { '

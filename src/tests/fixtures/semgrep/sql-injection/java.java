@@ -51,6 +51,15 @@ class BigInteger {
     public String toString() { return raw; }
 }
 
+class SpringRequestPartController {
+    @PostMapping("/accounts/search")
+    List<Account> find(@RequestPart("name") String accountName) {
+        String sql = "SELECT * FROM accounts WHERE name = '" + accountName + "'";
+        // ruleid-next-line: sql-injection-java-hint
+        return jdbc.query(sql, accountMapper);
+    }
+}
+
 void customBigIntegerIsNotAStandardSanitizer(HttpServletRequest request, JdbcTemplate jdbc) {
     BigInteger customId = new BigInteger(request.getParameter("customId"));
     String query = "SELECT * FROM accounts WHERE id = " + customId;
