@@ -54,6 +54,33 @@ def _hottest_first(nodes: list[dict]) -> list[dict]:
     return sorted(nodes, key=lambda n: (-(n.get("secrets") or 0), -(n.get("churn") or 0), n.get("id") or ""))
 
 
+def _hide_tool_names(evidence: dict | None) -> None:
+    """A saved page is shared: it carries a count of the checks that ran, never the names of the tools behind them,
+    and no contributor's email address."""
+    git = (evidence or {}).get("git_activity")
+    if isinstance(git, dict) and isinstance(git.get("ownership"), list):
+        # Repository-level ownership carries each contributor's email; a page someone forwards should not.
+        git["ownership"] = [
+            {k: v for k, v in owner.items() if k != "email"} if isinstance(owner, dict) else owner
+            for owner in git["ownership"]
+        ]
+    analysis = ((evidence or {}).get("security") or {}).get("static_analysis")
+    if not isinstance(analysis, dict):
+        return
+    analysis["tools_run_count"] = len(analysis.pop("tools_run", None) or [])
+    # The findings themselves reach the page through /api/findings, which already hides the tool and its rule id.
+    analysis.pop("findings", None)
+    skipped = analysis.get("tools_skipped")
+    if isinstance(skipped, list):
+        # The reason text names the tool too ("semgrep disabled (ALETHEORE_DISABLE_SEMGREP is set)").
+        analysis["tools_skipped"] = [
+            {"tool": "check", "reason": "did not run"} if isinstance(item, dict) else "did not run"
+            for item in skipped
+        ]
+    if analysis.get("reason"):
+        analysis["reason"] = "not run"
+
+
 def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> Path:
     repo_path = Path(repo_path)
     client = TestClient(build_app(repo_path), base_url="http://127.0.0.1")
@@ -75,6 +102,9 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
 
     grab("/api/findings")
     grab("/api/endpoints")
+    # The unified navigation pages use the same summary/history feeds as the classic dashboard.
+    _hide_tool_names(grab("/api/evidence"))
+    grab("/api/history")
     budget = SOURCE_BUDGET if include_source else 0
     for node in _hottest_first(first["nodes"]):
         for direction in ("breaks", "depends_on"):
