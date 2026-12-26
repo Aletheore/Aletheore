@@ -42,6 +42,7 @@ from aletheore.static_analysis.graph_taint_models import (
     is_numeric_sanitizer,
     is_structured_json_source,
     is_sensitive_request_source,
+    is_path_containment_guard,
     request_source_text,
 )
 from aletheore.static_analysis.source_normalization import (
@@ -833,8 +834,214 @@ def _js_path_traversal_sink(function: _Function, call, tainted: set[str]) -> boo
     return any(
         not (path.type == "call_expression" and _js_is_path_sanitizer(path, function.source))
         and (_js_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        and not _js_path_is_proven_contained(function, path, call, tainted)
         for path in paths
     )
+
+
+def _js_imported_path_module(function: _Function, receiver: str) -> bool:
+    """Require the Node path module binding and reject handler-local shadowing."""
+    if receiver in function.parameters:
+        return False
+    root = function.node
+    while root.parent is not None:
+        root = root.parent
+    modules = {"path", "node:path"}
+    imported = False
+    for statement in root.named_children:
+        if statement.type == "import_statement":
+            source_node = statement.child_by_field_name("source")
+            if source_node is None:
+                continue
+            try:
+                module_name = python_ast.literal_eval(_text(function.source, source_node))
+            except (SyntaxError, ValueError):
+                continue
+            if module_name not in modules:
+                continue
+            clause = statement.child_by_field_name("import_clause")
+            if clause is None:
+                continue
+            if clause.type == "identifier" and _text(function.source, clause) == receiver:
+                imported = True
+            for item in _walk(clause):
+                if item.type == "namespace_import" and item.named_children:
+                    imported = imported or _text(function.source, item.named_children[-1]) == receiver
+        elif statement.type in {"lexical_declaration", "variable_declaration"}:
+            for declarator in statement.named_children:
+                if declarator.type != "variable_declarator":
+                    continue
+                name = declarator.child_by_field_name("name")
+                value = declarator.child_by_field_name("value")
+                if name is None or value is None or _text(function.source, name) != receiver:
+                    continue
+                if value.type != "call_expression":
+                    continue
+                required = value.child_by_field_name("function")
+                arguments = _js_arguments(value, function.source)
+                if required is None or _text(function.source, required) != "require" or len(arguments) != 1:
+                    continue
+                try:
+                    module_name = python_ast.literal_eval(_text(function.source, arguments[0]))
+                except (SyntaxError, ValueError):
+                    continue
+                if module_name in modules:
+                    imported = True
+    if not imported:
+        return False
+    return not any(
+        left is not None and left.type == "identifier" and _text(function.source, left) == receiver
+        for assignment, left, _right in _js_assignments(function)
+        if assignment.start_byte < function.node.end_byte
+    )
+
+
+def _js_path_is_proven_contained(function: _Function, sink_path, sink, tainted: set[str]) -> bool:
+    """Prove a lexical Node path.relative rejection guard dominates the file sink."""
+    if sink_path.type != "identifier":
+        return False
+    candidate_name = _text(function.source, sink_path)
+    if candidate_name not in tainted:
+        return False
+
+    def assignment_parts(assignment):
+        if assignment.type == "variable_declarator":
+            return assignment.child_by_field_name("name"), assignment.child_by_field_name("value")
+        return assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+
+    def statement_in_block(node, block):
+        current = node
+        while current is not None and current.parent != block:
+            current = current.parent
+        return current if current is not None and current.parent == block else None
+
+    def terminal_exit(node) -> bool:
+        if node is None:
+            return False
+        if node.type in {"return_statement", "throw_statement"}:
+            return True
+        return node.type == "statement_block" and bool(node.named_children) and terminal_exit(node.named_children[-1])
+
+    assignments = list(_js_assignments(function))
+    for candidate_assignment, left, right in assignments:
+        if (
+            left is None or left.type != "identifier" or _text(function.source, left) != candidate_name
+            or right is None or right.type != "call_expression"
+        ):
+            continue
+        candidate_start = candidate_assignment.start_byte
+        method, receiver_node = _js_call_parts(right, function.source)
+        if method != "resolve" or receiver_node is None or receiver_node.type != "identifier":
+            continue
+        path_module = _text(function.source, receiver_node)
+        if not is_path_containment_guard("javascript", "resolve") or not _js_imported_path_module(function, path_module):
+            continue
+        resolve_args = _js_arguments(right, function.source)
+        if len(resolve_args) < 2 or resolve_args[0].type != "identifier":
+            continue
+        root_name = _text(function.source, resolve_args[0])
+        if root_name in tainted or _js_is_source(resolve_args[0], function.source):
+            continue
+        root_assignments = [
+            (assignment, value) for assignment, name, value in assignments
+            if name is not None and name.type == "identifier" and _text(function.source, name) == root_name
+            and value is not None and assignment.start_byte < candidate_start
+        ]
+        if not root_assignments:
+            continue
+        root_assignment, root_value = max(root_assignments, key=lambda item: item[0].start_byte)
+        if root_value.type != "string":
+            continue
+        if not any(
+            _js_is_source(arg, function.source) or _contains_identifier(arg, function.source, tainted)
+            for arg in resolve_args[1:]
+        ):
+            continue
+
+        root_text = re.sub(r"\s+", "", _text(function.source, resolve_args[0]))
+        relative_defs = []
+        for assignment, name, value in assignments:
+            if name is None or name.type != "identifier" or value is None or value.type != "call_expression":
+                continue
+            if assignment.start_byte <= candidate_assignment.end_byte or assignment.start_byte >= sink.start_byte:
+                continue
+            relative_name = _text(function.source, name)
+            relative_method, relative_receiver = _js_call_parts(value, function.source)
+            args = _js_arguments(value, function.source)
+            if (
+                relative_method == "relative" and relative_receiver is not None
+                and relative_receiver.type == "identifier"
+                and _text(function.source, relative_receiver) == path_module
+                and is_path_containment_guard("javascript", "relative")
+                and len(args) == 2
+                and re.sub(r"\s+", "", _text(function.source, args[0])) == root_text
+                and args[1].type == "identifier" and _text(function.source, args[1]) == candidate_name
+            ):
+                relative_defs.append((assignment, relative_name))
+        for relative_assignment, relative_name in relative_defs:
+            for control in _walk_js_scope(function.node.child_by_field_name("body")):
+                if control.type != "if_statement" or control.start_byte <= relative_assignment.end_byte or control.start_byte >= sink.start_byte:
+                    continue
+                condition = control.child_by_field_name("condition")
+                consequence = control.child_by_field_name("consequence")
+                if condition is None or not terminal_exit(consequence):
+                    continue
+                condition_text = re.sub(r"\s+", "", _text(function.source, condition))
+                if condition.type == "parenthesized_expression" and condition.named_children:
+                    condition_text = re.sub(r"\s+", "", _text(function.source, condition.named_children[0]))
+                start_guard = re.escape(relative_name) + r"\.startsWith\([\"']\.\.[\"']\)"
+                absolute_guard = re.escape(path_module) + r"\.isAbsolute\(" + re.escape(relative_name) + r"\)"
+                recognized_condition = (
+                    is_path_containment_guard("javascript", "startsWith")
+                    and is_path_containment_guard("javascript", "isAbsolute")
+                    and (
+                        re.fullmatch(start_guard + r"\|\|" + absolute_guard, condition_text)
+                        or re.fullmatch(absolute_guard + r"\|\|" + start_guard, condition_text)
+                    )
+                )
+                if not recognized_condition:
+                    continue
+                block = control.parent
+                if (
+                    block is None or block.type != "statement_block"
+                    or not block.start_byte <= sink.start_byte < block.end_byte
+                    or control.end_byte >= sink.start_byte
+                ):
+                    continue
+                candidate_statement = statement_in_block(candidate_assignment, block)
+                relative_statement = statement_in_block(relative_assignment, block)
+                root_statement = statement_in_block(root_assignment, block)
+                sink_statement = statement_in_block(sink, block)
+                if (
+                    candidate_statement is None or relative_statement is None or sink_statement is None
+                    or root_statement is None
+                    or candidate_statement.type not in {"lexical_declaration", "variable_declaration", "expression_statement"}
+                    or relative_statement.type not in {"lexical_declaration", "variable_declaration", "expression_statement"}
+                    or root_statement.type not in {"lexical_declaration", "variable_declaration", "expression_statement"}
+                    or candidate_statement.end_byte > relative_assignment.start_byte
+                    or relative_statement.end_byte > control.start_byte
+                    or root_statement.end_byte > candidate_assignment.start_byte
+                ):
+                    continue
+                changed = False
+                for assignment, changed_left, _changed_right in assignments:
+                    if assignment.start_byte <= candidate_start or assignment.start_byte >= sink.start_byte:
+                        continue
+                    if changed_left is not None and changed_left.type == "identifier":
+                        changed_name = _text(function.source, changed_left)
+                        if (
+                            (changed_name == candidate_name)
+                            or (changed_name == root_name and assignment.start_byte < control.start_byte)
+                            or (
+                                changed_name == relative_name
+                                and relative_assignment.end_byte < assignment.start_byte < control.start_byte
+                            )
+                        ):
+                            changed = True
+                            break
+                if not changed:
+                    return True
+    return False
 
 
 def _js_imported_filesystem_binding(

@@ -2917,6 +2917,63 @@ def test_javascript_route_local_path_flow_and_basename_candidate(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("before_relative", "before_guard", "guard", "after_guard", "expected"),
+    [
+        ("", "", 'if (relative.startsWith("..") || path.isAbsolute(relative)) return;', "", False),
+        ("", "", 'if (relative.startsWith("..") || path.isAbsolute(relative)) return;', 'candidate = req.query.name;', True),
+        ('root = "/srv";', "", 'if (relative.startsWith("..") || path.isAbsolute(relative)) return;', "", True),
+        ("", "relative = 'safe';", 'if (relative.startsWith("..") || path.isAbsolute(relative)) return;', "", True),
+        ("", "", 'if (relative.startsWith("..")) return;', "", True),
+        ("", "", 'if (relative.startsWith("..") || path.isAbsolute(relative)) res.sendStatus(400);', "", True),
+        ("", "", 'if (other.startsWith("..") || path.isAbsolute(relative)) return;', "", True),
+    ],
+)
+def test_javascript_route_path_relative_guard_requires_exact_terminal_check(
+    tmp_path, before_relative, before_guard, guard, after_guard, expected,
+):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const fs = require("node:fs");\nconst path = require("node:path");\n'
+        'function handler(req, res) {\n  let root = "/srv/files";\n'
+        '  let candidate = path.resolve(root, req.query.name);\n'
+        f'  {before_relative}\n  let relative = path.relative(root, candidate);\n  '
+        f'{before_guard}\n  {guard}\n  {after_guard}\n  fs.readFileSync(candidate);\n}}\n',
+        "",
+    )
+    endpoints = [{"file": "app.js", "handler": "handler", "path": "/files/:name", "framework": "express"}]
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]), endpoints,
+    )
+
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert bool(path_findings) is expected
+    assert skipped == []
+
+
+def test_javascript_cross_file_path_relative_guard_requires_node_path_import(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'import { loadFile } from "./files.js";\n'
+        'function handler(req) { loadFile(req.query.name); }\n',
+        'import * as fs from "node:fs";\nimport * as path from "node:path";\n'
+        'export function loadFile(name) {\n  const root = "/srv/files";\n'
+        '  const candidate = path.resolve(root, name);\n'
+        '  const relative = path.relative(root, candidate);\n'
+        '  if (path.isAbsolute(relative) || relative.startsWith("..")) throw new Error("outside");\n'
+        '  return fs.readFileSync(candidate);\n}\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(
+        repo, build_call_graph(repo, ["javascript"]),
+        [{"file": "app.js", "handler": "handler", "path": "/files/:name", "framework": "express"}],
+    )
+
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
     ("extension", "import_statement", "call_expression"),
     [
         (".js", 'import { readFileSync as load } from "node:fs";\n', "load(req.query.name);"),

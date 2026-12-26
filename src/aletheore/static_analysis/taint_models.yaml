@@ -1451,6 +1451,7 @@ runtime_models:
     nestjs: ['@(?:Query|Param|Body|Headers)\s*\(']
     browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bwindow\s*\.\s*name\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
     numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
+    path-containment-guards: [resolve, relative, startsWith, isAbsolute]
     html-sanitizers: [DOMPurify.sanitize]
     header-log-sanitizers: [replaceAll]
   java:
