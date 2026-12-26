@@ -38,7 +38,11 @@ _SQL_HINT_RULE_IDS = {"sql-injection-c-hint", "sql-injection-cpp-hint"}
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
 _INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "readv", "recv", "recvfrom", "recvmsg", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
-_BUFFER_SINKS = {"strcpy", "strncpy", "strcat", "strncat", "sprintf", "vsprintf", "snprintf", "vsnprintf", "memcpy", "memmove", "bcopy", "gets"}
+_BUFFER_SINKS = {
+    "strcpy", "strncpy", "strcat", "strncat", "sprintf", "vsprintf", "snprintf", "vsnprintf",
+    "memcpy", "memmove", "memset", "bcopy", "bzero", "gets", "read", "pread", "recv",
+    "recvfrom", "fgets", "fread",
+}
 _FORMAT_SINK_ARGUMENTS = {
     "printf": 0, "vprintf": 0, "fprintf": 1, "vfprintf": 1,
     "sprintf": 1, "vsprintf": 1, "snprintf": 2, "vsnprintf": 2,
@@ -1454,9 +1458,23 @@ def _edge_call(function: dict, edge: CallEdge):
     return possible[0] if len(possible) == 1 else None
 
 
-def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | None]:
+def _sink_tainted(
+    function: dict,
+    call,
+    tainted: set[str],
+    bindings: list[dict] | None = None,
+) -> tuple[bool, str | None]:
     name = _call_name(call, function["source"])
     args = _arguments(call)
+
+    def tainted_count(count_index: int, destination_index: int) -> bool:
+        if len(args) <= max(count_index, destination_index):
+            return False
+        count = args[count_index]
+        return _contains(count, function["source"], tainted) and not _count_is_destination_sizeof(
+            function, call, count, args[destination_index], bindings,
+        )
+
     format_index = _FORMAT_SINK_ARGUMENTS.get(name)
     if format_index is not None and format_index < len(args) and _contains(args[format_index], function["source"], tainted):
         return True, "CWE-134"
@@ -1465,12 +1483,20 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
     if name == "gets":
         return bool(args and _contains(args[0], function["source"], tainted)), "CWE-120"
     if name in {"snprintf", "vsnprintf"}:
-        return (len(args) > 1 and _contains(args[1], function["source"], tainted)), "CWE-120"
+        return tainted_count(1, 0), "CWE-120"
+    if name in {"read", "pread", "recv", "recvfrom"}:
+        return tainted_count(2, 1), "CWE-787"
+    if name in {"fgets", "bzero"}:
+        return tainted_count(1, 0), "CWE-787"
+    if name in {"memset"}:
+        return tainted_count(2, 0), "CWE-787"
+    if name == "fread":
+        return any(tainted_count(index, 0) for index in (1, 2)), "CWE-787"
     if name in {"strcpy", "strncpy", "strcat", "strncat", "memcpy", "memmove", "bcopy"}:
         source_index = 0 if name == "bcopy" else 1
         source_tainted = len(args) > source_index and _contains(args[source_index], function["source"], tainted)
-        count_tainted = name in {"strncpy", "strncat", "memcpy", "memmove", "bcopy"} and len(args) > 2 and _contains(
-            args[2], function["source"], tainted,
+        count_tainted = name in {"strncpy", "strncat", "memcpy", "memmove", "bcopy"} and tainted_count(
+            2, 1 if name == "bcopy" else 0,
         )
         return (source_tainted or count_tainted), "CWE-120"
     if name in {"sprintf", "vsprintf"}:
@@ -1517,8 +1543,30 @@ def _known_safe_bounded_copy(function: dict, call, bindings: list[dict] | None =
         or not isinstance(binding.get("capacity"), int)
     ):
         return False
-    count = _constant_c_integer(_text(source, args[count_index]))
+    count_node = args[count_index]
+    count = _constant_c_integer(_text(source, count_node))
+    if count is None and offset == 0 and _count_is_destination_sizeof(
+        function, call, count_node, args[destination_index], bindings,
+    ):
+        binding = _c_visible_binding(function, call, destination_name, bindings)
+        count = binding.get("capacity") if binding is not None else None
     return count is not None and count >= 0 and offset + count <= binding["capacity"]
+
+
+def _count_is_destination_sizeof(function: dict, call, count_node, destination_node, bindings: list[dict] | None = None) -> bool:
+    """Recognize sizeof of the exact visible local character-array destination."""
+    destination = _text(function["source"], destination_node).strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", destination) is None:
+        return False
+    count = re.sub(r"\s+", "", _text(function["source"], count_node))
+    if count not in {f"sizeof({destination})", f"sizeof{destination}"}:
+        return False
+    binding = _c_visible_binding(function, call, destination, bindings)
+    return bool(
+        binding is not None and binding.get("array")
+        and binding.get("element_type", "").replace("const", "").strip() in {"char", "signed char", "unsigned char"}
+        and isinstance(binding.get("capacity"), int)
+    )
 
 
 def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]:
