@@ -303,6 +303,42 @@ def _go_framework_parameter_sources(
     return names, lines
 
 
+def _go_cross_file_route_endpoints(
+    functions: dict[tuple[str, str], list[_Function]], endpoints: list[dict],
+) -> dict[tuple[str, str], list[dict]]:
+    """Associate uniquely named qualified Go route handlers with definitions in other files."""
+    by_terminal: dict[str, dict[tuple[str, str], _Function]] = {}
+    for values in functions.values():
+        for function in values:
+            terminal = function.name.rsplit(".", 1)[-1]
+            by_terminal.setdefault(terminal, {})[function.key] = function
+    resolved: dict[tuple[str, str], list[dict]] = {}
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict):
+            continue
+        framework = endpoint.get("framework")
+        handler = endpoint.get("qualified_handler") or endpoint.get("handler")
+        route_file = endpoint.get("file")
+        if (
+            framework not in {"fiber", "echo", "chi", "httprouter", "gin"}
+            or not isinstance(handler, str)
+            or "." not in handler
+            or not isinstance(route_file, str)
+        ):
+            continue
+        terminal = handler.rsplit(".", 1)[-1]
+        candidates = list(by_terminal.get(terminal, {}).values())
+        if len(candidates) != 1 or candidates[0].path == route_file:
+            continue
+        # Route-parameter helpers consume endpoint records grouped by handler
+        # source file. Preserve the registration location while associating
+        # this resolved copy with the actual handler definition.
+        resolved.setdefault(candidates[0].key, []).append(
+            {**endpoint, "file": candidates[0].path, "route_file": route_file},
+        )
+    return resolved
+
+
 def _go_is_sanitized(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
@@ -1369,6 +1405,7 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     seen = set()
     states_seen = set()
     route_endpoints = _route_endpoint_index(endpoints)
+    cross_file_route_endpoints = _go_cross_file_route_endpoints(functions, endpoints)
     for root in _route_functions(functions, endpoints):
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
@@ -1377,8 +1414,12 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
             if node.type in {"call_expression", "selector_expression", "index_expression"}
             and _go_sensitive_request_source(node, root.source)
         ] if body is not None else []
-        route_params = _route_parameter_names(root, route_endpoints)
-        framework_params, framework_source_lines = _go_framework_parameter_sources(root, route_endpoints)
+        root_endpoints = [
+            *route_endpoints.get(root.path, []),
+            *cross_file_route_endpoints.get(root.key, []),
+        ]
+        route_params = _route_parameter_names(root, root_endpoints)
+        framework_params, framework_source_lines = _go_framework_parameter_sources(root, root_endpoints)
         seeds = route_params | framework_params
         returned_sources = flow.returned_sources(root)
         if not sources and not seeds and not returned_sources:

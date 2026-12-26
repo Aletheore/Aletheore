@@ -1171,9 +1171,11 @@ def _route_functions(
 ) -> list[_Function]:
     routes_by_file = _route_endpoint_index(endpoints)
     functions_by_file_and_name: dict[tuple[str, str], list[_Function]] = {}
+    functions_by_terminal: dict[str, list[_Function]] = {}
     for (file_path, name), values in functions.items():
         terminal = re.split(r"[.#:\\\\]", name)[-1]
         functions_by_file_and_name.setdefault((file_path, terminal), []).extend(values)
+        functions_by_terminal.setdefault(terminal, []).extend(values)
     roots: list[_Function] = []
     for routes in routes_by_file.values():
         for endpoint in routes:
@@ -1189,11 +1191,23 @@ def _route_functions(
                 ]
                 if len(matches) == 1:
                     roots.append(matches[0])
+                elif not matches and endpoint.get("framework") in {"fiber", "echo", "chi", "httprouter", "gin"}:
+                    # Go routers commonly register controller methods from
+                    # another file. Resolve only a unique terminal name;
+                    # ambiguous references stay unresolved.
+                    terminal = re.split(r"[.#:\\\\]", qualified_handler)[-1]
+                    cross_file_matches = functions_by_terminal.get(terminal, [])
+                    if len(cross_file_matches) == 1:
+                        roots.append(cross_file_matches[0])
                 continue
             terminal = re.split(r"[.#:\\\\]", handler)[-1]
             matches = functions_by_file_and_name.get((path, terminal), [])
             if len(matches) == 1:
                 roots.append(matches[0])
+            elif not matches and "." in handler and endpoint.get("framework") in {"fiber", "echo", "chi", "httprouter", "gin"}:
+                cross_file_matches = functions_by_terminal.get(terminal, [])
+                if len(cross_file_matches) == 1:
+                    roots.append(cross_file_matches[0])
     return roots
 
 

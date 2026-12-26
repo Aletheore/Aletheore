@@ -2035,8 +2035,19 @@ def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
 
 
 def _go_handler_name(args_named: list[Node], source: bytes) -> str:
-    if len(args_named) > 1 and args_named[1].type == "identifier":
-        return source[args_named[1].start_byte : args_named[1].end_byte].decode(errors="replace")
+    if len(args_named) <= 1:
+        return "unknown"
+    handler = args_named[1]
+    if handler.type in {"identifier", "selector_expression"}:
+        return source[handler.start_byte : handler.end_byte].decode(errors="replace")
+    # Common registration helpers wrap the handler in a call, for example
+    # Fiber's ProcessHandlers(controller.Method, middleware...). Use only the
+    # first argument when it is a direct function reference.
+    if handler.type == "call_expression":
+        arguments = handler.child_by_field_name("arguments")
+        first = arguments.named_children[0] if arguments is not None and arguments.named_children else None
+        if first is not None and first.type in {"identifier", "selector_expression"}:
+            return source[first.start_byte : first.end_byte].decode(errors="replace")
     return "unknown"
 
 
@@ -2382,6 +2393,11 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             methods = _go_http_methods(named[0], source)  # Add(method, path, h), Match([]string{..}, path, h), Fiber v3 Add([]string{..}, ..)
             named = named[1:]
         if not methods or not named or named[0].type not in _GO_STRING_LITERALS:
+            continue
+        # A route call needs a handler after its path. Without this guard,
+        # Fiber's `ctx.Get("Authorization")` and similar one-argument request
+        # methods are misreported as routes in files that import Fiber.
+        if len(named) < 2:
             continue
         # `cache.Add("KEY", "VALUE", ttl)` has the shape of `Add(method, path, h)`; a route path starts with a slash
         if generic and not _go_string_literal_text(named[0], source).startswith("/"):

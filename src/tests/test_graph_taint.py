@@ -8876,6 +8876,32 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_resolves_unique_qualified_route_handler_across_files(tmp_path):
+    repo = tmp_path
+    (repo / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+    (repo / "router.go").write_text("package app\n", encoding="utf-8")
+    (repo / "controller.go").write_text(
+        'package app\nimport "example.test/app/db"\n'
+        'func Handler(itemID string) { db.Run(itemID) }\n',
+        encoding="utf-8",
+    )
+    (repo / "db").mkdir()
+    (repo / "db" / "db.go").write_text(
+        'package db\nfunc Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "ctrl.Handler", "path": "/items/{itemID}", "framework": "fiber"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "go-graph-cross-file-sql-injection"
+    assert finding["path"] == "db/db.go"
+
+
 @pytest.mark.parametrize(
     ("filter_expression", "expected"),
     [
