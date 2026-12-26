@@ -1295,21 +1295,8 @@ def _csharp_path_clean(node, source: bytes) -> bool:
 
 
 def _csharp_is_path_sanitizer(node, source: bytes) -> bool:
-    """Trust GetFileName only when it resolves to System.IO.Path."""
-    function = node.child_by_field_name("function")
-    if function is None:
-        return False
-    qualified = _text(source, function).replace(" ", "").casefold()
-    if qualified == "system.io.path.getfilename":
-        return True
-    if qualified != "path.getfilename":
-        return False
-    text = source.decode("utf-8", errors="replace")
-    return bool(
-        re.search(r"(?m)^\s*using\s+System\.IO\s*;", text)
-        and not re.search(r"\b(?:class|struct|record)\s+Path\b", text)
-    )
-
+    """A basename does not prove path containment for "." or "..".
+    return False
 
 def _csharp_models() -> dict[str, ClassModel]:
     return {

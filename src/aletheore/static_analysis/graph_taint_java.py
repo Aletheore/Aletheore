@@ -1892,38 +1892,8 @@ def _java_is_declared_receiver_type(
 
 
 def _java_is_path_sanitizer(source: bytes, call) -> bool:
-    """Trust JDK basename APIs only when their receiver is a declared path or File."""
-    method_name = _java_call_name(call, source)
-    receiver = call.child_by_field_name("object")
-    if receiver is None:
-        return False
-    receiver_text = _text(source, receiver)
-    source_text = source.decode("utf-8", errors="replace")
-    if method_name == "getFileName":
-        if re.match(r"(?:java\.nio\.file\.)?Path\.of\s*\(", receiver_text):
-            return receiver_text.startswith("java.nio.file.Path.") or bool(
-                re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
-            )
-        if receiver.type != "identifier":
-            return False
-        name = re.escape(receiver_text)
-        fully_qualified = re.search(rf"\bjava\.nio\.file\.Path\s+{name}\b", source_text)
-        imported_type = re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
-        simple_declaration = imported_type and re.search(rf"\bPath\s+{name}\b", source_text)
-        return bool(fully_qualified or simple_declaration)
-    if method_name != "getName":
-        return False
-    if receiver.type == "object_creation_expression":
-        created_type = receiver.child_by_field_name("type")
-        return created_type is not None and _text(source, created_type).rsplit(".", 1)[-1] == "File"
-    if receiver.type != "identifier":
-        return False
-    name = re.escape(receiver_text)
-    fully_qualified = re.search(rf"\bjava\.io\.File\s+{name}\b", source_text)
-    imported_type = re.search(r"\bimport\s+java\.io\.File\s*;", source_text)
-    simple_declaration = imported_type and re.search(rf"\bFile\s+{name}\b", source_text)
-    return bool(fully_qualified or simple_declaration)
-
+    """A basename does not prove path containment for "." or "..".
+    return False
 
 def _java_is_jdk_http_request_builder_name(function: _Function, receiver_name: str, call) -> bool:
     bindings = []

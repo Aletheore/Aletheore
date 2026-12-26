@@ -1019,24 +1019,8 @@ def _kotlin_path_clean(node, source: bytes) -> bool:
 
 
 def _kotlin_is_path_sanitizer(node, source: bytes) -> bool:
-    """Trust File.name only when the expression resolves to java.io.File."""
-    if node.type != "navigation_expression":
-        return False
-    expression = _text(source, node).replace(" ", "")
-    if not expression.endswith(".name"):
-        return False
-    receiver = expression[:-len(".name")]
-    if re.search(r"(?:^|\.)java\.io\.File\(.*\)$", receiver):
-        return True
-    text = source.decode("utf-8", errors="replace")
-    if not re.search(r"(?m)^\s*import\s+java\.io\.File\s*$", text):
-        return False
-    if re.search(r"\bclass\s+File\b", text):
-        return False
-    return bool(re.fullmatch(r"[A-Za-z_]\w*", receiver) and re.search(
-        rf"\b(?:val|var)\s+{re.escape(receiver)}\s*=\s*File\s*\(", text,
-    ))
-
+    """A basename does not prove path containment for "." or "..".
+    return False
 
 def _kotlin_models() -> dict[str, ClassModel]:
     return {

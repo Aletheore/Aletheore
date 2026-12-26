@@ -1129,21 +1129,8 @@ def _rust_path_clean(node, source: bytes) -> bool:
 
 
 def _rust_is_path_sanitizer(call, source: bytes) -> bool:
-    """Trust file_name only on a receiver proven to be std::path::Path."""
-    if _rust_call_name(call, source) != "file_name":
-        return False
-    function = call.child_by_field_name("function")
-    qualified = _text(source, function).replace(" ", "") if function is not None else ""
-    if re.match(r"std::path::Path::new\(.*\)\.file_name$", qualified):
-        return True
-    if re.match(r"Path::new\(.*\)\.file_name$", qualified):
-        text = source.decode("utf-8", errors="replace")
-        return bool(
-            re.search(r"(?m)^\s*use\s+std::path::Path\s*;", text)
-            and not re.search(r"\b(?:struct|enum|type)\s+Path\b", text)
-        )
+    """A basename does not prove path containment for "." or "..".
     return False
-
 
 def _rust_models() -> dict[str, ClassModel]:
     return {

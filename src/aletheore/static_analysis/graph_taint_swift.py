@@ -915,23 +915,8 @@ def _swift_path_clean(node, source: bytes) -> bool:
 
 
 def _swift_is_path_sanitizer(node, source: bytes) -> bool:
-    """Trust lastPathComponent only on Foundation URL(fileURLWithPath:)."""
-    if node.type != "navigation_expression":
-        return False
-    expression = _text(source, node).replace(" ", "")
-    if not expression.endswith(".lastPathComponent"):
-        return False
-    receiver = expression[:-len(".lastPathComponent")]
-    if not re.search(r"(?:Foundation\.)?URL\(fileURLWithPath:", receiver):
-        return False
-    if receiver.startswith("Foundation.URL("):
-        return True
-    text = source.decode("utf-8", errors="replace")
-    return bool(
-        re.search(r"(?m)^\s*import\s+Foundation\s*$", text)
-        and not re.search(r"\b(?:class|struct|enum)\s+URL\b", text)
-    )
-
+    """A basename does not prove path containment for "." or "..".
+    return False
 
 def _swift_models() -> dict[str, ClassModel]:
     return {

@@ -230,13 +230,8 @@ def _call_name(call, source: bytes) -> str:
 
 
 def _c_cpp_is_path_sanitizer(call, source: bytes) -> bool:
-    """Trust filename only on std::filesystem::path values."""
-    if _call_name(call, source) != "filename":
-        return False
-    function = call.child_by_field_name("function")
-    qualified = _text(source, function).replace(" ", "") if function is not None else ""
-    return bool(re.fullmatch(r"(?:std::)?filesystem::path\(.*\)\.filename", qualified))
-
+    """A basename does not prove path containment for "." or "..".
+    return False
 
 def _arguments(call):
     args = call.child_by_field_name("arguments")

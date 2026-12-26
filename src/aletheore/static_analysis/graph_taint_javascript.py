@@ -1059,56 +1059,8 @@ def _js_call_parts(call, source: bytes):
 
 
 def _js_is_path_sanitizer(call, source: bytes) -> bool:
-    """Trust basename only when it comes from the platform path module."""
-    function = call.child_by_field_name("function")
-    if function is None:
-        return False
-    text = source.decode("utf-8", errors="replace")
-    module = r"(?:node:)?path"
-
-    def unchanged(binding: str, declaration: re.Match[str]) -> bool:
-        assignment = re.compile(rf"\b{re.escape(binding)}\s*=(?!=|>)")
-        return not any(match.start() >= declaration.end() for match in assignment.finditer(text))
-
-    if function.type == "member_expression":
-        if _text(source, function.child_by_field_name("property")).casefold() != "basename":
-            return False
-        receiver = _text(source, function.child_by_field_name("object"))
-        namespace_imports = (
-            re.search(
-                rf"\b(?:const|let|var)\s+{re.escape(receiver)}\s*=\s*require\(\s*(['\"]){module}\1\s*\)",
-                text,
-            ),
-            re.search(
-                rf"\bimport\s+\*\s+as\s+{re.escape(receiver)}\s+from\s*(['\"]){module}\1",
-                text,
-            ),
-            re.search(
-                rf"\bimport\s+{re.escape(receiver)}\s+from\s*(['\"]){module}\1",
-                text,
-            ),
-        )
-        declaration = next((item for item in namespace_imports if item is not None), None)
-        return declaration is not None and unchanged(receiver, declaration)
-
-    if function.type != "identifier":
-        return False
-    local_name = _text(source, function)
-    named_imports = (
-        re.compile(rf"\bimport\s*\{{([^}}]+)\}}\s*from\s*(['\"]){module}\2"),
-        re.compile(rf"\b(?:const|let|var)\s*\{{([^}}]+)\}}\s*=\s*require\(\s*(['\"]){module}\2\s*\)"),
-    )
-    for pattern in named_imports:
-        for declaration in pattern.finditer(text):
-            for item in declaration.group(1).split(","):
-                match = re.fullmatch(r"\s*basename(?:(?:\s+as\s+|:\s*)(\w+))?\s*", item)
-                if match is None:
-                    continue
-                imported_name = match.group(1) or "basename"
-                if imported_name == local_name and unchanged(local_name, declaration):
-                    return True
+    """A basename does not prove path containment for "." or "..".
     return False
-
 
 def _js_return_expressions(function: _Function):
     body = function.node.child_by_field_name("body")

@@ -7,19 +7,19 @@ from tree_sitter import Parser
 from aletheore.call_edges import build_call_graph
 from aletheore.call_edges.model import CallEdge, CallGraph
 from aletheore.endpoints import map_api_endpoints
-from aletheore.scanner.graph import PHP_LANGUAGE, SWIFT_LANGUAGE, build_module_graph
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, PHP_LANGUAGE, SWIFT_LANGUAGE, build_module_graph
 from aletheore.scip.merge import merge_scip
 from aletheore.scip.reader import ROLE_DEFINITION, ROLE_IMPORT
 from aletheore.static_analysis import annotate_route_reachable_findings
 from aletheore.static_analysis.graph_taint import find_python_graph_sql_candidates
-from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_ssrf_sink
+from aletheore.static_analysis.graph_taint_javascript import find_javascript_graph_sql_candidates, _js_functions, _js_is_path_sanitizer, _js_ssrf_sink
 from aletheore.static_analysis.graph_taint_java import find_java_graph_sql_candidates, _java_standard_collection_kind
 from aletheore.static_analysis.graph_taint_csharp import find_csharp_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_go import find_go_graph_sql_candidates, _go_functions
 from aletheore.static_analysis.graph_taint_php import find_php_graph_sql_candidates, _php_functions, _php_is_path_sanitizer
 from aletheore.static_analysis.graph_taint_ruby import find_ruby_graph_sql_candidates
 from aletheore.static_analysis.graph_taint_rust import find_rust_graph_sql_candidates, _rust_functions
-from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates
+from aletheore.static_analysis.graph_taint_kotlin import find_kotlin_graph_sql_candidates, _kotlin_is_path_sanitizer
 from aletheore.static_analysis.graph_taint_swift import find_swift_graph_sql_candidates, _parse_source, _swift_functions
 from aletheore.static_analysis.graph_taint_c_cpp import (
     filter_proven_c_cpp_sql_findings,
@@ -56,6 +56,21 @@ def _assert_route_local_path_dataflow(repo: Path, language: str, endpoint: dict,
     assert path["category"] == "request-input-to-path-traversal"
     assert path["source"]["file"] == endpoint["file"]
     assert path["sink"]["file"] == endpoint["file"]
+
+
+def _assert_path_traversal_candidate(findings: list[dict]) -> dict:
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    finding, = path_findings
+    assert finding["rule_id"].endswith("path-traversal")
+    return finding
+
+
+def _walk_test_nodes(root):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.named_children))
 
 
 def test_internal_graph_taint_follows_request_input_to_cross_file_dynamic_sql(tmp_path):
@@ -2675,7 +2690,7 @@ def test_javascript_graph_taint_follows_request_input_to_cross_file_file_read(tm
     assert finding["path"] == "db.js" and finding["line"] == 2
 
 
-def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
+def test_javascript_graph_taint_keeps_basename_control_remains_tainted(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
         'const { runQuery } = require("./db");\nfunction handler(req) { runQuery(req.query.name); }\n',
@@ -2689,7 +2704,7 @@ def test_javascript_graph_taint_keeps_basename_control_quiet(tmp_path):
         [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -2718,6 +2733,14 @@ def test_javascript_graph_taint_keeps_esm_path_sanitizer_controls_quiet(tmp_path
     assert skipped == []
 
 
+@pytest.mark.parametrize("expression", ["path.basename(file)", "base(file)"])
+def test_javascript_basename_is_not_a_path_sanitizer(expression):
+    source = f"const safe = {expression};".encode()
+    tree = Parser(LANGUAGE_BY_EXTENSION[".js"][1]).parse(source)
+    call, = [node for node in _walk_test_nodes(tree.root_node) if node.type == "call_expression"]
+    assert not _js_is_path_sanitizer(call, source)
+
+
 def test_javascript_graph_does_not_trust_project_basename_as_path_sanitizer(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -2741,7 +2764,7 @@ def test_javascript_graph_does_not_trust_project_basename_as_path_sanitizer(tmp_
     ]
 
 
-def test_javascript_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
+def test_javascript_graph_taint_keeps_cross_file_basename_return_remains_tainted(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
         'const { normalize, read } = require("./db");\nfunction handler(req) { read(normalize(req.query.name)); }\n',
@@ -2756,7 +2779,7 @@ def test_javascript_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path)
         [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -2846,7 +2869,7 @@ def test_javascript_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
-def test_javascript_route_local_path_flow_and_basename_control(tmp_path):
+def test_javascript_route_local_path_flow_and_basename_candidate(tmp_path):
     repo = _js_repo(
         tmp_path, ".js", "const fs = require('fs');\n"
         "function handler(req) { fs.readFileSync(req.query.name); }\n", "",
@@ -2869,7 +2892,7 @@ def test_javascript_route_local_path_flow_and_basename_control(tmp_path):
     safe_findings, safe_skipped = find_javascript_graph_sql_candidates(
         safe_repo, build_call_graph(safe_repo, ["javascript"]), endpoints,
     )
-    assert safe_findings == []
+    assert _assert_path_traversal_candidate(safe_findings)
     assert safe_skipped == []
 
 
@@ -2971,7 +2994,7 @@ def test_javascript_route_local_path_flow_covers_mutations_and_multi_path_copy(t
     assert skipped == []
 
 
-def test_javascript_route_local_path_flow_keeps_renamed_basename_control_quiet(tmp_path):
+def test_javascript_route_local_path_flow_keeps_renamed_basename_control_remains_tainted(tmp_path):
     repo = _js_repo(
         tmp_path, ".js", "const fs = require('fs'); const path = require('path');\n"
         'function handler(req) { fs.renameSync("/srv/old", path.basename(req.query.name)); }\n', "",
@@ -2982,11 +3005,11 @@ def test_javascript_route_local_path_flow_keeps_renamed_basename_control_quiet(t
         [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
-def test_javascript_route_local_copy_keeps_basename_destination_quiet(tmp_path):
+def test_javascript_route_local_copy_keeps_basename_destination_remains_tainted(tmp_path):
     repo = _js_repo(
         tmp_path, ".js", "const fs = require('fs'); const path = require('path');\n"
         'function handler(req) { fs.copyFileSync("/srv/source", path.basename(req.query.name)); }\n', "",
@@ -2997,7 +3020,7 @@ def test_javascript_route_local_copy_keeps_basename_destination_quiet(tmp_path):
         [{"file": "app.js", "handler": "handler", "path": "/files/:name"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -5650,7 +5673,7 @@ def test_java_graph_path_flow_checks_destination_of_files_move(tmp_path):
     assert skipped == []
 
 
-def test_java_graph_path_flow_keeps_moved_basename_destination_quiet(tmp_path):
+def test_java_graph_path_flow_keeps_moved_basename_destination_remains_tainted(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String fileName) throws Exception { '
         'java.nio.file.Files.move(java.nio.file.Path.of("/srv/old"), '
@@ -5663,7 +5686,7 @@ def test_java_graph_path_flow_keeps_moved_basename_destination_quiet(tmp_path):
         [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -5693,7 +5716,7 @@ def test_java_graph_path_flow_checks_path_arguments_to_files_copy(tmp_path, copy
     assert skipped == []
 
 
-def test_java_graph_path_flow_keeps_copied_basename_destination_quiet(tmp_path):
+def test_java_graph_path_flow_keeps_copied_basename_destination_remains_tainted(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { void handler(String fileName) throws Exception { '
         'java.nio.file.Files.copy(java.nio.file.Path.of("/srv/source"), '
@@ -5706,7 +5729,7 @@ def test_java_graph_path_flow_keeps_copied_basename_destination_quiet(tmp_path):
         [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -5798,7 +5821,7 @@ def test_java_graph_path_flow_keeps_only_constant_live_switch_assignments(tmp_pa
     assert len(path_findings) == 1
 
 
-def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
+def test_java_graph_taint_keeps_path_filename_control_remains_tainted(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String fileName) { return Storage.read(fileName); } }\n', encoding="utf-8"
     )
@@ -5813,7 +5836,7 @@ def test_java_graph_taint_keeps_path_filename_control_quiet(tmp_path):
         [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -5835,7 +5858,7 @@ def test_java_graph_does_not_trust_custom_get_file_name_as_path_sanitizer(tmp_pa
     assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
 
 
-def test_java_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
+def test_java_graph_taint_keeps_cross_file_path_helper_return_remains_tainted(tmp_path):
     (tmp_path / "Controller.java").write_text(
         'class Controller { String handler(String fileName) { return Storage.read(Storage.safe(fileName)); } }\n',
         encoding="utf-8",
@@ -5851,7 +5874,7 @@ def test_java_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
         [{"file": "Controller.java", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -8081,7 +8104,7 @@ def test_csharp_graph_path_flow_checks_file_and_directory_destinations(tmp_path,
     assert skipped == []
 
 
-def test_csharp_graph_path_flow_keeps_file_move_basename_destination_quiet(tmp_path):
+def test_csharp_graph_path_flow_keeps_file_move_basename_destination_remains_tainted(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'using System.IO; class Controller { public void Handler([FromRoute] string fileName) { '
         'File.Move("/srv/old", Path.GetFileName(fileName)); } }\n',
@@ -8093,7 +8116,7 @@ def test_csharp_graph_path_flow_keeps_file_move_basename_destination_quiet(tmp_p
         [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -8115,7 +8138,7 @@ def test_csharp_graph_taint_detects_route_local_file_read(tmp_path):
     assert finding["flow_hops"] == []
 
 
-def test_csharp_graph_taint_keeps_route_local_get_filename_control_quiet(tmp_path):
+def test_csharp_graph_taint_keeps_route_local_get_filename_candidate(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'using System.IO; class Controller { public string Handler([FromRoute] string fileName) { '
         'var safe = Path.GetFileName(fileName); return File.ReadAllText(safe); } }\n',
@@ -8127,7 +8150,7 @@ def test_csharp_graph_taint_keeps_route_local_get_filename_control_quiet(tmp_pat
         [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -8152,7 +8175,7 @@ def test_csharp_route_local_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert path["sink"]["file"] == "Controller.cs"
 
 
-def test_csharp_graph_taint_keeps_get_filename_control_quiet(tmp_path):
+def test_csharp_graph_taint_keeps_get_filename_cross_file_candidate(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(fileName); } }\n',
         encoding="utf-8",
@@ -8167,7 +8190,7 @@ def test_csharp_graph_taint_keeps_get_filename_control_quiet(tmp_path):
         [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -8192,7 +8215,7 @@ def test_csharp_graph_does_not_trust_custom_get_filename_as_path_sanitizer(tmp_p
     assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
 
 
-def test_csharp_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
+def test_csharp_graph_taint_keeps_cross_file_path_helper_return_candidate(tmp_path):
     (tmp_path / "Controller.cs").write_text(
         'class Controller { public string Handler([FromRoute] string fileName) { return Storage.Read(Storage.Safe(fileName)); } }\n',
         encoding="utf-8",
@@ -8208,7 +8231,7 @@ def test_csharp_graph_taint_keeps_cross_file_path_helper_return_quiet(tmp_path):
         [{"file": "Controller.cs", "handler": "Controller.Handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -9401,7 +9424,7 @@ def test_go_graph_path_flow_checks_destination_of_multi_path_filesystem_calls(tm
     assert skipped == []
 
 
-def test_go_graph_path_flow_keeps_renamed_basename_destination_quiet(tmp_path):
+def test_go_graph_path_flow_keeps_renamed_basename_destination_remains_tainted(tmp_path):
     repo = _go_repo(
         tmp_path,
         'import ("os"; "path/filepath")\n'
@@ -9414,11 +9437,11 @@ def test_go_graph_path_flow_keeps_renamed_basename_destination_quiet(tmp_path):
         [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
-def test_go_graph_taint_keeps_route_local_filepath_base_control_quiet(tmp_path):
+def test_go_graph_taint_keeps_route_local_filepath_base_control_remains_tainted(tmp_path):
     repo = _go_repo(
         tmp_path,
         'import ("os"; "path/filepath")\nfunc Handler(fileName string) { safe := filepath.Base(fileName); os.ReadFile(safe) }\n',
@@ -9430,11 +9453,11 @@ def test_go_graph_taint_keeps_route_local_filepath_base_control_quiet(tmp_path):
         [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
-def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
+def test_go_graph_taint_keeps_filepath_base_control_remains_tainted(tmp_path):
     repo = _go_repo(
         tmp_path,
         'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
@@ -9446,7 +9469,7 @@ def test_go_graph_taint_keeps_filepath_base_control_quiet(tmp_path):
         [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -9466,7 +9489,7 @@ def test_go_graph_does_not_trust_unimported_base_as_path_sanitizer(tmp_path):
     assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
 
 
-def test_go_graph_taint_keeps_cross_file_filepath_base_return_quiet(tmp_path):
+def test_go_graph_taint_keeps_cross_file_filepath_base_return_remains_tainted(tmp_path):
     repo = _go_repo(
         tmp_path,
         'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(db.Safe(fileName)) }\n',
@@ -9480,7 +9503,7 @@ def test_go_graph_taint_keeps_cross_file_filepath_base_return_quiet(tmp_path):
         [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -10050,7 +10073,7 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_file_delete(tmp_p
     assert finding["cwe"] == ["CWE-22"]
 
 
-def test_php_graph_taint_keeps_basename_delete_control_quiet(tmp_path):
+def test_php_graph_taint_keeps_basename_delete_control_remains_tainted(tmp_path):
     repo = _php_repo(
         tmp_path,
         'class Controller { public function handler($fileName) { Storage::remove($fileName); } }\n',
@@ -10062,7 +10085,7 @@ def test_php_graph_taint_keeps_basename_delete_control_quiet(tmp_path):
         [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -10081,7 +10104,7 @@ def test_php_graph_does_not_trust_namespaced_basename_function(tmp_path):
     assert not _php_is_path_sanitizer(call, source)
 
 
-def test_php_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
+def test_php_graph_taint_keeps_cross_file_basename_return_remains_tainted(tmp_path):
     repo = _php_repo(
         tmp_path,
         'class Controller { public function handler($fileName) { Storage::remove(Storage::safe($fileName)); } }\n',
@@ -10094,7 +10117,7 @@ def test_php_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
         [{"file": "Controller.php", "handler": "Controller::handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -10311,7 +10334,7 @@ def test_php_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
-def test_php_route_local_path_flow_and_basename_control(tmp_path):
+def test_php_route_local_path_flow_and_basename_candidate(tmp_path):
     repo = _php_repo(
         tmp_path, "class Controller { public function handler($fileName) { unlink($fileName); } }\n", "",
     )
@@ -10332,7 +10355,7 @@ def test_php_route_local_path_flow_and_basename_control(tmp_path):
     safe_findings, safe_skipped = find_php_graph_sql_candidates(
         safe_repo, build_call_graph(safe_repo, ["php"]), endpoints,
     )
-    assert safe_findings == []
+    assert _assert_path_traversal_candidate(safe_findings)
     assert safe_skipped == []
 
 
@@ -12391,7 +12414,7 @@ def test_rust_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_pa
     assert finding["cwe"] == ["CWE-22"]
 
 
-def test_rust_graph_taint_keeps_file_name_control_quiet(tmp_path):
+def test_rust_graph_taint_keeps_file_name_control_remains_tainted(tmp_path):
     repo = _rust_repo(
         tmp_path,
         'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
@@ -12403,7 +12426,7 @@ def test_rust_graph_taint_keeps_file_name_control_quiet(tmp_path):
         [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -12661,7 +12684,7 @@ def test_rust_graph_taint_resolves_impl_method_as_route_handler(tmp_path):
     assert finding["path"] == "src/db.rs"
 
 
-def test_rust_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
+def test_rust_graph_taint_keeps_cross_file_file_name_return_remains_tainted(tmp_path):
     repo = _rust_repo(
         tmp_path,
         'pub fn handler(file_name: String) { db::read_file(db::safe_name(file_name)); }\n',
@@ -12674,7 +12697,7 @@ def test_rust_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
         [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -12727,7 +12750,7 @@ def test_rust_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
-def test_rust_route_local_path_flow_and_file_name_control(tmp_path):
+def test_rust_route_local_path_flow_and_file_name_candidate(tmp_path):
     repo = _rust_repo(
         tmp_path, 'pub fn handler(file_name: String) { std::fs::read_to_string(file_name); }\n', "",
     )
@@ -12748,7 +12771,7 @@ def test_rust_route_local_path_flow_and_file_name_control(tmp_path):
     safe_findings, safe_skipped = find_rust_graph_sql_candidates(
         safe_repo, build_call_graph(safe_repo, ["rust"]), endpoints,
     )
-    assert safe_findings == []
+    assert _assert_path_traversal_candidate(safe_findings)
     assert safe_skipped == []
 
 
@@ -12776,7 +12799,7 @@ def test_rust_graph_path_flow_checks_both_paths_in_filesystem_operations(tmp_pat
     assert skipped == []
 
 
-def test_rust_graph_path_flow_keeps_renamed_file_name_destination_quiet(tmp_path):
+def test_rust_graph_path_flow_keeps_renamed_file_name_destination_remains_tainted(tmp_path):
     repo = _rust_repo(
         tmp_path,
         'use std::path::Path;\n'
@@ -12790,7 +12813,7 @@ def test_rust_graph_path_flow_keeps_renamed_file_name_destination_quiet(tmp_path
         [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -13194,7 +13217,7 @@ def test_kotlin_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_
     assert finding["cwe"] == ["CWE-22"]
 
 
-def test_kotlin_graph_taint_keeps_file_name_control_quiet(tmp_path):
+def test_kotlin_graph_taint_keeps_file_name_control_remains_tainted(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
         'class Controller { fun handler(fileName: String) { Db.read(fileName) } }\n',
@@ -13206,7 +13229,7 @@ def test_kotlin_graph_taint_keeps_file_name_control_quiet(tmp_path):
         [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -13228,7 +13251,7 @@ def test_kotlin_graph_does_not_trust_custom_name_property_as_path_sanitizer(tmp_
     assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
 
 
-def test_kotlin_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
+def test_kotlin_graph_taint_keeps_cross_file_file_name_return_control_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
         'class Controller { fun handler(fileName: String) { Db.read(Db.safe(fileName)) } }\n',
@@ -13243,6 +13266,10 @@ def test_kotlin_graph_taint_keeps_cross_file_file_name_return_quiet(tmp_path):
 
     assert findings == []
     assert skipped == []
+
+
+def test_kotlin_file_name_is_not_a_path_sanitizer():
+    assert not _kotlin_is_path_sanitizer(None, b"File(name).name")
 
 
 def test_kotlin_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
@@ -13420,7 +13447,7 @@ def test_kotlin_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
-def test_kotlin_route_local_path_flow_and_file_name_control(tmp_path):
+def test_kotlin_route_local_path_flow_and_file_name_candidate(tmp_path):
     repo = _kotlin_repo(
         tmp_path, 'class Controller { fun handler(fileName: String) { java.io.File(fileName).readText() } }\n', "",
     )
@@ -13441,7 +13468,7 @@ def test_kotlin_route_local_path_flow_and_file_name_control(tmp_path):
     safe_findings, safe_skipped = find_kotlin_graph_sql_candidates(
         safe_repo, build_call_graph(safe_repo, ["kotlin"]), endpoints,
     )
-    assert safe_findings == []
+    assert _assert_path_traversal_candidate(safe_findings)
     assert safe_skipped == []
 
 
@@ -13486,7 +13513,7 @@ def test_kotlin_graph_path_flow_keeps_files_copy_input_stream_quiet(tmp_path):
     assert skipped == []
 
 
-def test_kotlin_graph_path_flow_keeps_sanitized_files_copy_destination_quiet(tmp_path):
+def test_kotlin_graph_path_flow_keeps_sanitized_files_copy_destination_remains_tainted(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
         'class Controller { fun handler(fileName: String) { '
@@ -13500,7 +13527,7 @@ def test_kotlin_graph_path_flow_keeps_sanitized_files_copy_destination_quiet(tmp
         [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -14041,7 +14068,7 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_p
     assert finding["cwe"] == ["CWE-22"]
 
 
-def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
+def test_swift_graph_taint_keeps_last_path_component_control_remains_tainted(tmp_path):
     repo = _swift_repo(
         tmp_path,
         'struct Controller { func handler(fileName: String) { Storage.read(name: fileName) } }\n',
@@ -14054,7 +14081,7 @@ def test_swift_graph_taint_keeps_last_path_component_control_quiet(tmp_path):
         [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -14076,7 +14103,7 @@ def test_swift_graph_does_not_trust_custom_last_path_component_property(tmp_path
     assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
 
 
-def test_swift_graph_taint_keeps_cross_file_path_sanitizer_return_quiet(tmp_path):
+def test_swift_graph_taint_keeps_cross_file_path_sanitizer_return_remains_tainted(tmp_path):
     repo = _swift_repo(
         tmp_path,
         'struct Controller { func handler(fileName: String) { Storage.read(name: Storage.safe(name: fileName)) } }\n',
@@ -14090,7 +14117,7 @@ def test_swift_graph_taint_keeps_cross_file_path_sanitizer_return_quiet(tmp_path
         [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/files/{fileName}"}],
     )
 
-    assert findings == []
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -14248,7 +14275,7 @@ def test_swift_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
-def test_swift_route_local_path_flow_and_file_name_control(tmp_path):
+def test_swift_route_local_path_flow_and_file_name_candidate(tmp_path):
     repo = _swift_repo(
         tmp_path, 'struct Controller { func handler(fileName: String) { FileManager.default.contents(atPath: fileName) } }\n', "",
     )
@@ -14271,7 +14298,7 @@ def test_swift_route_local_path_flow_and_file_name_control(tmp_path):
     safe_findings, safe_skipped = find_swift_graph_sql_candidates(
         safe_repo, build_call_graph(safe_repo, ["swift"]), endpoints,
     )
-    assert safe_findings == []
+    assert _assert_path_traversal_candidate(safe_findings)
     assert safe_skipped == []
 
 
@@ -14320,7 +14347,7 @@ def test_cpp_graph_memory_taint_follows_getenv_to_cross_file_sprintf(tmp_path):
     assert finding["buffer_candidate"]["capacity_bytes"] == 8
 
 
-def test_cpp_graph_taint_keeps_cross_file_filename_sanitizer_return_quiet(tmp_path):
+def test_cpp_graph_taint_keeps_cross_file_filename_sanitizer_return_remains_tainted(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp",
         '#include <cstdlib>\nvoid read_file(const char *); int main() { read_file(std::getenv("INPUT")); }\n',
@@ -14332,7 +14359,7 @@ def test_cpp_graph_taint_keeps_cross_file_filename_sanitizer_return_quiet(tmp_pa
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
 
     assert skipped == []
-    assert not any(item["rule_id"] == "c-cpp-graph-external-input-path-traversal" for item in findings)
+    assert _assert_path_traversal_candidate(findings)
 
 
 def test_cpp_graph_does_not_trust_custom_filename_as_path_sanitizer(tmp_path):
@@ -14377,7 +14404,7 @@ def test_cpp_graph_path_flow_checks_both_filesystem_copy_paths(tmp_path, operati
     assert skipped == []
 
 
-def test_cpp_graph_path_flow_keeps_filesystem_copy_filename_control_quiet(tmp_path):
+def test_cpp_graph_path_flow_keeps_filesystem_copy_filename_control_remains_tainted(tmp_path):
     repo = _c_repo(
         tmp_path, ".cpp", '#include <cstdlib>\n#include <filesystem>\n'
         'int main() { auto safe = std::filesystem::path(std::getenv("DESTINATION")).filename(); '
@@ -14386,7 +14413,7 @@ def test_cpp_graph_path_flow_keeps_filesystem_copy_filename_control_quiet(tmp_pa
 
     findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert _assert_path_traversal_candidate(findings)
     assert skipped == []
 
 
@@ -15921,6 +15948,8 @@ def test_c_graph_proves_interprocedural_slash_rejecting_path_guard_blocks_shell_
         (10, 'scanf("%9s", name);', False),
         (10, 'scanf("%10s", name);', True),
         (10, 'scanf("%*s %9s", name);', False),
+        (10, 'scanf("%2$10s", &number, name);', True),
+        (10, 'scanf("%2$9s", &number, name);', False),
         (2, 'scanf("%3c", name);', True),
         (10, 'scanf("%3d", &number);', False),
     ],

@@ -313,19 +313,8 @@ def _php_call_name(call, source: bytes) -> str:
 
 
 def _php_is_path_sanitizer(call, source: bytes) -> bool:
-    """Trust basename only when PHP resolves it to the global builtin."""
-    function = call.child_by_field_name("function")
-    if call.type != "function_call_expression" or function is None:
-        return False
-    qualified = _text(source, function).strip()
-    if qualified.casefold() == r"\basename":
-        return True
-    if qualified.casefold() != "basename":
-        return False
-    # In a namespace, an unqualified function call may resolve to a local
-    # basename implementation before PHP falls back to the builtin.
-    return re.search(r"\bnamespace(?:\s+[\\\w]+)?\s*[;{]", source.decode("utf-8", errors="replace")) is None
-
+    """A basename does not prove path containment for "." or "..".
+    return False
 
 def _php_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> bool:
     if _php_call_name(call, function.source).casefold() != "header":

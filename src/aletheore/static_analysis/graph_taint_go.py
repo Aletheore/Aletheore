@@ -763,28 +763,8 @@ def _go_call_name(call, source: bytes) -> str:
 
 
 def _go_is_path_sanitizer(call, source: bytes) -> bool:
-    """Trust Base only through an imported standard-library path package."""
-    function = call.child_by_field_name("function")
-    if function is None or function.type != "selector_expression":
-        return False
-    if _go_call_name(call, source) != "Base":
-        return False
-    receiver = function.child_by_field_name("operand") or function.child_by_field_name("object")
-    if receiver is None:
-        return False
-    receiver_name = _text(source, receiver)
-    text = source.decode("utf-8", errors="replace")
-    import_decl = re.compile(r"\bimport\s*(?:\((.*?)\)|([^\n;]+))", re.DOTALL)
-    spec = re.compile(r"(?:(\w+)\s+)?([\"`])(path(?:/filepath)?)\2")
-    for declaration in import_decl.finditer(text):
-        contents = declaration.group(1) if declaration.group(1) is not None else declaration.group(2)
-        for match in spec.finditer(contents):
-            alias, imported = match.group(1), match.group(3)
-            package_name = imported.rsplit("/", 1)[-1] if alias is None else alias
-            if receiver_name == package_name:
-                return True
+    """A basename does not prove path containment for "." or "..".
     return False
-
 
 def _go_edge_call(function: _Function, edge: CallEdge):
     possible = []
