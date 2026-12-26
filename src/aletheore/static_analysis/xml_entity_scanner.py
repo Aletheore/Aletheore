@@ -16,6 +16,7 @@ import tree_sitter_php
 import tree_sitter_ruby
 import tree_sitter_swift
 import tree_sitter_typescript
+import tree_sitter_go
 from tree_sitter import Language, Node, Parser
 
 from aletheore.safe_io import read_bytes_or_none
@@ -33,6 +34,7 @@ _TSX = Language(tree_sitter_typescript.language_tsx())
 _SWIFT = Language(tree_sitter_swift.language())
 _C = Language(tree_sitter_c.language())
 _CPP = Language(tree_sitter_cpp.language())
+_GO = Language(tree_sitter_go.language())
 _JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _JAVA_FEATURES = (
     "external-general-entities",
@@ -48,6 +50,7 @@ _RUBY_OPTIONS = {"NOENT", "DTDLOAD", "DTDATTR", "DTDVALID"}
 
 def _finding(relative: str, line: int, language: str) -> dict:
     high = language in {"python", "java", "kotlin", "php", "javascript", "typescript", "swift"}
+    low = language == "go"
     return {
         "tool": "aletheore_xml_entity",
         "rule_id": {
@@ -62,13 +65,14 @@ def _finding(relative: str, line: int, language: str) -> dict:
             "swift": "swift-xml-external-entities-enabled",
             "c": "c-xml-external-entities-enabled",
             "cpp": "cpp-xml-external-entities-enabled",
+            "go": "go-xml-external-entities-enabled",
         }[language],
         "rule_name": "XML parser enables external entity processing",
         "severity": "warning" if high else "info",
         "type": "security",
         "category": "security",
         "cwe": ["CWE-611"],
-        "confidence": "HIGH" if high else "MEDIUM",
+        "confidence": "HIGH" if high else "LOW" if low else "MEDIUM",
         "path": relative,
         "line": line,
         "message": "This XML parser setting enables DTD or external-entity processing. Disable it when parsing untrusted XML.",
@@ -436,6 +440,31 @@ def _c_cpp_findings(source: bytes, relative: str, language: str) -> tuple[list[d
     return findings, None
 
 
+def _go_findings(source: bytes, relative: str) -> tuple[list[dict], str | None]:
+    """Report explicit Helium opt-ins that relax XXE protections."""
+    tree = Parser(_GO).parse(source)
+    if tree.root_node.has_error:
+        return [], "GO source did not parse cleanly"
+    findings: list[dict] = []
+    for node in _walk(tree.root_node):
+        if node.type != "call_expression":
+            continue
+        function = node.child_by_field_name("function")
+        arguments = node.child_by_field_name("arguments")
+        name = _text(source, function).rsplit(".", 1)[-1]
+        values = arguments.named_children if arguments is not None else []
+        if name == "BlockXXE" and values and _text(source, values[0]).strip() == "false":
+            findings.append(_finding(relative, node.start_point.row + 1, "go"))
+        elif name == "LoadExternalDTD" and values and _text(source, values[0]).strip() == "true":
+            findings.append(_finding(relative, node.start_point.row + 1, "go"))
+        elif name in {"New", "ParseString"} and any(
+            re.search(r"\.(?:XMLParseNoEnt|XMLParseDTDLoad|XMLParseDTDAttr|XMLParseDTDValid)\b", _text(source, value))
+            for value in values
+        ):
+            findings.append(_finding(relative, node.start_point.row + 1, "go"))
+    return findings, None
+
+
 def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
     source = read_bytes_or_none(path)
     if source is None:
@@ -459,6 +488,8 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         return _js_findings(source, relative, language, language_parser)
     if suffix == ".swift":
         return _swift_findings(source, relative)
+    if suffix == ".go":
+        return _go_findings(source, relative)
     if suffix in {".c", ".h"}:
         return _c_cpp_findings(source, relative, "c")
     if suffix in {".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"}:
@@ -471,7 +502,7 @@ def check_xml_entity_settings(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     suffixes = _JS_EXTENSIONS | {
         ".py", ".java", ".kt", ".cs", ".php", ".rb", ".swift",
-        ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
+        ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".go",
     }
     jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
             if path.suffix.lower() in suffixes]

@@ -38,6 +38,7 @@ def test_native_xml_entity_scanner_matches_all_supported_rule_fixtures():
         "xml-xxe/swift.swift",
         "xml-xxe/libxml2.c",
         "xml-xxe/libxml2.cpp",
+        "go-xml-external-entities-enabled.go",
     )
     for name in fixture_names:
         fixture = FIXTURES / name
@@ -62,6 +63,17 @@ def test_native_xml_entity_finding_is_primary_when_semgrep_reports_same_rule():
     assert len(findings) == 1
     assert findings[0]["tool"] == "aletheore_xml_entity"
     assert findings[0]["corroborating_evidence"][0]["tool"] == "semgrep"
+
+
+def test_go_helium_xxe_configuration_is_a_low_confidence_hint():
+    fixture = FIXTURES / "go-xml-external-entities-enabled.go"
+    findings, reason = _analyze(fixture, fixture.name)
+
+    assert reason is None
+    assert [finding["line"] for finding in findings] == [10, 12, 23, 24, 25, 26]
+    assert all(finding["rule_id"] == "go-xml-external-entities-enabled" for finding in findings)
+    assert all(finding["confidence"] == "LOW" for finding in findings)
+    assert all(finding["severity"] == "info" for finding in findings)
 
 
 def test_java_external_access_protocols_are_reported_but_empty_values_are_safe(tmp_path):

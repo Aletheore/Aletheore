@@ -15,3 +15,13 @@ The shared source-model migration passed the combined graph-taint, return-flow, 
 Added `go-saml-signature-validation-disabled` for Go projects that set `gosaml2.SAMLServiceProvider.SkipSignatureValidation` to `true`, either in a struct literal or by assignment. The finding is an INFO / LOW hint because the configuration signal alone does not prove that the service provider instance processes production authentication traffic. The rule includes CWE-347 and quiet controls for explicit `false` values. The deterministic catalog now contains **516 rules**.
 
 Validation: five rule metadata, CWE, safe-control, and marked-line Semgrep tests passed, including the complete fixture scan across the catalog. The static-analysis orchestrator and Semgrep scanner suites passed **156 tests** after configuring this checkout's Semgrep certificate bundle and writable log paths. Ruff and `git diff --check` passed.
+
+## Go XML parser XXE configuration
+
+Added `go-xml-external-entities-enabled` for explicit Go parser settings that relax Helium's XXE protections and the legacy libxml2 binding's entity/DTD flags (`XMLParseNoEnt`, `XMLParseDTDLoad`, `XMLParseDTDAttr`, `XMLParseDTDValid`). The finding is an INFO / LOW hint because the setting alone does not prove that an external resource is reachable; Helium's default filesystem and network policy can still prevent access. Safe controls cover secure Helium defaults and non-entity libxml2 options. Aletheore's native tree-sitter XML settings scanner reports the same configurations and deduplicates them with the Semgrep rule. The deterministic catalog remains at **517 rules** (310 security; 251 LOW confidence; 270 INFO severity).
+
+Validation: the full marked-line Semgrep fixture scan and safe-control coverage passed; the native XML scanner fixture test, catalog metadata/CWE checks, Ruff, and `git diff --check` passed.
+
+## SQL and schema-index coverage check
+
+The current branch has native route and cross-file SQL taint adapters with bound-parameter quiet controls across the supported languages. Rechecked the SQL graph selection (**127 passed**) and schema-index scanner (**53 passed**). The schema fixtures include PostgreSQL, SQLite, SQL Server, and MariaDB/MySQL syntax, including inline keys, composite prefixes, and partial/filtered-index predicates. The pinned Java OWASP replay recorded in the coverage audit removes the 137 safe-case alerts through control-flow proof; it remains same-corpus development evidence and does not justify promoting SQL hints.
