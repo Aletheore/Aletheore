@@ -90,6 +90,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "csharp-tls-verification-disabled",
     "swift-tls-verification-disabled",
     "java-tls-verification-disabled",
+    "java-trust-all-x509-manager",
     "go-manual-symlink-walk",
     "vscode-folder-open-task",
     "shell-predictable-temp-file",
@@ -1139,6 +1140,7 @@ CASES = [
     ("ruby-tls-verification-disabled", "ruby-tls-verification-disabled.rb"),
     ("php-tls-verification-disabled", "php-tls-verification-disabled.php"),
     ("java-tls-verification-disabled", "java-tls-verification-disabled.java"),
+    ("java-trust-all-x509-manager", "java-trust-all-x509-manager.java"),
     ("kotlin-tls-verification-disabled", "kotlin-tls-verification-disabled.kt"),
     ("csharp-tls-verification-disabled", "csharp-tls-verification-disabled.cs"),
     ("c-tls-verification-disabled", "c-tls-verification-disabled.c"),
@@ -2154,7 +2156,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 517
+    assert len(rules) == 518
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

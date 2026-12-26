@@ -8825,3 +8825,9 @@ filters are modeled.
 
 - Pattern-only Python, Java, C#, Ruby, and Swift deserialization checks are now MEDIUM/WARNING candidates. They identify dangerous deserialization APIs without proving that attacker-controlled data reaches them, so they no longer claim HIGH confidence. PHP's standalone syntax rule remains a LOW/INFO hint; its separate request-input taint rule remains intact.
 - Added a catalog regression that checks all five syntax-only rules retain the MEDIUM tier. The existing positive and safe-control fixture gate remains the behavior check. Semgrep 1.177.0 scanned six fixture files with the five rules: it found all eight unsafe call sites, no safe-control findings, no errors or skipped rules, and no taint fixpoint timeouts. The catalog metadata regression module compiled and its five-rule tier assertions passed.
+
+
+### Detect Java trust-all X509 callbacks (2026-12-26)
+
+- Added a CWE-295 security rule for an empty `checkServerTrusted` method inside an anonymous `X509TrustManager`, including fully qualified type names. A callback that delegates validation or fails closed is a quiet control; a same-named method outside a trust manager is also quiet.
+- Semgrep 1.177.0 found both unsafe callback forms and no controls in the fixture (**2 findings, 1 file, no scan errors, skipped rules, or fixpoint timeouts**). The rule remains limited to explicit empty callbacks; inherited, aliased, or helper-based trust implementations require further model coverage.

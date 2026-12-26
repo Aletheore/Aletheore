@@ -1,0 +1,22 @@
+rules:
+  - id: java-trust-all-x509-manager
+    languages: [java]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-295"
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "Do not accept certificates without validating the peer chain. Delegate checkServerTrusted to a default trust manager or configure a narrowly scoped trusted CA."
+    message: >
+      This custom trust manager accepts server certificates without validation.
+      Delegate to a default trust manager or configure an explicit trusted CA.
+    patterns:
+      - pattern: |
+          void checkServerTrusted(...) { }
+      - pattern-either:
+          - pattern-inside: |
+              new X509TrustManager() { ... }
+          - pattern-inside: |
+              new javax.net.ssl.X509TrustManager() { ... }
