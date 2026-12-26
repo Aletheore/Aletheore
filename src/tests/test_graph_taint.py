@@ -10642,6 +10642,102 @@ def test_php_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.php"
 
 
+def test_php_graph_tracks_structured_request_json_to_typed_mongodb_query(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        "use MongoDB\\Collection;\n"
+        "class Controller {\n"
+        "  private Collection $users;\n"
+        "  public function handler() {\n"
+        "    $filter = json_decode($_POST['filter'], true);\n"
+        "    return $this->users->find($filter);\n"
+        "  }\n"
+        "}\n",
+        "",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["rule_id"] == "php-graph-cross-file-nosql-injection"]
+    assert finding["cwe"] == ["CWE-943"]
+    assert finding["path"] == "Controller.php" and finding["line"] == 7
+    assert finding["flow_source"] == {"file": "Controller.php", "line": 6}
+
+
+def test_php_graph_tracks_structured_json_across_files_into_mongodb_and_cli(tmp_path):
+    repo = _php_repo(
+        tmp_path,
+        "use MongoDB\\Collection;\n"
+        "class Controller {\n"
+        "  private Collection $users;\n"
+        "  public function handler() {\n"
+        "    $filter = json_decode($_POST['filter'], true);\n"
+        "    return Db::run($this->users, $filter);\n"
+        "  }\n"
+        "}\n",
+        "",
+    )
+    (repo / "Db.php").write_text(
+        "<?php\n"
+        "use MongoDB\\Collection;\n"
+        "class Db {\n"
+        "  public static function run(Collection $users, $document) {\n"
+        "    return $users->find($document);\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.php", "handler": "Controller.handler", "path": "/users"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, repo, build_call_graph(repo, ["php"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "php-graph-cross-file-nosql-injection"]
+    assert finding["path"] == "Db.php" and finding["line"] == 5
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-nosql-injection"
+    assert path["source"]["file"] == "Controller.php"
+    assert path["sink"]["file"] == "Db.php"
+
+
+@pytest.mark.parametrize(
+    ("collection_declaration", "query", "expected"),
+    [
+        ("private Collection $users;", "$this->users->find($filter)", False),
+        ("private FakeCollection $users;", "$this->users->find($filter)", False),
+        ("private Collection $users;", "$this->users->find($_GET['filter'])", False),
+    ],
+)
+def test_php_graph_keeps_scalar_or_non_mongodb_queries_out_of_nosql_flow(tmp_path, collection_declaration, query, expected):
+    repo = _php_repo(
+        tmp_path,
+        "use MongoDB\\Collection;\n"
+        "class Controller {\n"
+        f"  {collection_declaration}\n"
+        "  public function handler() {\n"
+        "    $filter = $_GET['filter'];\n"
+        f"    return {query};\n"
+        "  }\n"
+        "}\n",
+        "",
+    )
+
+    findings, skipped = find_php_graph_sql_candidates(
+        repo, build_call_graph(repo, ["php"]),
+        [{"file": "Controller.php", "handler": "Controller::handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert bool([item for item in findings if item["cwe"] == ["CWE-943"]]) is expected
+
+
 @pytest.mark.parametrize(
     ("options", "expected"),
     [("LIBXML_NOENT", True), ("LIBXML_DTDLOAD", True), ("LIBXML_NONET", False), ("0", False)],
