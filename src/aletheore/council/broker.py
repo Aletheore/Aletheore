@@ -196,6 +196,8 @@ class Broker:
         if not isinstance(raw, dict):
             return h.reply(422, {"detail": "body must be a JSON object"})
         kind = raw.get("type")
+        if not isinstance(kind, str):
+            return h.reply(422, {"detail": "type must be a string"})
         if kind not in rec.kinds:
             return h.reply(403, {"detail": f"this token may post only: {', '.join(sorted(rec.kinds))}"})
         try:  # identity fields in the request are ignored: the stamp comes from the token

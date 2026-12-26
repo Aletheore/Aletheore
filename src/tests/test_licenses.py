@@ -75,6 +75,20 @@ def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"
 
 
+def test_categorize_license_recognizes_versions_written_without_a_separator():
+    for text in ("GPLv3", "GPLv2+", "GNU GPLv3", "AGPLv3"):
+        assert categorize_license(text) == "copyleft-strong", text
+    for text in ("LGPLv3+", "MPLv2"):
+        assert categorize_license(text) == "copyleft-weak", text
+    for text in ("Apache2", "BSD3"):
+        assert categorize_license(text) == "permissive", text
+
+
+def test_categorize_license_version_suffix_does_not_loosen_word_boundaries():
+    assert categorize_license("example") == "unknown"
+    assert categorize_license("BUSL-1.1") == "unknown"
+
+
 def test_categorize_license_recognizes_agpl_before_generic_gpl_match():
     # "agpl" contains "gpl" as a literal substring - this only passes if AGPL is
     # checked before the generic GPL fallback, not incidentally.
@@ -1586,3 +1600,10 @@ def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerr
     assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
         ("Pub", "http", None, "unknown")
     ]
+
+
+def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
+    from aletheore.licenses import _categorize_license_file_text
+
+    assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
+    assert categorize_license("GPLv3") == "copyleft-strong"

@@ -190,6 +190,17 @@ class TransferBudget:
     def allows(self, n: int) -> bool:
         return self.cap == 0 or self.used() + n <= self.cap
 
+    def try_add(self, n: int) -> bool:
+        """Atomically verify that `n` fits under the rolling 24h cap and record it."""
+        with self._lock:
+            now = self.clock()
+            self._prune(now)
+            if self.cap != 0 and sum(self._buckets.values()) + int(n) > self.cap:
+                return False
+            hour = int(now // self.HOUR)
+            self._buckets[hour] = self._buckets.get(hour, 0) + int(n)
+            return True
+
     def add(self, n: int) -> None:
         with self._lock:
             now = self.clock()

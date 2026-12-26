@@ -355,6 +355,15 @@ def _django_column_from_field(
         "file": rel_path,
         "line": line,
     }
+    if db_column_node is not None and db_column_node.type == "none":
+        db_column_node = None
+    unresolved = None
+    db_col_unresolved = (
+        f"{field_type}({field_name}) db_column={_py_text(db_column_node, source)} - "
+        "db_column could not be statically resolved"
+        if db_column_node is not None and db_column is None
+        else None
+    )
     default_node = _py_kwarg(args, "default", source)
     if default_node is not None:
         column["default"] = _py_scalar_default(default_node, source)
@@ -407,8 +416,10 @@ def _django_column_from_field(
         # db_column: an explicit to_field="" must not be treated as
         # absent via truthiness.
         to_field_node = _py_kwarg(args, "to_field", source)
+        if to_field_node is not None and to_field_node.type == "none":
+            to_field_node = None
         to_field = _py_string_text(to_field_node, source) if to_field_node is not None else None
-        if target_text is not None:
+        if target_text is not None and (to_field_node is None or to_field is not None):
             relation = {
                 "from_column": column["name"],
                 "to_table": target_text,
@@ -417,12 +428,19 @@ def _django_column_from_field(
                 "file": rel_path,
                 "line": line,
             }
+        elif target_text is not None:
+            unresolved = (
+                f"{field_type}({column['name']}) to_field={_py_text(to_field_node, source)} - "
+                "relation target column could not be statically resolved"
+            )
         else:
             target_text_raw = _py_text(target, source) if target is not None else "?"
             unresolved = (
                 f"{field_type}({column['name']}) to={target_text_raw} - "
                 "relation target could not be statically resolved"
             )
+    if db_col_unresolved is not None:
+        unresolved = db_col_unresolved if unresolved is None else f"{unresolved}; {db_col_unresolved}"
 
     return column, relation, unresolved
 
@@ -452,7 +470,14 @@ def _django_model_operations(
             name_node = _py_kwarg(args, "name", source)
             model_name = _py_string_text(name_node, source) if name_node else None
             fields_node = _py_kwarg(args, "fields", source)
-            if model_name is None or fields_node is None or fields_node.type != "list":
+            if model_name is None:
+                if name_node is not None:
+                    events.append(
+                        {"kind": "unsupported", "file": rel_path, "line": line,
+                         "statement": f"migrations.CreateModel with an unresolved name: {_py_text(name_node, source)}"}
+                    )
+                continue
+            if fields_node is None or fields_node.type != "list":
                 continue
             table = _django_table_name(app_label, model_name)
             columns: list[dict] = []
@@ -668,6 +693,7 @@ def _django_model_operations(
             # entries - RunSQL replays them in order, same as separate
             # statements in one .sql file would.
             statements: list[str] = []
+            list_reported_unsupported = False
             if sql_node.type == "string":
                 text = _py_string_text(sql_node, source)
                 if text:
@@ -678,11 +704,17 @@ def _django_model_operations(
                     text = _py_string_text(target, source)
                     if text:
                         statements.append(text)
+                    elif text is None and entry.type != "comment":
+                        list_reported_unsupported = True
+                        events.append(
+                            {"kind": "unsupported", "file": rel_path, "line": entry.start_point[0] + 1,
+                             "statement": f"migrations.RunSQL(...) list entry with an unresolved sql argument: {_py_text(target, source)}"}
+                        )
             if statements:
                 events.append(
                     {"kind": "raw_sql", "sql": "\n".join(statements), "file": rel_path, "line": line}
                 )
-            else:
+            elif not list_reported_unsupported:
                 # Real gap found via audit: a non-literal sql argument (a
                 # module-level constant, a variable, an f-string, a
                 # function call) - a common real style for keeping
@@ -1033,6 +1065,9 @@ def _alembic_batch_op_events(
         if not positional:
             return []
         text = _py_string_text(positional[0], source)
+        if text is None:
+            return [{"kind": "unsupported", "file": rel_path, "line": line,
+                     "statement": f"batch_op.execute with an unresolved sql argument: {_py_text(positional[0], source)}"}]
         if not text:
             return []
         return [{"kind": "raw_sql", "sql": text, "file": rel_path, "line": line}]
@@ -1096,6 +1131,10 @@ def _alembic_upgrade_events(upgrade_body: Node, source: bytes, rel_path: str) ->
                 continue
             table = _py_string_text(positional[0], source)
             if table is None:
+                events.append(
+                    {"kind": "unsupported", "file": rel_path, "line": line,
+                     "statement": f"op.create_table with an unresolved name: {_py_text(positional[0], source)}"}
+                )
                 continue
             columns: list[dict] = []
             relations: list[dict] = []
@@ -1562,9 +1601,18 @@ def _rails_reference_foreign_key_target_table(args: list[Node], source: bytes, r
         to_table_node = _rb_kwarg(hash_pairs, "to_table", source)
         if to_table_node is not None:
             explicit = _rb_symbol_text(to_table_node, source)
-            if explicit:
-                return explicit
+            return explicit or None
         return _pluralize(ref_name)
+    return None
+
+
+def _rails_unresolved_fk_to_table(args: list[Node], source: bytes) -> Node | None:
+    value = _rb_kwarg(args, "foreign_key", source)
+    if value is not None and value.type == "hash":
+        hash_pairs = [c for c in value.named_children if c.type == "pair"]
+        to_table_node = _rb_kwarg(hash_pairs, "to_table", source)
+        if to_table_node is not None and not _rb_symbol_text(to_table_node, source):
+            return to_table_node
     return None
 
 
@@ -1810,6 +1858,13 @@ def _rails_create_table_events(
                 columns.append(column)
             if relation is not None:
                 relations.append(relation)
+            if _rb_call_name(inner, source) in ("references", "belongs_to"):
+                bad_to_table = _rails_unresolved_fk_to_table(inner_args, source)
+                if bad_to_table is not None:
+                    extra_events.append(
+                        {"kind": "unsupported", "file": rel_path, "line": inner_line,
+                         "statement": f"{method} with an unresolved to_table: {_rb_text(bad_to_table, source)}"}
+                    )
     for column in columns:
         if column["name"] in unique_columns:
             column["unique"] = True
@@ -1862,6 +1917,13 @@ def _rails_change_table_events(call: Node, source: bytes, rel_path: str) -> list
         inner_args = _rb_args(inner)
         inner_positional = [a for a in inner_args if a.type != "pair"]
 
+        if method in ("references", "belongs_to"):
+            bad_to_table = _rails_unresolved_fk_to_table(inner_args, source)
+            if bad_to_table is not None:
+                events.append(
+                    {"kind": "unsupported", "file": rel_path, "line": inner_line,
+                     "statement": f"{method} with an unresolved to_table: {_rb_text(bad_to_table, source)}"}
+                )
         if method == "remove":
             for target in inner_positional:
                 col_name = _rb_symbol_text(target, source)
@@ -1980,6 +2042,13 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
                               "to_column": "id", "on_delete": None,
                               "file": rel_path, "line": line}}
             )
+        else:
+            bad_to_table = _rails_unresolved_fk_to_table(args, source)
+            if bad_to_table is not None:
+                events.append(
+                    {"kind": "unsupported", "file": rel_path, "line": line,
+                     "statement": f"{method} with an unresolved to_table: {_rb_text(bad_to_table, source)}"}
+                )
         return events
 
     if method == "add_foreign_key":
