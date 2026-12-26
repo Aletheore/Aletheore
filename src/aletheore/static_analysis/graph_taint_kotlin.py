@@ -623,6 +623,29 @@ def _kotlin_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
     return any(node.type in {"string_literal", "line_string_literal", "multiline_string_literal", "string_content"} and _SQL_LITERAL.search(_text(function.source, node)) for node in _walk(args[0]))
 
 
+def _kotlin_is_jndi_sink(function: _Function, call, tainted: set[str]) -> bool:
+    """Detect request-derived JNDI names passed to a naming context lookup."""
+    if _kotlin_call_name(call, function.source).casefold() != "lookup":
+        return False
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    if function_node is None:
+        return False
+    qualified = _text(function.source, function_node).casefold()
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    receiver_name = receiver.rsplit(".", 1)[-1]
+    typed_context = bool(re.search(
+        rf"(?i)\b(?:val|var)\s+{re.escape(receiver_name)}\s*:\s*(?:[A-Za-z_]\w*\.)*(?:Context|InitialContext|DirContext)\b",
+        function.source.decode("utf-8", errors="replace"),
+    ))
+    if not typed_context and not any(name in receiver for name in ("context", "initialcontext", "dircontext")):
+        return False
+    arguments = _kotlin_arguments(call)
+    if not arguments:
+        return False
+    value = arguments[0].named_children[-1] if arguments[0].type == "value_argument" and arguments[0].named_children else arguments[0]
+    return _kotlin_is_source(value, function.source) or _contains_identifier(value, function.source, tainted)
+
+
 def _kotlin_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
     """Match request XML parsed by a typed StAX factory with entities and DTDs enabled."""
     if _kotlin_call_name(call, function.source) not in {"createXMLStreamReader", "createXMLEventReader"}:
@@ -1133,6 +1156,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _kotlin_is_sql_sink(current, sink, tainted)
+                        jndi_flow = cross_file and _kotlin_is_jndi_sink(current, sink, tainted)
                         ssrf_flow = cross_file and _kotlin_is_ssrf_sink(current, sink, tainted)
                         command_flow = (cross_file or current.key == root.key) and _kotlin_is_command_sink(
                             current, sink, tainted,
@@ -1151,7 +1175,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     header_log_flow = _kotlin_header_log_sink(current, sink, tainted) if cross_file else None
                     with use_fx(fx["sensitive"]):
                         sensitive_log_flow = _kotlin_sensitive_log_sink(current, sink, sensitive_names)
-                    if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
+                    if not sql_flow and not jndi_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _kotlin_arguments(sink)[-1] if cors_flow else None
@@ -1171,6 +1195,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "kotlin-graph-cross-file-reflected-xss" if xss_flow else
                         ("kotlin-graph-cross-file-open-redirect" if cross_file else "kotlin-graph-route-open-redirect") if redirect_flow else
                         "kotlin-graph-cross-file-xxe" if xxe_flow else
+                        "kotlin-graph-cross-file-jndi-injection" if jndi_flow else
                         "kotlin-graph-cross-file-header-log-injection" if header_log_flow else
                         ("kotlin-graph-cross-file-sql-injection" if cross_file else "kotlin-graph-route-sql-injection")
                     )
@@ -1195,11 +1220,12 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if path_flow else "Request input may reach a browser HTML rendering sink through a resolved cross-file call path"
                             if xss_flow else "Request input may reach an HTTP redirect destination through the native Kotlin graph"
                             if redirect_flow else "Request input may reach a StAX factory with external entities enabled through a resolved cross-file call path"
-                            if xxe_flow else "Request input may reach dynamic SQL through Aletheore's native Kotlin graph"
+                            if xxe_flow else "Request input may reach a JNDI lookup name through the native Kotlin graph"
+                            if jndi_flow else "Request input may reach dynamic SQL through Aletheore's native Kotlin graph"
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1214,7 +1240,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if path_flow else "Request-derived Kotlin input reaches WebView.loadData or loadDataWithBaseURL through Aletheore's resolved cross-file call graph; HTML-escape or sanitize the value first."
                             if xss_flow else "Request-derived Kotlin input reaches an HTTP redirect destination through Aletheore's graph; validate it against a local-path or explicit origin allowlist."
                             if redirect_flow else "Request-derived Kotlin XML reaches a StAX factory with external entities and DTD support enabled; disable both properties before creating the XML reader."
-                            if xxe_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's native graph; bind values as SQL parameters."
+                            if xxe_flow else "Request-derived Kotlin input reaches a JNDI lookup name through Aletheore's native graph; resolve only server-owned names or allowlisted identifiers."
+                            if jndi_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's native graph; bind values as SQL parameters."
                             if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line},

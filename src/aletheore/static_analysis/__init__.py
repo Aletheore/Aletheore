@@ -830,7 +830,10 @@ def annotate_route_reachable_findings(
                             "csharp-graph-cross-file-sql-injection",
                         }
                         else "request-input-to-jndi-injection"
-                        if finding.get("rule_id") == "java-graph-cross-file-jndi-injection"
+                        if finding.get("rule_id") in {
+                            "java-graph-cross-file-jndi-injection",
+                            "kotlin-graph-cross-file-jndi-injection",
+                        }
                         else "request-input-to-cors-origin-reflection"
                         if finding.get("rule_id") in {
                             "javascript-graph-cors-origin-reflection",

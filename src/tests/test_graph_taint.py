@@ -14042,6 +14042,56 @@ def test_kotlin_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
 
 
+def test_kotlin_graph_follows_route_input_to_cross_file_jndi_lookup_and_cli_flow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(name: String) { Registry.resolve(name) } }\n',
+        'object Registry { fun resolve(name: String) { val ctx: javax.naming.Context = TODO(); ctx.lookup(name) } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/lookup/{name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = [item for item in evidence["findings"] if item["cwe"] == ["CWE-90"]]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-jndi-injection"
+    assert finding["path"] == "Registry.kt"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-jndi-injection"
+
+
+def test_kotlin_graph_keeps_constant_jndi_lookup_quiet(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(name: String) { Registry.resolve(name) } }\n',
+        'object Registry { fun resolve(_name: String) { context.lookup("java:comp/env/jdbc/main") } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/lookup/{name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
+def test_kotlin_graph_does_not_treat_generic_lookup_as_jndi(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(name: String) { Registry.resolve(name) } }\n',
+        'object Registry { fun resolve(name: String) { val client: Cache = TODO(); client.lookup(name) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/lookup/{name}"}],
+    )
+
+    assert not any(finding.get("cwe") == ["CWE-90"] for finding in findings)
+    assert skipped == []
+
+
 def test_kotlin_graph_xss_is_integrated_into_route_dataflow(tmp_path):
     repo = _kotlin_repo(
         tmp_path,
