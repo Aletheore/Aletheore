@@ -68,3 +68,43 @@ def test_a_citation_past_the_last_line_of_a_newline_terminated_file_is_flagged(t
     repo = _repo(tmp_path)
     assert _kinds("See app/users.py:6 for the guard.", repo) == ["bad_line"]
     assert _kinds("See app/users.py:5 for the guard.", repo) == []
+
+
+def test_duplicate_mention_in_sentence_still_checks_status_and_scopes_callee_file(tmp_path):
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "auth_a.py").write_text(
+        "def check():\n    raise HTTPException(status_code=400)\n", encoding="utf-8"
+    )
+    (tmp_path / "svc" / "auth_b.py").write_text(
+        "def check():\n    raise HTTPException(status_code=422)\n", encoding="utf-8"
+    )
+    (tmp_path / "svc" / "handler.py").write_text(
+        "from svc.auth_a import check\n\n"
+        "def handle():\n"
+        "    check()\n"
+        "    return JSONResponse({}, status_code=200)\n",
+        encoding="utf-8",
+    )
+    store.save(tmp_path, extract_repo(tmp_path))
+
+    # Same function named twice in one sentence must still trigger status check.
+    v_dup = check_answer("`handle` validates input; `handle` returns status 404 on error.", tmp_path)
+    assert [x.kind for x in v_dup] == ["unsupported_status"]
+
+    # `handle()` calls svc/auth_a.py::check (400), NOT svc/auth_b.py::check (422).
+    v_callee = check_answer("`handle()` raises status 422 when validation fails.", tmp_path)
+    assert [x.kind for x in v_callee] == ["unsupported_status"]
+
+
+def test_unreadable_resolved_file_reports_missing_file_instead_of_crashing(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    real_read_bytes = Path.read_bytes
+
+    def deny(self, *args, **kwargs):
+        if self.name == "users.py":
+            raise PermissionError("locked")
+        return real_read_bytes(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", deny)
+    v = check_answer("See app/users.py:1 for details.", repo)
+    assert [(x.kind, x.text) for x in v] == [("missing_file", "app/users.py:1")]

@@ -71,8 +71,8 @@ _LOG_PREFIX = re.compile(
 )
 
 
-_ESCAPE = re.compile(r'\\(n|t|"|\\)')
-_ESCAPED = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+_ESCAPE = re.compile(r'\\(n|r|t|"|\\)')
+_ESCAPED = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
 
 
 def _frame_lines(text: str) -> int:
@@ -152,7 +152,10 @@ def _in_app(file: str, function: str | None, style: str) -> bool:
 def _clean_node_path(raw: str) -> str:
     path = raw
     if path.startswith("file://"):
-        path = unquote(path[len("file://"):])
+        path = path[len("file://"):]
+        if path.lower().startswith("localhost/"):
+            path = path[len("localhost"):]
+        path = unquote(path)
         if re.match(r"^/[A-Za-z]:", path):
             path = path[1:]
     return path
@@ -384,7 +387,10 @@ def parse_stack_trace(text: str) -> dict | None:
             after = [c for c in mine if c[1] > 0]
             if "Exception Group Traceback" in text:
                 return (after[0][2], after[0][3]) if after else None  # the group, not its sub-exceptions
-            return (after[-1][2], after[-1][3]) if after else None
+            # The first line after the last frame is the exception. A message can go on for more lines, and
+            # those can look like one too (pydantic prints each field name on a line of its own).
+            first = next((c for c in after if c[1] == after[-1][1]), None)
+            return (first[2], first[3]) if first else None
         before = [c for c in mine if c[1] == 0]
         preferred = [c for c in before if c[2] in ("panic", "fatal error")]
         chosen = preferred[0] if preferred else (before[0] if before else (mine[0] if mine else None))

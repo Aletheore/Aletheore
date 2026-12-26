@@ -340,3 +340,25 @@ def test_extract_citations_does_not_drop_a_real_file_with_a_host_like_extension(
         {"file": "requirements.in", "line": 5},
         {"file": "configure.in", "line": 12},
     ]
+
+
+def test_extensionless_range_citations_are_extracted_and_bounds_checked():
+    evidence = {"repository": {"modules": [{"path": "Dockerfile"}, {"path": "ops/Makefile"}]}}
+    text = (
+        "Valid at `Dockerfile:2-5`, out of bounds at `Dockerfile:2-999`, "
+        "reversed at `ops/Makefile:10-5`."
+    )
+    citations = extract_citations(text, {"Dockerfile", "ops/Makefile"})
+    assert citations == [
+        {"file": "Dockerfile", "line": 2, "end_line": 5},
+        {"file": "Dockerfile", "line": 2, "end_line": 999},
+        {"file": "ops/Makefile", "line": 10, "end_line": 5},
+    ]
+
+    result = verify_citations(text, evidence, fetch_line_count=lambda _p: 20)
+    assert result["all_verified"] is False
+    assert result["verified"] == [{"file": "Dockerfile", "line": 2, "end_line": 5}]
+    assert result["unverified"] == [
+        {"file": "Dockerfile", "line": 2, "end_line": 999, "reason": "file has 20 lines"},
+        {"file": "ops/Makefile", "line": 10, "end_line": 5, "reason": "reversed line range"},
+    ]

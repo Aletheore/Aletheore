@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from aletheore.orm_migrations import (
@@ -2134,3 +2135,151 @@ return new class extends Illuminate\\Database\\Migrations\\Migration {
     )
     schema = extract_schema(repo, [str(repo / "database" / "migrations")])
     assert any(t["name"] == "a" for t in schema["tables"])
+
+
+def test_interpolated_python_and_ruby_sql_strings_are_unsupported_not_truncated(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "app/migrations/0002_dynamic.py": """from django.db import migrations
+class Migration(migrations.Migration):
+    operations = [migrations.RunSQL(f"ALTER TABLE {tbl} ADD COLUMN x INT")]
+""",
+            "db/migrate/20260101000000_dyn.rb": """class Dyn < ActiveRecord::Migration[7.0]
+  def change
+    execute "DROP TABLE #{tbl}"
+  end
+end
+""",
+        },
+    )
+    schema = extract_schema(repo, ["app/migrations", "db/migrate"])
+    assert schema["tables"] == []
+    statements = [u.get("statement", "") for u in schema["unsupported"]]
+    assert any("RunSQL" in s and "ALTER TABLE" in s for s in statements)
+    assert any("DROP TABLE" in s for s in statements)
+
+
+def test_interpolated_foreign_key_column_is_reported_not_a_crash(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_fk.rb": """class Fk < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.integer :owner_id
+      t.foreign_key :users, column: "editor_#{suffix}"
+    end
+    add_foreign_key :posts, :users, column: "author_#{suffix}"
+    add_foreign_key :posts, :users, column: :owner_id
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert [r["from_column"] for r in schema["relations"]] == ["owner_id"]
+    statements = [u.get("statement", "") for u in schema["unsupported"]]
+    assert any("editor_" in s for s in statements)
+    assert any("author_" in s for s in statements)
+
+
+@pytest.mark.parametrize("sql,tables", [
+    (r'"CREATE TABLE \"users\" (id INT)"', ["users"]),
+    (r'"CREATE TABLE us\x65rs (id INT)"', []),     # an escape we do not decode: reported, never read as `usrs`
+])
+def test_ruby_string_escapes_are_decoded_or_reported(tmp_path, sql, tables):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_e.rb": f"""class E < ActiveRecord::Migration[7.0]
+  def change
+    execute {sql}
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert [t["name"] for t in schema["tables"]] == tables
+    assert bool(schema["unsupported"]) is not bool(tables)
+
+
+def test_rails_named_foreign_key_and_check_can_be_removed(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.bigint :user_id
+      t.integer :quantity
+    end
+    add_foreign_key :posts, :users, name: "posts_author"
+    add_check_constraint :posts, "quantity > 0", name: "positive"
+    remove_check_constraint :posts, name: "positive"
+    execute "ALTER TABLE posts DROP CONSTRAINT posts_author"
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert schema["relations"] == []
+    assert schema["tables"][0]["checks"] == []
+
+
+def test_rails_absolute_migration_directory_is_read_once(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.integer :n
+    end
+    add_index :posts, :n
+  end
+end
+"""})
+    assert len(extract_schema(repo, [str(repo / "db/migrate")])["indexes"]) == 1
+
+
+def test_rails_incomplete_schema_file_keeps_two_keys_on_one_column(tmp_path):
+    repo = write_files(tmp_path, {"db/schema.rb": """ActiveRecord::Schema[7.0].define(version: 2026_01_01_000000) do
+  # Could not dump table "other" because of following StandardError
+  create_table "posts" do |t|
+    t.bigint "person_id"
+  end
+  add_foreign_key "posts", "users", column: "person_id"
+  add_foreign_key "posts", "admins", column: "person_id"
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert sorted(r["to_table"] for r in schema["relations"]) == ["admins", "users"]
+
+
+def test_rails_replaced_table_drops_keys_into_a_column_it_no_longer_has(tmp_path):
+    repo = write_files(tmp_path, {
+        "db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :users do |t|
+      t.string :code
+    end
+    create_table :posts do |t|
+      t.string :user_code
+    end
+    add_foreign_key :posts, :users, column: :user_code, primary_key: :code
+  end
+end
+""",
+        "db/schema.rb": """ActiveRecord::Schema[7.0].define(version: 2026_01_01_000000) do
+  # Could not dump table "other" because of following StandardError
+  create_table "users" do |t|
+    t.string "name"
+  end
+end
+"""})
+    assert extract_schema(repo, ["db/migrate"])["relations"] == []
+
+
+def test_rails_unique_constraint_removal_is_applied_or_reported(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.string :email
+      t.unique_constraint ["email"], name: "one"
+      t.string :slug
+      t.unique_constraint ["slug"], name: "two"
+    end
+    remove_unique_constraint :posts, ["email"]
+    remove_unique_constraint :posts, name: "two"
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    unique = {c["name"]: c["unique"] for c in schema["tables"][0]["columns"]}
+    assert not unique["email"]
+    assert any("remove_unique_constraint" in u["statement"] for u in schema["unsupported"])

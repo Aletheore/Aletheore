@@ -163,6 +163,12 @@ def test_detect_frameworks_reads_requirements_txt(tmp_path):
     assert fastapi_entry["evidence"] == "requirements.txt:fastapi==0.110.0"
 
 
+def test_detect_frameworks_reads_a_utf16_requirements_txt(tmp_path):
+    (tmp_path / "requirements.txt").write_bytes("fastapi==0.110.0\r\n".encode("utf-16"))
+    frameworks = detect_frameworks(tmp_path)
+    assert [(f["name"], f["evidence"]) for f in frameworks] == [("fastapi", "requirements.txt:fastapi==0.110.0")]
+
+
 def test_detect_frameworks_reads_package_json(tmp_path):
     repo = make_repo(tmp_path)
     frameworks = detect_frameworks(repo)

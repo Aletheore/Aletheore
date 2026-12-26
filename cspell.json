@@ -21,10 +21,12 @@
   ],
   "words": [
     "Alamofire",
+    "Serilog",
     "callees",
     "dataclasses",
     "getattr",
     "haml",
+    "ifdef",
     "jbuilder",
     "rescan",
     "clikt",

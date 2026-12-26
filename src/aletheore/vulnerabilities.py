@@ -12,11 +12,14 @@ from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
+from aletheore.safe_io import decode_requirements
 from aletheore.user_paths import user_home
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_VULN_URL_TEMPLATE = "https://api.osv.dev/v1/vulns/{vuln_id}"
 DEFAULT_TIMEOUT_SECONDS = 10
+# OSV.dev answers HTTP 400 "too many queries" above this many in one request.
+OSV_MAX_QUERIES_PER_BATCH = 1000
 
 # Each advisory detail is its own blocking HTTP call, one per vuln found -
 # same shape as licenses.py's per-package registry lookup, which hit the
@@ -135,7 +138,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if resolved in visited or not resolved.is_file():
             return
         visited.add(resolved)
-        for line in resolved.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in decode_requirements(resolved.read_bytes()).splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -423,7 +426,9 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             lock_data = {}
         pins = []
         for path, details in lock_data.get("packages", {}).items():
-            if not path.startswith("node_modules/"):
+            # "packages/web/node_modules/lodash" is a copy npm could not hoist out of a workspace. An entry
+            # without node_modules is the repository's own code: the root ("") or a workspace ("packages/web").
+            if not path.startswith("node_modules/") and "/node_modules/" not in path:
                 continue
             # A non-hoisted transitive dependency is keyed by its full nested
             # path ("node_modules/a/node_modules/lodash"); the package name is
@@ -431,7 +436,7 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             # is queried with a bogus name and the vulnerable copy is invisible.
             # An alias ("old": "npm:lodash@4.17.20") is installed under the alias,
             # and npm records the real name in the entry's own "name".
-            name = details.get("name") or path.rsplit("node_modules/", 1)[1]
+            name = details.get("name") or f"/{path}".rsplit("/node_modules/", 1)[1]
             version = details.get("version")
             if name and version and not _is_npm_non_registry_source(details.get("resolved")):
                 pins.append((name, version, "npm"))
@@ -1703,6 +1708,14 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
 
 
 def _query_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
+    """One result per pin, in order. Raises if any request fails, so a partial answer is never taken for a full one."""
+    results: list[dict] = []
+    for start in range(0, len(pins), OSV_MAX_QUERIES_PER_BATCH):
+        results.extend(_query_one_batch(pins[start:start + OSV_MAX_QUERIES_PER_BATCH], timeout))
+    return results
+
+
+def _query_one_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
     queries = [
         {
             "package": {"name": name, "ecosystem": ecosystem},

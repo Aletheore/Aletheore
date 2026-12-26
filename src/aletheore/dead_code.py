@@ -4,7 +4,8 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from aletheore.safe_io import read_text_lenient
+from aletheore.call_edges.store import stored_edges
+from aletheore.safe_io import decode_requirements, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.scanner.graph import _infer_swift_targets
@@ -1603,9 +1604,11 @@ def external_importers(repo_path: Path, modules: list[dict], package: str) -> li
     return [m["path"] for m in modules if _module_external_import_roots(repo_path, m["path"]) & wanted]
 
 
-def _package_import_names(package: str) -> set[str]:
+def _package_import_names(package: str, *, dotted: bool = False) -> set[str]:
     normalized = package.lower().replace("-", "_")
     names = {normalized}
+    if dotted and "." in normalized:
+        names.add(normalized.split(".", 1)[0])
     names.update(PACKAGE_IMPORT_ALIASES.get(package.lower(), set()))
     return names
 
@@ -1639,7 +1642,8 @@ def _is_compiled_requirements(directory: Path) -> bool:
     """A requirements.txt written by pip-compile / uv pins the whole resolved tree, so most
     of its lines are transitive packages that no source file imports by design."""
     try:
-        text = (directory / "requirements.txt").read_text(encoding="utf-8", errors="ignore")
+        requirements = directory / "requirements.txt"
+        text = decode_requirements(requirements.read_bytes())
     except OSError:
         return False
     return any(marker in text for marker in _COMPILED_REQUIREMENTS_MARKERS)
@@ -1714,12 +1718,56 @@ def _named_in_tool_config(package: str, text: str) -> bool:
     return any(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", text) for name in names)
 
 
+def _apply_call_edges(unreachable: list[dict], call_graph: dict | None) -> tuple[list[dict], list[dict]]:
+    """Split the unimported files by the calls into them.
+
+    A file with a resolved (or exact) call from a file that is in use is not dead. A file whose only such calls are
+    inferred stays reported, naming one. No edge says nothing, and a call from a test is not use."""
+    if not call_graph or not call_graph.get("checked"):
+        return unreachable, []
+    candidates = {entry["path"] for entry in unreachable}
+    incoming: dict[str, list[dict]] = {}
+    for edge in stored_edges(call_graph):
+        caller, callee = edge["caller_file"], edge["callee_file"]
+        if callee in candidates and caller != callee and not is_test_file(caller):
+            incoming.setdefault(callee, []).append(edge)
+
+    # Repeat until nothing changes: a rescued file makes its own callees reachable.
+    rescued: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for path, edges in incoming.items():
+            if path in rescued:
+                continue
+            for edge in edges:
+                caller = edge["caller_file"]
+                if edge["confidence"] != "inferred" and (caller not in candidates or caller in rescued):
+                    rescued[path] = f"{caller}:{edge['line']}"
+                    changed = True
+                    break
+
+    kept = []
+    for entry in unreachable:
+        path = entry["path"]
+        if path in rescued:
+            continue
+        for edge in incoming.get(path, []):
+            caller = edge["caller_file"]
+            if edge["confidence"] == "inferred" and (caller not in candidates or caller in rescued):
+                entry = {**entry, "inferred_caller": f"{caller}:{edge['line']}"}
+                break
+        kept.append(entry)
+    return kept, [{"path": path, "called_from": rescued[path]} for path in sorted(rescued)]
+
+
 def find_dead_code(
     repo_path: Path,
     modules: list[dict],
     config: dict | None,
     ignored_paths: list[str] | None = None,
     api_endpoints: list[dict] | None = None,
+    call_graph: dict | None = None,
 ) -> dict:
     custom_entry_points = set()
     if isinstance(config, dict):
@@ -1920,7 +1968,7 @@ def find_dead_code(
         for name, _version, ecosystem in declared:
             # Static import-name matching is intentionally conservative. Some packages expose
             # different import roots than their package names; known common aliases live above.
-            if imported_roots.isdisjoint(_package_import_names(name)):
+            if imported_roots.isdisjoint(_package_import_names(name, dotted=ecosystem == "PyPI")):
                 # Types packages are consumed by the compiler, and tools such as
                 # linters, bundlers and test runners are named in config, never imported.
                 if (
@@ -1937,8 +1985,12 @@ def find_dead_code(
                         entry["manifest"] = rel_dir
                     unused_dependencies.append(entry)
 
+    # Last, so that a file another filter already cleared counts as a caller in use.
+    unreachable_modules, reachable_by_call = _apply_call_edges(unreachable_modules, call_graph)
+
     return {
         "unreachable_modules": unreachable_modules,
+        "reachable_by_call": reachable_by_call,
         "unused_dependencies": unused_dependencies,
         "entry_points_detected": sorted(entry_points_detected),
     }

@@ -858,6 +858,9 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
     if pageable and only is None:
         # Reads migrations and code instead of the scan evidence, so its first argument is unused.
         pageable["aletheore_column_use"] = (lambda _evidence, target: column_use(repo_path, target), True, False, "column-use")
+    if only is None:
+        # Not an evidence query (it reads the repository itself), but its list is cut the same way.
+        pageable["aletheore_decisions"] = (None, True, False, "decisions")
     if pageable:
         _register_page_tool(mcp_instance, repo_path, pageable, query_budget_chars)
 
@@ -946,10 +949,15 @@ def _register_page_tool(mcp_instance: MCPServer, repo_path: Path, pageable: dict
         func, requires_target, optional_target, kind = entry
         if requires_target and not optional_target and not target:
             return _error_result({"error": f"{tool} needs a target: pass the same target you gave it"})
-        evidence = None if tool == "aletheore_column_use" else read_evidence(repo_path)
         try:
-            result = func(evidence, target if (requires_target or optional_target) else None)
-        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ColumnUseError) as exc:
+            if func is None:  # aletheore_decisions: needs no scan
+                from aletheore.decisions import find_decisions
+
+                result = find_decisions(repo_path, target)
+            else:
+                evidence = None if tool == "aletheore_column_use" else read_evidence(repo_path)
+                result = func(evidence, target if (requires_target or optional_target) else None)
+        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ColumnUseError, ValueError) as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(
             repo_path, result,
@@ -1128,6 +1136,22 @@ def _register_neighborhood_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         )
 
 
+def _register_decisions_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_decisions", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_decisions(target: str) -> str:
+        """Why `target` (repo-relative file) is built this way: ADRs, commit reasons, WHY/NOTE/DECISION comments, each
+        with evidence. possibly_stale: the file changed a lot since. Empty means none found.
+        """
+        from aletheore.decisions import find_decisions
+
+        try:
+            result = find_decisions(repo_path, target)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
+                               how_to_get_more=_how_to_page("aletheore_decisions", target))
+
+
 def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_get_blast_radius", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1139,18 +1163,17 @@ def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         existing layer-boundary violations already touching a module in
         that blast radius.
 
-        Pass `symbol` (a function/class name defined in target) to also get
-        confirmed_callers: which of the direct dependents actually CALL
-        that symbol, verified against their real file content - not just
-        "imports the file", which says nothing about which of possibly
-        many exported names is actually used.
+        Pass `symbol` (a function name defined in target) to also get
+        symbol_callers: the functions that reach it through resolved calls, up
+        to 3 deep and in any file, each with its call site and confidence.
+        It says when it cannot answer; an empty list is not proof that nothing
+        calls the symbol. confirmed_callers is the older, narrower check: which
+        direct dependents have `symbol(` in their text.
 
         layer_violations are EXISTING violations already on record, not a
-        prediction of what a signature change to `symbol` would newly
-        break - this repo has no per-call-site type/signature data to
-        simulate that against.
+        prediction of what a change to `symbol` would newly break.
         """
-        evidence = read_evidence(repo_path)
+        evidence = read_evidence(repo_path, calls=symbol is not None)
         try:
             return _toon_result(find_blast_radius(evidence, repo_path, target, symbol))
         except ModuleNotFoundInEvidenceError as exc:
@@ -2341,6 +2364,7 @@ def build_server(
     _register_changes_tool(mcp_instance, repo_path)
     _register_neighborhood_tool(mcp_instance, repo_path)
     _register_blast_radius_tool(mcp_instance, repo_path)
+    _register_decisions_tool(mcp_instance, repo_path)
     _register_symbol_path_tool(mcp_instance, repo_path)
     _register_list_tool(mcp_instance, repo_path)
     _register_overview_tool(mcp_instance, repo_path)

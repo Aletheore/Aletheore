@@ -700,16 +700,21 @@ def _reap_locked() -> None:
         k = min(idle, key=lambda x: _POOL[x].last_used); _POOL.pop(k).close()
 
 
-def get_session(root, key: str, trust: bool = False) -> tuple[Session | None, str]:
+def get_session(root, key: str, trust: bool = False, *, claim: bool = False) -> tuple[Session | None, str]:
     """Returns a session that may still be starting (check .started / .err). Never blocks on server start-up."""
     k = (real(root), key, bool(trust))
     with _POOL_LOCK:
         s = _POOL.get(k)
         if s is not None and (not s.started.is_set() or (s.err is None and s.client and not s.client._dead.is_set())):
-            s.last_used = time.time(); return s, ""
+            s.last_used = time.time()
+            if claim:
+                s.busy += 1
+            return s, ""
         if s is not None: s.close(); _POOL.pop(k, None)
         _reap_locked()
         s = Session(root, key, trust); s.start_async(); _POOL[k] = s
+        if claim:
+            s.busy += 1
         return s, ""
 
 
@@ -790,25 +795,27 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
         line = pick[0]; out["defined_at"] = f"{rel}:{line}"
     col = utf16_col(lines[line - 1], word_here.search(lines[line - 1]).start())
 
-    sess = session
-    if sess is None and key in TRUST_REQUIRED and not trust:
+    if session is None and key in TRUST_REQUIRED and not trust:
         out["status"] = "needs_trust"
         out["notes"].append(f"{TRUST_REQUIRED[key]}. Not started: pass trust=True or set ALETHEORE_LSP_TRUST=1 for repos you trust. Fall back to text search.")
         return out
-    if sess is None:
-        sess, why = get_session(rootp, key, trust)
-    if not sess.started.wait(timeout=min(time_left(), 1e6)):
-        out["status"] = "warming"
-        out["notes"].append(f"the {key} language server is still starting (large projects take minutes the first time). Retry in about 30s; use text search meanwhile.")
-        out["seconds"] = round(time.time() - t0, 1); return out
-    if sess.err:
+    if session is None:
+        sess, why = get_session(rootp, key, trust, claim=True)
+    else:
+        sess = session
         with _POOL_LOCK:
-            for k_, v_ in list(_POOL.items()):
-                if v_ is sess: _POOL.pop(k_, None)
-        out["status"] = "no_server"; out["notes"].append(sess.err + ". Fall back to text search."); return out
-    out["server"] = os.path.basename(sess.client.argv[0])
-    with _POOL_LOCK: sess.busy += 1
+            sess.busy += 1
     try:
+        if not sess.started.wait(timeout=min(time_left(), 1e6)):
+            out["status"] = "warming"
+            out["notes"].append(f"the {key} language server is still starting (large projects take minutes the first time). Retry in about 30s; use text search meanwhile.")
+            return out
+        if sess.err:
+            with _POOL_LOCK:
+                for k_, v_ in list(_POOL.items()):
+                    if v_ is sess: _POOL.pop(k_, None)
+            out["status"] = "no_server"; out["notes"].append(sess.err + ". Fall back to text search."); return out
+        out["server"] = os.path.basename(sess.client.argv[0])
         cands, truncated, scan_cut = text_candidates(rootp, key, rel, line, symbol, include_tests, (time.time() + time_left()) if budget else None)
         out["candidates"] = len(cands)
         if scan_cut: out["notes"].append("time budget reached while scanning for text hits; the list is incomplete"); out["status"] = "partial"

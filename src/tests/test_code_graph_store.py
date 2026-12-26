@@ -258,3 +258,35 @@ def test_calls_matching_a_symbol_suffix_is_case_sensitive_and_literal(tmp_path):
         assert names("p?") == []
     finally:
         st.close()
+
+
+def test_calls_matching_accepts_a_scope_qualified_suffix(tmp_path):
+    meta = GraphMeta("2026-12-14T00:00:00+00:00", "abc", "0.11.0", 2)
+    syms = [SymbolRow("s.cpp::Server::start", "s.cpp", "start", "Server::start", "function", 1, 2, True),
+            SymbolRow("m.cpp::App::run", "m.cpp", "run", "App::run", "function", 1, 2, True)]
+    edges = [EdgeRow("m.cpp::App::run", "s.cpp::Server::start", "s.cpp", "Server::start", "calls", "resolved", 1, 0, "App::run", 1)]
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    try:
+        st.apply(CodeGraphRows({"s.cpp": ("cpp", "x"), "m.cpp": ("cpp", "y")}, syms, edges), meta)
+        assert [r["callee"] for r in st.calls_matching("s.cpp", "start", "callers")] == ["Server::start"]
+        assert [r["caller"] for r in st.calls_matching("m.cpp", "run", "callees")] == ["App::run"]
+        assert st.calls_matching("s.cpp", "Start", "callers") == []
+    finally:
+        st.close()
+
+
+def test_read_only_open_closes_connection_when_code_meta_is_missing(tmp_path: Path):
+    from aletheore.code_graph.store import CodeGraphUnavailable
+
+    db = default_code_graph_path(tmp_path)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE unrelated (id INTEGER)")
+    con.close()
+
+    with pytest.raises(CodeGraphUnavailable):
+        SQLiteCodeGraphStore(db, read_only=True)
+
+    # Leaking the connection handle inside _open_read_only prevents deleting the file on Windows.
+    db.unlink()
+    assert not db.exists()

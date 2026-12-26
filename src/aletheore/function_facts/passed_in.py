@@ -93,7 +93,7 @@ def _scope(function: Node, src: bytes, spec: LanguageSpec) -> dict[str, tuple[st
     single = function.child_by_field_name("parameter")          # `cb => cb(1)`
     if single is not None and single.type in _NAMES:
         bind(single, None if promise else DYNAMIC)
-    stack = [c for c in function.children]
+    stack = list(reversed(function.children))
     while stack:
         cur = stack.pop()
         kind = cur.type
@@ -108,7 +108,7 @@ def _scope(function: Node, src: bytes, spec: LanguageSpec) -> dict[str, tuple[st
                     bind(name, None if promise else DYNAMIC, " ".join(_text(given, src).split()) if given is not None else "")
             continue
         if kind in ("function_declarator", "function_definition") and spec.name in ("c", "cpp"):
-            stack.extend(cur.children)
+            stack.extend(reversed(cur.children))
             continue
         if kind in _LOOPS:
             left = cur.child_by_field_name("left") or cur.child_by_field_name("pattern") or cur.child_by_field_name("name") or cur.child_by_field_name("declarator") \
@@ -119,7 +119,7 @@ def _scope(function: Node, src: bytes, spec: LanguageSpec) -> dict[str, tuple[st
             for left, value in sides(cur, src):
                 for name in _names(left, src):
                     bind(name, _held(value, left, src, spec))
-        stack.extend(cur.children)
+        stack.extend(reversed(cur.children))
     return held
 
 

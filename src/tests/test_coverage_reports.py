@@ -656,3 +656,44 @@ def test_lcov_record_that_grows_past_the_location_limit_stops_early(tmp_path):
     report.write_text("SF:a.py\n" + "".join(f"DA:{i},1\n" for i in range(1, 50)) + "end_of_record\n")
     with pytest.raises(CoverageReportError, match="location limit"):
         parse_coverage_report(report, "lcov", tmp_path, max_locations=10)
+
+
+def test_normalize_source_path_prefers_longest_root_suffix_over_nested_same_named_dir(tmp_path):
+    root = tmp_path / "acme" / "service"
+    root.mkdir(parents=True)
+    assert (
+        normalize_source_path("/ci/builds/acme/service/packages/service/app.py", root)
+        == "packages/service/app.py"
+    )
+    local_file = root / "packages" / "service" / "app.py"
+    assert normalize_source_path(str(local_file), root) == "packages/service/app.py"
+
+
+@pytest.mark.parametrize(
+    "checkout",
+    ["/home/runner/work/mysite/mysite", "/__w/mysite/mysite", "D:/a/mysite/mysite", "/opt/actions/_work/mysite/mysite", "/builds/group/mysite"],
+)
+def test_normalize_source_path_keeps_a_package_named_like_the_repository(tmp_path, checkout):
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "mysite" / "settings.py").touch()
+    (root / "manage.py").touch()
+
+    assert normalize_source_path(f"{checkout}/mysite/settings.py", root) == "mysite/settings.py"
+    assert normalize_source_path(f"{checkout}/manage.py", root) == "manage.py"
+    assert normalize_source_path("settings.py", root, report_cwd=f"{checkout}/mysite") == "mysite/settings.py"
+    assert normalize_source_path("mysite/settings.py", root, report_cwd=checkout) == "mysite/settings.py"
+
+
+def test_normalize_source_path_knows_the_github_actions_checkout_without_the_file(tmp_path):
+    # The runner checks out to work/<repo>/<repo>, so the root is certain even for a file that is gone,
+    # and for one whose name exists in both places.
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "conftest.py").touch()
+    (root / "mysite" / "conftest.py").touch()
+    checkout = "/home/runner/work/mysite/mysite"
+
+    assert normalize_source_path(f"{checkout}/mysite/deleted.py", root) == "mysite/deleted.py"
+    assert normalize_source_path(f"{checkout}/conftest.py", root) == "conftest.py"
+    assert normalize_source_path(f"{checkout}/mysite/conftest.py", root) == "mysite/conftest.py"

@@ -359,3 +359,58 @@ def test_sentry_event_of_an_unexpected_shape_is_none_not_an_exception():
     for payload in ({"exception": "x"}, {"exception": {"values": [5]}}, {"exception": {"values": [{"stacktrace": []}]}},
                     {"exception": {"values": [{"stacktrace": {"frames": ["a"]}}]}}, {"request": 3}):
         assert parse_sentry_event(payload) is None
+
+
+def test_node_file_localhost_uri_and_crlf_escaped_trace_decode_cleanly():
+    node_trace = (
+        "TypeError: boom\n"
+        "    at run (file://localhost/srv/app/server.js:12:5)\n"
+        "    at win (file://localhost/C:/srv/my%20app/index.js:4:2)\n"
+    )
+    parsed = parse_stack_trace(node_trace)
+    assert [(f["file"], f["line"]) for f in parsed["frames"]] == [
+        ("C:/srv/my app/index.js", 4),
+        ("/srv/app/server.js", 12),
+    ]
+
+    crlf_escaped = (
+        'Traceback (most recent call last):\\r\\n'
+        '  File "C:\\\\app\\\\main.py", line 7, in handle\\r\\n'
+        'ValueError: say "hi"\\r\\n'
+    )
+    py_parsed = parse_stack_trace(crlf_escaped)
+    assert py_parsed["exception_type"] == "ValueError"
+    assert py_parsed["exception_value"] == 'say "hi"'
+    assert py_parsed["frames"] == [{"file": "C:\\app\\main.py", "line": 7, "function": "handle", "in_app": True}]
+
+
+PYDANTIC_TRACE = '''Traceback (most recent call last):
+  File "/app/main.py", line 12, in <module>
+    User(**data)
+  File "/app/.venv/lib/python3.12/site-packages/pydantic/main.py", line 214, in __init__
+    validated_self = self.__pydantic_validator__.validate_python(data, self_instance=self)
+pydantic_core._pydantic_core.ValidationError: 2 validation errors for User
+name
+  Field required [type=missing, input_value={}, input_type=dict]
+address.city
+  Field required [type=missing, input_value={}, input_type=dict]
+'''
+
+
+def test_python_message_lines_after_the_exception_are_not_the_exception():
+    parsed = parse_stack_trace(PYDANTIC_TRACE)
+
+    assert parsed["exception_type"] == "pydantic_core._pydantic_core.ValidationError"
+    assert parsed["exception_value"] == "2 validation errors for User"
+
+
+def test_python_message_lines_are_not_the_exception_in_a_chained_cause():
+    parsed = parse_stack_trace(
+        PYDANTIC_TRACE
+        + "\nThe above exception was the direct cause of the following exception:\n\n"
+        + 'Traceback (most recent call last):\n  File "/app/main.py", line 14, in <module>\n    raise RuntimeError("bad user")\n'
+        + "RuntimeError: bad user\nhint: check the form\n"
+    )
+
+    assert (parsed["exception_type"], parsed["exception_value"]) == ("RuntimeError", "bad user")
+    assert [c["exception_type"] for c in parsed["causes"]] == ["pydantic_core._pydantic_core.ValidationError"]

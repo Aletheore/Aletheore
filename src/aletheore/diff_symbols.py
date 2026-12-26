@@ -29,7 +29,10 @@ class FileChange:
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_HEADER = re.compile(r'^diff --git "?a/(?P<a>.+?)"? "?b/(?P<b>.+?)"?$')
+_HEADER = re.compile(
+    r'^diff --git (?:"a/(?P<aq>(?:[^"\\]|\\.)+)"|a/(?P<a>.+?)) '
+    r'(?:"b/(?P<bq>(?:[^"\\]|\\.)+)"|b/(?P<b>.+?))$'
+)
 
 
 _ESCAPE = re.compile(r'\\([0-7]{3}|.)', re.DOTALL)
@@ -78,11 +81,9 @@ def _parse_header(line: str) -> tuple[str | None, str | None, bool]:
         return path, path, False
     header = _HEADER.match(line)
     if header:
-        return (
-            _clean_path(header["a"], strip_prefix=False, strip_tab=False),
-            _clean_path(header["b"], strip_prefix=False, strip_tab=False),
-            True,
-        )
+        old = _unquote(header["aq"]) if header["aq"] is not None else header["a"]
+        new = _unquote(header["bq"]) if header["bq"] is not None else header["b"]
+        return old, new, True
     return None, None, False
 
 

@@ -63,7 +63,7 @@ from aletheore.preferences import (
     stored_crash_reporting_enabled,
 )
 from aletheore import skill_hub
-from aletheore.sentry_reporting import init_cli_sentry
+from aletheore.sentry_reporting import init_cli_sentry, start_council_reporting
 from aletheore.evidence import (
     EvidenceWriteError,
     IncompatibleEvidenceVersionError,
@@ -197,7 +197,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
     "Runtime": ["endpoints", "http-clients", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
-    "History": ["branch", "ownership", "hotspots", "changes"],
+    "History": ["branch", "ownership", "hotspots", "changes", "decisions"],
     "Evidence": [
         "coverage",
         "evidence-for-symbol",
@@ -1377,6 +1377,19 @@ def _query(
         except Exception:  # noqa: BLE001 - no scan yet: compute on demand
             stored = None
         _print_query_result(find_calls(repo, target, symbol, stored))
+        return 0
+    if kind == "decisions":
+        if target is None:
+            print("error: query type 'decisions' requires a repo-relative file path (aletheore query decisions src/app.py)", file=sys.stderr)
+            return 1
+        from aletheore.decisions import find_decisions
+
+        try:
+            result = find_decisions(repo, target)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        _print_query_result(result)
         return 0
     evidence = _load_evidence_or_exit(repo)
 
@@ -5963,7 +5976,10 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    init_cli_sentry()
+    if sys.argv[1:2] == ["council"]:
+        start_council_reporting(notice=False)  # the notice below covers it
+    else:
+        init_cli_sentry()
     # With crash reporting off (the env var or the saved preference) there is
     # nothing to disclose, and a read-only command must not write
     # preferences.json just to remember that.
