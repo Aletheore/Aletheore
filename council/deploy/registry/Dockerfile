@@ -4,7 +4,7 @@ WORKDIR /src
 COPY src/pyproject.toml src/README.md src/LICENSE ./
 COPY src/aletheore/__init__.py ./aletheore/__init__.py
 COPY src/aletheore/council ./aletheore/council
-RUN pip install --no-cache-dir --prefix=/install "fastapi>=0.143,<0.144" "uvicorn>=0.53,<1.0" "httpx>=0.27" "pynacl>=1.5" \
+RUN pip install --no-cache-dir --prefix=/install "fastapi>=0.143,<0.144" "uvicorn>=0.53,<1.0" "httpx>=0.27" "pynacl>=1.5" "sentry-sdk>=3.0,<4.0" \
  && pip install --no-cache-dir --prefix=/install --no-deps .
 
 FROM python:3.12-slim-bookworm

@@ -9,7 +9,9 @@ from pathlib import Path
 import yaml
 
 from aletheore import tree_walk
-from aletheore.safe_io import decode_requirements, read_bytes_or_none, read_text_lenient
+from aletheore.safe_io import (
+    decode_requirements, dict_or_empty, list_or_empty, read_bytes_or_none, read_text_lenient,
+)
 from aletheore.repo_config import is_ignored
 
 # libyaml's C loader when PyYAML was built with it (same safe constructors,
@@ -224,14 +226,17 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
         except tomllib.TOMLDecodeError:
             data = {}
 
-        for dep in data.get("project", {}).get("dependencies", []):
+        for dep in list_or_empty(dict_or_empty(data.get("project")).get("dependencies")):
+            if not isinstance(dep, str):
+                continue
             package_name = (
                 dep.split("==")[0].split(">=")[0].split("<=")[0].split("~=")[0]
                 .split("[")[0].split(";")[0].strip().lower()
             )
             results.append((package_name, dep, "pyproject.toml"))
 
-        poetry_deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
+        poetry = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry"))
+        poetry_deps = dict_or_empty(poetry.get("dependencies"))
         for name, spec in poetry_deps.items():
             if name.lower() == "python":
                 continue
@@ -249,7 +254,8 @@ def _npm_dependencies(repo_path: Path) -> dict[str, str]:
         data = json.loads(read_text_lenient(package_json))
     except json.JSONDecodeError:
         return {}
-    return {**data.get("dependencies", {}), **data.get("devDependencies", {})}
+    data = dict_or_empty(data)
+    return {**dict_or_empty(data.get("dependencies")), **dict_or_empty(data.get("devDependencies"))}
 
 
 @lru_cache(maxsize=128)
@@ -633,7 +639,10 @@ def _package_name(directory: Path, file_names: list[str]) -> str | None:
             data = tomllib.loads(read_text_lenient(directory / "pyproject.toml"))
         except tomllib.TOMLDecodeError:
             data = {}
-        name = data.get("project", {}).get("name") or data.get("tool", {}).get("poetry", {}).get("name")
+        name = (
+            dict_or_empty(data.get("project")).get("name")
+            or dict_or_empty(dict_or_empty(data.get("tool")).get("poetry")).get("name")
+        )
         if isinstance(name, str) and name:
             return name
     return None
@@ -681,7 +690,7 @@ def detect_monorepo(repo_path: Path) -> dict:
         raw = data.get("workspaces") if isinstance(data, dict) else None
         if isinstance(raw, dict):  # yarn classic: {"packages": [...]}
             raw = raw.get("packages")
-        if raw:
+        if isinstance(raw, list) and raw:
             workspaces = list(raw)
             declared = True
     for marker in ("pnpm-workspace.yaml", "lerna.json", "nx.json", "go.work"):
@@ -832,7 +841,7 @@ def _detect_docker_compose_services(repo_path: Path, pruned_tree=None) -> list[d
             continue
         if not isinstance(data, dict):
             continue
-        services = list(data.get("services", {}).keys())
+        services = list(dict_or_empty(data.get("services")).keys())
         if services:
             results.append(
                 {"file": path.relative_to(repo_path).as_posix(), "services": services}

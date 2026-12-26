@@ -63,7 +63,7 @@ from aletheore.preferences import (
     stored_crash_reporting_enabled,
 )
 from aletheore import skill_hub
-from aletheore.sentry_reporting import init_cli_sentry
+from aletheore.sentry_reporting import init_cli_sentry, start_council_reporting
 from aletheore.evidence import (
     EvidenceWriteError,
     IncompatibleEvidenceVersionError,
@@ -5937,7 +5937,10 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    init_cli_sentry()
+    if sys.argv[1:2] == ["council"]:
+        start_council_reporting(notice=False)  # the notice below covers it
+    else:
+        init_cli_sentry()
     # With crash reporting off (the env var or the saved preference) there is
     # nothing to disclose, and a read-only command must not write
     # preferences.json just to remember that.
