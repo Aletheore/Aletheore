@@ -63,6 +63,7 @@ class _Type:
     ambiguous: bool = False
     has_extension_base: bool = False
     bounds: dict = field(default_factory=dict)   # generic parameter -> the type it is bound to
+    tparams: list = field(default_factory=list)  # generic parameters as declared, to match type arguments
 
 
 @dataclass
@@ -243,6 +244,9 @@ class _Ctx:
                     continue
                 ty = _Type(key, kind, f.rel, nm.start_point[0] + 1, f)
                 ty.bounds = _generic_bounds(src, n)
+                tps = next((x for x in n.children if x.type == "type_parameters"), None)
+                ty.tparams = [_t(src, name) for tp in (tps.named_children if tps is not None else [])
+                              if (name := next((x for x in tp.named_children if x.type == "type_identifier"), None))]
                 self.types[key] = ty
                 if outer is not None:
                     outer.nested[name] = key
@@ -512,6 +516,46 @@ class _Walker:
                 return r
         return None
 
+    def declared_type(self, e: Node, env: _Scope):
+        """(type node, its file) that a name, or a property of a typed value, is declared with."""
+        if e.type == "simple_identifier":
+            name = _t(self.src, e)
+            scope = env
+            while scope is not None:
+                if name in scope.vars:   # the scope that binds the name: a shadowing one hides an outer type
+                    node = scope.vars.get("<>" + name)
+                    return (node, self.f) if node is not None else None
+                scope = scope.parent
+            for ty in reversed(self.chain):
+                if name in ty.props:
+                    tn, _, f = ty.props[name]
+                    return (tn, f) if tn is not None else None
+        elif e.type == "navigation_expression":
+            tgt = e.child_by_field_name("target")
+            suf = e.child_by_field_name("suffix")
+            sname = suf.child_by_field_name("suffix") if suf is not None else None
+            rt = self.type_of(tgt, env, 1) if tgt is not None and sname is not None else None
+            ty = self.ctx.types.get(rt) if rt else None
+            if ty is not None and _t(self.src, sname) in ty.props:
+                tn, _, f = ty.props[_t(self.src, sname)]
+                return (tn, f) if tn is not None else None
+        return None
+
+    def type_argument(self, recv: Node, owner: _Type | None, member: str | None, env: _Scope) -> str | None:
+        """When a member of generic `owner` is declared as one of its parameters, the type that `recv`'s declared
+        type passes for it: `let b: Box<T>` gives `T` for `b.value` when `value: A` and `Box<A>`."""
+        if owner is None or member not in owner.tparams:
+            return None
+        declared = self.declared_type(recv, env)
+        if declared is None:
+            return None
+        node, f = declared
+        args = next((x for x in node.children if x.type == "type_arguments"), None) if node.type == "user_type" else None
+        if args is None or len(args.named_children) != len(owner.tparams):
+            return None
+        found = self.resolve(_type_text(f.src, args.named_children[owner.tparams.index(member)]))
+        return found if found in self.ctx.types else None
+
     # ---------- walk ----------
     def walk(self, container: Node, outer: _Type | None) -> None:
         src = self.src
@@ -599,6 +643,7 @@ class _Walker:
                     declared = _type_text(src, tn)
                     env.vars[_t(src, bound)] = self.resolve(bounds.get(declared, declared))
                     env.vars["#" + _t(src, bound)] = declared
+                    env.vars["<>" + _t(src, bound)] = tn
                     mapping = next((x for x in c.children if x.type == "dictionary_type"), None)
                     if mapping is not None and mapping.named_children:
                         env.vars["[:]" + _t(src, bound)] = self.resolve(_type_text(src, mapping.named_children[-1]))
@@ -638,6 +683,7 @@ class _Walker:
                 self.visit(val, env, caller)
             if bound is not None:
                 env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn)) if tn is not None else (self.type_of(val, env, 0) if val is not None else None)
+                env.vars["<>" + _t(src, bound)] = tn
                 el = self.elem_from_node(tn) if tn is not None else (self.elem_of(val, env, 0) if val is not None else None)
                 if el:
                     env.vars["[]" + _t(src, bound)] = el
@@ -925,7 +971,14 @@ class _Walker:
             if rt is None and tgt.type == "simple_identifier" and not env.lookup(_t(src, tgt))[0] \
                     and not any(_t(src, tgt) in ty.props for ty in self.chain):
                 rt = self.resolve(_t(src, tgt))  # `A.shared`
-            return self.prop_type(rt, _t(src, sname)) if rt else None
+            if not rt:
+                return None
+            ty, name = self.ctx.types.get(rt), _t(src, sname)
+            if ty is not None and name in ty.props and ty.props[name][0] is not None:
+                given = self.type_argument(tgt, ty, _type_text(ty.props[name][2].src, ty.props[name][0]), env)
+                if given:
+                    return given
+            return self.prop_type(rt, name)
         if t == "call_expression":
             c0 = e.children[0] if e.children else None
             suffix = next((c for c in e.children if c.type == "call_suffix"), None)
@@ -946,6 +999,11 @@ class _Walker:
             tgt = self.callee(e, env, depth + 1)
             if tgt is not None and tgt.ret is not None:
                 ow = self.ctx.types.get(tgt.owner) if tgt.owner else None
+                if c0 is not None and c0.type == "navigation_expression":
+                    given = self.type_argument(c0.child_by_field_name("target"), ow,
+                                               _type_text(tgt.file.src, tgt.ret), env)
+                    if given:
+                        return given
                 w = _Walker(self.ctx, tgt.file)
                 w.chain = self.chain_of(ow) if ow else []
                 return w.resolve(_type_text(tgt.file.src, tgt.ret))

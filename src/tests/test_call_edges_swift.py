@@ -213,3 +213,19 @@ def test_a_where_bound_wins_over_a_repository_type_with_the_parameter_name(tmp_p
 def test_a_method_named_each_can_be_called(tmp_path):
     src = "struct S {\n  func each() {}\n  func go() {}\n  func f() {\n    each()\n    go()\n  }\n}\n"
     assert _swift_edges(tmp_path, src) == [(5, "S.each"), (6, "S.go")]
+
+
+_BOX = ("struct T {\n  func go() {}\n}\nstruct Box<A, B> {\n  let first: A\n  let second: B\n"
+        "  func get() -> B { return second }\n}\n")
+
+
+def test_a_member_of_a_generic_type_takes_the_declared_type_argument(tmp_path):
+    src = (_BOX + "struct H {\n  let h: Box<Int, T>\n  func f(p: Box<Int, T>) {\n    let l: Box<Int, T> = p\n"
+           "    p.second.go()\n    l.second.go()\n    h.get().go()\n    p.first.go()\n  }\n}\n")
+    assert [e for e in _swift_edges(tmp_path, src) if e[1] == "T.go"] == [(13, "T.go"), (14, "T.go"), (15, "T.go")]
+
+
+def test_a_shadowing_local_drops_the_outer_type_argument(tmp_path):
+    src = (_BOX + "func make() -> Box<Int, Int> { fatalError() }\n"
+           "func f(p: Box<Int, T>) {\n  if true {\n    let p = make()\n    p.second.go()\n  }\n}\n")
+    assert [e for e in _swift_edges(tmp_path, src) if e[1] == "T.go"] == []
