@@ -51,3 +51,43 @@ def verified_urllib3_pool():
 
 def verified_ssl_context():
     return ssl.create_default_context()  # ok: python-tls-verification-disabled
+
+
+def urllib3_string_none_pool():
+    return urllib3.PoolManager(cert_reqs="CERT_NONE")  # ruleid: python-tls-verification-disabled
+
+
+def urllib3_numeric_none_pool():
+    return urllib3.PoolManager(cert_reqs=0)  # ruleid: python-tls-verification-disabled
+
+
+def urllib3_string_none_https_pool():
+    return urllib3.HTTPSConnectionPool("example.test", cert_reqs="CERT_NONE")  # ruleid: python-tls-verification-disabled
+
+
+def urllib3_numeric_none_https_pool():
+    return urllib3.HTTPSConnectionPool("example.test", cert_reqs=0)  # ruleid: python-tls-verification-disabled
+
+
+def imported_string_none_pool():
+    return PoolManager(cert_reqs="CERT_NONE")  # ruleid: python-tls-verification-disabled
+
+
+def imported_numeric_none_pool():
+    return PoolManager(cert_reqs=0)  # ruleid: python-tls-verification-disabled
+
+
+def imported_string_none_https_pool():
+    return HTTPSConnectionPool("example.test", cert_reqs="CERT_NONE")  # ruleid: python-tls-verification-disabled
+
+
+def imported_numeric_none_https_pool():
+    return HTTPSConnectionPool("example.test", cert_reqs=0)  # ruleid: python-tls-verification-disabled
+
+
+def verified_string_pool():
+    return urllib3.PoolManager(cert_reqs="CERT_REQUIRED")  # ok: python-tls-verification-disabled
+
+
+def verified_string_https_pool():
+    return HTTPSConnectionPool("example.test", cert_reqs="CERT_REQUIRED")  # ok: python-tls-verification-disabled

@@ -8845,3 +8845,9 @@ filters are modeled.
 - Extended the existing CWE-295 Python TLS rule to cover urllib3 `PoolManager` and `HTTPSConnectionPool` configured with `ssl.CERT_NONE`, including direct and explicit imported names, plus `ssl._create_unverified_context()`.
 - Added positive fixtures for each bypass and safe controls for `ssl.CERT_REQUIRED` and `ssl.create_default_context()`. A focused Semgrep 1.177.0 replay found all five unsafe forms and no safe controls, with no errors or skipped rules.
 - This remains explicit API-shape coverage; dynamically assembled SSL contexts and helper-return aliases need graph-backed flow modeling.
+
+
+### Python urllib3 string and numeric verification values (2026-12-26)
+
+- urllib3 also accepts `cert_reqs="CERT_NONE"` and numeric `0` as disabled verification values. The Python TLS rule now recognizes those forms on `PoolManager` and `HTTPSConnectionPool`, including directly imported class names, alongside `ssl.CERT_NONE`.
+- Added eight unsafe string/numeric positive cases and two `CERT_REQUIRED` controls. A focused Semgrep 1.177.0 replay matched the unsafe constants and kept the required-verification controls quiet.
