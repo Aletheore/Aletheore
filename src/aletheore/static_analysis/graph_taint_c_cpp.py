@@ -1054,6 +1054,34 @@ def _source_buffers(function: dict) -> tuple[set[str], int | None]:
         args = _arguments(call)
         if not args:
             continue
+        if name in {"scanf", "fscanf", "sscanf"}:
+            format_index = {"scanf": 0, "fscanf": 1, "sscanf": 1}[name]
+            if format_index >= len(args):
+                continue
+            format_text = None
+            try:
+                value = ast.literal_eval(_text(function["source"], args[format_index]))
+                if isinstance(value, str):
+                    format_text = value
+            except (SyntaxError, ValueError):
+                pass
+            first_output = format_index + 1
+            if format_text is None:
+                output_indexes = range(first_output, len(args))
+            else:
+                output_indexes = (
+                    first_output + index for index in _scanf_output_argument_indexes(format_text)
+                )
+            for output_index in output_indexes:
+                if output_index >= len(args):
+                    break
+                first_line = min(first_line or call.start_point[0] + 1, call.start_point[0] + 1)
+                names.update(
+                    _text(function["source"], item)
+                    for item in _walk(args[output_index])
+                    if item.type == "identifier"
+                )
+            continue
         output_index = _c_input_output_index(call, function["source"])
         if output_index is not None and output_index < len(args):
             first_line = min(first_line or call.start_point[0] + 1, call.start_point[0] + 1)
@@ -1484,7 +1512,13 @@ def _sink_tainted(
         return bool(args and _contains(args[0], function["source"], tainted)), "CWE-120"
     if name in {"snprintf", "vsnprintf"}:
         return tainted_count(1, 0), "CWE-120"
-    if name in {"read", "pread", "recv", "recvfrom"}:
+    if name == "read":
+        function_node = call.child_by_field_name("function")
+        qualified = re.sub(r"\s+", "", _text(function["source"], function_node))
+        if qualified in {"std::cin.read", "std::wcin.read"}:
+            return tainted_count(1, 0), "CWE-787"
+        return tainted_count(2, 1), "CWE-787"
+    if name in {"pread", "recv", "recvfrom"}:
         return tainted_count(2, 1), "CWE-787"
     if name in {"fgets", "bzero"}:
         return tainted_count(1, 0), "CWE-787"
@@ -1569,10 +1603,10 @@ def _count_is_destination_sizeof(function: dict, call, count_node, destination_n
     )
 
 
-def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]:
-    """Return (argument index, field width, terminates) for string reads."""
-    writes = []
-    argument_index = 0
+def _scanf_conversions(format_text: str) -> list[tuple[int, str, int | None, bool]]:
+    """Return (argument index, conversion, width, allocated) for scanf formats."""
+    conversions = []
+    next_argument = 0
     position = 0
     while position < len(format_text):
         if format_text[position] != "%":
@@ -1585,10 +1619,20 @@ def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]
         suppressed = position < len(format_text) and format_text[position] == "*"
         if suppressed:
             position += 1
-        width_start = position
+        digits_start = position
         while position < len(format_text) and format_text[position].isdigit():
             position += 1
-        width = int(format_text[width_start:position]) if position > width_start else None
+        digits = format_text[digits_start:position]
+        positional_argument = None
+        if digits and position < len(format_text) and format_text[position] == "$":
+            positional_argument = int(digits) - 1
+            position += 1
+            width_start = position
+            while position < len(format_text) and format_text[position].isdigit():
+                position += 1
+            width = int(format_text[width_start:position]) if position > width_start else None
+        else:
+            width = int(digits) if digits else None
         allocated = position < len(format_text) and format_text[position] == "m"
         if allocated:
             position += 1
@@ -1607,15 +1651,27 @@ def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]
                 position += 1
         else:
             position += 1
-        string_like = conversion in {"s", "["}
-        if not suppressed and string_like and not allocated:
-            writes.append((argument_index, width, True))
-        elif not suppressed and conversion == "c" and width is not None:
-            writes.append((argument_index, width, False))
         if not suppressed:
-            argument_index += 1
+            conversions.append((positional_argument if positional_argument is not None else next_argument,
+                                conversion, width, allocated))
+            next_argument += 1
+    return conversions
+
+
+def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]:
+    """Return (argument index, field width, terminates) for string reads."""
+    writes = []
+    for argument_index, conversion, width, allocated in _scanf_conversions(format_text):
+        if conversion in {"s", "["} and not allocated:
+            writes.append((argument_index, width, True))
+        elif conversion == "c" and width is not None:
+            writes.append((argument_index, width, False))
     return writes
 
+
+def _scanf_output_argument_indexes(format_text: str) -> list[int]:
+    """Return variadic argument indexes written by scanf-family conversions."""
+    return [index for index, _conversion, _width, _allocated in _scanf_conversions(format_text)]
 
 def _char_array_capacity(function: dict, expression: str) -> int | None:
     normalized = re.sub(r"\s+", "", expression)

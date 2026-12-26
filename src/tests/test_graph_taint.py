@@ -17620,3 +17620,65 @@ def test_python_graph_taint_does_not_share_route_parameters_between_qualified_ha
     assert len(findings) == 1
     assert findings[0]["path"] == "db.py"
     assert findings[0]["line"] == 2
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "scanf_name", "system_name", "include"),
+    [
+        (".c", "c", "scanf", "system", "#include <stdio.h>\\n#include <stdlib.h>\\n"),
+        (".cpp", "cpp", "std::scanf", "std::system", "#include <cstdio>\\n#include <cstdlib>\\n"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("format_and_outputs", "command_decl"),
+    [
+        ('"%d %31s", &number, command', "int number; char command[32];"),
+        ('"%*d %31s", command', "char command[32];"),
+        ('"%1$d %2$s", &number, command', "int number; char command[32];"),
+    ],
+)
+def test_c_cpp_graph_taints_each_scanf_output_into_command_sink(
+    tmp_path, suffix, language, scanf_name, system_name, include,
+    format_and_outputs, command_decl,
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + f"int main(void) {{ {command_decl} {scanf_name}({format_and_outputs}); "
+        f"{system_name}(command); return 0; }}\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert any(
+        item["rule_id"] == "c-cpp-graph-cross-file-command-injection"
+        for item in findings
+    ), (findings, skipped)
+
+
+@pytest.mark.parametrize(("format_text", "expected"), [("%2$10s", True), ("%2$9s", False)])
+def test_c_graph_checks_positional_scanf_width_against_second_output(tmp_path, format_text, expected):
+    repo = _c_repo(
+        tmp_path, ".c",
+        '#include <stdio.h>\nint main(void) { int number; char name[10]; '
+        f'scanf("{format_text}", &number, name); return 0; }}\n',
+        "",
+    )
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["c"]))
+    assert skipped == []
+    assert any(item["rule_id"] == "c-cpp-graph-unbounded-input-buffer-write" for item in findings) is expected
+
+
+@pytest.mark.parametrize(("read_count", "expected"), [("count", True), ("sizeof(output)", False)])
+def test_cpp_graph_tracks_untrusted_std_stream_read_count(tmp_path, read_count, expected):
+    count_setup = "std::streamsize count; std::cin >> count; " if read_count == "count" else ""
+    repo = _c_repo(
+        tmp_path, ".cpp",
+        "#include <iostream>\nint main() { char output[8]; " + count_setup
+        + f"std::cin.read(output, {read_count}); return 0; }}\n",
+        "void unused() {}\n",
+    )
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, ["cpp"]))
+    assert skipped == []
+    candidates = [item for item in findings if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"]
+    assert bool(candidates) is expected, (findings, skipped)

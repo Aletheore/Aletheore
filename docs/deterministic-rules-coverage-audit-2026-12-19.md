@@ -8947,3 +8947,16 @@ for `load`, `loadAll`, and `parse` when the call explicitly disables its alias
 limit (`maxAliases: -1` or `maxAliasCount: -1`). Fixtures keep both unbounded
 and finite alias-count cases for JavaScript and TypeScript. The complete
 deterministic rule catalog and marked-line replay passed (**15 tests**).
+
+### Track C/C++ scanf outputs and stream-read bounds (2026-12-26)
+
+The native C/C++ source model follows every unsuppressed variadic output
+conversion for `scanf`, `fscanf`, and `sscanf`, rather than seeding only the
+first output argument. Literal formats account for suppressed conversions,
+scanset syntax, and POSIX positional arguments; an unresolved format
+conservatively treats each variadic argument as a possible output. Positional
+field widths are checked against destination capacity. The C++ stream
+`std::cin.read` and `std::wcin.read` forms use their actual buffer/count
+argument positions. Regression cases cover later outputs reaching a command
+sink, suppressed and positional conversions, over-wide/contained positional
+strings, untrusted stream counts, and an exact `sizeof(output)` control.
