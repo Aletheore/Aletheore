@@ -119,6 +119,10 @@ T+=[(d,"","loco",r"\.add\(\s*\"[^\"]*\"\s*,\s*(?:get|post|put|delete|patch)\(",(
 T+=[(d,"","hyperf",r"\bRouter::(?:addRoute|get|post|put|delete|patch|head)\s*\(|(?:#\[|@)(?:Request|Get|Post|Put|Patch|Delete)Mapping\b",(".php",)) for d in (
     "AuroraYolo_hyperf-chat","jxy918_hyperf-ddz","hyperf-cms_hyperf-api","mochat-cloud_mochat","bufanyun_hyperf-iot","penghcheng_hyperf-admin",
     "Double-Jin_jin-microservices","kvnZero_hyperf-APIJSON","zhlhuang_hcms","AdmUU_Admin.IM","hyperf-admin_hyperf-admin","mineadmin_MineAdmin")]
+# Huma (`huma.Get(api, "/x", h)`, `huma.Register(api, huma.Operation{Method: ..., Path: ...}, h)`, and `huma.NewGroup`):
+# danielgtaylor/huma (examples/) was read while writing the reader; Tusk, notdawa and huma-demo were scored once before reading any misses.
+T+=[(d,sub,"huma",r"\bhuma\.(?:Get|Post|Put|Delete|Patch|Head|Options|Register)\s*\(",(".go",)) for d,sub in (
+    ("danielgtaylor_huma","examples"),("codetheuri_Tusk",""),("karbowiak_notdawa",""),("jellydn_huma-demo",""))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue
