@@ -1200,4 +1200,4 @@ def test_package_manifests_respect_exclusions_the_cap_and_depth_across_ecosystem
     monkeypatch.setattr(manifests, "MAX_MANIFEST_DIRS", 5)
     manifests.clear_manifest_cache()
     found = {f["evidence"].split(":")[0] for f in detect_frameworks(tmp_path)}
-    assert found == {"web/package.json"}
+    assert found == {"web/package.json", "services/api/requirements.txt"}  # express: the shallower one
