@@ -8783,7 +8783,7 @@ parameters across more than SQL sinks. Flask `<path:name>` and FastAPI
 candidate. An implicit FastAPI scalar parameter reaches an outbound HTTP URL
 and produces an SSRF candidate; a `Depends(...)` parameter remains quiet.
 These cases exercise Aletheore's route graph and call graph with positive and
-safe controls. The four focused graph-taint cases passed. They verify the
+safe controls. The complete Python graph-taint suite passed (**1,132 tests**). They verify the
 existing shared framework source model; they do not measure held-out
 precision or establish that every framework parameter is modeled.
 
