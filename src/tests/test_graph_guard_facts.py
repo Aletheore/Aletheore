@@ -1012,6 +1012,15 @@ def test_regex_classifier_rejects_long_unsupported_character_class():
     assert regex_guarantee(pattern, "javascript", full_match=False) is None
 
 
+def test_csharp_raw_regex_string_keeps_backslashes_as_pattern_data():
+    code = ('using System.Text.RegularExpressions; class A { '
+            'void f(string x) { if (!Regex.IsMatch(x, """^[0-9]+\\\\z""")) return; run(x); } '
+            'void run(string value) {} }')
+    fact = guard("csharp", code, "f", "run", {"x"})
+
+    assert fact.status != "proven", fact.to_dict()
+
+
 # ---------------------------------------------------------------------------- unknown states
 
 def test_value_captured_and_rewritten_by_a_closure_is_unknown():

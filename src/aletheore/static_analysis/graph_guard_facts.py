@@ -1397,6 +1397,8 @@ class GuardAnalysis:
                 literal, regex_flags = regex_literal
             else:
                 literal = _literal_pattern(text, self.language)
+                if literal is not None:
+                    literal = _regex_string_pattern(text, literal, self.language)
             if literal is not None and pattern is None:
                 pattern = literal
             elif value is None and self._path(operand) and not text.lstrip().startswith("."):
@@ -2233,6 +2235,29 @@ def _literal_pattern(text: str, language: str = "") -> str | None:
         return match.group(1)
     match = re.fullmatch(r"%r\{(.+)\}[a-z]*", text, re.S)
     return match.group(1) if match else None
+
+
+def _regex_string_pattern(text: str, literal: str, language: str) -> str:
+    """Interpret escaped backslashes in source strings before regex analysis."""
+    stripped = text.strip()
+    if language == "go" and "`" in stripped:
+        return literal
+    if language == "csharp" and (re.search(r"@\s*['\"]", stripped) or stripped.startswith('"""')):
+        return literal
+    if language == "ruby" and re.search(r"%r\s*\{", stripped):
+        return literal
+    if language == "python" and re.search(r"(?i)\br(?=['\"])", stripped):
+        return literal
+    if language == "rust" and re.search(r"\br#+['\"]", stripped):
+        return literal
+    if language == "c_cpp" and re.search(r"R['\"]", stripped):
+        return literal
+    # JavaScript slash-delimited regex literals are already regex source.
+    if language == "javascript" and stripped.startswith("/"):
+        return literal
+    # _literal_pattern returns source text for string literals. Runtime regex
+    # APIs receive one slash for each escaped pair in those source strings.
+    return literal.replace("\\\\", "\\")
 
 
 def _javascript_regex_literal(text: str) -> tuple[str, str] | None:

@@ -183,7 +183,9 @@ def regex_guarantee(pattern: str, language: str, full_match: bool) -> str | None
             body = body[:-1]
     if not body:
         return None
-    tokens = re.findall(r"\\[dw]|\[(?:[^\]\\]|\\.)+\]|\\.|[^\\]", body)
+    tokens = _regex_tokens(body)
+    if tokens is None:
+        return None
     quantified: list[str] = []
     index = 0
     parts = list(tokens)
@@ -204,7 +206,52 @@ def regex_guarantee(pattern: str, language: str, full_match: bool) -> str | None
 
 
 def _is_digit_token(token: str) -> bool:
-    return token in {"\\d", "[0-9]"} or (token.startswith("[") and re.fullmatch(r"\[(?:0-9|\\d)+\]", token) is not None)
+    if token in {"\\d", "[0-9]"}:
+        return True
+    if not token.startswith("[") or not token.endswith("]"):
+        return False
+    inner = token[1:-1]
+    index = 0
+    while index < len(inner):
+        if inner.startswith("0-9", index):
+            index += 3
+        elif inner.startswith("\\d", index):
+            index += 2
+        else:
+            return False
+    return bool(inner)
+
+
+def _regex_tokens(pattern: str) -> list[str] | None:
+    """Tokenize the small safe-regex subset in one pass, without backtracking."""
+    tokens: list[str] = []
+    index = 0
+    while index < len(pattern):
+        start = index
+        char = pattern[index]
+        if char == "\\":
+            if index + 1 >= len(pattern):
+                return None
+            index += 2
+        elif char == "[":
+            index += 1
+            content_start = index
+            while index < len(pattern):
+                if pattern[index] == "\\":
+                    if index + 1 >= len(pattern):
+                        return None
+                    index += 2
+                elif pattern[index] == "]":
+                    break
+                else:
+                    index += 1
+            if index >= len(pattern) or index == content_start:
+                return None
+            index += 1
+        else:
+            index += 1
+        tokens.append(pattern[start:index])
+    return tokens
 
 
 def _is_safe_token(token: str) -> bool:
