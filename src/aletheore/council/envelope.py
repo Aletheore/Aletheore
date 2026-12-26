@@ -127,7 +127,7 @@ def _maybe_decompress(payload: bytes) -> bytes:
         return payload
     d = zlib.decompressobj()
     out = d.decompress(payload[len(_Z_MARK):], _MAX_INFLATED)
-    if d.unconsumed_tail or not d.eof:
+    if d.unconsumed_tail or d.unused_data or not d.eof:
         raise ValueError("compressed payload is too large or damaged")
     return out
 
@@ -230,7 +230,7 @@ def inspect_event(event: Event, keyring: Keyring, members: Mapping, host: str) -
             return None, "rejected"  # the declared class must match what was actually inside
         return Event(event.room_id, cid, thread, etype, event.sender_participant, agent, reply_to, body,
                      event.event_id, event.seq, event.created_at), "ok"
-    except (crypto.CryptoError, ProtocolError, ValueError, KeyError, TypeError, AttributeError, UnicodeError, binascii.Error, RecursionError):
+    except (crypto.CryptoError, ProtocolError, ValueError, KeyError, TypeError, AttributeError, UnicodeError, binascii.Error, RecursionError, zlib.error):
         return None, "rejected"
 
 
