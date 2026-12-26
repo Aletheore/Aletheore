@@ -958,6 +958,7 @@ def _python_imported_packages(
         cli_entrypoints.update(_python_cli_roots(tree.root_node, source, relative))
 
         bindings: dict[str, str] = {}
+        module_bindings: dict[str, str] = {}
         local_names_by_function: dict[int, set[str]] = {}
 
         def module_root(node: Node | None) -> str | None:
@@ -979,15 +980,26 @@ def _python_imported_packages(
                 return
             bindings[_text(source, node)] = package
 
+        def add_module_binding(alias_node: Node | None, module_node: Node | None, suffix: str = "") -> None:
+            if alias_node is None or module_node is None:
+                return
+            module = _text(source, module_node)
+            if module and not module.startswith("."):
+                module_bindings[_text(source, alias_node)] = f"{module}.{suffix}" if suffix else module
+
         for top in tree.root_node.named_children:
             if top.type == "import_statement":
                 for imported in top.named_children:
                     target = imported.child_by_field_name("name") if imported.type == "aliased_import" else imported
                     package = module_root(target)
                     if imported.type == "aliased_import":
-                        add_binding(imported.child_by_field_name("alias"), package)
+                        alias = imported.child_by_field_name("alias")
+                        add_binding(alias, package)
+                        add_module_binding(alias, target)
                     elif imported.type == "dotted_name" and imported.named_children:
-                        add_binding(imported.named_children[0], package)
+                        root = imported.named_children[0]
+                        add_binding(root, package)
+                        add_module_binding(root, root)
             elif top.type == "import_from_statement":
                 module = top.child_by_field_name("module_name")
                 package = module_root(module)
@@ -995,13 +1007,19 @@ def _python_imported_packages(
                     if imported == module:
                         continue
                     if imported.type == "aliased_import":
-                        add_binding(imported.child_by_field_name("alias"), package)
+                        alias = imported.child_by_field_name("alias")
+                        imported_name = imported.child_by_field_name("name")
+                        add_binding(alias, package)
+                        add_module_binding(alias, module, _text(source, imported_name) if imported_name else "")
                     elif imported.type == "dotted_name" and imported.named_children:
-                        add_binding(imported.named_children[0], package)
+                        name = imported.named_children[0]
+                        add_binding(name, package)
+                        add_module_binding(name, module, _text(source, imported))
                     elif imported.type in {"wildcard_import", "import_star"} and package:
                         uncertain_packages.add(package)
 
         local_bindings_by_function: dict[int, dict[str, str]] = {}
+        local_module_bindings_by_function: dict[int, dict[str, str]] = {}
         for function_node in _walk_nodes(tree.root_node):
             if function_node.type not in {"function_definition", "async_function_definition"}:
                 continue
@@ -1009,6 +1027,7 @@ def _python_imported_packages(
             if body is None:
                 continue
             local_bindings: dict[str, str] = {}
+            local_module_bindings: dict[str, str] = {}
             for declaration in body.named_children:
                 if declaration.type == "import_statement":
                     for imported in declaration.named_children:
@@ -1020,8 +1039,11 @@ def _python_imported_packages(
                             alias = imported.child_by_field_name("alias")
                             if alias is not None:
                                 local_bindings[_text(source, alias)] = package
+                                local_module_bindings[_text(source, alias)] = _text(source, target)
                         elif imported.type == "dotted_name" and imported.named_children:
-                            local_bindings[_text(source, imported.named_children[0])] = package
+                            name = imported.named_children[0]
+                            local_bindings[_text(source, name)] = package
+                            local_module_bindings[_text(source, name)] = _text(source, name)
                 elif declaration.type == "import_from_statement":
                     module = declaration.child_by_field_name("module_name")
                     package = module_root(module)
@@ -1032,12 +1054,18 @@ def _python_imported_packages(
                             continue
                         if imported.type == "aliased_import":
                             alias = imported.child_by_field_name("alias")
+                            imported_name = imported.child_by_field_name("name")
                             if alias is not None:
                                 local_bindings[_text(source, alias)] = package
+                                suffix = _text(source, imported_name) if imported_name else ""
+                                local_module_bindings[_text(source, alias)] = f"{_text(source, module)}.{suffix}" if suffix else _text(source, module)
                         elif imported.type == "dotted_name" and imported.named_children:
-                            local_bindings[_text(source, imported.named_children[0])] = package
+                            name = imported.named_children[0]
+                            local_bindings[_text(source, name)] = package
+                            local_module_bindings[_text(source, name)] = f"{_text(source, module)}.{_text(source, imported)}"
             if local_bindings:
                 local_bindings_by_function[function_node.start_byte] = local_bindings
+                local_module_bindings_by_function[function_node.start_byte] = local_module_bindings
 
         def reassigned_in_function(function: Node, local: str) -> bool:
             for item in _walk_nodes(function):
@@ -1092,8 +1120,15 @@ def _python_imported_packages(
                         local = ""
                     context = enclosing_function(node)
                     local_bindings = local_bindings_by_function.get(context[1].start_byte, {}) if context else {}
+                    caller_module_bindings = local_module_bindings_by_function.get(context[1].start_byte, {}) if context else {}
                     local_package = local_bindings.get(local)
                     package = local_package or bindings.get(local)
+                    module = caller_module_bindings.get(local) or module_bindings.get(local)
+                    if module and function.type == "attribute":
+                        expression = _text(source, function)
+                        suffix = expression[len(local) + 1:] if expression.startswith(local + ".") else ""
+                        if suffix:
+                            module = f"{module}.{suffix}"
                     if package and context:
                         function_key = context[1].start_byte
                         if function_key not in local_names_by_function:
@@ -1102,7 +1137,10 @@ def _python_imported_packages(
                             local not in local_names_by_function[function_key]
                             or (local_package == package and not reassigned_in_function(context[1], local))
                         ):
-                            calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+                            call = {"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package}
+                            if module:
+                                call["symbol"] = module
+                            calls.append(call)
                         else:
                             uncertain_packages.add(package)
                     elif package:
@@ -1130,7 +1168,15 @@ def _python_imported_packages(
                         under_import = True
                         break
                     current = current.parent
-                if not under_import:
+                current = node
+                while current.parent is not None and current.parent.type == "attribute":
+                    current = current.parent
+                direct_call_reference = (
+                    current.parent is not None
+                    and current.parent.type == "call"
+                    and current.parent.child_by_field_name("function") == current
+                )
+                if not under_import and not direct_call_reference:
                     uncertain_packages.add(bindings[_text(source, node)])
             stack.extend(reversed(node.named_children))
     return calls, skips, uncertain_packages, recognized_packages, cli_entrypoints
@@ -3108,6 +3154,55 @@ def annotate_sca_reachability(
         if _ecosystem(finding) == "pypi":
             package_name = finding.get("package")
             matches = [call for call in pypi_calls if call.get("package") == package_name]
+            affected_imports = finding.get("pypi_affected_imports")
+            if isinstance(affected_imports, list) and affected_imports:
+                affected_symbols = {
+                    item.get("symbol") for item in affected_imports
+                    if isinstance(item, dict) and isinstance(item.get("symbol"), str)
+                }
+                symbol_matches = [
+                    call for call in matches
+                    if isinstance(call.get("symbol"), str)
+                    and any(
+                        call["symbol"] == symbol or call["symbol"].startswith(symbol + ".")
+                        for symbol in affected_symbols
+                    )
+                ]
+                if symbol_matches and pypi_graph_reason is None:
+                    reached_calls = [
+                        call for call in symbol_matches
+                        if (call["file"], call["caller"]) in pypi_reachable
+                    ]
+                    if reached_calls:
+                        finding["reachability"] = {
+                            "status": "vulnerable_symbol_reachable",
+                            "basis": "a direct call to an OSV-listed vulnerable Python import attribute is on an Aletheore route- or verified CLI-entrypoint-reachable call path",
+                            "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
+                        }
+                    else:
+                        finding["reachability"] = {
+                            "status": "vulnerable_symbol_call_unresolved",
+                            "basis": "a direct call to an OSV-listed vulnerable Python import attribute was found, but no route or verified CLI-entrypoint graph path was resolved",
+                            "calls": [{"path": call["file"], "line": call["line"]} for call in symbol_matches[:10]],
+                        }
+                elif matches and any(not isinstance(call.get("symbol"), str) for call in matches):
+                    finding["reachability"] = {
+                        "status": "unknown",
+                        "basis": "a package call was found but its imported symbol could not be resolved precisely enough to compare with the advisory's affected imports",
+                    }
+                elif pypi_skips or package_name in pypi_uncertain_packages:
+                    finding["reachability"] = {
+                        "status": "unknown",
+                        "basis": "the bounded Python source pass skipped or could not resolve imports, so vulnerable-symbol absence is inconclusive",
+                    }
+                elif pypi_graph_reason is not None:
+                    finding["reachability"] = {"status": "unknown", "basis": pypi_graph_reason}
+                else:
+                    finding["reachability"] = {
+                        "status": "no_static_affected_symbol_call",
+                        "basis": "no direct call matching an OSV-listed vulnerable Python import attribute was found in statically resolved imports",
+                    }
+                continue
             if matches and pypi_graph_reason is None:
                 reached_calls = [call for call in matches if (call["file"], call["caller"]) in pypi_reachable]
                 if reached_calls:

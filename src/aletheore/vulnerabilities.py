@@ -2065,6 +2065,8 @@ def check_vulnerabilities(
         }
         if ecosystem.casefold() == "go":
             finding["go_affected_imports"] = _go_affected_imports(detail, name)
+        elif ecosystem.casefold() == "pypi":
+            finding["pypi_affected_imports"] = _pypi_affected_imports(detail, name)
         elif ecosystem.casefold() == "crates.io":
             finding["cargo_affected_functions"] = _cargo_affected_functions(detail, name)
         findings.append(finding)
@@ -2102,6 +2104,38 @@ def _go_affected_imports(detail: dict, package_name: str) -> list[dict]:
                 if isinstance(item.get("goarch", []), list) else [],
             })
     return output
+
+
+def _pypi_affected_imports(detail: dict, package_name: str) -> list[dict]:
+    """Return PyPA advisory import attributes for this exact distribution."""
+    def normalize(value: str) -> str:
+        return re.sub(r"[-_.]+", "-", value).casefold()
+
+    output = []
+    affected = detail.get("affected", []) if isinstance(detail, dict) else []
+    if not isinstance(affected, list):
+        return output
+    for entry in affected:
+        if not isinstance(entry, dict):
+            continue
+        package = entry.get("package")
+        name = package.get("name") if isinstance(package, dict) else None
+        specific = entry.get("ecosystem_specific")
+        imports = specific.get("imports", []) if isinstance(specific, dict) else []
+        if not isinstance(name, str) or normalize(name) != normalize(package_name) or not isinstance(imports, list):
+            continue
+        for item in imports:
+            if not isinstance(item, dict):
+                continue
+            attribute = item.get("attribute")
+            modules = item.get("modules", [])
+            if not isinstance(attribute, str) or not attribute or not isinstance(modules, list):
+                continue
+            for module in modules:
+                if not isinstance(module, str) or not module:
+                    continue
+                output.append({"module": module, "attribute": attribute, "symbol": f"{module}.{attribute}"})
+    return list({(item["module"], item["attribute"]): item for item in output}.values())
 
 
 def _cargo_affected_functions(detail: dict, package_name: str) -> list[str]:

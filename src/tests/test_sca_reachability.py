@@ -15,7 +15,7 @@ from aletheore.sca_reachability import (
     _swift_imported_packages,
     annotate_sca_reachability,
 )
-from aletheore.vulnerabilities import _cargo_affected_functions, _go_affected_imports
+from aletheore.vulnerabilities import _cargo_affected_functions, _go_affected_imports, _pypi_affected_imports
 
 
 def test_swift_argument_labels_accept_missing_value_arguments():
@@ -1516,6 +1516,111 @@ def test_cargo_root_manifest_symlink_is_not_followed(tmp_path):
 
 def _pypi_finding(package="sample-lib"):
     return {"ecosystem": "PyPI", "package": package, "advisory_id": "PYSEC-2026-1234"}
+
+
+def test_pypi_osv_affected_import_only_promotes_matching_vulnerable_symbol(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from sample_lib import unsafe_api, safe_api\n"
+        "def handler(request):\n    return safe_api.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    finding = _pypi_finding()
+    finding["pypi_affected_imports"] = [
+        {"module": "sample_lib", "attribute": "unsafe_api", "symbol": "sample_lib.unsafe_api"}
+    ]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "no_static_affected_symbol_call"
+
+
+def test_pypi_affected_imports_extracts_only_exact_distribution_and_valid_symbols():
+    detail = {"affected": [
+        {"package": {"name": "Pillow"}, "ecosystem_specific": {"imports": [
+            {"attribute": "ImageFont", "modules": ["PIL"]},
+            {"attribute": "ImageFont", "modules": ["PIL"]},
+            {"attribute": "Bad", "modules": [None, "PIL.Image"]},
+            {"attribute": 4, "modules": ["PIL"]},
+        ]}},
+        {"package": {"name": "other"}, "ecosystem_specific": {"imports": [
+            {"attribute": "ImageFont", "modules": ["PIL"]},
+        ]}},
+    ]}
+
+    assert _pypi_affected_imports(detail, "pillow") == [
+        {"module": "PIL", "attribute": "ImageFont", "symbol": "PIL.ImageFont"},
+        {"module": "PIL.Image", "attribute": "Bad", "symbol": "PIL.Image.Bad"},
+    ]
+
+
+def test_pypi_osv_affected_import_alias_traces_exact_vulnerable_api(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import sample_lib.unsafe_api as unsafe\n"
+        "def handler(request):\n    return unsafe.parse(request.data)\n",
+        encoding="utf-8",
+    )
+    finding = _pypi_finding()
+    finding["pypi_affected_imports"] = [
+        {"module": "sample_lib", "attribute": "unsafe_api", "symbol": "sample_lib.unsafe_api"}
+    ]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "vulnerable_symbol_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "app.py", "line": 3}]
+
+
+def test_pypi_osv_affected_import_traces_from_import_symbol(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from sample_lib import unsafe_api as unsafe\n"
+        "def handler(request):\n    return unsafe(request.data)\n",
+        encoding="utf-8",
+    )
+    finding = _pypi_finding()
+    finding["pypi_affected_imports"] = [
+        {"module": "sample_lib", "attribute": "unsafe_api", "symbol": "sample_lib.unsafe_api"}
+    ]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(), [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "vulnerable_symbol_reachable"
+
+
+def test_pypi_osv_affected_import_follows_cross_file_graph_to_sink(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "def handler(request):\n    return helper.run(request.data)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "helper.py").write_text(
+        "from sample_lib import unsafe_api as unsafe\n"
+        "def run(value):\n    return unsafe(value)\n",
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="app.py", caller="handler", line=2,
+        callee_file="helper.py", callee="run", confidence="resolved", callee_line=2,
+    )})
+    finding = _pypi_finding()
+    finding["pypi_affected_imports"] = [
+        {"module": "sample_lib", "attribute": "unsafe_api", "symbol": "sample_lib.unsafe_api"}
+    ]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph, [{"file": "app.py", "handler": "handler", "path": "/run"}]
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "vulnerable_symbol_reachable"
+    assert result["findings"][0]["reachability"]["calls"] == [{"path": "helper.py", "line": 3}]
 
 
 def test_pypi_normalized_module_import_uses_internal_route_graph(tmp_path):
