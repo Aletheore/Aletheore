@@ -73,6 +73,7 @@ class SQLiteRepoGraphStore:
         except sqlite3.OperationalError:
             pass  # column already exists
         self._drop_sync_when_file_owners_were_never_filled()
+        self._drop_sync_when_paths_were_stored_escaped()
         self._conn.commit()
 
     def _drop_sync_when_file_owners_were_never_filled(self) -> None:
@@ -91,6 +92,16 @@ class SQLiteRepoGraphStore:
             "SELECT COUNT(*), COALESCE(SUM(owners != '{}'), 0) FROM file_churn WHERE churn_count > 0"
         ).fetchone()
         if changed and not with_owner:
+            self._conn.execute("DELETE FROM sync_state")
+
+    def _drop_sync_when_paths_were_stored_escaped(self) -> None:
+        """Make the next sync a full rebuild when stored paths are still in git's escaped form (`"caf\\303\\251.py"`).
+
+        Earlier versions stored them that way, where they match no real file. A path that starts and ends with a quote
+        and holds a backslash is that form; the rebuild stores the real names, so this does not repeat."""
+        if self._conn.execute(
+            """SELECT 1 FROM file_churn WHERE path LIKE '"%"' AND instr(path, char(92)) > 0 LIMIT 1"""
+        ).fetchone():
             self._conn.execute("DELETE FROM sync_state")
 
     def close(self) -> None:
