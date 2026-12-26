@@ -1713,7 +1713,8 @@ func setup(api huma.API) {
         ("GET", "/health", "health", False, None),
         ("POST", "/items", "<inline handler>", False, None),
         ("DELETE", "/v1/items/{id}", "deleteItem", False, None),
-        ("GET", "/v1/users/v2/{id}", "getUser", False, None),
+        ("GET", "/v1/users/{id}", "getUser", False, None),
+        ("GET", "/v1/v2/{id}", "getUser", False, None),
         ("POST", "/admin/reset", "reset", False, None),
     ]
 
@@ -1750,3 +1751,71 @@ func setup(api interface{}) {
 """)
     assert got == []
 
+
+
+_HUMA_HEAD = 'package main\nimport "github.com/danielgtaylor/huma/v2"\n'
+
+
+def _huma_paths(tmp_path, body: str):
+    return [(p, u) for _, p, _, u, _ in _huma_routes(tmp_path, _HUMA_HEAD + body)]
+
+
+def test_huma_skips_comments_between_arguments(tmp_path):
+    assert _huma_paths(tmp_path, """func setup(api huma.API) {
+    huma.Get(api, /* route */ "/x", h)
+    g := huma.NewGroup(api, /* prefix */ "/v1")
+    huma.Register(g, /* op */ huma.Operation{Method: "GET", Path: /* p */ "/y"}, h)
+}
+""") == [("/x", False), ("/v1/y", False)]
+
+
+def test_huma_group_keeps_trailing_slashes(tmp_path):
+    assert _huma_paths(tmp_path, """func setup(api huma.API) {
+    g := huma.NewGroup(api, "/v1")
+    huma.Get(g, "/", h)
+    huma.Get(g, "/items/", h)
+}
+""") == [("/v1/", False), ("/v1/items/", False)]
+
+
+def test_huma_unknown_wrapper_is_unresolved(tmp_path):
+    assert _huma_paths(tmp_path, """func setup(api huma.API) {
+    huma.Register(api, wrap(huma.Operation{Method: "GET", Path: "/a"}), h)
+}
+""") == [("/a", True)]
+
+
+def test_huma_var_assignment_and_inline_groups(tmp_path):
+    assert _huma_paths(tmp_path, """func setup(api huma.API) {
+    var g = huma.NewGroup(api, "/v1")
+    huma.Get(g, "/x", h)
+    g = huma.NewGroup(api, "/v2")
+    huma.Get(g, "/y", h)
+    huma.Get(huma.NewGroup(api, "/in"), "/z", h)
+    huma.Get(huma.NewGroup(huma.NewGroup(api, "/a"), "/b"), "/c", h)
+}
+""") == [("/v1/x", False), ("/v2/y", False), ("/in/z", False), ("/a/b/c", False)]
+
+
+def test_huma_group_bindings_follow_block_scope(tmp_path):
+    assert _huma_paths(tmp_path, """func setup(api huma.API, on bool) {
+    g := huma.NewGroup(api, "/v1")
+    huma.Get(g, "/before", h)
+    {
+        g := huma.NewGroup(api, "/admin")
+        huma.Get(g, "/inside", h)
+    }
+    huma.Get(g, "/after", h)
+    if on {
+        g = huma.NewGroup(api, "/maybe")
+    }
+    huma.Get(g, "/later", h)
+}
+""") == [("/v1/before", False), ("/admin/inside", False), ("/v1/after", False), ("/maybe/later", True)]
+
+
+def test_huma_v1_import_is_not_claimed(tmp_path):
+    assert _huma_routes(tmp_path, """package main
+import "github.com/danielgtaylor/huma"
+func setup() { huma.Get(api, "/x", h) }
+""") == []

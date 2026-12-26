@@ -624,7 +624,7 @@ reader got the same rule.- **Only routes were added.** Comparing every listed ro
   `[]string{method}` with the method and often the path as variables; the grep gives them no method, and neither does the scanner.Not read: Gin's `Match([]string{..}, path, h)`, which goes through the Gin reader, and Echo's own `echo.GET` constant.
 
 ### Huma (Go)
-`danielgtaylor/huma` (`github.com/danielgtaylor/huma`, v1 and v2) returned 0 routes before. `_extract_huma_routes` in
+`danielgtaylor/huma` (`github.com/danielgtaylor/huma/v2`; v1's resource API is not read) returned 0 routes before. `_extract_huma_routes` in
 `src/aletheore/endpoints.py` reads shorthand calls (`huma.Get`, `Post`, `Put`, `Delete`, `Patch`, `Head`, `Options`),
 `huma.Register(api, huma.Operation{Method: ..., Path: ...}, handler)` (including wrapped calls such as
 `mcp.WithTool(huma.Operation{...})`), renamed imports, and `huma.NewGroup` prefix bindings (marking non-literal group

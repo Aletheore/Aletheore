@@ -2539,7 +2539,7 @@ _HUMA_VERBS = {
 
 
 def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
-    """Routes of Huma (github.com/danielgtaylor/huma): shorthand calls like `huma.Get(api, "/x", h)` and
+    """Routes of Huma (github.com/danielgtaylor/huma/v2): shorthand calls like `huma.Get(api, "/x", h)` and
     `huma.Register(api, huma.Operation{Method: ..., Path: ...}, h)` (including wrappers such as
     `mcp.WithTool(huma.Operation{...})`), composed with `huma.NewGroup(api, "/prefix")` bindings."""
 
@@ -2559,12 +2559,15 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
         imp = literal(path_node)
         if imp is None:
             continue
-        if re.fullmatch(r"github\.com/danielgtaylor/huma(?:/v\d+)?", imp):
+        if re.fullmatch(r"github\.com/danielgtaylor/huma/v\d+", imp):
             name = n.child_by_field_name("name")
             huma_alias = text(name) if name is not None else "huma"
             break
     if huma_alias is None:
         return []
+
+    def named(node: Node) -> list[Node]:
+        return [child for child in node.named_children if child.type != "comment"]
 
     def is_huma_call(node: Node, func_names: set[str] | None = None) -> tuple[str, list[Node]] | None:
         if node.type != "call_expression":
@@ -2582,20 +2585,7 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
         fname = text(field)
         if func_names is not None and fname not in func_names:
             return None
-        return fname, args.named_children
-
-    def resolve_prefix(bindings: dict[tuple[int, str], tuple[str, bool]], node: Node, var_name: str) -> tuple[str, bool]:
-        for scope_id in _go_scope_chain(node, root):
-            if (scope_id, var_name) in bindings:
-                return bindings[(scope_id, var_name)]
-        return ("", False)
-
-    def join_paths(prefix: str, path: str) -> str:
-        if not prefix:
-            return path
-        if not path or path == "/":
-            return prefix if prefix.startswith("/") else "/" + prefix
-        return "/" + "/".join(part for part in f"{prefix}/{path}".split("/") if part)
+        return fname, named(args)
 
     def handler_name(node: Node | None) -> str:
         if node is None:
@@ -2619,42 +2609,95 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
                     return found
         return None
 
-    # Forward pass to collect `grp := huma.NewGroup(api, "/v1", ...)` bindings.
-    # Each binding maps (scope_id, var_name) -> (prefix, is_unresolved).
-    group_bindings: dict[tuple[int, str], tuple[str, bool]] = {}
-    for n in _walk_tree(root):
-        if n.type != "short_var_declaration":
+    # Group bindings follow Go's lexical scope and source order. A declaration is visible inside its own
+    # block; an assignment made in a nested block may or may not have run, so what it sets is unresolved.
+    declarations: dict[str, list[dict]] = {}
+
+    def enclosing(node: Node) -> list[int]:
+        ids = []
+        current = node.parent
+        while current is not None:
+            if current.type == "block" or current.type in _GO_FUNCTION_SCOPE_TYPES:
+                ids.append(current.id)
+            current = current.parent
+        ids.append(root.id)
+        return ids
+
+    def visible(name: str, node: Node) -> dict | None:
+        scopes = enclosing(node)
+        for decl in reversed(declarations.get(name, [])):
+            if decl["end"] <= node.start_byte and decl["block"] in scopes:
+                return decl
+        return None
+
+    def prefixes(node: Node) -> list[tuple[str, bool]]:
+        """The (prefix, unresolved) pairs an API expression registers under. A group made with several
+        prefixes registers every operation once per prefix."""
+        if node.type == "identifier":
+            decl = visible(text(node), node)
+            if decl is None:
+                return [("", False)]
+            value = decl["value"]
+            scopes = enclosing(node)
+            for start, block, assigned in decl["assigned"]:
+                if start > node.start_byte:
+                    break
+                value = assigned if block in scopes else [(p, True) for p, _ in assigned]
+            return value
+        call = is_huma_call(node, {"NewGroup"})
+        if call is None or not call[1]:
+            return [("", False)]
+        args = call[1]
+        parents = prefixes(args[0])
+        own = [literal(arg) for arg in args[1:]]
+        if not own:
+            return parents
+        return [(base + (part or ""), unknown or part is None) for base, unknown in parents for part in own]
+
+    statements = ("short_var_declaration", "var_spec", "assignment_statement", "parameter_declaration")
+    for n in sorted((n for n in _walk_tree(root) if n.type in statements), key=lambda n: n.start_byte):
+        if n.type == "parameter_declaration":
+            function = n.parent
+            while function is not None and function.type not in _GO_FUNCTION_SCOPE_TYPES:
+                function = function.parent
+            if function is None:
+                continue
+            for name in n.children_by_field_name("name"):
+                declarations.setdefault(text(name), []).append(
+                    {"end": n.end_byte, "block": function.id, "value": [("", False)], "assigned": []}
+                )
             continue
-        left = n.child_by_field_name("left")
-        right = n.child_by_field_name("right")
-        if left is None or right is None:
-            continue
-        left_names = left.named_children
-        right_exprs = right.named_children
-        if len(left_names) != 1 or left_names[0].type != "identifier" or len(right_exprs) != 1:
-            continue
-        call = is_huma_call(right_exprs[0], {"NewGroup"})
-        if call is None:
-            continue
-        _, args = call
-        if not args:
-            continue
-        base_prefix, base_unresolved = ("", False)
-        if args[0].type == "identifier":
-            base_prefix, base_unresolved = resolve_prefix(group_bindings, n, text(args[0]))
-        parts: list[str] = []
-        unresolved = base_unresolved
-        for arg in args[1:]:
-            val = literal(arg)
-            if val is None:
-                unresolved = True
-            elif val.strip("/"):
-                parts.append(val.strip("/"))
-        joined = base_prefix
-        for part in parts:
-            joined = join_paths(joined, part)
-        scope_id = _go_scope_chain(n, root)[0]
-        group_bindings[(scope_id, text(left_names[0]))] = (joined, unresolved)
+        if n.type == "var_spec":
+            names = n.children_by_field_name("name")
+            right = n.child_by_field_name("value")
+        else:
+            left = n.child_by_field_name("left")
+            names = named(left) if left is not None else []
+            right = n.child_by_field_name("right")
+        exprs = named(right) if right is not None else []
+        values = [prefixes(e) for e in exprs] if len(exprs) == len(names) else [[("", False)]] * len(names)
+        for name, value in zip(names, values):
+            if name.type != "identifier":
+                continue
+            if n.type == "assignment_statement":
+                decl = visible(text(name), name)
+                if decl is not None:
+                    decl["assigned"].append((n.end_byte, enclosing(n)[0], value))
+            else:
+                declarations.setdefault(text(name), []).append(
+                    {"end": n.end_byte, "block": enclosing(n)[0], "value": value, "assigned": []}
+                )
+
+    def is_wrapped(op_node: Node, argument: Node) -> bool:
+        """Whether a call other than Huma's own `mcp.WithTool` could have changed the operation."""
+        current = op_node
+        while current.id != argument.id and current.parent is not None:
+            current = current.parent
+            if current.type == "call_expression":
+                func = current.child_by_field_name("function")
+                if func is None or not text(func).endswith(".WithTool"):
+                    return True
+        return False
 
     entries: list[dict] = []
     for n in _walk_tree(root):
@@ -2666,22 +2709,20 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
             path = literal(args[1])
             if path is None:
                 continue
-            prefix, prefix_unresolved = ("", False)
-            if args[0].type == "identifier":
-                prefix, prefix_unresolved = resolve_prefix(group_bindings, n, text(args[0]))
-            notes = ["group prefix is not a string literal"] if prefix_unresolved else []
-            entries.append(
-                {
-                    "method": _HUMA_VERBS[fname],
-                    "path": join_paths(prefix, path),
-                    "framework": "huma",
-                    "file": rel_path,
-                    "line": n.start_point[0] + 1,
-                    "handler": handler_name(args[2]),
-                    "unresolved": bool(notes),
-                    "note": "; ".join(notes) or None,
-                }
-            )
+            for prefix, prefix_unresolved in prefixes(args[0]):
+                notes = ["group prefix is not a string literal"] if prefix_unresolved else []
+                entries.append(
+                    {
+                        "method": _HUMA_VERBS[fname],
+                        "path": prefix + path,
+                        "framework": "huma",
+                        "file": rel_path,
+                        "line": n.start_point[0] + 1,
+                        "handler": handler_name(args[2]),
+                        "unresolved": bool(notes),
+                        "note": "; ".join(notes) or None,
+                    }
+                )
         elif fname == "Register" and len(args) >= 3:
             op_node = find_operation_literal(args[1])
             if op_node is None:
@@ -2695,8 +2736,8 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
                     continue
                 key = keyed.child_by_field_name("key")
                 value = keyed.child_by_field_name("value")
-                if key is not None and value is not None and value.named_children:
-                    fields[text(key)] = value.named_children[0]
+                if key is not None and value is not None and named(value):
+                    fields[text(key)] = named(value)[0]
             path = literal(fields.get("Path"))
             if path is None:
                 continue
@@ -2708,26 +2749,26 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
                     lit = literal(method_node)
                     if lit:
                         method = lit.upper()
-            prefix, prefix_unresolved = ("", False)
-            if args[0].type == "identifier":
-                prefix, prefix_unresolved = resolve_prefix(group_bindings, n, text(args[0]))
-            notes: list[str] = []
-            if prefix_unresolved:
-                notes.append("group prefix is not a string literal")
-            if method is None:
-                notes.append("the Method is not a net/http constant or a string literal")
-            entries.append(
-                {
-                    "method": method,
-                    "path": join_paths(prefix, path),
-                    "framework": "huma",
-                    "file": rel_path,
-                    "line": n.start_point[0] + 1,
-                    "handler": handler_name(args[2]),
-                    "unresolved": bool(notes),
-                    "note": "; ".join(notes) or None,
-                }
-            )
+            for prefix, prefix_unresolved in prefixes(args[0]):
+                notes: list[str] = []
+                if prefix_unresolved:
+                    notes.append("group prefix is not a string literal")
+                if method is None:
+                    notes.append("the Method is not a net/http constant or a string literal")
+                if is_wrapped(op_node, args[1]):
+                    notes.append("a wrapper function may change the operation")
+                entries.append(
+                    {
+                        "method": method,
+                        "path": prefix + path,
+                        "framework": "huma",
+                        "file": rel_path,
+                        "line": n.start_point[0] + 1,
+                        "handler": handler_name(args[2]),
+                        "unresolved": bool(notes),
+                        "note": "; ".join(notes) or None,
+                    }
+                )
     return entries
 
 
