@@ -849,7 +849,7 @@ class GuardAnalysis:
                 positional, keywords = self.adapter.arguments(call, self.source)
                 if (
                     name == "strcmp" and receiver is None and not keywords and len(positional) == 2
-                    and self._c_cpp_uses_standard_strcmp()
+                    and self._c_cpp_uses_standard_strcmp(node)
                 ):
                     left_path = self._path(positional[0])
                     right_path = self._path(positional[1])
@@ -892,9 +892,14 @@ class GuardAnalysis:
         return None
 
 
-    def _c_cpp_uses_standard_strcmp(self) -> bool:
-        """Require a standard string header and no local declaration that shadows strcmp."""
+    def _c_cpp_uses_standard_strcmp(self, use: Node) -> bool:
+        """Require the standard declaration and no earlier local or macro shadow."""
         if re.search(rb"^\s*#\s*include\s*[<\"](?:string\.h|cstring)[>\"]", self.source, re.MULTILINE) is None:
+            return False
+        # A macro can replace even a standard-library call. Conservatively
+        # reject an earlier define; a later directive cannot affect this use.
+        prefix = self.source[:use.start_byte]
+        if re.search(rb"^\s*#\s*define\s+strcmp\b", prefix, re.MULTILINE):
             return False
         root = self.function.node
         while root.parent is not None:
