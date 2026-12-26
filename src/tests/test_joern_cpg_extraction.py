@@ -657,8 +657,8 @@ def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):
         ("19", "CALL", "open", "unrelated.open(command)", "helper.py", "8", "example.unrelated.open"),
         ("20", "IDENTIFIER", "command", "command", "helper.py", "8", ""),
     ]
-    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX"]
-    rows = [(i, label, name, code, file, line, full, "1" if label == "METHOD_PARAMETER_IN" else "", full if label == "CALL" else "", "1" if label == "IDENTIFIER" else "") for i, label, name, code, file, line, full in nodes]
+    header = [":ID", ":LABEL", "NAME", "CODE", "FILENAME", "LINE_NUMBER", "FULL_NAME", "INDEX", "METHOD_FULL_NAME", "ARGUMENT_INDEX", "COLUMN_NUMBER"]
+    rows = [(i, label, name, code, file, line, full, "1" if label == "METHOD_PARAMETER_IN" else "", full if label == "CALL" else "", "1" if label == "IDENTIFIER" else "", "5" if i == "8" else "") for i, label, name, code, file, line, full in nodes]
     _write_csv_pair(export, "nodes_all", header, rows)
     _write_csv_pair(export, "nodes_METHOD", [":ID", "FILENAME", "LINE_NUMBER", "LINE_NUMBER_END", "FULL_NAME"], [
         ("1", "app.py", "2", "3", "handler"), ("5", "helper.py", "1", "8", "helper"),
@@ -680,6 +680,9 @@ def test_python_cpg_extracts_cross_file_os_command_and_keeps_sql_cwe(tmp_path):
     path_path, = [path for path in paths if path["rule_id"] == "python-cross-file-path-traversal"]
     assert path_path["source"]["file"] == "app.py"
     assert path_path["sink"]["file"] == "helper.py"
+    sql_path, = [path for path in paths if path["rule_id"] == "python-cross-file-sql-injection"]
+    assert sql_path["sink"]["column"] == 5
+    assert sql_path["sink"]["message"].startswith("db.execute(")
 
 
 def test_java_cpg_extracts_runtime_exec_but_ignores_unrelated_exec(tmp_path):

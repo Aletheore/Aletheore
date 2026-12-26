@@ -258,6 +258,27 @@ def test_cross_engine_dedup_merges_matching_sink_columns():
     assert finding["also_matched_by"] == [graph["rule_id"]]
 
 
+def test_joern_column_allows_same_sink_to_merge_without_merging_neighboring_sink():
+    semgrep = {
+        "tool": "semgrep", "rule_id": "sql-injection-python", "path": "db.py", "line": 12,
+        "column": 5, "category": "security", "cwe": ["CWE-89"],
+    }
+    joern = {
+        "tool": "joern", "rule_id": "python-cross-file-sql-injection", "path": "db.py", "line": 12,
+        "column": 5, "category": "security", "cwe": ["CWE-89"],
+        "evidence_type": "cross_file_candidate",
+    }
+    other_sink = {**joern, "rule_id": "python-cross-file-sql-injection-2", "column": 42}
+
+    findings = _deduplicate_graph_candidates([semgrep, joern, other_sink])
+
+    assert len(findings) == 2
+    merged, = [finding for finding in findings if finding["column"] == 5]
+    assert merged["rule_id"] == semgrep["rule_id"]
+    assert merged["also_matched_by"] == [joern["rule_id"]]
+    assert next(finding for finding in findings if finding["column"] == 42)["rule_id"] == other_sink["rule_id"]
+
+
 def test_check_static_analysis_keeps_proven_safe_flow_out_of_actionable_findings(tmp_path, monkeypatch):
     proven = {
         "tool": "aletheore_graph", "rule_id": "python-graph-cross-file-path-traversal",

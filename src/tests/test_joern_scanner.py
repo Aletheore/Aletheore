@@ -81,7 +81,7 @@ def test_generic_joern_adapter_preserves_sink_cwe_metadata(tmp_path):
             "message": "Request input reaches a shell execution argument.",
             "source": {"file": "app.js", "line": 1, "message": "req.query.command"},
             "hops": [],
-            "sink": {"file": "shell.js", "line": 1, "message": "exec(command)"},
+            "sink": {"file": "shell.js", "line": 1, "column": 9, "message": "exec(command)"},
         }]
 
     with patch("aletheore.static_analysis.joern_scanner.shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
@@ -97,6 +97,7 @@ def test_generic_joern_adapter_preserves_sink_cwe_metadata(tmp_path):
 
     assert result["checked"] is True
     assert result["findings"][0]["cwe"] == ["CWE-78"]
+    assert result["findings"][0]["column"] == 9
 
 
 def test_check_joern_requires_a_go_mod(tmp_path):

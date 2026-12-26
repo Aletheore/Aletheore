@@ -328,6 +328,12 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
             line = 0
         if line > 0:
             item["line"] = line
+        try:
+            column = int(node.get("COLUMN_NUMBER", "0"))
+        except ValueError:
+            column = 0
+        if column > 0:
+            item["column"] = column
         return item
 
     output: list[dict] = []
@@ -356,6 +362,9 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
             if len(locations) < 2 or any(item is None for item in locations):
                 continue
             locations = [item for item in locations if item is not None]
+            sink_location = location(sink_call)
+            if sink_location is None:
+                continue
             if not any(item["file"] != locations[0]["file"] for item in locations[1:]):
                 continue
             identity = (locations[0]["file"], locations[0].get("line"))
@@ -378,7 +387,7 @@ def extract_python_request_flows(export_dir: Path, repo_path: Path) -> list[dict
                 ),
                 "source": locations[0],
                 "hops": locations[1:-1],
-                "sink": locations[-1],
+                "sink": sink_location,
                 "confidence": "matched",
                 "evidence_type": "static",
                 "cwe": cwe,
@@ -554,10 +563,16 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
         result = {"file": relative, "message": str(node.get("CODE", ""))[:1000]}
         if line > 0:
             result["line"] = line
+        try:
+            column = int(node.get("COLUMN_NUMBER", "0"))
+        except ValueError:
+            column = 0
+        if column > 0:
+            result["column"] = column
         return result
 
     output: list[dict] = []
-    for _sink_call, sink_argument, sink_kind, rule_id, rule_name, cwe in sinks:
+    for sink_call, sink_argument, sink_kind, rule_id, rule_name, cwe in sinks:
         queue = deque([sink_argument])
         next_node: dict[str, str | None] = {sink_argument: None}
         found: list[str] = []
@@ -578,6 +593,9 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
             if len(locations) < 2 or any(item is None for item in locations):
                 continue
             locations = [item for item in locations if item is not None]
+            sink_location = location(sink_call)
+            if sink_location is None:
+                continue
             if not any(item["file"] != locations[0]["file"] for item in locations[1:]):
                 continue
             identity = (locations[0]["file"], locations[0].get("line"))
@@ -597,7 +615,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
                     if sink_kind == "path"
                     else "Servlet request input reaches SQL text through a resolved cross-file call path."
                 ),
-                "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
+                "source": locations[0], "hops": locations[1:-1], "sink": sink_location,
                 "confidence": "matched", "evidence_type": "static",
                 "cwe": cwe,
             })
@@ -1169,14 +1187,20 @@ def _extract_request_sql_flows(
         result = {"file": relative, "message": str(node.get("CODE", ""))[:1000]}
         if line > 0:
             result["line"] = line
+        try:
+            column = int(node.get("COLUMN_NUMBER", "0"))
+        except ValueError:
+            column = 0
+        if column > 0:
+            result["column"] = column
         return result
 
     reverse: dict[str, list[str]] = defaultdict(list)
     for start, end in flow_edges:
         reverse[end].append(start)
     output: list[dict] = []
-    seen_paths: dict[tuple[str, int | None, str, int | None, str], int] = {}
-    for _sink_call, sink_argument, sink_kind, selected_rule_id, selected_rule_name, cwe in sinks:
+    seen_paths: dict[tuple[str, int | None, str, int | None, int | None, str], int] = {}
+    for sink_call, sink_argument, sink_kind, selected_rule_id, selected_rule_name, cwe in sinks:
         queue = deque([sink_argument])
         next_node: dict[str, str | None] = {sink_argument: None}
         found: list[str] = []
@@ -1198,9 +1222,12 @@ def _extract_request_sql_flows(
             locations = [item for item in locations if item is not None]
             if len(locations) < 2 or locations[0]["file"] == locations[-1]["file"]:
                 continue
+            sink_location = location(sink_call)
+            if sink_location is None:
+                continue
             identity = (
                 locations[0]["file"], locations[0].get("line"),
-                locations[-1]["file"], locations[-1].get("line"),
+                sink_location["file"], sink_location.get("line"), sink_location.get("column"),
                 selected_rule_id,
             )
             candidate = {
@@ -1216,7 +1243,7 @@ def _extract_request_sql_flows(
                     if sink_kind == "path"
                     else "A request-derived value reaches a SQL-like database call through a resolved local helper."
                 ),
-                "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
+                "source": locations[0], "hops": locations[1:-1], "sink": sink_location,
                 "confidence": "low", "evidence_type": "cross_file_candidate",
                 "cwe": cwe,
             }

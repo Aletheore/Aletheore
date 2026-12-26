@@ -339,7 +339,9 @@ def _check_joern_python(repo_path: Path, timeout: int) -> dict:
         "cwe": [path.get("cwe", "CWE-89")],
         "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
         "request_input_flow": True, "flow_source": path["source"], "flow_hops": path["hops"],
-        "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
+        "path": path["sink"]["file"], "line": path["sink"].get("line"),
+        **({"column": path["sink"]["column"]} if isinstance(path["sink"].get("column"), int) else {}),
+        "message": path["message"],
     } for path in paths]
     return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": ["Python"], "skipped_languages": []}
 
@@ -385,7 +387,9 @@ def _check_joern_java(repo_path: Path, timeout: int) -> dict:
         "cwe": [path.get("cwe", "CWE-89")],
         "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
         "request_input_flow": True, "flow_source": path["source"], "flow_hops": path["hops"],
-        "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
+        "path": path["sink"]["file"], "line": path["sink"].get("line"),
+        **({"column": path["sink"]["column"]} if isinstance(path["sink"].get("column"), int) else {}),
+        "message": path["message"],
     } for path in paths]
     return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": ["Java"], "skipped_languages": []}
 
@@ -529,6 +533,8 @@ def _check_joern_export(repo_path: Path, timeout: int, *, language: str, fronten
         "cwe": [path.get("cwe", "CWE-89")],
         "confidence": "LOW", "hint": True, "evidence_type": "cross_file_candidate",
         "request_input_flow": True, "flow_source": path["source"], "flow_hops": path["hops"],
-        "path": path["sink"]["file"], "line": path["sink"].get("line"), "message": path["message"],
+        "path": path["sink"]["file"], "line": path["sink"].get("line"),
+        **({"column": path["sink"]["column"]} if isinstance(path["sink"].get("column"), int) else {}),
+        "message": path["message"],
     } for path in paths]
     return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": paths, "analyzed_languages": [language], "skipped_languages": []}
