@@ -541,10 +541,31 @@ def _go_xml_option_state(node: Node, source: bytes, aliases: dict[str, bool]) ->
     text = _text(source, node).strip()
     if _GO_XML_UNSAFE_FLAGS.search(text):
         return True
-    if _GO_XML_KNOWN_FLAGS.search(text):
-        return False
     if node.type == "identifier":
         return aliases.get(text)
+    if node.type == "selector_expression":
+        field = node.child_by_field_name("field")
+        flag = _text(source, field) if field is not None else ""
+        return False if _GO_XML_KNOWN_FLAGS.fullmatch(flag) else None
+    if node.type == "parenthesized_expression":
+        values = node.named_children
+        return _go_xml_option_state(values[0], source, aliases) if len(values) == 1 else None
+    if node.type == "binary_expression":
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        operator = next((child for child in node.children if not child.is_named), None)
+        if left is None or right is None or operator is None or _text(source, operator) != "|":
+            return None
+        left_state = _go_xml_option_state(left, source, aliases)
+        right_state = _go_xml_option_state(right, source, aliases)
+        if left_state is True or right_state is True:
+            return True
+        if left_state is False and right_state is False:
+            return False
+        if left_state is False or right_state is False:
+            # A recognized flag ORed with an unknown value may still enable
+            # entity processing; do not let the safe flag mask that possibility.
+            return True
     return None
 
 

@@ -46,3 +46,8 @@ func conditionalLegacyParser(xml string, unsafe bool) {
 	}
 	_, _ = libxml2.ParseString(xml, options) // native-hit: go-xml-external-entities-enabled
 }
+
+func mixedLegacyParser(xml string, additionalOptions int) {
+	options := parser.XMLParseRecover | additionalOptions
+	_, _ = libxml2.ParseString(xml, options) // native-hit: go-xml-external-entities-enabled
+}

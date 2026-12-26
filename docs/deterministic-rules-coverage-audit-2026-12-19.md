@@ -419,13 +419,18 @@ target discovery.
 
 Prowler JSON-OCSF report import is available as `aletheore scan . --prowler-report prowler-output.ocsf.json`; failed checks attach to `security.cloud_posture` in AIR. For a standalone normalized artifact, use `aletheore cloud-report prowler-output.ocsf.json --output cloud-posture.json`. The importer accepts the Prowler OCSF array format, enforces 64 MiB and 50,000-record limits, fails closed on malformed or excessively nested JSON, and emits only normalized failed-check metadata. It drops account IDs, resource names/UIDs, regions, messages, descriptions, and remediation text; unknown providers remain labeled `unknown`. Focused importer tests cover status handling, redaction, malformed reports, nesting and size limits, source-preserving output, AIR attachment, and rejection before scanning. No cloud-account scan was run. This import complements rather than replaces the existing opt-in local Prowler IaC SARIF integration. See Prowler’s [JSON-OCSF report import guide](https://github.com/prowler-cloud/prowler/blob/master/docs/user-guide/tutorials/prowler-import-findings.mdx) and [CLI compliance/output guide](https://docs.prowler.com/user-guide/compliance/tutorials/compliance).
 
-XXE coverage now includes explicitly dangerous libxml2 entity/DTD flags in C
-and C++, and Foundation XMLParser external-entity resolution in Swift. Their
-positive cases check enabled parser options and their same-language controls
-check disabled/no-external-entity configurations. Go is not assigned an XXE
-rule for `encoding/xml`, whose decoder does not retrieve external entities.
-This extension covers known risky parser configurations; it does not claim
-that all XML libraries in every language are modeled.
+XXE coverage includes explicitly dangerous libxml2 entity/DTD flags in C and
+C++, Foundation XMLParser external-entity resolution in Swift, and Go Helium
+and legacy libxml2 parser configuration. Go's standard `encoding/xml` decoder
+does not retrieve external entities, so it is not treated as an XXE sink. The
+native Go XML scanner follows local aliases of legacy parser flags, clears a
+known unsafe alias after a straight-line safe overwrite, and conservatively
+keeps unsafe state when a branch may assign a dangerous flag. An unsafe flag
+combined with an unmodeled option is also reported rather than being hidden by
+a recognized safe flag. The focused XML scanner suite passed (6 tests) and the
+complete deterministic fixture/catalog suite passed (14 tests). This covers
+known risky parser configurations; it does not claim that every XML library
+or every parser-option flow in every language is modeled.
 
 Injection coverage now also models OpenLDAP search-filter parameters in C and
 C++, Python XPath expressions, and browser XPath expressions built from

@@ -70,7 +70,7 @@ def test_go_helium_xxe_configuration_is_a_low_confidence_hint():
     findings, reason = _analyze(fixture, fixture.name)
 
     assert reason is None
-    assert [finding["line"] for finding in findings] == [10, 12, 23, 24, 25, 26, 37, 47]
+    assert [finding["line"] for finding in findings] == [10, 12, 23, 24, 25, 26, 37, 47, 52]
     assert all(finding["rule_id"] == "go-xml-external-entities-enabled" for finding in findings)
     assert all(finding["confidence"] == "LOW" for finding in findings)
     assert all(finding["severity"] == "info" for finding in findings)
