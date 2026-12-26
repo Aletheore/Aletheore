@@ -34,7 +34,7 @@ from aletheore.static_analysis.graph_taint_flow import (
     make_base_of, make_path_of, use_fx,
 )
 from aletheore.static_analysis.graph_taint_models import (
-    is_header_log_sanitizer, is_html_sanitizer, is_sensitive_request_source,
+    is_header_log_sanitizer, is_html_sanitizer, is_path_containment_guard, is_sensitive_request_source,
     is_sensitive_value_text, request_source_text,
 )
 
@@ -600,6 +600,139 @@ def _rust_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
     return names
 
 
+def _rust_assignment_name_value(statement, source: bytes):
+    if statement.type == "let_declaration":
+        left, right = statement.child_by_field_name("pattern"), statement.child_by_field_name("value")
+    else:
+        left, right = statement.child_by_field_name("left"), statement.child_by_field_name("right")
+    return (_taint_binding_name(left, source) if left is not None else None), right
+
+
+def _rust_path_declared_or_canonical(function: _Function, name: str, before_byte: int) -> bool:
+    for statement in function.assignments:
+        if statement.start_byte >= before_byte:
+            break
+        bound_name, value = _rust_assignment_name_value(statement, function.source)
+        if bound_name != name:
+            continue
+        if statement.type == "let_declaration":
+            type_node = next((item for item in statement.named_children if item.type in {"type_identifier", "scoped_type_identifier"}), None)
+            if type_node is not None and _text(function.source, type_node).rsplit("::", 1)[-1] in {"Path", "PathBuf"}:
+                return True
+        if value is not None and any(
+            item.type == "call_expression" and _rust_call_name(item, function.source) == "canonicalize"
+            for item in _walk(value)
+        ):
+            return True
+    parameters = function.node.child_by_field_name("parameters")
+    if parameters is not None:
+        for parameter in parameters.named_children:
+            pattern, type_node = parameter.child_by_field_name("pattern"), parameter.child_by_field_name("type")
+            if (
+                pattern is not None and type_node is not None
+                and _taint_binding_name(pattern, function.source) == name
+                and _text(function.source, type_node).rsplit("::", 1)[-1] in {"Path", "PathBuf"}
+            ):
+                return True
+    return False
+
+
+def _rust_path_has_containment_guard(function: _Function, candidate_name: str, sink, tainted: set[str]) -> bool:
+    def terminal_exit(branch) -> bool:
+        if branch is None:
+            return False
+        if branch.type in {"return_expression", "break_expression", "continue_expression"}:
+            return True
+        if branch.type in {"block", "expression_statement", "else_clause"} and branch.named_children:
+            return terminal_exit(branch.named_children[-1])
+        return False
+
+    def within(node, ancestor) -> bool:
+        current = node
+        while current is not None:
+            if current.start_byte == ancestor.start_byte and current.end_byte == ancestor.end_byte:
+                return True
+            current = current.parent
+        return False
+
+    definitions = []
+    for statement in function.assignments:
+        name, value = _rust_assignment_name_value(statement, function.source)
+        if name == candidate_name and value is not None and statement.start_byte < sink.start_byte:
+            definitions.append((statement.start_byte, value))
+    for control in _walk_rust_scope(function.node):
+        if control.type != "if_expression" or control.start_byte >= sink.start_byte:
+            continue
+        condition = control.child_by_field_name("condition")
+        consequence = control.child_by_field_name("consequence")
+        alternative = control.child_by_field_name("alternative")
+        if condition is None or consequence is None:
+            continue
+        condition_text = re.sub(r"\s+", "", _text(function.source, condition))
+        match = re.fullmatch(r"(!?)([A-Za-z_]\w*)\.starts_with\(&?([A-Za-z_]\w*)\)", condition_text)
+        if match is None or not is_path_containment_guard("rust", "starts_with"):
+            continue
+        negated, checked_name, root_name = match.groups()
+        if checked_name != candidate_name or root_name in tainted:
+            continue
+        root_node = next(
+            (item for item in _walk(condition) if item.type == "identifier" and _text(function.source, item) == root_name),
+            None,
+        )
+        if root_node is None or _rust_is_source(root_node, function.source):
+            continue
+        if not _rust_path_declared_or_canonical(function, root_name, control.start_byte):
+            continue
+        if negated:
+            if not terminal_exit(consequence):
+                continue
+            container = control.parent.parent if control.parent is not None and control.parent.type == "expression_statement" else control.parent
+            if (
+                container is None or container.type != "block"
+                or not container.start_byte <= sink.start_byte < container.end_byte
+                or control.end_byte >= sink.start_byte
+            ):
+                continue
+        elif not terminal_exit(alternative) or not within(sink, consequence):
+            continue
+        prior = [(offset, value) for offset, value in definitions if offset < control.start_byte]
+        if not prior:
+            continue
+        definition_start, value = max(prior, key=lambda item: item[0])
+        calls = [item for item in _walk(value) if item.type == "call_expression"]
+        if not any(_rust_call_name(item, function.source) == "canonicalize" for item in calls):
+            continue
+        joins = [item for item in calls if _rust_call_name(item, function.source) == "join"]
+        if not joins:
+            continue
+        join_function = joins[0].child_by_field_name("function")
+        receiver = join_function.child_by_field_name("value") if join_function is not None else None
+        if receiver is None or receiver.type != "identifier" or _text(function.source, receiver) != root_name:
+            continue
+        if not _rust_arguments(joins[0]):
+            continue
+        changed = False
+        for statement in function.assignments:
+            if statement.start_byte <= definition_start or statement.start_byte >= sink.start_byte:
+                continue
+            name, _value = _rust_assignment_name_value(statement, function.source)
+            if name in {candidate_name, root_name}:
+                changed = True
+                break
+        if not changed:
+            return True
+    return False
+
+
+def _rust_path_expr_is_tainted(function: _Function, path, tainted: set[str], sink) -> bool:
+    for node in _walk(path):
+        if node.type == "identifier":
+            name = _text(function.source, node)
+            if name in tainted and not _rust_path_has_containment_guard(function, name, sink, tainted):
+                return True
+    return False
+
+
 def _rust_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     qualified = _text(function.source, call.child_by_field_name("function")).casefold()
     name = _rust_call_name(call, function.source)
@@ -617,7 +750,7 @@ def _rust_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     paths = args[:2] if name in {"copy", "rename", "hard_link"} else args[:1]
     return any(
         not (path.type == "call_expression" and _rust_is_path_sanitizer(path, function.source))
-        and (_rust_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+        and (_rust_is_source(path, function.source) or _rust_path_expr_is_tainted(function, path, tainted, call))
         for path in paths
     )
 

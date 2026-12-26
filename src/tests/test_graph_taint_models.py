@@ -251,6 +251,7 @@ def test_html_sanitizer_model_is_exact_and_language_scoped():
         ("python", "commonpath"),
         ("java", "startsWith"),
         ("kotlin", "startsWith"),
+        ("rust", "starts_with"),
     ],
 )
 def test_shared_path_containment_guard_models(language, name):

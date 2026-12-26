@@ -8895,3 +8895,9 @@ filters are modeled.
 
 - Added Java and Kotlin `startsWith` containment checks to the shared per-language taint model and routed both native graph proofs through that registry. Python's existing `is_relative_to` and `commonpath` entries remain in the same model.
 - Shared model, Java path graph, and Kotlin containment suites: **115 passed**. Ruff and Python compilation passed.
+
+### Rust path containment proof (2026-12-26)
+
+- Native Rust path taint now suppresses a candidate only when `root.join(input)` is canonicalized and a fail-closed `starts_with(&root)` check dominates the sink. It supports rejection before the sink and a sink inside the checked branch with a terminal alternative.
+- Root taint and candidate/root reassignment prevent suppression. Missing candidate canonicalization and non-dominating checks remain findings.
+- Shared-model, Rust path, and existing filesystem-path regressions: **104 passed**; Ruff and Python compilation passed. The proof does not model filesystem changes between canonicalization and use or path checks hidden in helper methods.
