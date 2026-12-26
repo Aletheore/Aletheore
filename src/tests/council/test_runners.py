@@ -368,3 +368,14 @@ def test_a_read_only_run_cannot_post_to_the_room_with_the_tools(tmp_path, monkey
     assert not any("mcp_servers.council" in a for a in seen["argv"])    # no council tools at all for a read-only Codex run
     CodexRunner().run("work", wt, mcp_config, {}, 5)
     assert any("mcp_servers.council" in a for a in seen["argv"])
+
+
+def test_codex_read_skips_malformed_item_completed_events(tmp_path, monkeypatch):
+    out = "\n".join([
+        json.dumps({"type": "item.completed", "item": None}),
+        json.dumps({"type": "item.completed", "item": "not-a-dict"}),
+        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": None}}),
+        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "good"}}),
+    ])
+    res = _run_with_output(tmp_path, monkeypatch, out, code=0, kind="codex")
+    assert res.ok and res.final_text == "good"
