@@ -9959,7 +9959,7 @@ def test_go_graph_taint_keeps_cross_file_filepath_base_return_remains_tainted(tm
     assert skipped == []
 
 
-def test_go_graph_path_flow_accepts_dominating_filepath_is_local_guard(tmp_path):
+def test_go_graph_path_flow_keeps_is_local_guard_tainted_because_it_does_not_resolve_symlinks(tmp_path):
     repo = _go_repo(
         tmp_path,
         'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
@@ -9969,7 +9969,9 @@ def test_go_graph_path_flow_accepts_dominating_filepath_is_local_guard(tmp_path)
     findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
         [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
     assert skipped == []
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert [item["rule_id"] for item in findings if item.get("cwe") == ["CWE-22"]] == [
+        "go-graph-cross-file-path-traversal",
+    ]
 
 
 def test_go_graph_path_flow_keeps_non_terminating_is_local_check_tainted(tmp_path):
@@ -10017,7 +10019,7 @@ def test_go_graph_path_flow_does_not_trust_is_local_on_another_value(tmp_path):
     ]
 
 
-def test_go_graph_path_flow_accepts_sink_inside_is_local_success_branch(tmp_path):
+def test_go_graph_path_flow_keeps_is_local_success_branch_tainted_when_symlink_can_escape(tmp_path):
     repo = _go_repo(
         tmp_path,
         'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
@@ -10027,7 +10029,9 @@ def test_go_graph_path_flow_accepts_sink_inside_is_local_success_branch(tmp_path
     findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
         [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
     assert skipped == []
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert [item["rule_id"] for item in findings if item.get("cwe") == ["CWE-22"]] == [
+        "go-graph-cross-file-path-traversal",
+    ]
 
 
 def test_go_graph_path_flow_keeps_is_local_success_guard_outside_branch_tainted(tmp_path):

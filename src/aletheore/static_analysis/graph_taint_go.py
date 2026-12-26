@@ -37,7 +37,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
     is_numeric_sanitizer,
-    is_sensitive_request_source, is_path_containment_guard,
+    is_sensitive_request_source,
     request_source_text,
 )
 
@@ -981,67 +981,16 @@ def _go_path_input_names(function: _Function, path, tainted: set[str], sink) -> 
 
 
 def _go_path_has_containment_guard(function: _Function, value_name: str, sink, tracked_names: set[str]) -> bool:
-    """Prove a same-block fail-closed filepath.IsLocal check protects this sink."""
-    if not is_path_containment_guard("go", "IsLocal"):
-        return False
-    for control in _walk(function.node):
-        if control.type != "if_statement" or control.start_byte >= sink.start_byte:
-            continue
-        condition = control.child_by_field_name("condition")
-        if condition is None:
-            continue
-        normalized = re.sub(r"\s+", "", _text(function.source, condition))
-        match = re.fullmatch(r"(!?)([A-Za-z_]\w*)\.IsLocal\(([A-Za-z_]\w*)\)", normalized)
-        if match is None:
-            continue
-        negated, package_name, checked_name = match.groups()
-        if checked_name != value_name or not _go_imported_filepath_is_local(function, package_name):
-            continue
-        consequence = control.child_by_field_name("body")
-        if negated:
-            if not _go_go_block_terminates(function, consequence):
-                continue
-            container = control.parent
-            if (
-                container is None or container.type != "block"
-                or not container.start_byte <= sink.start_byte < container.end_byte
-                or control.end_byte >= sink.start_byte
-            ):
-                continue
-        else:
-            cursor = sink
-            while cursor is not None and not (
-                cursor.start_byte == consequence.start_byte and cursor.end_byte == consequence.end_byte
-            ):
-                cursor = cursor.parent
-            if cursor is None:
-                continue
-        established = set(function.parameters)
-        for assignment in function.assignments:
-            if assignment.start_byte >= control.start_byte:
-                continue
-            left = assignment.child_by_field_name("left")
-            if left is not None:
-                established.update(
-                    node_text for node in _walk(left)
-                    if node.type == "identifier"
-                    for node_text in [_text(function.source, node)]
-                )
-        changed = False
-        for assignment in function.assignments:
-            if assignment.start_byte <= condition.end_byte or assignment.start_byte >= sink.start_byte:
-                continue
-            left = assignment.child_by_field_name("left")
-            if left is not None and any(
-                node.type == "identifier"
-                and _text(function.source, node) in tracked_names
-                and _text(function.source, node) in established
-                for node in _walk(left)
-            ):
-                changed = True
-                break
-        if not changed:
-            return True
+    """Do not treat filepath.IsLocal as a filesystem containment proof.
+
+    IsLocal is lexical and cannot account for a symlink inside the trusted
+    root that resolves outside it. A finding stays actionable until the path
+    passed to the sink is checked after resolving links (and the check
+    protects that exact value).
+    """
+    # Keep the sink predicate conservative until a Go symlink-aware proof
+    # verifies the canonical path against the trusted root.
+    del function, value_name, sink, tracked_names
     return False
 
 
