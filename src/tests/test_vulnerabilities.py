@@ -1214,6 +1214,34 @@ def test_parse_pipfile_lock_with_no_pypi_pins_falls_back_to_requirements(tmp_pat
     assert _parse_python_pins(repo) == [("requests", "2.32.3", "PyPI")]
 
 
+def test_parse_npm_pins_reads_packages_installed_inside_a_workspace(tmp_path):
+    # npm keys a dependency it cannot hoist by the workspace that holds it. The workspace's own entry and the
+    # link to it are the repository's own code, not packages from the registry.
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "root", "version": "1.0.0", "workspaces": ["packages/*"]},
+                    "node_modules/lodash": {"version": "4.17.21"},
+                    "node_modules/web": {"resolved": "packages/web", "link": True},
+                    "packages/web": {"name": "web", "version": "1.0.0"},
+                    "packages/web/node_modules/lodash": {"version": "4.17.4"},
+                    "packages/web/node_modules/a/node_modules/@scope/b": {"version": "2.0.0"},
+                },
+            }
+        )
+    )
+
+    assert _parse_npm_pins(tmp_path) == [
+        ("lodash", "4.17.21", "npm"),
+        ("lodash", "4.17.4", "npm"),
+        ("@scope/b", "2.0.0", "npm"),
+    ]
+
+
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 
@@ -1751,6 +1779,51 @@ def test_parse_gradle_pins_empty_when_no_gradle_files(tmp_path):
     repo.mkdir()
 
     assert _parse_gradle_pins(repo) == []
+
+
+def test_check_vulnerabilities_splits_a_large_query_into_osv_sized_batches(tmp_path):
+    # OSV.dev answers HTTP 400 "too many queries" above 1000 queries in one request.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    packages = {f"node_modules/pkg-{i}": {"version": "1.0.0"} for i in range(1001)}
+    (repo / "package-lock.json").write_text(json.dumps({"packages": packages}))
+    batch_sizes = []
+
+    def osv(request, **_kwargs):
+        if request.data is None:
+            return _mock_response({"summary": "bad", "severity": []})
+        queries = json.loads(request.data)["queries"]
+        batch_sizes.append(len(queries))
+        if len(queries) > 1000:
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, None)
+        # Only the very last package is vulnerable, so results must stay lined up with their pins.
+        return _mock_response(
+            {"results": [{"vulns": [{"id": "X-1"}]} if q["package"]["name"] == "pkg-1000" else {} for q in queries]}
+        )
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", side_effect=osv):
+        result = check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert result["checked"] is True
+    assert batch_sizes == [1000, 1]
+    assert [f["package"] for f in result["findings"]] == ["pkg-1000"]
+
+
+def test_check_vulnerabilities_is_not_checked_when_a_later_batch_fails(tmp_path):
+    # A partial answer must not read as "the rest is clean".
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    packages = {f"node_modules/pkg-{i}": {"version": "1.0.0"} for i in range(1001)}
+    (repo / "package-lock.json").write_text(json.dumps({"packages": packages}))
+
+    with patch(
+        "aletheore.vulnerabilities.urllib.request.urlopen",
+        side_effect=[_mock_response({"results": [{}] * 1000}), urllib.error.URLError("offline")],
+    ):
+        result = check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert result["checked"] is False
+    assert "offline" in result["reason"]
 
 
 def test_check_vulnerabilities_includes_gradle_pins(tmp_path, monkeypatch):

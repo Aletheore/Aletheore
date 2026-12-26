@@ -56,6 +56,9 @@ LICENSE_INLINE_FALLBACK_BUDGET_SECONDS = 60
 # timescale.
 DEFAULT_LICENSE_CACHE_PATH = user_home() / ".cache" / "aletheore" / "license-cache.json"
 _LICENSE_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
+# "No license found" is kept for a day only. It can change (corrected metadata, a lookup this version does better),
+# and caches written by older versions hold failed lookups in the same form.
+_NO_LICENSE_CACHE_TTL_SECONDS = 24 * 60 * 60
 
 # Same reasoning as vulnerabilities.py: certifi's CA bundle explicitly, since a
 # python.org macOS install commonly has no default CA bundle configured.
@@ -188,9 +191,89 @@ _PERMISSIVENESS_RANK = {
 }
 
 
+# Every part of an "AND" applies, so the strictest part known decides. An unknown part outranks a permissive one:
+# its terms still have to be checked.
+_AND_RANK = {"permissive": 0, "unknown": 1, "copyleft-weak": 2, "copyleft-strong": 3}
+
+_SPDX_TOKEN_RE = re.compile(r"\s*([()]|[A-Za-z0-9.+:-]+)")
+_SPDX_MAX_EXPRESSION_CHARS = 1000
+_SPDX_MAX_NESTING = 20
+
+
+def _spdx_tokens(text: str) -> list[str] | None:
+    text = text.strip()
+    if len(text) > _SPDX_MAX_EXPRESSION_CHARS:
+        return None
+    tokens = []
+    position = 0
+    while position < len(text):
+        match = _SPDX_TOKEN_RE.match(text, position)
+        if match is None:
+            return None
+        tokens.append(match.group(1))
+        position = match.end()
+    return tokens
+
+
+def _categorize_spdx_expression(text: str) -> str | None:
+    """The category of a well-formed SPDX expression with an AND, OR or WITH in it, or None for any other text."""
+    tokens = _spdx_tokens(text)
+    if not tokens or not any(token.upper() in ("AND", "OR", "WITH") for token in tokens):
+        return None
+    tokens.reverse()  # pop() from the end takes the next token
+
+    def next_is(word: str) -> bool:
+        return bool(tokens) and tokens[-1].upper() == word
+
+    def take_id() -> str:
+        if not tokens or tokens[-1].upper() in ("(", ")", "AND", "OR", "WITH"):
+            raise ValueError("expected a license id")
+        return tokens.pop()
+
+    def any_of(depth: int) -> str:
+        categories = [all_of(depth)]
+        while next_is("OR"):
+            tokens.pop()
+            categories.append(all_of(depth))
+        return min(categories, key=lambda category: _PERMISSIVENESS_RANK[category])
+
+    def all_of(depth: int) -> str:
+        categories = [term(depth)]
+        while next_is("AND"):
+            tokens.pop()
+            categories.append(term(depth))
+        return max(categories, key=lambda category: _AND_RANK[category])
+
+    def term(depth: int) -> str:
+        if next_is("("):
+            if depth >= _SPDX_MAX_NESTING:
+                raise ValueError("nested too deeply")
+            tokens.pop()
+            category = any_of(depth + 1)
+            if not next_is(")"):
+                raise ValueError("unbalanced parentheses")
+            tokens.pop()
+            return category
+        category = categorize_license(take_id())
+        if next_is("WITH"):
+            tokens.pop()
+            take_id()  # an exception only adds permissions to the license before it
+        return category
+
+    try:
+        category = any_of(0)
+    except ValueError:
+        return None
+    return None if tokens else category
+
+
 def categorize_license(license_text: str | None) -> str:
     if not license_text:
         return "unknown"
+    category = _categorize_spdx_expression(license_text)
+    if category is not None:
+        return category
+    # Not a well-formed expression ("GPL v3 or MIT License", a license file's text): read it by its words.
     alternatives = _SPDX_OR_SPLIT_RE.split(license_text)
     if len(alternatives) > 1:
         results = [categorize_license(alt) for alt in alternatives]
@@ -572,8 +655,15 @@ def _fetch_packagist_license(name: str, version: str, timeout: int) -> str | Non
     request = urllib.request.Request(f"https://repo.packagist.org/p2/{name}.json")
     with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
         data = json.loads(response.read())
-    for entry in data.get("packages", {}).get(name, []):
-        if entry.get("version") == version:
+    # Composer's minified format: each entry holds only what differs from the one before it, and "__unset" removes
+    # a field. Most entries therefore have no "license" of their own.
+    minified = data.get("minified") == "composer/2.0"
+    entry: dict = {}
+    for listed in data.get("packages", {}).get(name, []):
+        entry = {**entry, **listed} if minified else listed
+        entry = {key: value for key, value in entry.items() if value != "__unset"}
+        # Pins come without the "v" of a tag like "v6.4.0" (see _parse_composer_pins).
+        if entry.get("version", "").lstrip("v") == version.lstrip("v"):
             licenses = entry.get("license") or []
             # Same fix as _fetch_rubygems_license above, for the
             # identical dual/multi-license array shape Packagist's own
@@ -582,14 +672,42 @@ def _fetch_packagist_license(name: str, version: str, timeout: int) -> str | Non
     return None
 
 
+_NUGET_REGISTRATION_URL = "https://api.nuget.org/v3/registration5-semver1/"
+
+
+def _fetch_nuget_json(url: str, timeout: int) -> dict:
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout, context=_SSL_CONTEXT) as response:
+        return json.loads(response.read())
+
+
+def _nuget_release(version: str) -> tuple[int, ...] | None:
+    """(3, 1, 1, 0) from "3.1.1-dev-2", or None when it is not a plain numeric version."""
+    parts = version.split("-", 1)[0].split("+", 1)[0].split(".")
+    if not all(part.isdecimal() for part in parts):
+        return None
+    numbers = tuple(int(part) for part in parts)
+    return numbers + (0,) * (4 - len(numbers))
+
+
+def _nuget_page_may_hold(page: dict, version: str) -> bool:
+    # Pre-release suffixes are left out of the comparison, so two neighbouring pages can both qualify.
+    low, wanted, high = (_nuget_release(text) for text in (page.get("lower", ""), version, page.get("upper", "")))
+    if low is None or wanted is None or high is None:
+        return True
+    return low <= wanted <= high
+
+
 def _fetch_nuget_license(name: str, version: str, timeout: int) -> str | None:
-    request = urllib.request.Request(
-        f"https://api.nuget.org/v3/registration5-semver1/{name.lower()}/index.json"
-    )
-    with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
-        data = json.loads(response.read())
+    data = _fetch_nuget_json(f"{_NUGET_REGISTRATION_URL}{name.lower()}/index.json", timeout)
     for page in data.get("items", []):
-        for item in page.get("items", []):
+        items = page.get("items")
+        if items is None:
+            # A package with many versions: the index only links to its pages.
+            url = page.get("@id", "")
+            if not url.startswith(_NUGET_REGISTRATION_URL) or not _nuget_page_may_hold(page, version):
+                continue
+            items = _fetch_nuget_json(url, timeout).get("items", [])
+        for item in items:
             entry = item.get("catalogEntry", {})
             if entry.get("version") == version:
                 return entry.get("licenseExpression") or None
@@ -664,6 +782,10 @@ _LICENSE_FETCHERS = {
 }
 
 
+class _LicenseLookupFailed(Exception):
+    """The registry could not be asked, which says nothing about the package and must not be cached."""
+
+
 def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
     name, version, ecosystem = pin
     fetcher = _LICENSE_FETCHERS.get(ecosystem)
@@ -671,18 +793,22 @@ def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
         return None
     try:
         return fetcher(name, version, timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            return None  # the registry does not have it: a private or removed package
+        raise _LicenseLookupFailed from exc
     except (
         urllib.error.URLError,
         TimeoutError,
         OSError,
         json.JSONDecodeError,
         ElementTree.ParseError,
-    ):
+    ) as exc:
         # A single package's registry lookup failing (network hiccup, the
         # package removed, a malformed response) isn't the same as the whole
         # check being unreachable - it's reported as an "unknown" finding
         # rather than silently dropped or failing everything else.
-        return None
+        raise _LicenseLookupFailed from exc
 
 
 def _license_cache_key(ecosystem: str, name: str, version: str) -> str:
@@ -715,10 +841,15 @@ def _fetch_one_license_cached(
     name, version, ecosystem = pin
     key = _license_cache_key(ecosystem, name, version)
     cached = cache.get(key)
-    if cached is not None and time.time() - cached.get("cached_at", 0) < _LICENSE_CACHE_TTL_SECONDS:
-        return cached.get("license")
+    if cached is not None:
+        ttl = _LICENSE_CACHE_TTL_SECONDS if cached.get("license") else _NO_LICENSE_CACHE_TTL_SECONDS
+        if time.time() - cached.get("cached_at", 0) < ttl:
+            return cached.get("license")
 
-    license_text = _fetch_one_license(pin, timeout)
+    try:
+        license_text = _fetch_one_license(pin, timeout)
+    except _LicenseLookupFailed:
+        return None
     # A plain `cache[key] = ...` here (distinct key per pin, atomic under
     # the GIL) used to be enough on its own - but check_dependency_licenses
     # abandons any worker still stuck past LICENSE_FETCH_WALL_CLOCK_TIMEOUT_

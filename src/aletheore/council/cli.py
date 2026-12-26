@@ -26,6 +26,7 @@ from aletheore.council.agent_sessions import AgentSessions, detect_session
 from aletheore.council.approval import approve as do_approve, choose_winner, decide_plan, reject as do_reject, set_autonomy
 from aletheore.council.bundle_store import BundleStore, LocalBundleStore
 from aletheore.council.bundle_transport import TransportError
+from aletheore.council import crash_reports
 from aletheore.council.capabilities import inspect_agents as _inspect_builtin, inspect_user_agents
 
 from aletheore.council.conductor import MAX_ROUNDS, MAX_STEPS, Conductor, stop_room
@@ -210,6 +211,14 @@ def _room(room_id: str) -> Room:
     return Room.open(store, room_id, home())
 
 
+def _run_screen(screen) -> None:
+    """Run a full-screen app. Textual shows a crash itself and returns normally, so it is reported from here."""
+    screen.run()
+    error = getattr(screen, "_exception", None)
+    if error is not None:
+        crash_reports.report(error)
+
+
 def _welcome_actions():
     from aletheore.council.tui_welcome import Actions
 
@@ -254,7 +263,8 @@ def _default_entry(ctx: typer.Context) -> None:
     from aletheore.council.tui_welcome import WelcomeApp
 
     ident = device_identity().public()
-    WelcomeApp(ident.device_id, safety_words(ident.fingerprint), _welcome_actions(), home() / "sponsor-shown", os.environ.get("COUNCIL_SERVER", "")).run()
+    _run_screen(WelcomeApp(ident.device_id, safety_words(ident.fingerprint), _welcome_actions(), home() / "sponsor-shown",
+                           os.environ.get("COUNCIL_SERVER", "")))
 
 
 @app.callback(invoke_without_command=True)
@@ -1322,7 +1332,8 @@ def view(
         from aletheore.council.outbox import OutboxStore
 
         outbox_store = OutboxStore(r.store, home() / f"outbox-{me}.json")  # messages written while the host is away wait here
-        CouncilApp(outbox_store, room, me, on_approved=make_apply(room), blobs=bundle_store(r.store), apply_factory=make_apply, resume=resume).run()
+        _run_screen(CouncilApp(outbox_store, room, me, on_approved=make_apply(room), blobs=bundle_store(r.store),
+                               apply_factory=make_apply, resume=resume))
         return
 
     def on_approved(verdict_id: str) -> None:
@@ -1408,5 +1419,21 @@ def message(room: str = typer.Option(..., "--room"), me: str = typer.Option(...,
     console.print(text, highlight=False, markup=False, soft_wrap=True)
 
 
+def run() -> None:
+    """The `council` command. `aletheore council` goes through aletheore.cli.main, which does the same."""
+    from aletheore.sentry_reporting import start_council_reporting
+
+    reporting = start_council_reporting()
+    try:
+        app()
+    except OSError:  # the person's disk, network or a closed pipe, not a bug here; the aletheore command does not report these either
+        raise
+    except Exception as exc:
+        if reporting and crash_reports.report(exc):
+            print("\nThis crash was reported to help fix it: the error type and where in the code, with no messages or room details. "
+                  "Turn this off with `aletheore config crash-reporting off`.", file=sys.stderr)
+        raise
+
+
 if __name__ == "__main__":
-    app()
+    run()

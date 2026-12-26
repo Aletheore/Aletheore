@@ -816,6 +816,25 @@ def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
 
 DEFAULT_SECRETS_HISTORY_TIMEOUT_SECONDS = 300.0
 
+_GIT_QUOTED_ESCAPE_RE = re.compile(r'\\([0-7]{3}|["\\abfnrtv])')
+_GIT_QUOTED_ESCAPES = {
+    '"': '"', "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
+}
+
+
+def _diff_new_path(line: str) -> str | None:
+    """The file named by a `+++ b/...` diff line, or None for any other line."""
+    line = line.removesuffix("\t")  # git ends the line with a tab when the name holds a space
+    if line.startswith("+++ b/"):
+        return line[len("+++ b/"):]
+    if line.startswith('+++ "b/') and line.endswith('"'):
+        # A name with a quote, a backslash or a control character is written as a C string. The other characters
+        # stay as they are, because find_secrets_in_history turns core.quotePath off.
+        return _GIT_QUOTED_ESCAPE_RE.sub(
+            lambda match: _GIT_QUOTED_ESCAPES.get(match[1]) or chr(int(match[1], 8)), line[len('+++ "b/'):-1]
+        )
+    return None
+
 
 def find_secrets_in_history(
     repo_path: Path,
@@ -844,7 +863,11 @@ def find_secrets_in_history(
     # and returns whatever was gathered before the stall, flagged as
     # incomplete rather than presented as a full scan.
     accepted_keys = _baseline_keys(baseline)
-    args = [git_executable(), "log", "-p", "--format=COMMIT_START\x1f%H\x1f%ad", "--date=iso-strict"]
+    # The user's git config can color the diff or change its path prefixes, and the lines below are read literally.
+    args = [
+        git_executable(), "-c", "core.quotePath=false", "log", "-p", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+        "--format=COMMIT_START\x1f%H\x1f%ad", "--date=iso-strict",
+    ]
     if max_commits is not None:
         args += ["-n", str(max_commits)]
     process = subprocess.Popen(
@@ -885,8 +908,9 @@ def find_secrets_in_history(
                 if current_commit:
                     scanned_commits.add(current_commit)
                 continue
-            if line.startswith("+++ b/"):
-                current_file = line[len("+++ b/"):]
+            new_path = _diff_new_path(line)
+            if new_path is not None:
+                current_file = new_path
                 continue
             if line.startswith("+++"):
                 continue
