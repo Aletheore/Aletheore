@@ -110,3 +110,37 @@ def test_check_sonarqube_reports_scanner_failure(tmp_path):
         result = check_sonarqube(tmp_path, host_url="http://localhost:9000")
 
     assert result["checked"] is False
+
+
+def test_check_sonarqube_handles_invalid_json_null_fields_and_urlencodes_task_id(tmp_path):
+    import json
+
+    report = tmp_path / ".scannerwork" / "report-task.txt"
+    report.parent.mkdir(parents=True)
+    report.write_text("ceTaskId=abc&extra=1\nprojectKey=myproj\n")
+
+    with patch("aletheore.static_analysis.sonarqube_scanner.shutil.which", return_value="/usr/bin/sonar-scanner"), \
+         patch("aletheore.static_analysis.sonarqube_scanner.subprocess.run", return_value=_mock_run(0)), \
+         patch(
+             "aletheore.static_analysis.sonarqube_scanner._api_get",
+             side_effect=json.JSONDecodeError("Expecting value", "<html>", 0),
+         ):
+        result = check_sonarqube(tmp_path, host_url="http://localhost:9000")
+    assert result["checked"] is False
+
+    seen_paths = []
+
+    def fake_get(_host, path, _token, timeout):
+        seen_paths.append(path)
+        if path.startswith("/api/ce/task"):
+            return {"task": {"status": "SUCCESS"}}
+        return {"issues": [{"rule": "r1", "component": None, "line": None, "message": None}], "paging": None}
+
+    with patch("aletheore.static_analysis.sonarqube_scanner.shutil.which", return_value="/usr/bin/sonar-scanner"), \
+         patch("aletheore.static_analysis.sonarqube_scanner.subprocess.run", return_value=_mock_run(0)), \
+         patch("aletheore.static_analysis.sonarqube_scanner._api_get", side_effect=fake_get):
+        result = check_sonarqube(tmp_path, host_url="http://localhost:9000")
+
+    assert seen_paths[0] == "/api/ce/task?id=abc%26extra%3D1"
+    assert result["checked"] is True
+    assert result["findings"][0]["path"] == ""
