@@ -49,16 +49,21 @@ def parse_plan(text: str, areas: set[str]) -> tuple[str, list[dict]]:
     if not isinstance(data, dict):
         return clip_text(text.strip()), []
     tasks = []
-    for t in data.get("tasks") or []:
+    raw_tasks = data.get("tasks")
+    for t in raw_tasks if isinstance(raw_tasks, list) else ():
         if not isinstance(t, dict):
             continue
         if t.get("kind") == "debate":
             a, b, subject = t.get("a"), t.get("b"), t.get("subject")
-            if a in areas and b in areas and a != b and isinstance(subject, str) and subject.strip():
+            if isinstance(a, str) and isinstance(b, str) and a in areas and b in areas and a != b and isinstance(subject, str) and subject.strip():
                 tasks.append({"kind": "debate", "a": a, "b": b, "subject": subject.strip()[:300]})
-        elif t.get("area") in areas and isinstance(t.get("instruction"), str) and t["instruction"].strip():
-            tasks.append({"kind": "task", "area": t["area"], "instruction": clip_text(t["instruction"].strip())})
-    return clip_text(str(data.get("reply", "")).strip()), tasks[:MAX_PLAN_TASKS]
+        else:
+            area = t.get("area")
+            instruction = t.get("instruction")
+            if isinstance(area, str) and area in areas and isinstance(instruction, str) and instruction.strip():
+                tasks.append({"kind": "task", "area": area, "instruction": clip_text(instruction.strip())})
+    reply = data.get("reply")
+    return clip_text(("" if reply is None else str(reply)).strip()), tasks[:MAX_PLAN_TASKS]
 
 
 class Dispatcher:
