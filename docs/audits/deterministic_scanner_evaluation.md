@@ -46,6 +46,10 @@ NoSQL dataflow evidence. Scalar JSON and non-Mongo receivers remain quiet.
 This is a bounded model for open document/map payloads, not a proof that custom
 application structs permit operator injection.
 
+The native Swift graph now tracks Vapor-decoded `BSONDocument` filters through
+resolved helper calls into typed MongoDB collections and emits CLI NoSQL
+dataflow evidence. Scalar filters and non-MongoDB receivers remain quiet.
+
 The machine does have Joern 4.0.631 installed at
 `/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`
 binary reports Python, Java, JavaScript, C/C++, Kotlin, PHP, Ruby, Swift, C#,

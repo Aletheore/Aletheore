@@ -15159,6 +15159,60 @@ def test_swift_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "Db.swift"
 
 
+def test_swift_graph_tracks_vapor_bson_document_into_cross_file_mongodb_filter_and_cli(tmp_path):
+    repo = _swift_repo(
+        tmp_path,
+        'import Vapor\nimport MongoSwift\n'
+        'struct Controller { func handler(req: Request, collection: MongoCollection<BSONDocument>) async throws { '
+        'let filter = try req.content.decode(BSONDocument.self); '
+        'try await Store.search(filter: filter, collection: collection) } }\n',
+        'import MongoSwift\nstruct Store { static func search(filter: BSONDocument, collection: MongoCollection<BSONDocument>) async throws { '
+        'try await collection.find(filter).first() } }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/users"}]
+
+    annotate_route_reachable_findings(
+        evidence, modules, endpoints, repo, build_call_graph(repo, ["swift"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item["rule_id"] == "swift-graph-cross-file-nosql-injection"]
+    assert finding["cwe"] == ["CWE-943"]
+    assert finding["path"] == "Db.swift"
+    path, = [item for item in evidence["dataflow_paths"] if item["rule_id"] == finding["rule_id"]]
+    assert path["category"] == "request-input-to-nosql-injection"
+    assert path["source"]["file"] == "Controller.swift"
+    assert path["sink"]["file"] == "Db.swift"
+
+
+@pytest.mark.parametrize(
+    ("filter_type", "receiver_type", "expected"),
+    [
+        ("String", "MongoCollection<BSONDocument>", False),
+        ("BSONDocument", "FakeCollection<BSONDocument>", False),
+    ],
+)
+def test_swift_graph_keeps_scalar_and_non_mongodb_find_calls_quiet(
+    tmp_path, filter_type, receiver_type, expected,
+):
+    repo = _swift_repo(
+        tmp_path,
+        'import Vapor\nimport MongoSwift\n'
+        'struct Controller { func handler(req: Request, collection: ' + receiver_type + ') async throws { '
+        'let filter = try req.content.decode(' + filter_type + '.self); '
+        'try await collection.find(filter).first() } }\n',
+        "",
+    )
+    findings, skipped = find_swift_graph_sql_candidates(
+        repo, build_call_graph(repo, ["swift"]),
+        [{"file": "Controller.swift", "handler": "Controller.handler", "path": "/users"}],
+    )
+
+    assert skipped == []
+    assert bool([item for item in findings if item["cwe"] == ["CWE-943"]]) is expected
+
+
 def test_swift_graph_taint_seeds_vapor_request_object_before_cross_file_helper(tmp_path):
     repo = _swift_repo(
         tmp_path,
