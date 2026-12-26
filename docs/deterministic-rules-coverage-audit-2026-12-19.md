@@ -4206,7 +4206,9 @@ helper summaries; it is not a complete C/C++ interprocedural taint analysis.
 The exact PR source passed the complete graph-taint suite (**1,325 tests**) and
 the guard-facts suite (**307 tests**). The latter run includes cross-file
 guard-flow cases and their test harness. Focused returned-Origin, dominance, overwrite, bounded-comparison, missing-header,
-function-shadow, and macro-shadow controls passed (**15 tests**).
+function-shadow, and macro-shadow controls passed (**15 tests**). The exact PR graph-taint and guard-facts
+suite rerun after macro-shadow coverage passed together (**1,634 tests in
+44.84 seconds**).
 
 ### C/C++ in-place shell allowlist proof (2026-12-24)
 
