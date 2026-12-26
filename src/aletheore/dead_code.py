@@ -1508,11 +1508,11 @@ def _import_root(imported: str, *, dotted: bool = True) -> str:
     return root.lower().replace("-", "_")
 
 
-def _import_roots(modules: list[dict]) -> set[str]:
+def _import_roots(modules: list[dict], *, dotted: bool = True) -> set[str]:
     roots = set()
     for module in modules:
         for imported in module.get("imports", []):
-            root = _import_root(imported)
+            root = _import_root(imported, dotted=dotted)
             if root:
                 roots.add(root)
     return roots
@@ -1567,11 +1567,11 @@ _JS_IMPORT_RE = re.compile(
 _JS_SIDE_EFFECT_IMPORT_RE = re.compile(r"""^\s*import\s*['"]([^'"]+)['"]""", re.MULTILINE)
 
 
-def _module_external_import_roots(repo_path: Path, path: str) -> set[str]:
-    """The normalized top-level package names one source file imports, read from its text (Python and JS/TS only)."""
+def _module_external_import_roots(repo_path: Path, path: str, *, py_dotted: bool = True) -> set[str]:
+    """The normalized package names one source file imports, read from its text (Python and JS/TS only)."""
     if path.endswith(".py"):
         pattern_pairs = (_PY_PLAIN_IMPORT_RE, _PY_FROM_IMPORT_RE)
-        dotted = True
+        dotted = py_dotted
     elif path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
         pattern_pairs = (_JS_IMPORT_RE, _JS_SIDE_EFFECT_IMPORT_RE)
         dotted = False
@@ -1590,10 +1590,10 @@ def _module_external_import_roots(repo_path: Path, path: str) -> set[str]:
     return roots
 
 
-def _raw_external_import_roots(repo_path: Path, modules: list[dict]) -> set[str]:
+def _raw_external_import_roots(repo_path: Path, modules: list[dict], *, py_dotted: bool = True) -> set[str]:
     roots: set[str] = set()
     for module in modules:
-        roots |= _module_external_import_roots(repo_path, module["path"])
+        roots |= _module_external_import_roots(repo_path, module["path"], py_dotted=py_dotted)
     return roots
 
 
@@ -1611,6 +1611,16 @@ def _package_import_names(package: str, *, dotted: bool = False) -> set[str]:
         names.add(normalized.split(".", 1)[0])
     names.update(PACKAGE_IMPORT_ALIASES.get(package.lower(), set()))
     return names
+
+
+def _pypi_package_used(package: str, py_imports: set[str]) -> bool:
+    """Match PyPI distributions against Python imports while distinguishing sibling namespace packages."""
+    pkg_names = _package_import_names(package, dotted=False)
+    return any(
+        imp == pkg or imp.startswith(pkg + ".") or pkg.startswith(imp + ".")
+        for imp in py_imports
+        for pkg in pkg_names
+    )
 
 
 _TOOL_CONFIG_NAMES = (
@@ -1921,7 +1931,8 @@ def find_dead_code(
     # root package.json commonly covers every workspace package).
     from aletheore.manifests import manifest_dir_paths
 
-    imported_roots_by_scope: dict[str, set[str]] = {}
+    py_imports_by_scope: dict[str, set[str]] = {}
+    npm_imports_by_scope: dict[str, set[str]] = {}
     unused_dependencies = []
     seen_unused: set[tuple[str, str, str]] = set()
     for rel_dir, directory in manifest_dir_paths(repo_path, ignored_paths):
@@ -1960,15 +1971,26 @@ def find_dead_code(
             # docs requirements): nothing to compare against, so claiming every
             # dependency is unused would be a false positive.
             continue
-        if rel_dir not in imported_roots_by_scope:
-            imported_roots_by_scope[rel_dir] = _import_roots(scoped) | _raw_external_import_roots(
-                repo_path, scoped
+        if rel_dir not in py_imports_by_scope:
+            py_scoped = [m for m in scoped if m["path"].endswith(".py")]
+            non_py_scoped = [m for m in scoped if not m["path"].endswith(".py")]
+            py_imports_by_scope[rel_dir] = _import_roots(py_scoped, dotted=False) | _raw_external_import_roots(
+                repo_path, py_scoped, py_dotted=False
             )
-        imported_roots = imported_roots_by_scope[rel_dir]
+            npm_imports_by_scope[rel_dir] = _import_roots(non_py_scoped) | _raw_external_import_roots(
+                repo_path, non_py_scoped
+            )
+        py_imports = py_imports_by_scope[rel_dir]
+        npm_imports = npm_imports_by_scope[rel_dir]
         for name, _version, ecosystem in declared:
             # Static import-name matching is intentionally conservative. Some packages expose
             # different import roots than their package names; known common aliases live above.
-            if imported_roots.isdisjoint(_package_import_names(name, dotted=ecosystem == "PyPI")):
+            is_unused = (
+                not _pypi_package_used(name, py_imports)
+                if ecosystem == "PyPI"
+                else npm_imports.isdisjoint(_package_import_names(name))
+            )
+            if is_unused:
                 # Types packages are consumed by the compiler, and tools such as
                 # linters, bundlers and test runners are named in config, never imported.
                 if (
