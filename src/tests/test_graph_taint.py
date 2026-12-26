@@ -16497,6 +16497,29 @@ def test_c_cpp_memory_candidates_are_emitted_without_route_endpoints(tmp_path):
     assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"
 
 
+@pytest.mark.parametrize(("suffix", "language"), [(".c", "c"), (".cpp", "cpp")])
+def test_c_cpp_untrusted_write_size_maps_to_cli_dataflow_with_cwe_787(tmp_path, suffix, language):
+    repo = _c_repo(
+        tmp_path, suffix,
+        '#include <stdlib.h>\n#include <unistd.h>\n'
+        'int main(void) { char count_input[16]; char output[8]; '
+        'read(0, count_input, sizeof(count_input)); '
+        'read(0, output, (size_t)atoi(count_input)); return 0; }\n',
+        "void unused(void) {}\n",
+    )
+    result = {"findings": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(result, [], [], repo, build_call_graph(repo, [language]))
+
+    finding, = [
+        item for item in result["findings"]
+        if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+    ]
+    assert finding["cwe"] == ["CWE-787"]
+    assert result["dataflow_paths"][0]["category"] == "request-input-to-buffer"
+    assert result["dataflow_paths"][0]["sink"]["file"] == finding["path"]
+
+
 def test_c_cpp_graph_out_of_bounds_reads_keep_distinct_same_line_sinks(tmp_path):
     repo = tmp_path / "repo"
     source = repo / "tests" / "print_number.c"

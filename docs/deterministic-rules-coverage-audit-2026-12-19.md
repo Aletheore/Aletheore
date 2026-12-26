@@ -8923,7 +8923,9 @@ append count is untrusted; a fixed literal append remains quiet. Tainted size
 arguments to `snprintf`, `vsnprintf`, `read`, `recv`, `fgets`, `fread`,
 `memset`, and `bzero` are tracked as out-of-bounds write candidates. An exact
 `sizeof(destination)` bound is recognized only for the same visible local
-character array, keeping those controls quiet. Unknown counts, pointer
+character array, keeping those controls quiet. New CWE-787 size-flow findings
+retain the `request-input-to-buffer` CLI dataflow mapping in both C and C++.
+Unknown counts, pointer
 destinations, and copies that exceed the destination extent remain candidates.
 The first follow-up fixture
 exposed that `bcopy(source, destination, count)` had the source and destination
@@ -8932,8 +8934,8 @@ checked and only the destination argument is used for the bounds proof. C and
 C++ fixtures cover `memcpy`, `memmove`, `strncpy`, and `bcopy`, including offset
 copies that fit and exceed capacity.
 
-The focused regression matrix passed (**56 tests**); the full native graph
-taint test file passed (**1,397 tests**). Ruff and git diff --check passed.
+The focused regression matrix passed (**58 tests**); the full native graph
+taint test file passed (**1,399 tests**). Ruff and git diff --check passed.
 This proof addresses destination extent only; it does not establish that the
 source contains the requested number of readable bytes and does not promote
 general buffer candidates.
