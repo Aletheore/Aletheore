@@ -31,7 +31,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
     try:
         data = load_dataflow(repo_path)
     except DataflowError:
-        data = {}
+        return  # leave a file this version cannot read as it is, rather than replace what was imported into it
     retained = [item for item in (data.get("paths") or []) if isinstance(item, dict) and item.get("tool") != "joern"]
     target = repo_path / ".aletheore" / FILE_NAME
     target.parent.mkdir(parents=True, exist_ok=True)

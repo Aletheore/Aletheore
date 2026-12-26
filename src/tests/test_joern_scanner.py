@@ -258,3 +258,14 @@ def test_exclusions_trailing_slash_and_null_path_and_joern_non_list(tmp_path):
          patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
         res = check_joern(tmp_path)
     assert res["checked"] is False and "non-list" in res["reason"]
+
+
+def test_joern_leaves_a_dataflow_file_it_cannot_read_alone(tmp_path):
+    from aletheore.static_analysis.joern_scanner import _store_dataflow_paths
+
+    stored = tmp_path / ".aletheore" / "dataflow.json"
+    stored.parent.mkdir()
+    stored.write_text('{"schema_version": 99, "paths": [{"tool": "imported"}]}')
+    before = stored.read_text()
+    _store_dataflow_paths(tmp_path, [])
+    assert stored.read_text() == before
