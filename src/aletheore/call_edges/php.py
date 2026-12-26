@@ -187,10 +187,16 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
     def var_name(src: bytes, v: Node) -> str:
         return _t(src, v).lstrip("$")
 
-    def walk(rel: str, src: bytes, meth: Node, cur: _Cls | None, lex: _Lex, cname: str) -> None:
+    _NESTED_SCOPES = (
+        "function_definition", "anonymous_function", "arrow_function", "method_declaration",
+        "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration",
+    )
+
+    def walk(rel: str, src: bytes, meth: Node, cur: _Cls | None, lex: _Lex, cname: str,
+             seed_env: dict[str, list[tuple[int, str | None]]] | None = None) -> None:
         # variable -> [(byte offset the binding takes effect, class fqn or None)]; a later assignment of anything else
         # (None) shadows an earlier `new`, and a binding made inside a nested function, closure or class is not seen here
-        env: dict[str, list[tuple[int, str | None]]] = {}
+        env: dict[str, list[tuple[int, str | None]]] = {k: list(v) for k, v in seed_env.items()} if seed_env else {}
         params = meth.child_by_field_name("parameters")
         if params is not None:
             for p in params.named_children:
@@ -203,7 +209,7 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
         stack = [body] if body is not None else []
         while stack:
             n = stack.pop()
-            if n.type in ("function_definition", "anonymous_function", "method_declaration", "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration"):
+            if n is not body and n.type in _NESTED_SCOPES:
                 continue
             stack.extend(n.children)
             if n.type == "assignment_expression":
@@ -244,6 +250,21 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
 
         while stack:
             n = stack.pop()
+            if n is not (meth.child_by_field_name("body") or meth) and n.type in _NESTED_SCOPES:
+                if n.type == "anonymous_function":
+                    use_clause = next((c for c in n.children if c.type == "anonymous_function_use_clause"), None)
+                    captured = {}
+                    if use_clause is not None:
+                        for c in use_clause.named_children:
+                            for v in ([c] if c.type == "variable_name" else c.children):
+                                if v.type == "variable_name":
+                                    nm = var_name(src, v)
+                                    captured[nm] = [(-1, env_type(nm, n.start_byte))]
+                    walk(rel, src, n, cur, lex, cname, captured)
+                elif n.type == "arrow_function":
+                    captured = {nm: [(-1, env_type(nm, n.start_byte))] for nm in env}
+                    walk(rel, src, n, cur, lex, cname, captured)
+                continue
             stack.extend(n.children)
             t = n.type
             if t not in ("function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression", "object_creation_expression"):
