@@ -56,3 +56,6 @@ rules:
               }
               ...
           }
+      - patterns:
+          - pattern: ($CHAIN, $AUTH) -> true
+          - pattern-inside: $BUILDER.loadTrustMaterial(...)

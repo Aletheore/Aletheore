@@ -8858,3 +8858,9 @@ filters are modeled.
 - Expanded the CWE-295 Java TLS rule beyond custom `HostnameVerifier.verify() == true` callbacks to Apache `NoopHostnameVerifier`, legacy `AllowAllHostnameVerifier`, `TrustAllStrategy`, and custom always-true `TrustStrategy` callbacks. The check remains MEDIUM-confidence INFO because these APIs are dangerous configurations whose runtime wiring is not proven.
 - Added unsafe fixtures for singleton, constructor, qualified class, and custom strategy forms, plus default/strict verifier and selective trust-strategy controls. Focused Semgrep 1.177.0 replay found every marked unsafe use and kept the safe controls quiet.
 - Apache documentation confirms `NoopHostnameVerifier` turns hostname checks off and `TrustAllStrategy` accepts all certificates: https://hc.apache.org/httpcomponents-client-5.6.x/current/httpclient5/apidocs/org/apache/hc/client5/http/ssl/TrustAllStrategy.html
+
+
+### Apache Java TLS trust-strategy lambdas (2026-12-26)
+
+- The Java CWE-295 rule now also detects an always-true lambda nested in an Apache `loadTrustMaterial` call. The call-site context keeps unrelated boolean lambdas out of this pattern.
+- Added Apache 4 and 5 unsafe lambda fixtures and a selective-chain safe control. Semgrep 1.177.0 found both unsafe lambdas and kept the safe strategy quiet; the full Java TLS fixture replay remains part of the check.

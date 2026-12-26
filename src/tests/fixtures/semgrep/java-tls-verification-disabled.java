@@ -34,3 +34,10 @@ class ApacheTlsVerification {
         }
     };
 }
+
+
+class ApacheTlsLambdaVerification {
+    Object oldClient = SSLContextBuilder.create().loadTrustMaterial(null, (chain, authType) -> true).build(); // ruleid: java-tls-verification-disabled
+    Object newClient = org.apache.hc.core5.ssl.SSLContextBuilder.create().loadTrustMaterial(null, (chain, authType) -> true).build(); // ruleid: java-tls-verification-disabled
+    Object strictClient = SSLContextBuilder.create().loadTrustMaterial(null, (chain, authType) -> chain != null && chain.length > 0).build(); // ok: java-tls-verification-disabled
+}
