@@ -528,17 +528,21 @@ def _project_dependency_lines(repo_path: Path) -> tuple[list[tuple[str, str, str
     """(pip, npm) dependencies of the root and of every package below it, as (name, line, manifest path), root first and then
     shallowest first. Manifests under docs/, examples/, tests/ and similar folders are left out: what a sample app uses is not
     what the project uses. Vendored, build and ignored folders are skipped as in the dependency checks."""
-    from aletheore.manifests import manifest_dir_paths
+    from aletheore.manifests import discover_manifests
 
     pip_lines: list[tuple[str, str, str]] = []
     npm_lines: list[tuple[str, str, str]] = []
-    for rel_dir, directory in manifest_dir_paths(repo_path):
-        if rel_dir != "." and _is_non_project_dir(rel_dir):
-            continue
+    found = discover_manifests(repo_path, project_only=True)
+    for rel_dir in found["dirs"] if "." in found["dirs"] else [".", *found["dirs"]]:
+        directory = repo_path if rel_dir == "." else repo_path / rel_dir
+        # below the root, read only the files discovery kept: an ignored one beside them stays ignored
+        names = None if rel_dir == "." else set(found["files"][rel_dir])
         prefix = "" if rel_dir == "." else f"{rel_dir}/"
-        pip_lines += [(name, line, prefix + source) for name, line, source in _iter_pip_package_lines(directory)]
+        pip_lines += [(name, line, prefix + source) for name, line, source in _iter_pip_package_lines(directory)
+                      if names is None or source in names]
         npm_lines += [(name.lower(), f"{name}@{version}", f"{prefix}package.json")
-                      for name, version in _npm_dependencies(directory).items()]
+                      for name, version in _npm_dependencies(directory).items()
+                      if names is None or "package.json" in names]
     return pip_lines, npm_lines
 
 
@@ -552,13 +556,15 @@ def _match_dependency_markers(
     packages says "react" once."""
     matches: list[dict] = []
     seen: set[str] = set()
-    for markers, lines in ((pip_markers, pip_lines), (js_markers, npm_lines)):
-        for package_name, line, source in lines:
-            name = markers.get(package_name)
-            if name is None or ("/" in source and name in seen):
-                continue
-            seen.add(name)
-            matches.append({"name": name, "evidence": f"{source}:{line}"})
+    found = [(markers.get(package_name), line, source)
+             for markers, lines in ((pip_markers, pip_lines), (js_markers, npm_lines))
+             for package_name, line, source in lines]
+    # by depth across both ecosystems, so the shallowest manifest naming something is the one reported
+    for name, line, source in sorted(found, key=lambda f: f[2].count("/")):
+        if name is None or ("/" in source and name in seen):
+            continue
+        seen.add(name)
+        matches.append({"name": name, "evidence": f"{source}:{line}"})
     return matches
 
 

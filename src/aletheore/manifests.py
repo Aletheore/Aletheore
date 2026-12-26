@@ -120,8 +120,12 @@ def discover_named_files(repo_path: Path, names: frozenset[str], ignored_paths: 
 
 
 @lru_cache(maxsize=32)
-def _discover(repo_path: Path, ignored_key: tuple[str, ...]) -> dict:
+def _discover(repo_path: Path, ignored_key: tuple[str, ...], project_only: bool = False) -> dict:
     found = _collect_named(repo_path, list(ignored_key), _is_manifest_name)
+    if project_only:  # before the cap, so sample folders cannot use it up
+        from aletheore.scanner.detect import _is_non_project_dir
+
+        found = {d: names for d, names in found.items() if d == "." or not _is_non_project_dir(d)}
     dirs = sorted(found, key=lambda d: ((0, "") if d == "." else (1 + d.count("/"), d)))
     total = len(dirs)
     truncated = total > MAX_MANIFEST_DIRS
@@ -135,7 +139,7 @@ def _discover(repo_path: Path, ignored_key: tuple[str, ...]) -> dict:
     }
 
 
-def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
+def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None, project_only: bool = False) -> dict:
     """{"dirs": [repo-relative dir, "." for the root, shallowest first],
     "files": {dir: [manifest file names]}, "total": int, "truncated": bool}.
 
@@ -144,7 +148,7 @@ def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None) 
     repo_path = Path(repo_path)
     if ignored_paths is None:
         ignored_paths = load_repo_config(repo_path)["ignored_paths"]
-    return _discover(repo_path, tuple(ignored_paths))
+    return _discover(repo_path, tuple(ignored_paths), project_only)
 
 
 def manifest_dir_paths(repo_path: Path, ignored_paths: list[str] | None = None) -> list[tuple[str, Path]]:

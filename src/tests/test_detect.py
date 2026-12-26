@@ -1178,3 +1178,26 @@ def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
     (tmp_path / "src/node_modules/pkg/index.js").write_text("module.exports = 1\n")
     (tmp_path / "src/a.js").write_text("var a = 1;\n")
     assert _scanned_paths(tmp_path) == ["src/a.js"]
+
+
+def test_package_manifests_respect_exclusions_the_cap_and_depth_across_ecosystems(tmp_path, monkeypatch):
+    from aletheore import manifests
+    from aletheore.scanner.detect import detect_frameworks
+
+    for rel, text in {
+        "services/api/requirements.txt": "fastapi==0.1\n",
+        "web/package.json": '{"dependencies": {"express": "1", "fastapi": "2"}}',
+        "services/api/extra/requirements.txt": "express==1\n",
+        "examples/a/requirements.txt": "django\n",
+        "examples/b/requirements.txt": "django\n",
+        "skip/requirements.txt": "flask\n",
+        "skip/pyproject.toml": "[project]\nname='x'\n",
+        ".aletheore.json": '{"ignored_paths": ["skip/requirements.txt"]}',
+    }.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    monkeypatch.setattr(manifests, "MAX_MANIFEST_DIRS", 5)
+    manifests.clear_manifest_cache()
+    found = {f["evidence"].split(":")[0] for f in detect_frameworks(tmp_path)}
+    assert found == {"web/package.json"}
