@@ -8876,6 +8876,29 @@ def test_go_graph_taint_follows_route_parameter_to_cross_file_sql(tmp_path):
     assert finding["path"] == "db/db.go"
 
 
+def test_go_graph_taint_deduplicates_same_sink_reached_from_two_routes(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\n'
+        'func First(itemID string) { db.Run(itemID) }\n'
+        'func Second(itemID string) { db.Run(itemID) }\n',
+        'func Run(value string) { conn.Query("SELECT * FROM items WHERE id=" + value) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [
+            {"file": "api.go", "handler": "First", "path": "/items/{itemID}"},
+            {"file": "api.go", "handler": "Second", "path": "/v2/items/{itemID}"},
+        ],
+    )
+
+    assert skipped == []
+    matching, = [item for item in findings if item["rule_id"] == "go-graph-cross-file-sql-injection"]
+    assert matching["path"] == "db/db.go"
+    assert len(matching["alternate_flow_sources"]) == 1
+
+
 def test_go_graph_taint_resolves_unique_qualified_route_handler_across_files(tmp_path):
     repo = tmp_path
     (repo / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
@@ -8903,17 +8926,21 @@ def test_go_graph_taint_resolves_unique_qualified_route_handler_across_files(tmp
 
 
 @pytest.mark.parametrize(
-    ("filter_expression", "expected"),
+    ("ldap_import", "filter_expression", "expected"),
     [
-        ('"(&(uid=" + value + "))"', True),
-        ('"(&(uid=" + ldap.EscapeFilter(value) + "))"', False),
+        ('"github.com/go-ldap/ldap/v3"', '"(&(uid=" + value + "))"', True),
+        ('"github.com/go-ldap/ldap/v3"', '"(&(uid=" + ldap.EscapeFilter(value) + "))"', False),
+        ('ldaplib "github.com/go-ldap/ldap/v3"', '"(&(uid=" + ldaplib.EscapeFilter(value) + "))"', False),
+        ('"github.com/go-ldap/ldap/v3"', '"(&(uid=" + other.EscapeFilter(value) + "))"', True),
     ],
 )
-def test_go_graph_taint_tracks_cross_file_ldap_filters_and_escape_filter(tmp_path, filter_expression, expected):
+def test_go_graph_taint_tracks_cross_file_ldap_filters_and_escape_filter(
+    tmp_path, ldap_import, filter_expression, expected,
+):
     repo = _go_repo(
         tmp_path,
         'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
-        'import "github.com/go-ldap/ldap/v3"\n'
+        f'import {ldap_import}\n'
         f'func Search(value string) {{ filter := {filter_expression}; '
         'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
     )
@@ -8926,6 +8953,97 @@ def test_go_graph_taint_tracks_cross_file_ldap_filters_and_escape_filter(tmp_pat
     assert skipped == []
     ldap_findings = [item for item in findings if item["cwe"] == ["CWE-90"]]
     assert bool(ldap_findings) is expected
+
+
+def test_go_graph_ldap_candidate_is_added_by_route_reachability_integration(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(value string) { db.Search(value) }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        'func Search(value string) { filter := "(&(uid=" + value + "))"; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
+    )
+    evidence = {"findings": [], "dataflow_paths": []}
+
+    annotate_route_reachable_findings(
+        evidence, [], [{"file": "api.go", "handler": "Handler", "path": "/users/{value}"}],
+        repo, build_call_graph(repo, ["go"]),
+    )
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-90"]]
+    assert finding["rule_id"] == "go-graph-cross-file-ldap-injection"
+
+
+@pytest.mark.parametrize(
+    ("filter_expression", "expected"),
+    [
+        ('"(&(uid=" + value + "))"', True),
+        ('"(&(uid=" + ldap.EscapeFilter(value) + "))"', False),
+    ],
+)
+def test_go_graph_taint_tracks_fiber_handler_closure_header_to_ldap(
+    tmp_path, filter_expression, expected,
+):
+    repo = _go_repo(
+        tmp_path,
+        'import ("github.com/gofiber/fiber/v2"; "example.test/app/db")\n'
+        'func Register(app *fiber.App) { app.Get("/users", Middleware()) }\n'
+        'func Middleware() fiber.Handler { return func(ctx fiber.Ctx) error { '
+        'value := ctx.Get("Authorization"); db.Search(value); return nil } }\n',
+        'import "github.com/go-ldap/ldap/v3"\n'
+        f'func Search(value string) {{ filter := {filter_expression}; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "unknown", "path": "/users", "line": 3, "framework": "fiber"}],
+    )
+
+    assert skipped == []
+    ldap_findings = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    assert bool(ldap_findings) is expected
+    if expected:
+        finding, = ldap_findings
+        assert finding["flow_source"] == {"file": "api.go", "line": 4}
+
+
+@pytest.mark.parametrize(
+    "interface_assertion",
+    ["var _ Searcher = LdapDirectory{}", ""],
+)
+def test_go_graph_taint_expands_interface_dispatch_only_for_asserted_implementation(
+    tmp_path, interface_assertion,
+):
+    repo = tmp_path
+    (repo / "go.mod").write_text("module example.test/app\n\ngo 1.22\n", encoding="utf-8")
+    (repo / "api.go").write_text(
+        'package app\n'
+        'type Searcher interface { Search(string) }\n'
+        'func Handler(value string, service Searcher) { service.Search(value) }\n',
+        encoding="utf-8",
+    )
+    (repo / "ldap.go").write_text(
+        'package app\nimport "github.com/go-ldap/ldap/v3"\n'
+        f'{interface_assertion}\n'
+        'type LdapDirectory struct{}\n'
+        'func (d LdapDirectory) Search(value string) { filter := "(&(uid=" + value + "))"; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/users/{value}", "framework": "fiber"}],
+    )
+
+    assert skipped == []
+    ldap_findings = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    if interface_assertion:
+        finding, = ldap_findings
+        assert finding["path"] == "ldap.go"
+    else:
+        assert ldap_findings == []
 
 
 def test_go_graph_taint_tracks_standard_http_body_read_into_cross_file_sql(tmp_path):

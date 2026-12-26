@@ -36,7 +36,7 @@ from aletheore.static_analysis.graph_taint_flow import (
 )
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
-    is_ldap_filter_sanitizer, is_numeric_sanitizer,
+    is_numeric_sanitizer,
     is_sensitive_request_source, is_path_containment_guard,
     request_source_text,
 )
@@ -60,6 +60,11 @@ _GO_STANDARD_IMPORT_ROOTS = frozenset({
     "runtime", "slices", "sort", "strconv", "strings", "structs", "sync", "syscall", "testing", "text",
     "time", "unicode", "unsafe", "weak",
 })
+
+
+def _go_is_test_path(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    return normalized.endswith("_test.go") or bool({"test", "tests", "testdata"} & set(normalized.casefold().split("/")))
 
 
 def _go_function_name(node, source: bytes) -> str:
@@ -190,8 +195,137 @@ def _go_functions(repo_path: Path):
     return indexed, skipped
 
 
+def _go_fiber_header_source(node, source: bytes) -> bool:
+    """Recognize Fiber's `Ctx.Get` header source only on a typed handler closure."""
+    if node.type != "call_expression" or "github.com/gofiber/fiber" not in source.decode("utf-8", errors="replace"):
+        return False
+    function = node.child_by_field_name("function")
+    if function is None or function.type != "selector_expression":
+        return False
+    field = function.child_by_field_name("field")
+    receiver = function.child_by_field_name("operand")
+    if field is None or _text(source, field) != "Get" or receiver is None:
+        return False
+    receiver_name = _text(source, receiver)
+    ancestor = node.parent
+    while ancestor is not None and ancestor.type not in {"func_literal", "function_literal"}:
+        if ancestor.type in _GO_FUNCTIONS:
+            return False
+        ancestor = ancestor.parent
+    parameters = ancestor.child_by_field_name("parameters") if ancestor is not None else None
+    if parameters is None:
+        return False
+    for parameter in parameters.named_children:
+        if parameter.type != "parameter_declaration":
+            continue
+        names = parameter.children_by_field_name("name")
+        type_node = parameter.child_by_field_name("type")
+        if (
+            type_node is not None
+            and _text(source, type_node).endswith(".Ctx")
+            and any(_text(source, name) == receiver_name for name in names)
+        ):
+            return True
+    return False
+
+
 def _go_is_source(node, source: bytes) -> bool:
-    return request_source_text("go", _text(source, node))
+    return _go_fiber_header_source(node, source) or request_source_text("go", _text(source, node))
+
+
+def _go_request_source_lines(
+    node, function: _Function, before_byte: int, tainted: set[str], seen: frozenset[str] = frozenset(),
+) -> set[int]:
+    if node.type == "call_expression" and _go_is_source(node, function.source):
+        return {node.start_point[0] + 1}
+    if node.type == "identifier":
+        name = _text(function.source, node)
+        if name not in tainted or name in seen:
+            return set()
+        assignments = []
+        for assignment in function.assignments:
+            if assignment.start_byte >= before_byte:
+                break
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            targets = list(left.named_children) if left.type == "expression_list" else [left]
+            if any(target.type == "identifier" and _text(function.source, target) == name for target in targets):
+                assignments.append((assignment, right))
+        if not assignments:
+            return set()
+        assignment, right = assignments[-1]
+        return _go_request_source_lines(
+            right, function, assignment.start_byte, tainted, seen | {name},
+        )
+    return {
+        line
+        for child in node.named_children
+        for line in _go_request_source_lines(child, function, before_byte, tainted, seen)
+    }
+
+
+def _go_is_ldap_filter_sanitized(node, source: bytes) -> bool:
+    if node.type != "call_expression":
+        return False
+    function = node.child_by_field_name("function")
+    if function is None or function.type != "selector_expression":
+        return False
+    field = function.child_by_field_name("field")
+    receiver = function.child_by_field_name("operand")
+    if field is None or _text(source, field) != "EscapeFilter" or receiver is None:
+        return False
+    code = source.decode("utf-8", errors="replace")
+    aliases = set()
+    for match in re.finditer(
+            r"(?:^|[\s(])(?:(?P<alias>[A-Za-z_]\w*)\s+)?['\"]github\.com/go-ldap/ldap(?:/v\d+)?['\"]",
+            code,
+            re.MULTILINE,
+    ):
+        alias = match.group("alias")
+        aliases.add("ldap" if alias in {None, "import"} else alias)
+    return _text(source, receiver) in aliases
+
+
+def _go_ldap_expression_has_unescaped_taint(
+    node, function: _Function, tainted: set[str], before_byte: int, seen: frozenset[str] = frozenset(),
+) -> bool:
+    source = function.source
+    if node.type == "call_expression" and _go_is_ldap_filter_sanitized(node, source):
+        return False
+    if node.type == "identifier":
+        name = _text(source, node)
+        if name not in tainted:
+            return False
+        if name in seen:
+            return True
+        assignments = []
+        for assignment in function.assignments:
+            if assignment.start_byte >= before_byte:
+                break
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            targets = list(left.named_children) if left.type == "expression_list" else [left]
+            if any(target.type == "identifier" and _text(source, target) == name for target in targets):
+                assignments.append((assignment, right))
+        if assignments:
+            _, right = assignments[-1]
+            values = list(right.named_children) if right.type == "expression_list" else [right]
+            if values:
+                value = values[0]
+                return _go_ldap_expression_has_unescaped_taint(
+                    value, function, tainted, assignments[-1][0].start_byte, seen | {name},
+                )
+        return True
+    if node.type == "call_expression" and _go_is_source(node, source):
+        return True
+    return any(
+        _go_ldap_expression_has_unescaped_taint(child, function, tainted, before_byte, seen)
+        for child in node.named_children
+    )
 
 
 def _go_sensitive_request_source(node, source: bytes) -> bool:
@@ -339,12 +473,184 @@ def _go_cross_file_route_endpoints(
     return resolved
 
 
+def _go_route_reachable_source_roots(
+    functions: dict[tuple[str, str], list[_Function]],
+    endpoints: list[dict],
+    edges: list[CallEdge],
+) -> list[_Function]:
+    """Find request-source functions called while registering a Go route or middleware chain."""
+    unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
+    outgoing: dict[tuple[str, str], list[CallEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault((edge.caller_file, edge.caller), []).append(edge)
+    registration_owners: dict[tuple[str, str], _Function] = {}
+    for endpoint in endpoints:
+        if not isinstance(endpoint, dict):
+            continue
+        route_file, line = endpoint.get("file"), endpoint.get("line")
+        if not isinstance(route_file, str) or _go_is_test_path(route_file) or not isinstance(line, int):
+            continue
+        for function in unique.values():
+            if (
+                function.path == route_file
+                and function.node.start_point[0] + 1 <= line <= function.node.end_point[0] + 1
+            ):
+                registration_owners[function.key] = function
+                break
+
+    roots: dict[tuple[str, str], _Function] = {}
+    for owner in registration_owners.values():
+        pending = [owner]
+        seen = {owner.key}
+        while pending and len(seen) <= _MAX_FLOW_STATES:
+            current = pending.pop()
+            for edge in outgoing.get(current.key, ()):
+                target = unique.get((edge.callee_file, edge.callee))
+                if (
+                    target is None
+                    or _go_is_test_path(target.path)
+                    or target.line != edge.callee_line
+                    or target.key in seen
+                ):
+                    continue
+                seen.add(target.key)
+                body = target.node.child_by_field_name("body")
+                has_request_source = body is not None and any(
+                    node.type in {"call_expression", "selector_expression", "index_expression"}
+                    and _go_is_source(node, target.source)
+                    for node in _walk(body)
+                )
+                if has_request_source:
+                    roots[target.key] = target
+                pending.append(target)
+    return list(roots.values())
+
+
+def _go_interface_dispatch_edges(
+    repo_path: Path,
+    edges: list[CallEdge],
+    functions: dict[tuple[str, str], list[_Function]],
+) -> list[CallEdge]:
+    """Expand resolved Go interface calls to same-package methods with that interface method."""
+    methods_by_directory_and_name: dict[tuple[str, str], dict[tuple[str, str], _Function]] = {}
+    for values in functions.values():
+        for function in values:
+            method = function.name.rsplit(".", 1)[-1]
+            key = (str(Path(function.path).parent), method)
+            methods_by_directory_and_name.setdefault(key, {})[function.key] = function
+
+    interface_method_cache: dict[tuple[str, str, str], bool] = {}
+    implementer_cache: dict[tuple[str, str], set[str]] = {}
+    dispatch: list[CallEdge] = []
+    seen: set[tuple[str, str, int, str, str]] = set()
+    for edge in edges:
+        if "." not in edge.callee:
+            continue
+        interface_name, method_name = edge.callee.rsplit(".", 1)
+        interface_file = edge.callee_file
+        cache_key = (interface_file, interface_name, method_name)
+        declares_method = interface_method_cache.get(cache_key)
+        if declares_method is None:
+            source = read_bytes_or_none(repo_path / interface_file)
+            declares_method = False
+            if source is not None:
+                tree = Parser(Language(go.language())).parse(source)
+                for node in _walk(tree.root_node):
+                    if node.type != "type_definition":
+                        continue
+                    name = node.child_by_field_name("name")
+                    type_node = node.child_by_field_name("type")
+                    if name is None or type_node is None or _text(source, name) != interface_name:
+                        continue
+                    if type_node.type != "interface_type":
+                        continue
+                    declares_method = any(
+                        member.type == "method_elem"
+                        and (member_name := member.child_by_field_name("name")) is not None
+                        and _text(source, member_name) == method_name
+                        for member in _walk(type_node)
+                    )
+                    break
+            interface_method_cache[cache_key] = declares_method
+        if not declares_method:
+            continue
+        directory = str(Path(interface_file).parent)
+        implementer_key = (directory, interface_name)
+        implementers = implementer_cache.get(implementer_key)
+        if implementers is None:
+            implementers = set()
+            package_dir = repo_path / directory
+            try:
+                package_files = sorted(package_dir.glob("*.go"))
+            except OSError:
+                package_files = []
+            interface_pattern = re.escape(interface_name.encode())
+            assertion = re.compile(
+                rb"\b_\s+" + interface_pattern + rb"\s*=\s*&?\s*([A-Za-z_]\w*)\s*\{",
+            )
+            for package_file in package_files:
+                source = read_bytes_or_none(package_file)
+                if source is None:
+                    continue
+                implementers.update(match.group(1).decode("utf-8", errors="replace") for match in assertion.finditer(source))
+            implementer_cache[implementer_key] = implementers
+        candidates = methods_by_directory_and_name.get((directory, method_name), {})
+        for target in candidates.values():
+            receiver = target.name.rsplit(".", 1)[0] if "." in target.name else ""
+            if receiver not in implementers:
+                continue
+            key = (edge.caller_file, edge.caller, edge.line, target.path, target.name)
+            if key in seen or target.name == edge.callee:
+                continue
+            seen.add(key)
+            dispatch.append(CallEdge(
+                edge.caller_file, edge.caller, edge.line,
+                target.path, target.name, "inferred", target.line, edge.col,
+            ))
+    return dispatch
+
+
+def _go_first_hop_request_source_line(
+    root: _Function,
+    hops: tuple[dict, ...],
+    outgoing: dict[tuple[str, str], list[CallEdge]],
+    functions: dict[tuple[str, str], _Function],
+    flow: Flow,
+    model: ClassModel,
+    seeds: set[str],
+) -> int | None:
+    first_hop = next((hop for hop in hops if hop.get("file") == root.path), None)
+    if first_hop is None:
+        return None
+    for edge in outgoing.get(root.key, ()):
+        if edge.line != first_hop.get("line") or edge.callee != first_hop.get("callee"):
+            continue
+        target = functions.get((edge.callee_file, edge.callee))
+        if target is None or target.line != edge.callee_line:
+            continue
+        call = _go_edge_call(root, edge)
+        if call is None:
+            continue
+        fx = flow.effects(root, model)
+        tainted = _go_tainted_names_at(root, set(seeds), call.start_byte, fx)
+        bound = flow.bind(root, call, target)
+        source_lines = {
+            line
+            for argument in bound.values()
+            if fx.flows(argument, tainted)
+            for line in _go_request_source_lines(argument, root, call.start_byte, tainted)
+        }
+        if source_lines:
+            return min(source_lines)
+    return None
+
+
 def _go_is_sanitized(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
     function = node.child_by_field_name("function")
     name = _text(source, function).rsplit(".", 1)[-1]
-    return is_numeric_sanitizer("go", name) or is_ldap_filter_sanitizer("go", name)
+    return is_numeric_sanitizer("go", name)
 
 
 def _go_is_html_sanitized(node, source: bytes) -> bool:
@@ -1025,10 +1331,8 @@ def _go_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
     if len(args) <= 6:
         return False
     filter_value = args[6]
-    if _go_is_sanitized(filter_value, function.source):
-        return False
-    return _go_is_source(filter_value, function.source) or _contains_identifier(
-        filter_value, function.source, tainted,
+    return _go_is_source(filter_value, function.source) or _go_ldap_expression_has_unescaped_taint(
+        filter_value, function, tainted, call.start_byte,
     )
 
 
@@ -1077,7 +1381,7 @@ def _go_is_open_redirect_sink(function: _Function, call, tainted: set[str]) -> b
 
 # -- return-value and alias flow adapter ---------------------------------------
 
-_GO_SCOPE_BOUNDARIES = {"function_declaration", "method_declaration", "func_literal"}
+_GO_SCOPE_BOUNDARIES = {"function_declaration", "method_declaration", "func_literal", "function_literal"}
 _GO_MUTATORS = frozenset({
     "WriteString", "Write", "WriteByte", "WriteRune", "Add", "Set", "Push", "Append", "Store", "Put",
     "Insert", "PushBack", "PushFront", "AddQuery",
@@ -1389,6 +1693,9 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     if len(edges) > _MAX_CALL_EDGES:
         return [], [{"reason": f"Go graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit"}]
     functions, skipped = _go_functions(repo_path)
+    edges = [*edges, *_go_interface_dispatch_edges(repo_path, edges, functions)]
+    if len(edges) > _MAX_CALL_EDGES:
+        return [], [{"reason": f"Go graph-taint pass exceeded its {_MAX_CALL_EDGES}-edge limit after interface dispatch expansion"}]
     unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
     outgoing: dict[tuple[str, str], list[CallEdge]] = {}
     for edge in edges:
@@ -1402,11 +1709,20 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
     flow = Flow(_GO_ADAPTER, unique, outgoing, models)
     attach_inferred(flow, call_graph)
     findings: list[dict] = []
-    seen = set()
+    seen: dict[tuple[str, int, str], int] = {}
     states_seen = set()
-    route_endpoints = _route_endpoint_index(endpoints)
-    cross_file_route_endpoints = _go_cross_file_route_endpoints(functions, endpoints)
-    for root in _route_functions(functions, endpoints):
+    production_endpoints = [
+        endpoint for endpoint in endpoints
+        if isinstance(endpoint, dict)
+        and isinstance(endpoint.get("file"), str)
+        and not _go_is_test_path(endpoint["file"])
+    ]
+    route_endpoints = _route_endpoint_index(production_endpoints)
+    cross_file_route_endpoints = _go_cross_file_route_endpoints(functions, production_endpoints)
+    route_roots = _route_functions(functions, production_endpoints)
+    route_roots.extend(_go_route_reachable_source_roots(functions, production_endpoints, edges))
+    roots_by_key = {root.key: root for root in route_roots}
+    for root in roots_by_key.values():
         body = root.node.child_by_field_name("body")
         sources = [node for node in _walk(body) if node.type in {"call_expression", "selector_expression", "index_expression"} and _go_is_source(node, root.source)] if body is not None else []
         sensitive_sources = [
@@ -1489,6 +1805,13 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                     if sensitive_log_flow:
                         candidate_source_file = root.path
                         candidate_source_line = sensitive_source_line
+                    elif sources:
+                        resolved_source_line = _go_first_hop_request_source_line(
+                            root, hops, outgoing, unique, flow, models["general"], set(seeds),
+                        )
+                        if resolved_source_line is not None:
+                            candidate_source_file = root.path
+                            candidate_source_line = resolved_source_line
                     rule_id = (
                         "go-graph-sensitive-data-in-logs" if sensitive_log_flow else
                         "go-graph-cors-origin-reflection" if cors_flow else
@@ -1502,10 +1825,20 @@ def find_go_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | None, 
                         ("go-graph-cross-file-ldap-injection" if cross_file else "go-graph-route-ldap-injection") if ldap_flow else
                         ("go-graph-cross-file-sql-injection" if cross_file else "go-graph-route-sql-injection")
                     )
-                    identity = (current.path, line, root.path, source_line, rule_id)
+                    identity = (current.path, line, rule_id)
                     if identity in seen:
+                        existing = findings[seen[identity]]
+                        alternate = {
+                            "file": candidate_source_file,
+                            "line": candidate_source_line,
+                            "hops": [] if cors_flow else list(hops),
+                        }
+                        sources_for_finding = existing.setdefault("alternate_flow_sources", [])
+                        primary = existing.get("flow_source")
+                        if alternate != {"file": primary.get("file"), "line": primary.get("line"), "hops": existing.get("flow_hops", [])} and alternate not in sources_for_finding:
+                            sources_for_finding.append(alternate)
                         continue
-                    seen.add(identity)
+                    seen[identity] = len(findings)
                     guard = guard_annotation("go", flow, root, hops, current, sink, set(tainted | html_tainted | path_tainted), rule_id)
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
