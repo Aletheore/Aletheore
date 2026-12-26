@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import ipaddress
 import json
+import re
 import socket
 import threading
 import zlib
@@ -83,6 +84,9 @@ def _read_chunked(handler: BaseHTTPRequestHandler) -> bytes:
         out += chunk
 
 
+_NUL_PADDING = re.compile(rb"\x00*")
+
+
 def _decompress_gzip(data: bytes) -> bytes:
     """Decompress one or more concatenated gzip members up to MAX_BODY_BYTES."""
     out = bytearray()
@@ -101,8 +105,7 @@ def _decompress_gzip(data: bytes) -> bytes:
             if len(out) > MAX_BODY_BYTES or decoder.unconsumed_tail:
                 raise OverflowError("decompressed body too large")
         pos -= len(decoder.unused_data)
-        while pos < len(view) and view[pos] == 0:  # zero padding after a complete member
-            pos += 1
+        pos = _NUL_PADDING.match(view, pos).end()  # zero padding after a complete member; no Python loop per byte
     return bytes(out)
 
 
