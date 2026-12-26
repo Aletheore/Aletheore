@@ -226,3 +226,25 @@ def test_multiline_otlp_json_with_utf8_bom_is_decoded(tmp_path):
     assert len(spans) == 1
     assert spans[0].method == "GET" and spans[0].route == "/ok"
     assert report.unreadable_files == []
+
+
+def test_malformed_otlp_structures_and_non_string_code_function_are_safe(tmp_path):
+    f = tmp_path / "malformed.json"
+    doc = {
+        "resourceSpans": [
+            "bad",
+            {"resource": "bad", "scopeSpans": "bad"},
+            {"resource": {"attributes": []}, "scopeSpans": [
+                "bad",
+                {"scope": 123, "spans": "bad"},
+                {"scope": {"name": "ok"}, "spans": [
+                    _span({"http.method": S("GET"), "http.status_code": {"boolValue": True}, "code.function.name": {"boolValue": True}}),
+                ]},
+            ]},
+        ]
+    }
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    (span,) = read_spans([f])
+    assert span.method == "GET"
+    assert span.status is None
+    assert span.code_function == "True"
