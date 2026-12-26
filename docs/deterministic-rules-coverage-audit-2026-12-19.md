@@ -8884,3 +8884,9 @@ filters are modeled.
 - Native Java path taint suppresses a candidate only when a typed `Path` is built by normalizing `root.resolve(input)`, and a fail-closed `startsWith(root)` check dominates the sink. Both supported forms are covered: reject non-contained paths before the sink, or put the sink inside the checked branch and exit the alternative.
 - The root must be untainted, and neither root nor candidate may be reassigned between construction and sink. Missing normalization, non-dominating checks, and overwrites remain findings.
 - Java graph/path regressions: **46 passed**; Ruff and Python compilation passed. This bounded proof does not model symlink races, filesystem mount changes, or checks hidden in helper methods.
+
+### Kotlin path containment proof (2026-12-26)
+
+- Native Kotlin path taint now suppresses a candidate only when a typed `Path` is built by normalizing `root.resolve(input)`, and a fail-closed `startsWith(root)` check dominates the sink. It supports both a rejecting guard before the sink and a sink inside the checked branch with a terminal alternative.
+- Root taint and candidate/root reassignment prevent suppression. Missing normalization and non-dominating checks remain findings.
+- Five new Kotlin graph regressions passed, covering both safe branch forms and unsafe normalization, dominance, and overwrite controls. Ruff and Python compilation passed. Symlink races, filesystem changes, helper-hidden checks, and untyped/custom path abstractions remain outside this bounded proof.

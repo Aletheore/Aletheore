@@ -420,6 +420,135 @@ def _kotlin_path_tainted_names_at(function: _Function, seeds: set[str], before_b
     return names
 
 
+def _kotlin_assignment_name_value(statement, source: bytes):
+    if statement.type == "property_declaration":
+        declaration = next((item for item in statement.named_children if item.type == "variable_declaration"), None)
+        name = next((item for item in declaration.named_children if item.type == "identifier"), None) if declaration is not None else None
+        value = next((item for item in statement.named_children if item.type in {"call_expression", "navigation_expression", "identifier"}), None)
+        return (_text(source, name) if name is not None else None), value
+    if statement.type == "assignment":
+        left = statement.child_by_field_name("left") or (statement.named_children[0] if statement.named_children else None)
+        right = statement.child_by_field_name("right") or (statement.named_children[-1] if len(statement.named_children) > 1 else None)
+        return (_text(source, left) if left is not None and left.type == "identifier" else None), right
+    return None, None
+
+
+def _kotlin_declares_path(function: _Function, name: str) -> bool:
+    parameters = next((item for item in function.node.children if item.type == "function_value_parameters"), None)
+    if parameters is not None:
+        for parameter in parameters.named_children:
+            identifiers = [item for item in _walk(parameter) if item.type == "identifier"]
+            types = [item for item in _walk(parameter) if item.type == "user_type"]
+            if identifiers and _text(function.source, identifiers[0]) == name and types:
+                if _text(function.source, types[-1]).rsplit(".", 1)[-1] == "Path":
+                    return True
+    for statement in function.assignments:
+        if statement.type != "property_declaration":
+            continue
+        declaration = next((item for item in statement.named_children if item.type == "variable_declaration"), None)
+        if declaration is None:
+            continue
+        identifiers = [item for item in _walk(declaration) if item.type == "identifier"]
+        types = [item for item in _walk(declaration) if item.type == "user_type"]
+        if identifiers and _text(function.source, identifiers[0]) == name and types:
+            if _text(function.source, types[-1]).rsplit(".", 1)[-1] == "Path":
+                return True
+    return False
+
+
+def _kotlin_path_has_containment_guard(function: _Function, candidate_name: str, sink, tainted: set[str]) -> bool:
+    def terminal_exit(branch) -> bool:
+        if branch is None:
+            return False
+        if branch.type in {"throw_expression", "return_expression"}:
+            return True
+        if branch.type == "block" and branch.named_children:
+            return terminal_exit(branch.named_children[-1])
+        return False
+
+    def within(node, ancestor) -> bool:
+        current = node
+        while current is not None:
+            if current.start_byte == ancestor.start_byte and current.end_byte == ancestor.end_byte:
+                return True
+            current = current.parent
+        return False
+
+    definitions = []
+    for statement in function.assignments:
+        name, value = _kotlin_assignment_name_value(statement, function.source)
+        if name == candidate_name and value is not None:
+            definitions.append((statement.start_byte, value))
+    for control in _walk_kotlin_scope(function.node):
+        if control.type != "if_expression" or control.start_byte >= sink.start_byte:
+            continue
+        children = control.named_children
+        if len(children) < 2:
+            continue
+        condition, consequence = children[0], children[1]
+        condition_text = re.sub(r"\s+", "", _text(function.source, condition))
+        match = re.fullmatch(r"(!?)([A-Za-z_$][\w$]*)\.startsWith\(([A-Za-z_$][\w$]*)\)", condition_text)
+        if match is None:
+            continue
+        negated, checked_name, root_name = match.groups()
+        if checked_name != candidate_name or root_name in tainted or not _kotlin_declares_path(function, root_name):
+            continue
+        alternative = children[2] if len(children) > 2 else None
+        if negated:
+            if not terminal_exit(consequence):
+                continue
+            container = control.parent
+            if (
+                container is None
+                or container.type != "block"
+                or not container.start_byte <= sink.start_byte < container.end_byte
+                or control.end_byte >= sink.start_byte
+            ):
+                continue
+        else:
+            if not terminal_exit(alternative) or not within(sink, consequence):
+                continue
+        prior = [(offset, value) for offset, value in definitions if offset < control.start_byte]
+        if not prior:
+            continue
+        definition_start, value = max(prior, key=lambda item: item[0])
+        if value.type != "call_expression" or _kotlin_call_name(value, function.source) != "normalize":
+            continue
+        resolve_calls = [
+            item for item in _walk(value)
+            if item.type == "call_expression" and _kotlin_call_name(item, function.source) == "resolve"
+        ]
+        if not resolve_calls:
+            continue
+        resolve_function = resolve_calls[0].child_by_field_name("function") or resolve_calls[0].named_children[0]
+        receiver = resolve_function.named_children[0] if resolve_function.type == "navigation_expression" and resolve_function.named_children else None
+        if receiver is None or receiver.type != "identifier" or _text(function.source, receiver) != root_name:
+            continue
+        resolve_arguments = _kotlin_arguments(resolve_calls[0])
+        if not resolve_arguments or _kotlin_is_source(receiver, function.source):
+            continue
+        changed = False
+        for statement in function.assignments:
+            if statement.start_byte <= definition_start or statement.start_byte >= sink.start_byte:
+                continue
+            name, _value = _kotlin_assignment_name_value(statement, function.source)
+            if name in {candidate_name, root_name}:
+                changed = True
+                break
+        if not changed:
+            return True
+    return False
+
+
+def _kotlin_path_expr_is_tainted(function: _Function, path, tainted: set[str], sink) -> bool:
+    for node in _walk(path):
+        if node.type == "identifier":
+            name = _text(function.source, node)
+            if name in tainted and not _kotlin_path_has_containment_guard(function, name, sink, tainted):
+                return True
+    return False
+
+
 def _kotlin_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
     function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
     qualified = _text(function.source, function_node).casefold()
@@ -452,7 +581,7 @@ def _kotlin_is_path_sink(function: _Function, call, tainted: set[str]) -> bool:
             paths = args[:1]
         return any(
             not _kotlin_is_path_sanitizer(path, function.source)
-            and (_kotlin_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
+            and (_kotlin_is_source(path, function.source) or _kotlin_path_expr_is_tainted(function, path, tainted, call))
             for path in paths
         )
     if name in {"readText", "readBytes", "writeText", "writeBytes", "delete", "deleteRecursively", "exists"}:
