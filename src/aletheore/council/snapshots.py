@@ -18,6 +18,7 @@ from .state import Area, Plan, Projector, RoomState, TaskState, Verdict, project
 from .store import read_all
 
 SNAPSHOT_EVERY = 1000  # events between snapshots
+_MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 
 
 def state_to_json(state: RoomState) -> dict:
@@ -55,10 +56,11 @@ def read_snapshot(e: Event, host: str) -> tuple[int, RoomState] | None:
         if e.type is not EventType.SYSTEM or not isinstance(b, dict) or b.get("subtype") != "snapshot" or e.sender_participant != host:
             return None
         covers = b["covers_seq"]
-        if not isinstance(covers, int) or covers < 0 or covers >= e.seq:
+        if isinstance(covers, bool) or not isinstance(covers, int) or covers < 0 or covers >= e.seq:
             return None  # a snapshot cannot cover events that come after it
-        raw = zlib.decompress(base64.b64decode(b["state_z"]), wbits=15, bufsize=1 << 20)
-        if len(raw) > 32 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != b["hash"]:
+        d = zlib.decompressobj(wbits=15)
+        raw = d.decompress(base64.b64decode(b["state_z"]), _MAX_SNAPSHOT_BYTES + 1)
+        if d.unconsumed_tail or d.unused_data or not d.eof or len(raw) > _MAX_SNAPSHOT_BYTES or hashlib.sha256(raw).hexdigest() != b["hash"]:
             return None
         state = state_from_json(json.loads(raw))
         if state.host != host:
