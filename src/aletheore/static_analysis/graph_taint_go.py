@@ -569,22 +569,31 @@ def _go_path_has_containment_guard(function: _Function, value_name: str, sink, t
         if condition is None:
             continue
         normalized = re.sub(r"\s+", "", _text(function.source, condition))
-        match = re.fullmatch(r"!([A-Za-z_]\w*)\.IsLocal\(([A-Za-z_]\w*)\)", normalized)
+        match = re.fullmatch(r"(!?)([A-Za-z_]\w*)\.IsLocal\(([A-Za-z_]\w*)\)", normalized)
         if match is None:
             continue
-        package_name, checked_name = match.groups()
+        negated, package_name, checked_name = match.groups()
         if checked_name != value_name or not _go_imported_filepath_is_local(function, package_name):
             continue
         consequence = control.child_by_field_name("body")
-        if not _go_go_block_terminates(function, consequence):
-            continue
-        container = control.parent
-        if (
-            container is None or container.type != "block"
-            or not container.start_byte <= sink.start_byte < container.end_byte
-            or control.end_byte >= sink.start_byte
-        ):
-            continue
+        if negated:
+            if not _go_go_block_terminates(function, consequence):
+                continue
+            container = control.parent
+            if (
+                container is None or container.type != "block"
+                or not container.start_byte <= sink.start_byte < container.end_byte
+                or control.end_byte >= sink.start_byte
+            ):
+                continue
+        else:
+            cursor = sink
+            while cursor is not None and not (
+                cursor.start_byte == consequence.start_byte and cursor.end_byte == consequence.end_byte
+            ):
+                cursor = cursor.parent
+            if cursor is None:
+                continue
         established = set(function.parameters)
         for assignment in function.assignments:
             if assignment.start_byte >= control.start_byte:
@@ -598,7 +607,7 @@ def _go_path_has_containment_guard(function: _Function, value_name: str, sink, t
                 )
         changed = False
         for assignment in function.assignments:
-            if assignment.start_byte <= control.end_byte or assignment.start_byte >= sink.start_byte:
+            if assignment.start_byte <= condition.end_byte or assignment.start_byte >= sink.start_byte:
                 continue
             left = assignment.child_by_field_name("left")
             if left is not None and any(

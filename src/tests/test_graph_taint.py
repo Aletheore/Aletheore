@@ -9542,6 +9542,34 @@ def test_go_graph_path_flow_does_not_trust_is_local_on_another_value(tmp_path):
     ]
 
 
+def test_go_graph_path_flow_accepts_sink_inside_is_local_success_branch(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\n'
+        'func Read(name string) { if filepath.IsLocal(name) { full := filepath.Join("/srv/files", name); os.ReadFile(full) } }\n',
+    )
+    findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
+    assert skipped == []
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+
+def test_go_graph_path_flow_keeps_is_local_success_guard_outside_branch_tainted(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\n'
+        'func Read(name string) { if filepath.IsLocal(name) { _ = name }; full := filepath.Join("/srv/files", name); os.ReadFile(full) }\n',
+    )
+    findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
+    assert skipped == []
+    assert [item["rule_id"] for item in findings if item.get("cwe") == ["CWE-22"]] == [
+        "go-graph-cross-file-path-traversal",
+    ]
+
+
 def test_go_graph_path_flow_keeps_non_dominating_is_local_check_tainted(tmp_path):
     repo = _go_repo(
         tmp_path,
