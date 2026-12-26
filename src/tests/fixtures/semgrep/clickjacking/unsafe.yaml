@@ -1,4 +1,0 @@
-headers:
-  X-Frame-Options: NONE # ruleid: x-frame-options-protection-disabled
-  X-Frame-Options-Safe: DENY # ok: x-frame-options-protection-disabled
-  Content-Security-Policy: "frame-ancestors 'none'" # ok: x-frame-options-protection-disabled

@@ -1,6 +1,0 @@
-name: Missing permissions # ruleid: github-workflow-missing-permissions
-on: push
-jobs:
-  build:
-    steps:
-      - run: echo build

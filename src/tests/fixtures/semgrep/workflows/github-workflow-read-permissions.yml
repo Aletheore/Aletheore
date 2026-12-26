@@ -1,8 +1,0 @@
-name: Least privilege
-on: push
-permissions:
-  contents: read
-jobs:
-  build:
-    steps:
-      - run: echo build

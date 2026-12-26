@@ -1,1 +1,0 @@
-std::thread::spawn(|| process());

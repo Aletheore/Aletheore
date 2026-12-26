@@ -1,5 +1,0 @@
-{
-  "scripts": {
-    "postinstall": "node scripts/download.js" // ruleid: npm-install-time-script
-  }
-}

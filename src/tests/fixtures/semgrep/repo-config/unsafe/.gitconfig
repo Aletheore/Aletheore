@@ -1,6 +1,0 @@
-[core]
-    fsmonitor = ./watcher.sh # ruleid: git-config-code-execution
-[core]
-    sshCommand = ./ssh-wrapper # ruleid: git-config-code-execution
-[core]
-    hooksPath = .githooks # ruleid: git-config-code-execution

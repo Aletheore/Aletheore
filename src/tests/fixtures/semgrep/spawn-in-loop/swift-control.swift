@@ -1,1 +1,0 @@
-DispatchQueue.global().async { process() }

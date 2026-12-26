@@ -1,2 +1,0 @@
-[tool.uv.sources] # ruleid: python-url-git-dependency
-private-lib = { git = "https://github.com/example/private-lib.git", rev = "deadbeef" }

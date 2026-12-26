@@ -3668,6 +3668,17 @@ def _c_models(index: dict[tuple[str, str], dict]) -> dict[str, ClassModel]:
     return {"general": _c_model(index), "sensitive": sensitive, "html": _c_html_model(index)}
 
 
+def _c_origin_model(index: dict[tuple[str, str], dict]) -> ClassModel:
+    """Track only the HTTP Origin header, including values returned by helpers."""
+    def names_at(function, seeds, before_byte=None, fx=None):
+        return _tainted_names(index[function.key], seeds, before_byte, None, fx)
+
+    def is_origin_source(node, source: bytes) -> bool:
+        return _c_is_origin_source(_text(source, node))
+
+    return ClassModel("request_origin", names_at, is_origin_source, _contains_base, lambda _node, _source: False)
+
+
 def _c_html_response_header_before(function: dict, sink) -> bool:
     """Return the latest statically visible CGI Content-Type before ``sink``."""
     source = function["source"]
@@ -4017,6 +4028,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
         )
     models = _c_models(unique)
     models["path"] = _c_path_model(unique)
+    models["request_origin"] = _c_origin_model(unique)
     model = models["general"]
     by_fn = {value["fn"].key: value["fn"] for value in unique.values()}
     flow = Flow(_C_ADAPTER, by_fn, outgoing, models)
@@ -4063,7 +4075,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                 continue
             flow_source_file = returned_sources[0].source_file or root["path"]
             source_line = returned_sources[0].source_line
-        root_origin_names = _c_origin_names(root)
+        root_origin_fx = flow.effects(root["fn"], models["request_origin"])
+        root_origin_names = _tainted_names(root, set(), None, None, root_origin_fx)
         pending: list[
             tuple[dict, frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]
         ] = [

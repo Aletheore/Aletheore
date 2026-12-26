@@ -8725,3 +8725,16 @@ deterministic Semgrep suite.
   C/C++ web frameworks, or prove branch-sensitive allowlist dominance.
   Findings remain review candidates, not confirmed vulnerabilities or
   held-out precision results.
+
+
+### C/C++ credentialed CORS Origin helper-return flow (2026-12-26)
+
+- The native C/C++ graph now also follows a request `Origin` returned from a
+  resolved helper into a later helper that writes
+  `Access-Control-Allow-Origin`, when the same response enables credentials.
+  A dedicated source model distinguishes the actual header from query/form
+  values, even when both are returned through the same call graph.
+- Positive and quiet controls cover libmicrohttpd C and Crow C++ APIs. The
+  CLI dataflow checks require resolved helper hops with complete argument
+  bindings. Findings remain LOW/INFO candidates; this does not prove response
+  emission or branch-sensitive allowlist dominance.

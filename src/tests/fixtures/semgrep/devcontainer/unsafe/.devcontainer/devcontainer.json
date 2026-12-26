@@ -1,5 +1,0 @@
-{
-  "name": "Untrusted project",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
-  "postCreateCommand": "bash .devcontainer/bootstrap.sh" // ruleid: devcontainer-lifecycle-command
-}

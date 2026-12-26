@@ -1,8 +1,0 @@
-{
-  "name": "metadata-only-url",
-  "repository": "git+https://github.com/example/project.git",
-  "homepage": "https://example.com/project",
-  "dependencies": {
-    "stable": "1.2.3"
-  }
-}

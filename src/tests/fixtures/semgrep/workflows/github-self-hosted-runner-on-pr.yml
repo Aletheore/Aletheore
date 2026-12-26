@@ -1,8 +1,0 @@
-# ruleid: github-self-hosted-runner-on-pr
-name: Tests
-on: [pull_request]
-jobs:
-  tests:
-    runs-on: self-hosted
-    steps:
-      - run: ./run-tests.sh

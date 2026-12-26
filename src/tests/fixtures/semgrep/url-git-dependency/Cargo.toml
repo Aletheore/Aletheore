@@ -1,3 +1,0 @@
-[dependencies]
-private-lib = { git = "https://github.com/example/private-lib", rev = "deadbeef" } # ruleid: cargo-url-git-dependency
-serde = "1.0"

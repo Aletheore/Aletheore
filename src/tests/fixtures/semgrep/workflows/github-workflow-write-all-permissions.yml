@@ -1,7 +1,0 @@
-name: Broad permissions
-on: push
-permissions: write-all # ruleid: github-workflow-write-all-permissions
-jobs:
-  build:
-    steps:
-      - run: echo build

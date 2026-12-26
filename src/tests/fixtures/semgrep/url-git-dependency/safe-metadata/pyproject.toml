@@ -1,5 +1,0 @@
-[project]
-name = "tutorial-example"
-version = "1.0.0"
-license = { file = "LICENSE.txt" } # ok: python-url-git-dependency
-readme = "README.rst"

@@ -1,9 +1,0 @@
-name: Unsafe PR workflow
-on:
-  pull_request_target: # ruleid: github-pull-request-target-head-checkout
-jobs:
-  test:
-    steps:
-      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}

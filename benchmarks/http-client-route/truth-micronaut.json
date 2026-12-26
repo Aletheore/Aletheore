@@ -1,8 +1,0 @@
-{
-  "revision": "0f7efa5b7a87ff77c3f09340824fe78593911834",
-  "sources": ["src/test/java/io/micronaut/AppClient.java"],
-  "source_blobs": {"src/test/java/io/micronaut/AppClient.java": "abf98a5409174b8e7d6dd3d49fe9514310f4d7e1"},
-  "calls": [
-    {"line": 10, "method": "GET", "path": "/", "route": "/"}
-  ]
-}

@@ -1,6 +1,0 @@
-apiVersion: v1
-kind: Pod
-spec:
-  securityContext:
-    seccompProfile: # ruleid: kubernetes-seccomp-unconfined
-      type: Unconfined

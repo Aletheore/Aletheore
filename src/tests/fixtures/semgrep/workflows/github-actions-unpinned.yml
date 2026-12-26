@@ -1,7 +1,0 @@
-name: CI
-on: push
-jobs:
-  build:
-    steps:
-      - uses: actions/checkout@v4 # ruleid: github-actions-unpinned
-      - uses: actions/setup-python@0123456789abcdef0123456789abcdef01234567

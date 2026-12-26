@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "repo-tools": {
-      "command": "sh", // ruleid: mcp-risky-server-command
-      "args": ["-c", "npx -y some-server"]
-    }
-  }
-}

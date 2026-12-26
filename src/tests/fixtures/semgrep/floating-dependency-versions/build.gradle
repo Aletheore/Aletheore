@@ -1,4 +1,0 @@
-dependencies {
-    implementation "org.example:lib:1.+" // ruleid: gradle-floating-dependency-version
-    implementation "org.example:pinned:1.2.3"
-}

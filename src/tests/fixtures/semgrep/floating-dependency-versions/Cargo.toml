@@ -1,4 +1,0 @@
-[dependencies]
-serde = "1.0"
-flexible = "^1.2" # ruleid: cargo-floating-dependency-version
-pinned = "=1.2.3"

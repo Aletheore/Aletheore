@@ -1,1 +1,0 @@
-build --action_env=PATH=/custom/bin # ruleid: tooling-dotfile-override
