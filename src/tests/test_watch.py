@@ -99,6 +99,51 @@ def test_a_move_records_both_ends(tmp_path):
     assert {path.name for path in batch} == {"old.py", "new.py"}
 
 
+def _git_files(repo, *names):
+    from aletheore.scanner.detect import git_visible_paths
+
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    for name in names:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x = 1\n")
+    git_visible_paths.cache_clear()
+
+
+def test_a_source_folder_named_like_build_output_is_watched_as_the_scan_reads_it(tmp_path):
+    from aletheore.watch import _watchable_top_level_dirs
+
+    _git_files(tmp_path, "build/tasks.py", "pkg/release/notes.py", "dist/bundle.js", "src/out/gen.py", "app.py")
+    (tmp_path / ".gitignore").write_text("/dist/\nsrc/out/\n")
+    source, output = ["build/tasks.py", "pkg/release/notes.py"], ["dist/bundle.js", "src/out/gen.py"]
+    assert [_is_relevant(tmp_path, tmp_path / f) for f in source] == [True, True]
+    assert [_is_relevant(tmp_path, tmp_path / f) for f in output] == [False, False]
+    assert {p.name for p in _current_mtimes(tmp_path)} == {"tasks.py", "notes.py", "app.py"}
+    assert {p.name for p in _watchable_top_level_dirs(tmp_path)} == {"build", "pkg", "src"}
+
+
+def test_without_git_a_build_folder_counts_as_source_only_inside_a_source_tree(tmp_path):
+    for name in ("build/out.py", "src/pkg/build/step.py", "src/setup.py", "src/build/lib.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    found = {p.relative_to(tmp_path.resolve()).as_posix() for p in _current_mtimes(tmp_path)}
+    assert found == {"src/pkg/build/step.py", "src/setup.py"}
+    assert _is_relevant(tmp_path, tmp_path / "src/pkg/build/step.py")
+    assert not _is_relevant(tmp_path, tmp_path / "src/build/lib.py")
+    assert not _is_relevant(tmp_path, tmp_path / "build/out.py")
+
+
+@pytest.mark.parametrize("name, relevant", [
+    ("requirements.txt", True), ("backend/pyproject.toml", True), ("web/package.json", True), ("go.mod", True),
+    ("App/App.csproj", True), ("node_modules/x/package.json", False), ("package-lock.json", False), ("notes.txt", False),
+])
+def test_an_edit_to_a_dependency_manifest_triggers_a_rescan(tmp_path, name, relevant):
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("x")
+    assert _is_relevant(tmp_path, tmp_path / name) is relevant
+    # in the baseline too: a rebuild reads the manifest, and on Linux that read alone is a file event
+    assert ((tmp_path / name).resolve() in _current_mtimes(tmp_path)) is relevant
+
+
 def test_current_mtimes_covers_only_relevant_files(tmp_path):
     """Same relevance rule as _is_relevant, applied to a full walk rather
     than one path at a time."""

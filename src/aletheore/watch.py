@@ -87,6 +87,38 @@ def _ignored_dirs() -> frozenset[str]:
     return frozenset(IGNORED_DIRS)
 
 
+def _is_watched_name(name: str) -> bool:
+    """A source file the scanner parses, or a manifest it reads (dependencies, frameworks, the packages of a monorepo).
+    Lock files are left out: a rebuild does not check vulnerabilities or licenses, so they would change nothing."""
+    from aletheore.manifests import is_project_manifest
+
+    return os.path.splitext(name)[1] in _watched_suffixes() or is_project_manifest(name)
+
+
+def _skips_dir(repo_path: Path, rel_dir: str, name: str, siblings=None) -> bool:
+    """Whether the scan skips the directory `name` directly under `rel_dir` ("." for the root).
+
+    `build`, `out`, `dist` and `release` are build output in most repositories and real source in some. The scan tells
+    them apart (is_ignored_dir_name) and drops what .gitignore covers; skipping them all by name here left edits to
+    source it does read unnoticed. The git answer is the cached one the last scan used, so a folder with one of these
+    names that is created later is picked up from the next rebuild on."""
+    if name not in _ignored_dirs():
+        return False
+    from aletheore.scanner.detect import AMBIGUOUS_OUTPUT_DIRS, git_visible_paths, is_ignored_dir_name, visible_key
+
+    if name not in AMBIGUOUS_OUTPUT_DIRS:
+        return True
+    visible = git_visible_paths(repo_path)
+    if visible is not None:
+        return visible_key(name if rel_dir == "." else f"{rel_dir}/{name}") not in visible[1]
+    if siblings is None:
+        try:
+            siblings = os.listdir(repo_path / rel_dir)
+        except OSError:
+            siblings = ()
+    return is_ignored_dir_name(name, rel_dir, siblings=siblings)
+
+
 def _is_relevant(repo_path: Path, changed: Path) -> bool:
     """Whether a filesystem event's path is even a candidate for a rebuild.
 
@@ -100,14 +132,16 @@ def _is_relevant(repo_path: Path, changed: Path) -> bool:
     _DebouncedHandler). Path is all this function can judge; _real_changes
     is what catches the rest.
     """
+    if not _is_watched_name(changed.name):
+        return False
+    root = repo_path.resolve()
     try:
-        relative = changed.resolve().relative_to(repo_path.resolve())
+        parts = changed.resolve().relative_to(root).parts
     except ValueError:
         return False
-    parts = relative.parts
-    if ".aletheore" in parts or any(part in _ignored_dirs() for part in parts):
-        return False
-    return changed.suffix in _watched_suffixes()
+    return ".aletheore" not in parts and not any(
+        _skips_dir(root, "/".join(parts[:i]) or ".", part) for i, part in enumerate(parts[:-1])
+    )
 
 
 def _current_mtimes(repo_path: Path, limit: int | None = None) -> dict[Path, float] | None:
@@ -131,13 +165,13 @@ def _current_mtimes(repo_path: Path, limit: int | None = None) -> dict[Path, flo
     enumerate all of it.
     """
     mtimes: dict[Path, float] = {}
-    suffixes = _watched_suffixes()
-    ignored = _ignored_dirs()
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
-        dirnames[:] = [d for d in dirnames if d not in ignored]
+    root = repo_path.resolve()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        rel_dir = Path(dirpath).relative_to(root).as_posix()
+        dirnames[:] = [d for d in dirnames if not _skips_dir(root, rel_dir, d, filenames)]
         for filename in filenames:
             path = Path(dirpath) / filename
-            if path.suffix not in suffixes or path.is_symlink():
+            if not _is_watched_name(filename) or path.is_symlink():
                 continue
             try:
                 resolved = path.resolve()
@@ -245,14 +279,14 @@ class _DebouncedHandler:
 
 
 def _watchable_top_level_dirs(repo_path: Path) -> list[Path]:
-    ignored = _ignored_dirs()
+    root = repo_path.resolve()
     try:
         entries = sorted(repo_path.iterdir())
     except OSError:
         return []
     return [
         e for e in entries
-        if e.is_dir() and not e.is_symlink() and e.name not in ignored and e.name != ".aletheore"
+        if e.is_dir() and not e.is_symlink() and e.name != ".aletheore" and not _skips_dir(root, ".", e.name)
     ]
 
 
