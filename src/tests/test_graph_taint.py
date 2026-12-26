@@ -14112,6 +14112,73 @@ def test_kotlin_graph_keeps_sanitized_ldap_filter_alias_quiet(tmp_path):
     assert skipped == []
 
 
+def test_kotlin_graph_tracks_structured_request_body_to_cross_file_mongodb_filter(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { suspend fun handler(call: ApplicationCall) { val filter = call.receive<Map<String, Any>>(); Database.find(filter) } }\n',
+        'object Database { fun find(query: Map<String, Any>) { val collection: com.mongodb.client.MongoCollection<Document> = TODO(); collection.find(query) } }\n',
+    )
+
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    modules, _graph, _warnings = build_module_graph(repo)
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/search"}]
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-943"]]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-nosql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
+
+
+def test_kotlin_graph_keeps_scalar_request_filter_construction_out_of_nosql_flow(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { suspend fun handler(call: ApplicationCall) { val id = call.request.queryParameters["id"]; Database.find(id) } }\n',
+        'object Database { fun find(id: String) { val collection: com.mongodb.client.MongoCollection<Document> = TODO(); val query = Filters.eq("_id", id); collection.find(query) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/search"}],
+    )
+
+    assert not any(finding.get("rule_id") == "kotlin-graph-cross-file-nosql-injection" for finding in findings)
+    assert skipped == []
+
+
+def test_kotlin_graph_tracks_annotated_structured_body_into_mongodb_update_document(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { fun handler(@RequestBody update: Map<String, Any>) { Database.update(update) } }\n',
+        'object Database { fun update(update: Map<String, Any>) { val collection: com.mongodb.client.MongoCollection<Document> = TODO(); collection.updateOne(Filters.eq("_id", "fixed"), update) } }\n',
+    )
+
+    findings, skipped = find_kotlin_graph_sql_candidates(
+        repo, build_call_graph(repo, ["kotlin"]),
+        [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/update"}],
+    )
+
+    finding, = [item for item in findings if item.get("cwe") == ["CWE-943"]]
+    assert finding["rule_id"] == "kotlin-graph-cross-file-nosql-injection"
+    assert skipped == []
+
+
+def test_kotlin_graph_tracks_route_local_structured_body_to_mongodb_filter_and_cli(tmp_path):
+    repo = _kotlin_repo(
+        tmp_path,
+        'class Controller { suspend fun handler(call: ApplicationCall) { val filter = call.receive<Map<String, Any>>(); val collection: com.mongodb.client.MongoCollection<Document> = TODO(); collection.find(filter) } }\n',
+        "",
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "Controller.kt", "handler": "Controller.handler", "path": "/search"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["kotlin"]))
+
+    finding, = [item for item in evidence["findings"] if item.get("cwe") == ["CWE-943"]]
+    assert finding["rule_id"] == "kotlin-graph-route-nosql-injection"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-nosql-injection"
+
+
 def test_kotlin_graph_keeps_constant_jndi_lookup_quiet(tmp_path):
     repo = _kotlin_repo(
         tmp_path,

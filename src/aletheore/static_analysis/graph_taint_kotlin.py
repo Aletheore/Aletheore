@@ -33,12 +33,18 @@ from aletheore.static_analysis.graph_taint_flow import (
 from aletheore.static_analysis.graph_taint_models import (
     is_framework_handler_parameter_source, is_header_log_sanitizer, is_html_sanitizer,
     is_ldap_filter_sanitizer,
-    is_path_containment_guard, is_sensitive_request_source, request_source_text,
+    is_path_containment_guard, is_sensitive_request_source, is_structured_json_source,
+    request_source_text,
 )
 
 _contains_identifier = fx_contains(_contains_identifier_base)
 _KOTLIN_SQL_SINKS = {"execSQL", "rawQuery", "query", "executeQuery", "executeUpdate", "prepareStatement", "exec", "createQuery"}
 _KOTLIN_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
+_KOTLIN_NOSQL_QUERY_METHODS = {
+    "find", "findone", "countdocuments", "distinct", "updateone", "updatemany",
+    "replaceone", "deleteone", "deletemany", "findoneandupdate", "findoneandreplace",
+    "findoneanddelete", "aggregate",
+}
 
 
 def _kotlin_functions(repo_path: Path):
@@ -716,6 +722,73 @@ def _kotlin_is_ldap_sink(function: _Function, call, tainted: set[str]) -> bool:
     )
 
 
+def _kotlin_is_structured_source_text(text: str) -> bool:
+    if is_structured_json_source("kotlin", text):
+        return True
+    return bool(re.search(
+        r"(?is)@(?:org\.springframework\.web\.bind\.annotation\.)?RequestBody\b[^\n]*\b(?:Map|JsonObject|Document|BsonDocument)\s*<",
+        text,
+    ))
+
+
+def _kotlin_is_structured_source(node, source: bytes) -> bool:
+    return _kotlin_is_structured_source_text(_text(source, node))
+
+
+def _kotlin_structured_names_at(
+    function: _Function, seeds: set[str], before_byte: int | None = None, fx=None,
+) -> set[str]:
+    names = set(seeds)
+    for assignment in fx_steps(function, fx):
+        if before_byte is not None and assignment.start_byte >= before_byte:
+            break
+        if fx_event(assignment, names, fx):
+            continue
+        left, right = _kotlin_assignment_name_value(assignment, function.source)
+        if left is None or right is None:
+            continue
+        if fx.flows(right, names) if fx is not None else (
+            _kotlin_is_structured_source(right, function.source)
+            or _contains_identifier_base(right, function.source, names)
+        ):
+            names.add(left)
+        else:
+            names.discard(left)
+    return names
+
+
+def _kotlin_is_nosql_sink(function: _Function, call, structured_names: set[str]) -> bool:
+    method = _kotlin_call_name(call, function.source).casefold()
+    if method not in _KOTLIN_NOSQL_QUERY_METHODS:
+        return False
+    function_node = call.child_by_field_name("function") or (call.named_children[0] if call.named_children else None)
+    if function_node is None:
+        return False
+    qualified = _text(function.source, function_node).casefold()
+    receiver = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+    receiver_name = receiver.rsplit(".", 1)[-1]
+    typed_collection = bool(re.search(
+        rf"(?i)\b(?:val|var)\s+{re.escape(receiver_name)}\s*:\s*(?:[A-Za-z_]\w*\.)*(?:Reactive)?MongoCollection\b",
+        function.source.decode("utf-8", errors="replace"),
+    ))
+    if not typed_collection:
+        return False
+    arguments = _kotlin_arguments(call)
+    query_indexes = {0, 1} if method in {
+        "updateone", "updatemany", "replaceone", "findoneandupdate", "findoneandreplace",
+    } else {0}
+    if method == "distinct":
+        query_indexes = {1}
+    for index in query_indexes:
+        if index >= len(arguments):
+            continue
+        query = arguments[index]
+        query = query.named_children[-1] if query.type == "value_argument" and query.named_children else query
+        if _kotlin_is_structured_source(query, function.source) or _contains_identifier(query, function.source, structured_names):
+            return True
+    return False
+
+
 def _kotlin_is_xxe_sink(function: _Function, call, tainted: set[str]) -> bool:
     """Match request XML parsed by a typed StAX factory with entities and DTDs enabled."""
     if _kotlin_call_name(call, function.source) not in {"createXMLStreamReader", "createXMLEventReader"}:
@@ -1125,6 +1198,7 @@ def _kotlin_models() -> dict[str, ClassModel]:
         "html": ClassModel("html", _kotlin_html_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_is_html_sanitized),
         "path": ClassModel("path", _kotlin_path_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_path_clean),
         "ldap": ClassModel("ldap", _kotlin_ldap_tainted_names_at, _kotlin_is_source, _contains_identifier_base, _kotlin_is_ldap_sanitized),
+        "structured": ClassModel("structured", _kotlin_structured_names_at, _kotlin_is_structured_source, _contains_identifier_base, lambda _node, _source: False),
     }
 
 
@@ -1164,6 +1238,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         route_params = _route_parameter_names(root, route_endpoints)
         annotated = set()
         sensitive_parameter_names: set[str] = set()
+        structured_parameter_names: set[str] = set()
         sensitive_parameter_lines: list[int] = []
         params = next((child for child in root.node.children if child.type == "function_value_parameters"), None)
         frameworks = {
@@ -1174,9 +1249,14 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
             and isinstance(endpoint.get("framework"), str)
         }
         if params is not None:
+            parameter_modifiers = ""
             for parameter in params.named_children:
+                if parameter.type == "parameter_modifiers":
+                    parameter_modifiers = _text(root.source, parameter)
+                    continue
                 ident = next((item for item in parameter.children if item.type == "identifier"), None)
-                parameter_text = _text(root.source, parameter)
+                parameter_text = f"{parameter_modifiers} {_text(root.source, parameter)}".strip()
+                parameter_modifiers = ""
                 if ident is not None and (
                     request_source_text("kotlin", parameter_text)
                     or any(
@@ -1185,9 +1265,11 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     )
                 ):
                     annotated.add(_text(root.source, ident))
-                if ident is not None and _kotlin_sensitive_request_source(parameter, root.source):
+                if ident is not None and is_sensitive_request_source("kotlin", parameter_text):
                     sensitive_parameter_names.add(_text(root.source, ident))
                     sensitive_parameter_lines.append(parameter.start_point[0] + 1)
+                if ident is not None and _kotlin_is_structured_source_text(parameter_text):
+                    structured_parameter_names.add(_text(root.source, ident))
         seeds = route_params | annotated | sensitive_parameter_names
         returned_sources = flow.returned_sources(root)
         if not sources and not seeds and not returned_sources:
@@ -1204,13 +1286,16 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
         root_origin_names = _kotlin_tainted_names_at(
             root, set(), None, flow.effects(root, origin_model), preserve_conditional=True,
         )
-        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
-            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(root_origin_names), frozenset(sensitive_parameter_names), flow.returned_source_hops(root, flow_source_file))
+        structured_root_names = _kotlin_structured_names_at(
+            root, set(structured_parameter_names), None, flow.effects(root, models["structured"]),
+        )
+        pending: list[tuple[_Function, frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str], tuple[dict, ...]]] = [
+            (root, frozenset(seeds), frozenset(seeds), frozenset(seeds), frozenset(structured_root_names), frozenset(root_origin_names), frozenset(sensitive_parameter_names), flow.returned_source_hops(root, flow_source_file))
         ]
         while pending and len(states_seen) < _MAX_FLOW_STATES:
-            current, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
+            current, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, sensitive_seed_names, hops = pending.pop()
             fx = {name: flow.effects(current, model) for name, model in models.items()}
-            state = (current.key, seed_names, html_seed_names, path_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
+            state = (current.key, seed_names, html_seed_names, path_seed_names, structured_seed_names, origin_names, sensitive_seed_names, root.path, source_line)
             if state in states_seen:
                 continue
             states_seen.add(state)
@@ -1226,10 +1311,16 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     )
                     html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), sink.start_byte, fx["html"])
                     ldap_tainted = _kotlin_ldap_tainted_names_at(current, set(seed_names), sink.start_byte, fx["ldap"])
+                    structured_names = _kotlin_structured_names_at(
+                        current, set(structured_seed_names), sink.start_byte, fx["structured"],
+                    )
                     with use_fx(fx["general"]):
                         sql_flow = (cross_file or current.key == root.key) and _kotlin_is_sql_sink(current, sink, tainted)
                         jndi_flow = cross_file and _kotlin_is_jndi_sink(current, sink, tainted)
                         ldap_flow = cross_file and _kotlin_is_ldap_sink(current, sink, ldap_tainted)
+                        nosql_flow = (cross_file or current.key == root.key) and _kotlin_is_nosql_sink(
+                            current, sink, structured_names,
+                        )
                         ssrf_flow = cross_file and _kotlin_is_ssrf_sink(current, sink, tainted)
                         command_flow = (cross_file or current.key == root.key) and _kotlin_is_command_sink(
                             current, sink, tainted,
@@ -1248,7 +1339,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     header_log_flow = _kotlin_header_log_sink(current, sink, tainted) if cross_file else None
                     with use_fx(fx["sensitive"]):
                         sensitive_log_flow = _kotlin_sensitive_log_sink(current, sink, sensitive_names)
-                    if not sql_flow and not jndi_flow and not ldap_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
+                    if not sql_flow and not jndi_flow and not ldap_flow and not nosql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow and not redirect_flow and not xxe_flow and not header_log_flow and not cors_flow and not sensitive_log_flow:
                         continue
                     line = sink.start_point[0] + 1
                     cors_value = _kotlin_arguments(sink)[-1] if cors_flow else None
@@ -1270,6 +1361,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                         "kotlin-graph-cross-file-xxe" if xxe_flow else
                         "kotlin-graph-cross-file-jndi-injection" if jndi_flow else
                         "kotlin-graph-cross-file-ldap-injection" if ldap_flow else
+                        ("kotlin-graph-cross-file-nosql-injection" if cross_file else "kotlin-graph-route-nosql-injection") if nosql_flow else
                         "kotlin-graph-cross-file-header-log-injection" if header_log_flow else
                         ("kotlin-graph-cross-file-sql-injection" if cross_file else "kotlin-graph-route-sql-injection")
                     )
@@ -1279,7 +1371,7 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     seen.add(identity)
                     guard = guard_annotation(
                         "kotlin", flow, root, hops, current, sink,
-                        set(tainted | sensitive_names | html_tainted | path_tainted), rule_id,
+                        set(tainted | sensitive_names | html_tainted | path_tainted | structured_names), rule_id,
                     )
                     findings.append({
                         "tool": "aletheore_graph", "rule_id": rule_id,
@@ -1296,11 +1388,12 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if redirect_flow else "Request input may reach a StAX factory with external entities enabled through a resolved cross-file call path"
                             if xxe_flow else "Request input may reach a JNDI lookup name through the native Kotlin graph"
                             if jndi_flow else "Request input may reach an LDAP search filter through Aletheore's native Kotlin graph"
-                            if ldap_flow else "Request input may reach dynamic SQL through Aletheore's native Kotlin graph"
+                            if ldap_flow else "Structured request input may reach a MongoDB query through Aletheore's native Kotlin graph"
+                            if nosql_flow else "Request input may reach dynamic SQL through Aletheore's native Kotlin graph"
                             if not header_log_flow else "Request input may reach an HTTP response header or log message through a resolved cross-file call path"
                         ),
                         "severity": "info", "type": "vulnerability", "category": "security",
-                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
+                        "cwe": ["CWE-532" if sensitive_log_flow else "CWE-942" if cors_flow else "CWE-918" if ssrf_flow else "CWE-78" if command_flow else "CWE-22" if path_flow else "CWE-79" if xss_flow else "CWE-601" if redirect_flow else "CWE-611" if xxe_flow else "CWE-90" if jndi_flow or ldap_flow else "CWE-943" if nosql_flow else "CWE-113" if header_log_flow == "header" else "CWE-117" if header_log_flow else "CWE-89"],
                         "confidence": "LOW", "hint": True, "evidence_type": "internal_graph_taint_candidate",
                         "request_input_flow": True, "path": current.path, "line": line,
                         "column": sink.start_point[1] + 1,
@@ -1317,7 +1410,8 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                             if redirect_flow else "Request-derived Kotlin XML reaches a StAX factory with external entities and DTD support enabled; disable both properties before creating the XML reader."
                             if xxe_flow else "Request-derived Kotlin input reaches a JNDI lookup name through Aletheore's native graph; resolve only server-owned names or allowlisted identifiers."
                             if jndi_flow else "Request-derived Kotlin input reaches an LDAP search filter through Aletheore's native graph; escape assertion values and keep filter structure server-controlled."
-                            if ldap_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's native graph; bind values as SQL parameters."
+                            if ldap_flow else "Structured request-controlled JSON reaches a MongoDB query operation through Aletheore's native graph; construct filters from server-owned operators and validated scalar fields."
+                            if nosql_flow else "Request-derived Kotlin input reaches dynamic SQL through Aletheore's native graph; bind values as SQL parameters."
                             if not header_log_flow else "Request-derived Kotlin input reaches an HTTP header or log message through Aletheore's resolved cross-file call graph; remove both carriage returns and line feeds before emitting it."
                         ),
                         "flow_source": {"file": candidate_source_file, "line": candidate_source_line},
@@ -1336,6 +1430,9 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     current, set(sensitive_seed_names), call.start_byte, fx["sensitive"],
                 )
                 html_tainted = _kotlin_html_tainted_names_at(current, set(html_seed_names), call.start_byte, fx["html"])
+                structured_names = _kotlin_structured_names_at(
+                    current, set(structured_seed_names), call.start_byte, fx["structured"],
+                )
                 path_tainted = _kotlin_path_tainted_names_at(current, set(path_seed_names), call.start_byte, fx["path"])
                 origin_tainted = _kotlin_tainted_names_at(
                     current, set(origin_names), call.start_byte, fx["request_origin"], preserve_conditional=True,
@@ -1345,10 +1442,13 @@ def find_kotlin_graph_sql_candidates(repo_path: Path, call_graph: CallGraph | No
                     current, call, target, sensitive_names, models["sensitive"],
                 )
                 html_transferred = flow.transfer(current, call, target, html_tainted, models["html"])
+                structured_transferred = flow.transfer(
+                    current, call, target, structured_names, models["structured"],
+                )
                 path_transferred = flow.transfer(current, call, target, path_tainted, models["path"])
                 origin_transferred = flow.transfer(current, call, target, origin_tainted, origin_model)
-                if transferred or html_transferred or path_transferred or origin_transferred or sensitive_transferred:
-                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
+                if transferred or html_transferred or structured_transferred or path_transferred or origin_transferred or sensitive_transferred:
+                    pending.append((target, frozenset(transferred), frozenset(html_transferred), frozenset(path_transferred), frozenset(structured_transferred), frozenset(origin_transferred), frozenset(sensitive_transferred), (*hops, {"file": current.path, "line": edge.line, "callee": edge.callee})))
         if len(states_seen) >= _MAX_FLOW_STATES:
             skipped.append({"reason": f"Kotlin graph-taint pass reached its {_MAX_FLOW_STATES}-state limit"})
             break

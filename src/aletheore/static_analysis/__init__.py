@@ -819,6 +819,11 @@ def annotate_route_reachable_findings(
                         if finding.get("rule_id") == "csharp-graph-nosql-injection"
                         else "request-input-to-nosql-injection"
                         if finding.get("rule_id") == "go-graph-cross-file-nosql-injection"
+                        else "request-input-to-nosql-injection"
+                        if finding.get("rule_id") in {
+                            "kotlin-graph-cross-file-nosql-injection",
+                            "kotlin-graph-route-nosql-injection",
+                        }
                         else "request-input-to-prototype-pollution"
                         if finding.get("rule_id") == "javascript-graph-prototype-pollution"
                         else "request-input-to-event-stream-injection"

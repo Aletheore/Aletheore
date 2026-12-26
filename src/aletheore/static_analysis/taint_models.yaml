@@ -1529,6 +1529,7 @@ runtime_models:
     path-containment-guards: [startsWith]
     html-sanitizers: [Jsoup.clean, org.jsoup.Jsoup.clean]
     ldap-filter-sanitizers: [LdapEncoder.filterEncode, org.springframework.ldap.support.LdapEncoder.filterEncode]
+    structured-json-sources: ['^\s*(?:call|request)\s*\.\s*receive(?:<[^()\n]+>)?\s*\(\s*\)\s*$']
     header-log-sanitizers: [replace]
   swift:
     common: ['\b(?:request|req)\s*\.\s*(?:url|query|httpBody|allHTTPHeaderFields)\b', '\b(?:queryItems|pathParameters|routeParameters)\b']

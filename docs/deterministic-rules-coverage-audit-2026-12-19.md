@@ -9053,3 +9053,21 @@ model suites passed (**1,622 tests**); Ruff, Python compilation, and manual
 positive/negative graph scenarios passed. These remain LOW-confidence native
 flow candidates; the tests confirm the covered entry points and modeled
 sanitizer, not all JNDI or LDAP APIs.
+
+
+### Kotlin structured-body NoSQL graph flows (2026-12-26)
+
+The native Kotlin graph now distinguishes structured Ktor `receive<Map<...>>()`
+and Spring `@RequestBody` map/document parameters from scalar request values.
+It follows these structures through resolved local call edges to typed
+MongoDB `MongoCollection` filter, update, replacement, aggregation, and
+distinct APIs. Route-local and cross-file findings map to the CLI's
+`request-input-to-nosql-injection` category. A scalar route parameter used to
+build a server-owned `Filters.eq` query stays quiet.
+
+Four focused Kotlin NoSQL tests passed, covering Ktor and Spring sources,
+cross-file and route-local flows, update-document positions, and a scalar safe
+control. The full native graph and shared taint-model suites passed (**1,626
+tests**); Ruff and Python compilation passed. This checks the modeled typed
+Mongo collection methods and source forms; other Mongo APIs and custom query
+wrappers remain outside this native model.
