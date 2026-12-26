@@ -147,6 +147,8 @@ def check_bearer(repo_path: Path, timeout: int | None = None) -> dict:
         if not isinstance(entries, list):
             continue
         for item in entries:
+            if not isinstance(item, dict):
+                continue
             findings.append(
                 {
                     "tool": "bearer",
