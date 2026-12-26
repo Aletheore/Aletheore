@@ -554,3 +554,73 @@ def test_response_shape_is_none_when_the_body_read_is_truncated():
             raise http.client.IncompleteRead(b"{\"a\"", 100)
 
     assert _response_shape(_Truncated()) is None
+
+
+class _PathEchoHandler(http.server.BaseHTTPRequestHandler):
+    seen: list = []
+
+    def do_GET(self):
+        type(self).seen.append(self.path)
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def path_echo_server():
+    _PathEchoHandler.seen = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), _PathEchoHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port, _PathEchoHandler.seen
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+def test_run_healthcheck_encodes_unsafe_paths_and_keeps_other_endpoints(path_echo_server):
+    port, seen = path_echo_server
+    endpoints = [
+        {"method": "GET", "path": "/a b"},
+        {"method": "GET", "path": "/café"},
+        {"method": "GET", "path": "/already%20encoded?x=1&y=2"},
+        {"method": "GET", "path": "/health"},
+    ]
+
+    result = run_healthcheck(endpoints, f"http://127.0.0.1:{port}")
+
+    assert [r["status_code"] for r in result["results"]] == [200, 200, 200, 200]
+    assert sorted(seen) == sorted(
+        ["/a%20b", "/caf%C3%A9", "/already%20encoded?x=1&y=2", "/health"]
+    )
+
+
+def test_run_healthcheck_reports_non_http_server_as_unreachable_and_continues():
+    import socket
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+
+    def serve_garbage():
+        conn, _ = server.accept()
+        conn.recv(4096)
+        conn.sendall(b"not http at all\r\n\r\n")
+        conn.close()
+
+    thread = threading.Thread(target=serve_garbage, daemon=True)
+    thread.start()
+    try:
+        result = run_healthcheck(
+            [{"method": "GET", "path": "/x"}], f"http://127.0.0.1:{server.getsockname()[1]}"
+        )
+    finally:
+        server.close()
+        thread.join()
+
+    entry = result["results"][0]
+    assert entry["reachable"] is False
+    assert entry["healthy"] is False
