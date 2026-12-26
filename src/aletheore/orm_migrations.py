@@ -81,11 +81,8 @@ than guess. What's still `unsupported`, and why each one specifically:
   either), `op.drop_table`, `op.drop_column`, `op.alter_column`,
   `op.drop_index`, `op.rename_table`, `op.execute` - is modeled, at both
   call shapes. Only statements inside `def upgrade():` are read;
-  `downgrade()` is ignored. Alembic orders migrations via each file's own
-  `revision`/`down_revision` chain, not filename - this module does not
-  resolve that graph and instead sorts files by path like every other
-  migration source, which is a known, documented approximation, not the
-  guaranteed real replay order.
+  `downgrade()` is ignored. Files are read in the order of their
+  `revision`/`down_revision` chain (see `alembic_order`), not of their names.
 """
 
 from __future__ import annotations
@@ -430,6 +427,15 @@ def _django_column_from_field(
     return column, relation, unresolved
 
 
+def _django_arg(args: list[Node], name: str, index: int, source: bytes) -> Node | None:
+    """An operation's argument, given by name or by position (`RemoveField("check", "nick")`)."""
+    given = _py_kwarg(args, name, source)
+    if given is None:
+        positional = _py_positional(args)
+        given = positional[index] if len(positional) > index else None
+    return given
+
+
 def _django_model_operations(
     operations_list: Node, source: bytes, rel_path: str, app_label: str
 ) -> list[dict]:
@@ -547,15 +553,15 @@ def _django_model_operations(
             continue
 
         if op_name == "RemoveField":
-            model_node = _py_kwarg(args, "model_name", source)
-            name_node = _py_kwarg(args, "name", source)
+            model_node = _django_arg(args, "model_name", 0, source)
+            name_node = _django_arg(args, "name", 1, source)
             model_name = _py_string_text(model_node, source) if model_node else None
             fname = _py_string_text(name_node, source) if name_node else None
             if model_name is None or fname is None:
                 continue
             events.append(
                 {"kind": "remove_column", "table": _django_table_name(app_label, model_name),
-                 "name": fname, "file": rel_path, "line": line}
+                 "name": fname, "file": rel_path, "line": line, "names_a_field": True}
             )
             continue
 
@@ -590,9 +596,9 @@ def _django_model_operations(
             continue
 
         if op_name == "RenameField":
-            model_node = _py_kwarg(args, "model_name", source)
-            old_node = _py_kwarg(args, "old_name", source)
-            new_node = _py_kwarg(args, "new_name", source)
+            model_node = _django_arg(args, "model_name", 0, source)
+            old_node = _django_arg(args, "old_name", 1, source)
+            new_node = _django_arg(args, "new_name", 2, source)
             model_name = _py_string_text(model_node, source) if model_node else None
             old_name = _py_string_text(old_node, source) if old_node else None
             new_name = _py_string_text(new_node, source) if new_node else None
@@ -600,7 +606,8 @@ def _django_model_operations(
                 continue
             events.append(
                 {"kind": "rename_column", "table": _django_table_name(app_label, model_name),
-                 "old_name": old_name, "new_name": new_name, "file": rel_path, "line": line}
+                 "old_name": old_name, "new_name": new_name, "file": rel_path, "line": line,
+                 "names_a_field": True}
             )
             continue
 
@@ -1328,11 +1335,41 @@ def alembic_events_from_source(source: bytes, rel_path: str) -> list[dict]:
     return events
 
 
+_ALEMBIC_HEADER = re.compile(rb"^(revision|down_revision|depends_on)\b[^=\n]*=\s*(\([^)]*\)|\[[^\]]*\]|.*)", re.M)
+
+
+def alembic_order(sources: dict[str, bytes]) -> list[str]:
+    """The migration files in the order Alembic runs them: each after the revisions it names. Files that nothing orders,
+    such as those of two branches, stay in path order."""
+    names: dict[bytes, str] = {}
+    needs: dict[str, list[bytes]] = {}
+    for path in sorted(sources):
+        needs[path] = []
+        for key, value in _ALEMBIC_HEADER.findall(sources[path]):
+            found = re.findall(rb"""["']([^"']+)["']""", re.sub(rb"#.*", b"", value))
+            if key != b"revision":
+                needs[path] += found
+            elif found:
+                names.setdefault(found[0], path)
+    order: dict[str, None] = {}
+    started: set[str] = set()
+    for first in needs:
+        stack = [first]
+        while stack:
+            path = stack[-1]
+            waiting = [] if path in started else [names[r] for r in needs[path] if r in names and names[r] not in started]
+            started.add(path)
+            if waiting:
+                stack += reversed(waiting)
+            else:
+                order.setdefault(stack.pop())
+    return list(order)
+
+
 def extract_alembic_migrations(
     repo_path: Path, migration_directories: list[str]
 ) -> tuple[list[dict], list[str]]:
-    events: list[dict] = []
-    sources: list[str] = []
+    found: dict[str, bytes] = {}
     for directory in migration_directories:
         # Alembic's own generator names the migrations directory "alembic"
         # by default, but real projects commonly rename it - Apache
@@ -1350,21 +1387,17 @@ def extract_alembic_migrations(
         base = repo_path / directory
         if not base.is_dir():
             continue
-        files = sorted(
-            (f for f in base.glob("*.py") if f.is_file() and not f.is_symlink()),
-            key=lambda p: p.relative_to(repo_path).as_posix(),
-        )
-        for path in files:
-            rel_path = path.relative_to(repo_path).as_posix()
+        for path in base.glob("*.py"):
+            if path.is_symlink() or not path.is_file():
+                continue
             try:
                 source = path.read_bytes()
             except OSError:
                 continue
-            if b"down_revision" not in source:
-                continue
-            sources.append(rel_path)
-            events.extend(alembic_events_from_source(source, rel_path))
-    return events, sources
+            if b"down_revision" in source:
+                found[path.relative_to(repo_path).as_posix()] = source
+    sources = alembic_order(found)
+    return [event for path in sources for event in alembic_events_from_source(found[path], path)], sources
 
 
 # ---------------------------------------------------------------------------
@@ -1787,6 +1820,19 @@ def _rails_create_table_events(
     ] + extra_events
 
 
+_RAILS_REMOVE_MANY = {"remove_columns", "remove_reference", "remove_references", "remove_belongs_to", "remove_timestamps"}
+
+
+def _rails_remove_many(method: str, table: str, names: list[Node], source: bytes, rel_path: str, line: int) -> list[dict]:
+    """The columns that `remove_columns`, `remove_reference` and `remove_timestamps` drop."""
+    if method == "remove_timestamps":
+        columns = ["created_at", "updated_at"]
+    else:
+        ending = "" if method == "remove_columns" else "_id"
+        columns = [f"{text}{ending}" for text in (_rb_symbol_text(n, source) for n in names) if text]
+    return [{"kind": "remove_column", "table": table, "name": name, "file": rel_path, "line": line} for name in columns]
+
+
 def _rails_change_table_events(call: Node, source: bytes, rel_path: str) -> list[dict]:
     """`change_table :table do |t| ... end` - the same `t.<type>`/
     `t.references`/`t.timestamps` calls create_table's block accepts, plus
@@ -1824,6 +1870,9 @@ def _rails_change_table_events(call: Node, source: bytes, rel_path: str) -> list
                         {"kind": "remove_column", "table": table, "name": col_name,
                          "file": rel_path, "line": inner_line}
                     )
+            continue
+        if method in _RAILS_REMOVE_MANY:
+            events.extend(_rails_remove_many(method, table, inner_positional, source, rel_path, inner_line))
             continue
         if method == "rename":
             if len(inner_positional) >= 2:
@@ -1985,6 +2034,10 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
             return []
         return [{"kind": "remove_column", "table": table, "name": col_name,
                  "file": rel_path, "line": line}]
+
+    if method in _RAILS_REMOVE_MANY:
+        table = _rb_symbol_text(positional[0], source) if positional else None
+        return _rails_remove_many(method, table, positional[1:], source, rel_path, line) if table else []
 
     if method == "drop_table":
         if not positional:
@@ -2157,7 +2210,7 @@ def rails_events_from_source(source: bytes, rel_path: str) -> list[dict]:
     stack = [tree.root_node]
     while stack:
         node = stack.pop()
-        if node.type == "method":
+        if node.type in ("method", "singleton_method"):
             name_node = node.child_by_field_name("name")
             if name_node is not None and _rb_text(name_node, source) == "down":
                 continue  # rollback-only code - never applied by a real deploy
@@ -2165,6 +2218,9 @@ def rails_events_from_source(source: bytes, rel_path: str) -> list[dict]:
             name = _rb_call_name(node, source)
             if name == "down" and _rb_call_receiver(node, source) in dir_names:
                 continue  # dir.down { ... } inside `reversible do |dir|` - rollback-only
+            if name == "revert":  # runs its block backwards, or undoes another migration
+                events.append({"kind": "unsupported", "file": rel_path, "line": node.start_point[0] + 1, "statement": "revert(...) not modeled"})
+                continue
             if name == "create_table":
                 events.extend(_rails_create_table_events(node, source, rel_path))
                 continue
@@ -2881,7 +2937,13 @@ def _laravel_blueprint_statement(
             events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
         return columns, relations, events, primary_cols
 
-    if method == "dropColumn":
+    implied = {"dropSoftDeletes": ["deleted_at"], "dropSoftDeletesTz": ["deleted_at"], "dropTimestamps": ["created_at", "updated_at"],
+               "dropTimestampsTz": ["created_at", "updated_at"], "dropRememberToken": ["remember_token"]}.get(method)
+    if implied and not args:
+        events.extend({"kind": "remove_column", "table": table, "name": name, "file": rel_path, "line": line} for name in implied)
+        return columns, relations, events, primary_cols
+
+    if method in ("dropColumn", "removeColumn", "dropConstrainedForeignId", "dropSoftDeletes"):
         names: list[str] = []
         ok = bool(args)
         for arg in args:

@@ -178,6 +178,11 @@ _DIALECT_CONFIG_FILENAMES = frozenset(
 )
 
 
+def sql_dialect(repo_path: Path, rel_path: str) -> str:
+    """The dialect of one migration file: what its folder is named after, else what the repository's config declares."""
+    return _dialect_from_path(rel_path) or _detect_sql_dialect(repo_path)
+
+
 def _detect_sql_dialect(repo_path: Path) -> str:
     """The real, explicit dialect a repo's own config declares. Walks the
     tree once (pruning the same noise directories the rest of the scanner
@@ -654,6 +659,17 @@ def _sql_create_index_event(stmt: exp.Create, rel_path: str, line: int) -> dict 
     }
 
 
+# SQLite allows `DROP nick`, without the word COLUMN; sqlglot hands that over unparsed. In SQL Server the same words drop a constraint.
+_SQLITE_COLUMN = re.compile(r'\s*(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))\s*')
+
+
+def _sqlite_dropped_column(action: exp.Expression) -> str | None:
+    if _SQL_DIALECT != "sqlite" or not isinstance(action, exp.Command) or str(action.this).upper() != "DROP":
+        return None
+    match = _SQLITE_COLUMN.fullmatch(str(action.args.get("expression") or ""))
+    return next(filter(None, match.groups())) if match else None
+
+
 def _sql_alter_table_events(stmt: exp.Alter, rel_path: str, line: int) -> list[dict]:
     table_node = stmt.this
     if table_node is None or not table_node.name:
@@ -683,6 +699,10 @@ def _sql_alter_table_events(stmt: exp.Alter, rel_path: str, line: int) -> list[d
                         {"kind": "remove_column", "table": table, "name": target.name,
                          "file": rel_path, "line": line}
                     )
+        elif (dropped := _sqlite_dropped_column(action)) is not None:
+            events.append(
+                {"kind": "remove_column", "table": table, "name": dropped, "file": rel_path, "line": line}
+            )
         elif isinstance(action, exp.Drop) and action.args.get("kind") == "CONSTRAINT":
             for target in action.args.get("tables") or []:
                 if not target.name:
@@ -909,10 +929,21 @@ def _sql_events_from_statement(stmt: exp.Expression, rel_path: str, line: int) -
     return [], [{"file": rel_path, "line": line, "statement": text}]
 
 
+# goose, sql-migrate, dbmate and node-pg-migrate keep both directions in one file, under a comment for each.
+# "Down migration" must be the whole comment: "-- Down migration is in 001.down.sql" is a remark, not a heading.
+_SQL_ROLLBACK = re.compile(r"^[ \t]*--[ \t]*(?:\+goose[ \t]+down|\+migrate[ \t]+down|migrate:down|down[ \t]+migration(?=[ \t-]*\r?$))\b.*?"
+                           r"(?=^[ \t]*--[ \t]*(?:\+goose[ \t]+up|\+migrate[ \t]+up|migrate:up|up[ \t]+migration(?=[ \t-]*\r?$))\b|\Z)", re.I | re.M | re.S)
+
+
+def _without_rollback(text: str) -> str:
+    """The SQL without its rollback half, which a deploy never runs. Every line stays where it was."""
+    return _SQL_ROLLBACK.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
 def _sql_events_from_text(text: str, rel_path: str) -> tuple[list[dict], list[dict]]:
     """Every migration-relevant event in one migration file's raw SQL text
     -> (events, unsupported)."""
-    statements, truncated = _split_sql_statements(text)
+    statements, truncated = _split_sql_statements(_without_rollback(text))
 
     events: list[dict] = []
     unsupported: list[dict] = []
@@ -970,6 +1001,14 @@ def sql_events_from_text(text: str, rel_path: str, dialect: str = _DEFAULT_SQL_D
             return _sql_events_from_text(text, rel_path)
         finally:
             _SQL_DIALECT = saved
+
+
+def event_column(columns: list[dict], event: dict, key: str) -> str:
+    """The column that a remove or rename event is about. Django's events name a field, and a foreign key's column is `<field>_id`."""
+    name = event[key]
+    if event.get("names_a_field") and not any(c["name"] == name for c in columns) and any(c["name"] == f"{name}_id" for c in columns):
+        return f"{name}_id"
+    return name
 
 
 def _merge_schema_events(
@@ -1049,7 +1088,8 @@ def _merge_schema_events(
         elif kind == "remove_column":
             table = tables.get(event["table"])
             if table is not None:
-                table["columns"] = [c for c in table["columns"] if c["name"] != event["name"]]
+                gone = event_column(table["columns"], event, "name")
+                table["columns"] = [c for c in table["columns"] if c["name"] != gone]
         elif kind == "alter_column":
             table = tables.get(event["table"])
             column = None if table is None else next(
@@ -1068,10 +1108,10 @@ def _merge_schema_events(
         elif kind == "rename_column":
             table = tables.get(event["table"])
             column = None if table is None else next(
-                (c for c in table["columns"] if c["name"] == event["old_name"]), None
+                (c for c in table["columns"] if c["name"] == event_column(table["columns"], event, "old_name")), None
             )
             if column is not None:
-                column["name"] = event["new_name"]
+                column["name"] = event["new_name"] + ("_id" if column["name"] != event["old_name"] else "")
         elif kind == "remove_table":
             tables.pop(event["table"], None)
             relations[:] = [
@@ -1214,6 +1254,7 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     )
 
     orm_events_by_file: dict[str, list[dict]] = {}
+    alembic_rank: dict[str, int] = {}
     for extractor, dialect_name in (
         (extract_django_migrations, "django"),
         (extract_rails_migrations, "rails"),
@@ -1224,6 +1265,8 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
         if orm_sources:
             dialects.append(dialect_name)
             sources.extend(orm_sources)
+            if dialect_name == "alembic":
+                alembic_rank = {path: rank for rank, path in enumerate(orm_sources)}
             for event in orm_events:
                 orm_events_by_file.setdefault(event["file"], []).append(event)
 
@@ -1234,12 +1277,17 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     # both event shapes uniformly, so every file's events - regardless of
     # source - replay through the same call.
     events_by_file = sql_events_by_file | orm_events_by_file
-    # db/schema.rb says where in the order of the migrations it belongs.
-    def replay_order(rel_path: str) -> str:
-        events = events_by_file[rel_path]
-        return events[0].get("replay_as", rel_path) if events else rel_path
+    alembic_folder = min((Path(path).parent.as_posix() for path in alembic_rank), default="")
 
-    for rel_path in sorted(events_by_file, key=replay_order):
+    def replay_key(path: str) -> tuple[str, int]:
+        # Alembic files run in the order of their revisions, not of their names.
+        if path in alembic_rank:
+            return f"{alembic_folder}/", alembic_rank[path]
+        # db/schema.rb says where in the order of the migrations it belongs.
+        events = events_by_file[path]
+        return (events[0].get("replay_as", path) if events else path), 0
+
+    for rel_path in sorted(events_by_file, key=replay_key):
         _merge_schema_events(
             tables,
             relations,

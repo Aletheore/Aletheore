@@ -25,6 +25,7 @@
     "callees",
     "dataclasses",
     "getattr",
+    "haml",
     "ifdef",
     "jbuilder",
     "rescan",

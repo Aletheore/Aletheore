@@ -146,6 +146,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "depth": "Caller hops, 1-10.",
         "limit": "Most callers listed, 1-1000.",
     },
+    "aletheore_column_use": {"column": "TABLE.COLUMN, e.g. users.email."},
     "aletheore_explain": {
         "symbol": "Name, FILE:NAME, Class.method, path::name.",
     },

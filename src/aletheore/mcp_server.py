@@ -33,6 +33,7 @@ from aletheore.healthcheck import run_healthcheck, save_healthcheck
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
 from aletheore.managed_audit_client import run_managed_audit_request
+from aletheore.column_use import ColumnUseError, column_use
 from aletheore.mcp_budget import BudgetError, apply_budget, budget_chars
 from aletheore.query import (
     BranchNotFoundInEvidenceError,
@@ -854,6 +855,9 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         for name, kind in _TOOL_NAME_TO_QUERY_KIND.items()
         if only is None or name in only
     }
+    if pageable and only is None:
+        # Reads migrations and code instead of the scan evidence, so its first argument is unused.
+        pageable["aletheore_column_use"] = (lambda _evidence, target: column_use(repo_path, target), True, False, "column-use")
     if only is None:
         # Not an evidence query (it reads the repository itself), but its list is cut the same way.
         pageable["aletheore_decisions"] = (None, True, False, "decisions")
@@ -951,9 +955,9 @@ def _register_page_tool(mcp_instance: MCPServer, repo_path: Path, pageable: dict
 
                 result = find_decisions(repo_path, target)
             else:
-                evidence = read_evidence(repo_path)
+                evidence = None if tool == "aletheore_column_use" else read_evidence(repo_path)
                 result = func(evidence, target if (requires_target or optional_target) else None)
-        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ValueError) as exc:
+        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ColumnUseError, ValueError) as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(
             repo_path, result,
@@ -1753,6 +1757,18 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
         return _toon_result(result)
 
 
+def _register_column_use_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_column_use", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_column_use(column: str) -> str:
+        """Code that uses a database column (Django, SQLAlchemy, Rails, Laravel)."""
+        try:
+            result = column_use(repo_path, column)
+        except ColumnUseError as exc:
+            return _error_result({"error": str(exc)})
+        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
+                               how_to_get_more=_how_to_page("aletheore_column_use", column))
+
+
 def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_explain", annotations=READ_ONLY_ANNOTATIONS)
     def aletheore_explain(symbol: str) -> str:
@@ -2362,6 +2378,7 @@ def build_server(
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_runtime_error_tool(mcp_instance, repo_path)
     _register_change_impact_tool(mcp_instance, repo_path)
+    _register_column_use_tool(mcp_instance, repo_path)
     _register_explain_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 

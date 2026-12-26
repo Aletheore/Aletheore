@@ -755,6 +755,16 @@ def _has_drizzle_marker(directory: Path, repo_path: Path) -> bool:
         directory = directory.parent
 
 
+# A Rails engine's test suite carries a small app of its own, with migrations; so do generators, as templates.
+_NOT_THE_APP = frozenset({"test", "tests", "spec", "specs", "fixtures", "templates", "vendor"})
+
+
+def _is_nested_rails_migrate(path: Path, repo_path: Path) -> bool:
+    folders = path.relative_to(repo_path).parts
+    return (len(folders) > 2 and folders[-2:] == ("db", "migrate") and _NOT_THE_APP.isdisjoint(folders)
+            and any(f.suffix in (".rb", ".sql") for f in path.iterdir()))
+
+
 def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dict]:
     results: list[dict] = []
     # Materialized to a list (not left as a generator) even when the
@@ -812,6 +822,11 @@ def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dic
     if rails_migrate.is_dir():
         file_count = sum(1 for f in rails_migrate.iterdir() if f.is_file() and f.suffix == ".rb")
         results.append({"path": "db/migrate", "file_count": file_count})
+
+    for path, is_dir in pruned_tree:
+        if is_dir and _is_nested_rails_migrate(path, repo_path):
+            file_count = sum(1 for f in path.iterdir() if f.is_file() and f.suffix == ".rb")
+            results.append({"path": path.relative_to(repo_path).as_posix(), "file_count": file_count})
 
     # rglob traversal order is filesystem-dependent (APFS vs ext4 can order
     # the same directory's entries differently) - sorted here so the same
