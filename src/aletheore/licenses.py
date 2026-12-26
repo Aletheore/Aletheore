@@ -145,6 +145,15 @@ _CSPROJ_LICENSE_EXPRESSION_RE = re.compile(
 )
 
 
+# Short names that are often written with the version attached ("GPLv3",
+# "Apache2", "BSD3"), which the trailing word boundary would otherwise hide.
+# Kept to these so "mpl" still doesn't match inside "example" and "BUSL-1.1"
+# stays unknown.
+_VERSION_SUFFIX_MARKERS = frozenset(
+    ("gpl", "agpl", "lgpl", "mpl", "epl", "apache", "bsd")
+)
+
+
 def _contains_marker(text: str, marker: str) -> bool:
     # A bare substring check breaks on real license *text* (as opposed to a short
     # SPDX-style string like "MPL-2.0", which is what these markers are also used
@@ -154,7 +163,8 @@ def _contains_marker(text: str, marker: str) -> bool:
     # matches "MPL-2.0" (bounded by a hyphen) correctly while rejecting "example"
     # (no boundary mid-word), and costs nothing for the already-safe longer
     # markers like "general public license".
-    return re.search(r"\b" + re.escape(marker) + r"\b", text) is not None
+    suffix = r"(?:v?\d+)?" if marker in _VERSION_SUFFIX_MARKERS else ""
+    return re.search(r"\b" + re.escape(marker) + suffix + r"\b", text) is not None
 
 
 # A real, common SPDX license-expression idiom - "MIT OR Apache-2.0",

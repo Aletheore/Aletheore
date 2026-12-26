@@ -72,6 +72,20 @@ def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"
 
 
+def test_categorize_license_recognizes_versions_written_without_a_separator():
+    for text in ("GPLv3", "GPLv2+", "GNU GPLv3", "AGPLv3"):
+        assert categorize_license(text) == "copyleft-strong", text
+    for text in ("LGPLv3+", "MPLv2"):
+        assert categorize_license(text) == "copyleft-weak", text
+    for text in ("Apache2", "BSD3"):
+        assert categorize_license(text) == "permissive", text
+
+
+def test_categorize_license_version_suffix_does_not_loosen_word_boundaries():
+    assert categorize_license("example") == "unknown"
+    assert categorize_license("BUSL-1.1") == "unknown"
+
+
 def test_categorize_license_recognizes_agpl_before_generic_gpl_match():
     # "agpl" contains "gpl" as a literal substring - this only passes if AGPL is
     # checked before the generic GPL fallback, not incidentally.
