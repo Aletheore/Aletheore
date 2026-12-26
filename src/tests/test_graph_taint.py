@@ -16569,6 +16569,8 @@ def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
     [
         (".c", "c", "memcpy", "#include <string.h>\n#include <unistd.h>\n"),
         (".cpp", "cpp", "std::memcpy", "#include <cstring>\n#include <unistd.h>\n"),
+        (".c", "c", "strncpy", "#include <string.h>\n#include <unistd.h>\n"),
+        (".cpp", "cpp", "std::strncpy", "#include <cstring>\n#include <unistd.h>\n"),
     ],
 )
 @pytest.mark.parametrize(
@@ -16581,7 +16583,7 @@ def test_c_graph_memory_taint_keeps_local_constant_buffer_copy_quiet(tmp_path):
         ("output, input, length", True),
     ],
 )
-def test_c_cpp_graph_proves_constant_memcpy_extent_against_local_array(
+def test_c_cpp_graph_proves_constant_copy_extent_against_local_array(
     tmp_path, suffix, language, memcpy_name, include, copy_expression, expected,
 ):
     repo = _c_repo(
@@ -16629,6 +16631,34 @@ def test_c_cpp_graph_proves_bounded_memmove_and_bcopy_extents(
         if item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
     ]
     assert bool(candidates) is expected, (findings, skipped)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "language", "copy_call", "include"),
+    [
+        (".c", "c", "memcpy(output, input, (size_t)atoi(count_input))", "#include <string.h>\n#include <stdlib.h>\n#include <unistd.h>\n"),
+        (".cpp", "cpp", "std::memmove(output, input, (size_t)std::atoi(count_input))", "#include <cstring>\n#include <cstdlib>\n#include <unistd.h>\n"),
+        (".c", "c", "strncpy(output, input, (size_t)atoi(count_input))", "#include <string.h>\n#include <stdlib.h>\n#include <unistd.h>\n"),
+        (".c", "c", "bcopy(input, output, (size_t)atoi(count_input))", "#include <strings.h>\n#include <stdlib.h>\n#include <unistd.h>\n"),
+    ],
+)
+def test_c_cpp_graph_flags_untrusted_copy_count_with_fixed_source(
+    tmp_path, suffix, language, copy_call, include,
+):
+    repo = _c_repo(
+        tmp_path, suffix,
+        include + "int main(void) { char input[8] = {0}; char output[8]; char count_input[16]; "
+        f"read(0, count_input, sizeof(count_input)); {copy_call}; return 0; }}\n",
+        "void unused(void) {}\n",
+    )
+
+    findings, skipped = find_c_cpp_memory_candidates(repo, build_call_graph(repo, [language]))
+
+    assert skipped == []
+    assert any(
+        item["rule_id"] == "c-cpp-graph-untrusted-buffer-operation"
+        for item in findings
+    ), (findings, skipped)
 
 
 def test_c_graph_memory_flags_direct_gets_into_local_buffer(tmp_path):

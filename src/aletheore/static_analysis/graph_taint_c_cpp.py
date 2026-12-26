@@ -38,7 +38,7 @@ _SQL_HINT_RULE_IDS = {"sql-injection-c-hint", "sql-injection-cpp-hint"}
 _C_EXTENSIONS = {".c", ".h"}
 _CPP_EXTENSIONS = {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
 _INPUT_CALLS = {"getenv", "secure_getenv", "read", "pread", "readv", "recv", "recvfrom", "recvmsg", "fgets", "fread", "gets", "scanf", "fscanf", "sscanf", "getline"}
-_BUFFER_SINKS = {"strcpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
+_BUFFER_SINKS = {"strcpy", "strncpy", "strcat", "sprintf", "vsprintf", "memcpy", "memmove", "bcopy", "gets"}
 _FORMAT_SINK_ARGUMENTS = {
     "printf": 0, "vprintf": 0, "fprintf": 1, "vfprintf": 1,
     "sprintf": 1, "vsprintf": 1, "snprintf": 2, "vsnprintf": 2,
@@ -1464,9 +1464,13 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
         return False, None
     if name == "gets":
         return bool(args and _contains(args[0], function["source"], tainted)), "CWE-120"
-    if name in {"strcpy", "strcat", "memcpy", "memmove", "bcopy"}:
-        source_args = args[:1] if name == "bcopy" else args[1:2]
-        return (bool(source_args) and _contains(source_args[0], function["source"], tainted)), "CWE-120"
+    if name in {"strcpy", "strncpy", "strcat", "memcpy", "memmove", "bcopy"}:
+        source_index = 0 if name == "bcopy" else 1
+        source_tainted = len(args) > source_index and _contains(args[source_index], function["source"], tainted)
+        count_tainted = name in {"strncpy", "memcpy", "memmove", "bcopy"} and len(args) > 2 and _contains(
+            args[2], function["source"], tainted,
+        )
+        return (source_tainted or count_tainted), "CWE-120"
     if name in {"sprintf", "vsprintf"}:
         if len(args) < 2:
             return False, None
@@ -1479,14 +1483,14 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
 def _known_safe_bounded_copy(function: dict, call, bindings: list[dict] | None = None) -> bool:
     """Prove a byte copy fits in a visible local character array.
 
-    A tainted source is not by itself a destination overflow: memcpy and
-    memmove are safe with respect to CWE-120 when their constant byte count,
-    including any constant destination offset, fits the destination array.
+    A tainted source is not by itself a destination overflow: memcpy, memmove,
+    and strncpy are safe with respect to CWE-120 when their constant byte
+    count, including any constant destination offset, fits the destination array.
     Unknown counts and pointer capacities deliberately remain candidates.
     """
     source = function["source"]
     name = _call_name(call, source)
-    if name in {"memcpy", "memmove"}:
+    if name in {"memcpy", "memmove", "strncpy"}:
         destination_index, count_index = 0, 2
     elif name == "bcopy":
         destination_index, count_index = 1, 2
