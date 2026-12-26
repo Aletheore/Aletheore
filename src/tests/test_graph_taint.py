@@ -11113,7 +11113,7 @@ def test_ruby_graph_taint_finds_route_local_path_traversal(tmp_path):
     assert finding["cwe"] == ["CWE-22"]
 
 
-def test_ruby_graph_route_local_basename_control_stays_quiet(tmp_path):
+def test_ruby_graph_route_local_basename_stays_a_path_traversal_candidate(tmp_path):
     repo = _ruby_repo(
         tmp_path,
         'class Controller\n  def handler\n    File.read(File.basename(params[:path]))\n  end\nend\n',
@@ -11126,7 +11126,9 @@ def test_ruby_graph_route_local_basename_control_stays_quiet(tmp_path):
     )
 
     assert skipped == []
-    assert not any(item["rule_id"] == "ruby-graph-route-path-traversal" for item in findings)
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["rule_id"] in {"ruby-graph-route-path-traversal", "ruby-graph-cross-file-path-traversal"}
 
 
 @pytest.mark.parametrize(
@@ -11157,7 +11159,7 @@ def test_ruby_graph_route_path_flow_checks_file_rename_and_fileutils_paths(tmp_p
     assert skipped == []
 
 
-def test_ruby_graph_route_path_flow_keeps_fileutils_basename_destination_quiet(tmp_path):
+def test_ruby_graph_route_path_flow_keeps_fileutils_basename_destination_tainted(tmp_path):
     repo = _ruby_repo(
         tmp_path,
         'class Controller\n  def handler\n    FileUtils.mv("/srv/old", File.basename(params[:path]))\n  end\nend\n',
@@ -11169,7 +11171,9 @@ def test_ruby_graph_route_path_flow_keeps_fileutils_basename_destination_quiet(t
         [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files"}],
     )
 
-    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["rule_id"] in {"ruby-graph-route-path-traversal", "ruby-graph-cross-file-path-traversal"}
     assert skipped == []
 
 
@@ -11710,7 +11714,7 @@ def test_ruby_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_pa
     assert finding["cwe"] == ["CWE-22"]
 
 
-def test_ruby_graph_taint_keeps_file_basename_control_quiet(tmp_path):
+def test_ruby_graph_taint_does_not_treat_file_basename_as_safe_containment(tmp_path):
     repo = _ruby_repo(
         tmp_path,
         'class Controller\n  def handler(file_name)\n    Storage.read(file_name)\n  end\nend\n',
@@ -11722,7 +11726,9 @@ def test_ruby_graph_taint_keeps_file_basename_control_quiet(tmp_path):
         [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
     )
 
-    assert findings == []
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["rule_id"] in {"ruby-graph-route-path-traversal", "ruby-graph-cross-file-path-traversal"}
     assert skipped == []
 
 
@@ -11743,7 +11749,7 @@ def test_ruby_graph_does_not_trust_custom_basename_as_path_sanitizer(tmp_path):
     assert [finding["cwe"] for finding in findings] == [["CWE-22"]]
 
 
-def test_ruby_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
+def test_ruby_graph_taint_keeps_cross_file_basename_return_tainted(tmp_path):
     repo = _ruby_repo(
         tmp_path,
         'class Controller\n  def handler(file_name)\n    Storage.read(Storage.safe(file_name))\n  end\nend\n',
@@ -11756,7 +11762,9 @@ def test_ruby_graph_taint_keeps_cross_file_basename_return_quiet(tmp_path):
         [{"file": "controller.rb", "handler": "Controller.handler", "path": "/files/{file_name}"}],
     )
 
-    assert findings == []
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    assert len(path_findings) == 1
+    assert path_findings[0]["rule_id"] in {"ruby-graph-route-path-traversal", "ruby-graph-cross-file-path-traversal"}
     assert skipped == []
 
 

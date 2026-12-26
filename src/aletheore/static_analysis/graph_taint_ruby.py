@@ -1047,11 +1047,8 @@ def _ruby_path_clean(node, source: bytes) -> bool:
 
 
 def _ruby_is_path_sanitizer(call, source: bytes) -> bool:
-    """Trust basename only on Ruby's File constant."""
-    if _ruby_call_name(call, source) != "basename":
-        return False
-    receiver = _text(source, call.child_by_field_name("receiver")).strip()
-    return receiver in {"File", "::File"}
+    """Do not trust basename: it preserves the special components "." and ".."."""
+    return False
 
 
 def _ruby_models() -> dict[str, ClassModel]:

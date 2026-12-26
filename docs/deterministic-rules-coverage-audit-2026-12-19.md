@@ -8961,3 +8961,12 @@ argument positions. Regression cases cover `scanf`, `fscanf`, and `sscanf` outpu
 command sink, suppressed and positional conversions, over-wide/contained
 positional strings, untrusted stream counts, and an exact `sizeof(output)`
 control. The local graph-taint suite passes (**1,413 tests**).
+
+### Keep Ruby File.basename values tainted (2026-12-26)
+
+The Ruby graph no longer treats `File.basename` as a path-traversal sanitizer.
+`File.basename("..")` remains `".."`, so removing directory separators does
+not prove that a path is confined beneath an allowed root. Direct route-local,
+cross-file, and FileUtils destination flows remain CWE-22 candidates. A custom
+method with the same name remains untrusted too. The full graph-taint suite
+passed (**1,413 tests**); Ruff and `git diff --check` passed.
