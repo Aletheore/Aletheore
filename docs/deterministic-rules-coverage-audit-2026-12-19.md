@@ -4190,6 +4190,23 @@ symbol or prove that a reachable package call triggers it.
   pass (**678 tests**); Ruff
   and `git diff --check` pass.
 
+### C/C++ credentialed CORS Origin flow and guard proof (2026-12-26)
+
+The native C/C++ graph now follows an HTTP `Origin` value returned through
+local helpers into `Access-Control-Allow-Origin` when the same response also
+enables credentials. Query-parameter lookalikes remain quiet. C `strcmp`
+allowlist guards are accepted only when the standard string header is present
+and no local declaration shadows `strcmp`; missing-header and shadowed-function
+controls remain unproven. C++ direct string comparisons are covered separately.
+The proof still models only same-file guard dominance and the graph's bounded
+helper summaries; it is not a complete C/C++ interprocedural taint analysis.
+
+The exact PR source passed the complete graph-taint suite (**1,325 tests**) and
+the guard-facts suite (**307 tests**). The latter run includes cross-file
+guard-flow cases and their test harness. Focused returned-Origin, dominance,
+overwrite, bounded-comparison, missing-header, and shadowed-function controls
+also pass.
+
 ### C/C++ in-place shell allowlist proof (2026-12-24)
 
 The C/C++ graph pass now recognizes a narrow in-place cleanup helper that
