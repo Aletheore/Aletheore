@@ -16,7 +16,7 @@ from pathlib import Path
 
 from aletheore.call_edges.store import language_for
 from aletheore.fuzzy import close_matches
-from aletheore.git_exec import git_executable
+from aletheore.git_exec import GIT_GREP_ARGS, GIT_GREP_PATHS, git_executable
 from aletheore.scope_filter import normalize_under
 from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 
@@ -66,7 +66,7 @@ _GIT_GREP_Z_LINE = re.compile(r"(\d+)[:\0](.*)", re.DOTALL)
 
 
 def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]] | None:
-    """(path, line, text) for every whole-word occurrence git tracks; None if git itself could not be used.
+    """(path, line, text) for every whole-word occurrence in the files git does not ignore; None if git itself could not be used.
 
     `-z` NUL-delimits the pathname field, so a colon inside the path itself (legal on POSIX filesystems) can no
     longer be mistaken for the field separator. git versions differ on whether the line-number/text separator
@@ -78,7 +78,7 @@ def _git_grep_usages(repo_path: Path, symbol: str) -> list[tuple[str, int, str]]
         return None
     try:
         result = subprocess.run(
-            [git, "grep", "-n", "-w", "-I", "-F", "-z", "-e", symbol],
+            [git, *GIT_GREP_ARGS, "-n", "-w", "-I", "-F", "-z", "-e", symbol, *GIT_GREP_PATHS],
             cwd=repo_path,
             capture_output=True,
             timeout=_GIT_GREP_TIMEOUT_S,

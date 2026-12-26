@@ -197,3 +197,21 @@ def test_git_grep_strips_crlf_and_ignores_cwd_or_relative_path_git(tmp_path: Pat
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", ".")
     assert usages._git_grep_usages(tmp_path, "f") is None
+
+
+def test_text_matches_ignore_the_users_git_settings_and_include_new_files(tmp_path: Path):
+    from aletheore import usages
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_text("x = f()\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    (tmp_path / "new.py").write_text("y = f()\n")
+    (tmp_path / ".gitignore").write_text("ignored.py\n")
+    (tmp_path / "ignored.py").write_text("z = f()\n")
+    (tmp_path / ".aletheore").mkdir()
+    (tmp_path / ".aletheore" / "air.json").write_text('"f"\n')
+    (tmp_path / "web" / "node_modules" / "x").mkdir(parents=True)
+    (tmp_path / "web" / "node_modules" / "x" / "i.js").write_text("f()\n")
+    for name, value in (("color.ui", "always"), ("grep.column", "true"), ("grep.fullName", "true")):
+        subprocess.run(["git", "config", name, value], cwd=tmp_path, check=True)
+    assert sorted(usages._git_grep_usages(tmp_path, "f")) == [("a.py", 1, "x = f()"), ("new.py", 1, "y = f()")]
