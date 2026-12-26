@@ -7,7 +7,11 @@ rules:
       category: security
       confidence: MEDIUM
       cwe: "CWE-79"
-      taint_source_models: [javascript.web_request_fields, javascript.browser_html_sources]
+      # Browser URL/message sources are handled by Aletheore's JS/TS graph
+      # pass. Keeping this Semgrep rule focused on server request values avoids
+      # fixpoint timeouts on large client assets while preserving browser-flow
+      # coverage in the native scanner.
+      taint_source_models: [javascript.web_request_fields]
       taint_sanitizer_models: [javascript.html_sanitizer]
       references:
         - https://cwe.mitre.org/data/definitions/79.html
@@ -16,6 +20,7 @@ rules:
     message: Untrusted request data reaches a browser HTML parsing sink; render as text or sanitize for the output context.
     paths:
       exclude:
+        - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"

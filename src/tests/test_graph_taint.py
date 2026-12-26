@@ -3424,6 +3424,22 @@ def test_javascript_browser_graph_xss_is_integrated_without_server_routes(tmp_pa
     assert path["category"] == "request-input-to-xss"
 
 
+def test_javascript_browser_graph_handles_large_static_map_without_skips(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "aletheore" / "static" / "map.js"
+    repo = _js_repo(tmp_path, ".js", source.read_text(encoding="utf-8"), "")
+    modules, _graph, warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [], repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    assert warnings == []
+    assert evidence["tools_skipped"] == []
+    assert evidence["findings"] == []
+    assert evidence["dataflow_paths"] == []
+
+
 def test_python_graph_taint_seeds_framework_path_parameter_handler_argument(tmp_path):
     repo = _repo(
         tmp_path,

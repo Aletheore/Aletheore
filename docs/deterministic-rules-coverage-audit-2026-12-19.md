@@ -9131,3 +9131,22 @@ graph flow tests passed, and the deterministic rule marked-line replay passed
 (**1 test**). Ruff and `git diff --check` passed. This adds the named Spring
 parameter annotations; it does not claim complete Spring binder or custom
 argument-resolver coverage.
+
+### Keep browser XSS flows in the native graph pass (2026-12-26)
+
+The JavaScript XSS Semgrep rule hit a taint fixpoint timeout on the 957-line
+`src/aletheore/static/map.js` asset, even when isolated and given a 60-second
+rule budget. The rule is now scoped to server request sources and skips
+`static/` assets. Browser URL and message-event flows remain covered by the
+native JavaScript/TypeScript graph pass, which already reports unsafe
+cross-file browser flows without server routes. A new regression analyzes the
+real dashboard map asset and requires no parse warnings, graph skips, findings,
+or dataflow paths.
+
+The native graph checks passed (**2 tests**), and the full marked-line
+deterministic Semgrep fixture gate plus the 13-language high-traffic taint
+catalog check passed (**2 tests**). A direct isolated replay of the updated
+Semgrep rule on the dashboard asset skipped it by the documented path scope and
+reported **0 findings, 0 errors, and 0 fixpoint timeouts**. This split preserves
+browser XSS coverage in Aletheore's graph engine while keeping the Semgrep rule
+focused on server request-to-HTML flows.
