@@ -8910,3 +8910,19 @@ filters are modeled.
 - A CWE-22 candidate is suppressed only when standard-library `filepath.IsLocal` checks that exact component and either the rejection branch returns before a later sink in the same block or the sink is inside the successful branch. The checked input/candidate cannot be overwritten between check and use. Import aliases are resolved; non-terminating or later checks, different values, shadowed packages, and reassignment remain findings.
 - `filepath.IsLocal` is lexical and does not account for symlinks. This proof covers lexical traversal through absolute or parent-relative input; it does not establish symlink confinement or filesystem race safety.
 - Full Go graph-taint suite: **107 passed**. Ruff and Python compilation passed.
+
+### Prove bounded C/C++ copies into local arrays (2026-12-26)
+
+The native C/C++ graph no longer treats a tainted memcpy, memmove, or bcopy as
+a destination overflow when the destination is a visible local character
+array and a constant byte count plus constant destination offset is within the
+array's known capacity. Unknown counts, pointer destinations, and copies that
+exceed the destination extent remain candidates. C and C++ fixtures cover
+exact-capacity copies, offset copies that fit, offset and direct copies that
+exceed capacity, and unknown-count fail-open behavior.
+
+The focused regression matrix passed (**10 tests**); the broader C/C++ graph
+selection passed (**260 tests**). Ruff and git diff --check passed. This proof
+addresses destination extent only; it does not establish that the source
+contains the requested number of readable bytes and does not promote general
+buffer candidates.

@@ -1475,6 +1475,45 @@ def _sink_tainted(function: dict, call, tainted: set[str]) -> tuple[bool, str | 
     return False, None
 
 
+def _known_safe_bounded_copy(function: dict, call, bindings: list[dict] | None = None) -> bool:
+    """Prove a byte copy fits in a visible local character array.
+
+    A tainted source is not by itself a destination overflow: memcpy and
+    memmove are safe with respect to CWE-120 when their constant byte count,
+    including any constant destination offset, fits the destination array.
+    Unknown counts and pointer capacities deliberately remain candidates.
+    """
+    source = function["source"]
+    name = _call_name(call, source)
+    if name in {"memcpy", "memmove"}:
+        destination_index, count_index = 0, 2
+    elif name == "bcopy":
+        destination_index, count_index = 1, 2
+    else:
+        return False
+    args = _arguments(call)
+    if len(args) <= max(destination_index, count_index):
+        return False
+    destination_text = _text(source, args[destination_index]).strip()
+    offset = 0
+    destination_name = destination_text
+    offset_match = re.fullmatch(r"([A-Za-z_]\w*)\s*\+\s*(\d+)", destination_text)
+    if offset_match is not None:
+        destination_name = offset_match.group(1)
+        offset = int(offset_match.group(2))
+    elif re.fullmatch(r"[A-Za-z_]\w*", destination_text) is None:
+        return False
+    binding = _c_visible_binding(function, call, destination_name, bindings)
+    if (
+        binding is None or not binding.get("array")
+        or binding.get("element_type", "").replace("const", "").strip() not in {"char", "signed char", "unsigned char"}
+        or not isinstance(binding.get("capacity"), int)
+    ):
+        return False
+    count = _constant_c_integer(_text(source, args[count_index]))
+    return count is not None and count >= 0 and offset + count <= binding["capacity"]
+
+
 def _scanf_string_writes(format_text: str) -> list[tuple[int, int | None, bool]]:
     """Return (argument index, field width, terminates) for string reads."""
     writes = []
@@ -4119,6 +4158,8 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                     )
                     with use_fx(fx):
                         vulnerable, cwe = _sink_tainted(current, sink, tainted)
+                        if vulnerable and cwe == "CWE-120" and _known_safe_bounded_copy(current, sink, bindings):
+                            vulnerable, cwe = False, None
                         ssrf = _ssrf_sink_tainted(current, sink, tainted)
                         command = _command_sink_tainted(current, sink, tainted)
                         if command and _proven_shell_allowlist_at_sink(
