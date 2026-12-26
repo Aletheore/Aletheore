@@ -1003,6 +1003,15 @@ def test_absolute_end_anchor_is_only_recognized_by_supported_engines(language, a
     assert regex_guarantee(f"^[0-9]+{anchor}", language, full_match=False) == expected
 
 
+def test_regex_classifier_rejects_long_unsupported_character_class():
+    # Repository regex literals are untrusted scanner input. Repeated
+    # overlapping class tokens used to drive the safe-token regex into
+    # catastrophic backtracking before it rejected the unsupported `!`.
+    pattern = "^[" + "0-0" * 2048 + "!]+$"
+
+    assert regex_guarantee(pattern, "javascript", full_match=False) is None
+
+
 # ---------------------------------------------------------------------------- unknown states
 
 def test_value_captured_and_rewritten_by_a_closure_is_unknown():

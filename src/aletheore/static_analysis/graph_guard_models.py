@@ -146,7 +146,6 @@ EXIT_CALLS: dict[str, frozenset[str]] = {
 }
 
 # Anchored pattern bodies made only of these tokens accept a safe alphabet.
-_SAFE_TOKENS = re.compile(r"^(?:\\d|\\w|\[(?:[A-Za-z0-9_\-]|\\d|\\w|[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9])+\]|[0-9]|[A-Za-z0-9_\-])(?:[+*]|\{\d+(?:,\d*)?\})?$")
 _START = ("^", "\\A")
 _STRICT_LOWER_Z = {"csharp", "go", "java", "kotlin", "php", "ruby", "rust", "swift"}
 _STRICT_UPPER_Z = {"python"}
@@ -212,6 +211,21 @@ def _is_safe_token(token: str) -> bool:
     if token in {"\\d", "\\w"}:
         return True
     if token.startswith("["):
+        if not token.endswith("]"):
+            return False
         inner = token[1:-1]
-        return re.fullmatch(r"(?:\\d|\\w|[A-Za-z0-9_\-]|[a-zA-Z0-9]-[a-zA-Z0-9])+", inner) is not None
-    return re.fullmatch(r"[A-Za-z0-9_\-]", token) is not None
+        if not inner:
+            return False
+        index = 0
+        while index < len(inner):
+            char = inner[index]
+            if char == "\\":
+                if index + 1 >= len(inner) or inner[index + 1] not in {"d", "w"}:
+                    return False
+                index += 2
+            elif char.isascii() and (char.isalnum() or char in "_-"):
+                index += 1
+            else:
+                return False
+        return True
+    return len(token) == 1 and token.isascii() and (token.isalnum() or token in "_-")
