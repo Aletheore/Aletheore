@@ -41,7 +41,9 @@ than guess. What's still `unsupported`, and why each one specifically:
   Table names follow Django's default `<app_label>_<model>` convention
   (app_label taken from the migration file's own app directory); an
   explicit `Meta.db_table` override on `CreateModel` itself is not read.
-- Rails: `create_join_table` (the implicit join-table name follows a
+- Rails: `db/schema.rb` is read when it exists, and then only migrations
+  newer than its version are replayed on top; without it, every migration is
+  replayed. `db/structure.sql` is not read. `create_join_table` (the implicit join-table name follows a
   real but fiddlier alphabetical-pluralization rule not worth the added
   surface) and `remove_foreign_key` (relations are not individually
   addressable for removal without risking dropping the wrong one when a
@@ -120,6 +122,12 @@ _RAILS_TYPE_METHODS = {
     "string", "text", "integer", "bigint", "float", "decimal", "numeric",
     "datetime", "timestamp", "time", "date", "binary", "boolean", "json",
     "jsonb", "uuid",
+    # Database-specific types and generated columns.
+    "virtual", "enum", "citext", "hstore", "inet", "cidr", "macaddr", "tsvector",
+    "timestamptz", "interval", "money", "xml", "bit", "bit_varying", "ltree", "vector",
+    "point", "geometry", "geography", "st_point", "tsrange", "tstzrange", "daterange",
+    "int4range", "int8range", "numrange", "blob", "tinyblob", "mediumblob", "longblob",
+    "tinytext", "mediumtext", "longtext", "unsigned_integer", "unsigned_bigint",
 }
 # create_join_table's implicit table name follows a real but fiddlier rule
 # (the two model names, alphabetically sorted, pluralized, underscore-
@@ -1391,6 +1399,12 @@ def _rb_symbol_text(node: Node, source: bytes) -> str | None:
     return None
 
 
+def _rb_symbol_list(node: Node, source: bytes) -> list[str]:
+    """The names in `:a`, `"a"` or `[:a, "b"]`."""
+    nodes = node.named_children if node.type == "array" else [node]
+    return [name for n in nodes if (name := _rb_symbol_text(n, source))]
+
+
 def _rb_call_name(call: Node, source: bytes) -> str | None:
     method = call.child_by_field_name("method")
     return _rb_text(method, source) if method is not None else None
@@ -1470,6 +1484,25 @@ def _pluralize(word: str) -> str:
     return lower + "s"
 
 
+# Plural ending -> singular ending. Several can fit one word ("movies" is not
+# "movy"), so callers try each against the columns that exist.
+_SINGULAR_ENDINGS = (
+    ("people", "person"), ("children", "child"), ("men", "man"), ("ies", "y"), ("ies", "ie"),
+    ("ses", "sis"), ("ves", "f"), ("ves", "fe"), ("zzes", "z"), ("ices", "ex"), ("ices", "ix"),
+    ("a", "um"), ("s", ""), ("es", ""), ("", ""),
+)
+
+
+def _rails_singulars(word: str) -> list[str]:
+    """Every singular `word` could have, likeliest first."""
+    return [word.removesuffix(p) + s for p, s in _SINGULAR_ENDINGS if word.endswith(p)]
+
+
+def _rails_index_name(table: str, columns: list[str]) -> str:
+    """The name Rails gives an index that was not given one."""
+    return f"index_{table}_on_{'_and_'.join(columns)}"
+
+
 def _rails_reference_foreign_key_target_table(args: list[Node], source: bytes, ref_name: str) -> str | None:
     """The real target table for a `references`/`belongs_to`/`add_reference`/
     `add_belongs_to` column's foreign key, or None if no FK is declared at
@@ -1503,8 +1536,11 @@ def _rails_reference_foreign_key_target_table(args: list[Node], source: bytes, r
 
 
 def _rails_column_from_typed_call(
-    call: Node, source: bytes, rel_path: str, line: int
+    call: Node, source: bytes, rel_path: str, line: int, *, any_type: bool = False
 ) -> tuple[dict | None, dict | None]:
+    """`any_type` is for db/schema.rb, where Rails writes one `t.<type>` per
+    column and nothing else, so a type this module has never heard of is
+    still a column."""
     method = _rb_call_name(call, source)
     args = _rb_args(call)
     positional = [a for a in args if a.type != "pair"]
@@ -1538,7 +1574,7 @@ def _rails_column_from_typed_call(
             }
         return column, relation
 
-    if method not in _RAILS_TYPE_METHODS:
+    if method not in _RAILS_TYPE_METHODS and not any_type:
         return None, None
     if not positional:
         return None, None
@@ -1547,6 +1583,10 @@ def _rails_column_from_typed_call(
         return None, None
     null_kw = _rb_bool_kwarg(args, "null", source)
     default_node = _rb_kwarg(args, "default", source)
+    if method == "virtual":
+        # A generated column: its real type is the `type:` option.
+        type_node = _rb_kwarg(args, "type", source)
+        method = (_rb_symbol_text(type_node, source) if type_node is not None else None) or method
     column = {
         "name": col_name, "type": method.upper(), "primary_key": False,
         "nullable": null_kw is not False,
@@ -1557,13 +1597,54 @@ def _rails_column_from_typed_call(
     return column, None
 
 
-def _rails_block_side_event(
+def _rails_foreign_key_events(
+    table: str, to_table: str, args: list[Node], source: bytes, rel_path: str, line: int,
+    own_columns: set[str] | None = None,
+) -> list[dict]:
+    """The relation events of one foreign key, one per column pair.
+
+    `own_columns` is given for db/schema.rb, which lists every column: a
+    column Rails left out is then looked up there instead of guessed.
+    """
+    def unread(reason: str) -> list[dict]:
+        return [{"kind": "unsupported", "file": rel_path, "line": line,
+                 "statement": f"foreign key from {table} to {to_table}: {reason}"}]
+
+    column_kw = _rb_kwarg(args, "column", source)
+    key_kw = _rb_kwarg(args, "primary_key", source)
+    if column_kw is not None:
+        columns = _rb_symbol_list(column_kw, source)
+    elif own_columns is None:
+        columns = [f"{to_table[:-1]}_id"]
+    else:
+        columns = [c for name in _rails_singulars(to_table) if (c := f"{name}_id") in own_columns][:1]
+        if not columns:
+            return unread("its column could not be worked out")
+    keys = _rb_symbol_list(key_kw, source) if key_kw is not None else ["id"]
+    if not columns or len(columns) != len(keys):
+        if column_kw is not None and not columns and column_kw.type == "string":
+            return unread(f"its column could not be read: {_rb_text(column_kw, source)}")
+        return unread("its columns could not be read")
+    on_delete_kw = _rb_kwarg(args, "on_delete", source)
+    on_delete = _rb_symbol_text(on_delete_kw, source) if on_delete_kw is not None else None
+    name_kw = _rb_kwarg(args, "name", source)
+    name = _rb_symbol_text(name_kw, source) if name_kw is not None else None
+    return [
+        {"kind": "add_relation", "table": table, "file": rel_path, "line": line,
+         "relation": {"from_column": column, "to_table": to_table, "to_column": key,
+                      "on_delete": on_delete.upper() if on_delete else None,
+                      "file": rel_path, "line": line, **({"name": name} if name else {})}}
+        for column, key in zip(columns, keys)
+    ]
+
+
+def _rails_block_side_events(
     method: str, args: list[Node], positional: list[Node],
     table: str, source: bytes, rel_path: str, line: int
-) -> dict | None:
+) -> list[dict]:
     """`t.index`/`t.foreign_key` inside a `create_table do |t|` or
     `change_table do |t|` block - the same two calls, accepted identically
-    by both block forms. Returns None for anything else; each caller
+    by both block forms. Returns nothing for anything else; each caller
     already special-cases its own remaining `t.<method>` shapes
     (timestamps, typed columns, and - change_table only - remove/rename).
 
@@ -1577,44 +1658,38 @@ def _rails_block_side_event(
     prevent.
     """
     if method == "index":
-        if not positional:
-            return None
-        col_name = _rb_symbol_text(positional[0], source)
-        if not col_name:
-            return None
-        return {
+        columns = _rb_symbol_list(positional[0], source) if positional else []
+        if not columns:
+            return []
+        name_kw = _rb_kwarg(args, "name", source)
+        name = _rb_symbol_text(name_kw, source) if name_kw is not None else None
+        return [{
             "kind": "create_index", "table": table,
-            "name": f"index_{table}_on_{col_name}", "columns": [col_name],
+            "name": name or _rails_index_name(table, columns), "columns": columns,
             "unique": _rb_bool_kwarg(args, "unique", source) is True,
             "file": rel_path, "line": line,
-        }
+        }]
     if method == "foreign_key":
-        if not positional:
-            return None
-        to_table = _rb_symbol_text(positional[0], source)
+        to_table = _rb_symbol_text(positional[0], source) if positional else None
         if not to_table:
-            return None
-        col_kw = _rb_kwarg(args, "column", source)
-        # Same crude-but-consistent singularization the top-level
-        # add_foreign_key handler already uses for this same default.
-        from_column = _rb_symbol_text(col_kw, source) if col_kw else f"{to_table[:-1]}_id"
-        if from_column is None:
-            return {"kind": "unsupported", "file": rel_path, "line": line,
-                    "statement": f"t.foreign_key with an unresolved column: {_rb_text(col_kw, source)}"}
-        on_delete_kw = _rb_kwarg(args, "on_delete", source)
-        on_delete = _rb_symbol_text(on_delete_kw, source) if on_delete_kw else None
-        return {
-            "kind": "add_relation", "table": table, "file": rel_path, "line": line,
-            "relation": {
-                "from_column": from_column, "to_table": to_table, "to_column": "id",
-                "on_delete": on_delete.upper() if on_delete else None,
-                "file": rel_path, "line": line,
-            },
-        }
-    return None
+            return []
+        return _rails_foreign_key_events(table, to_table, args, source, rel_path, line)
+    return []
 
 
-def _rails_create_table_events(call: Node, source: bytes, rel_path: str) -> list[dict]:
+def _rails_id_type(args: list[Node], source: bytes) -> str:
+    """The primary key's type: `id: :uuid`, `id: { type: :string }`, or
+    Rails' own default."""
+    value = _rb_kwarg(args, "id", source)
+    if value is not None and value.type == "hash":
+        value = _rb_kwarg(list(value.named_children), "type", source)
+    name = _rb_symbol_text(value, source) if value is not None else None
+    return name.upper() if name else "BIGINT"
+
+
+def _rails_create_table_events(
+    call: Node, source: bytes, rel_path: str, *, schema_file: bool = False
+) -> list[dict]:
     args = _rb_args(call)
     positional = [a for a in args if a.type != "pair"]
     if not positional:
@@ -1623,16 +1698,25 @@ def _rails_create_table_events(call: Node, source: bytes, rel_path: str) -> list
     if not table:
         return []
     line = call.start_point[0] + 1
-    id_disabled = _rb_bool_kwarg(args, "id", source) is False
+    id_kw = _rb_kwarg(args, "id", source)
+    pk_kw = _rb_kwarg(args, "primary_key", source)
+    pk_names = _rb_symbol_list(pk_kw, source) if pk_kw is not None else []
+    # `primary_key: ["a", "b"]` names columns declared in the block, so there
+    # is no column of its own to add. `id: :uuid` is an id with another type.
+    composite = pk_kw is not None and pk_kw.type == "array"
+    id_disabled = composite or (id_kw is not None and id_kw.type in ("false", "nil"))
 
     columns: list[dict] = []
     relations: list[dict] = []
     if not id_disabled:
         columns.append(
-            {"name": "id", "type": "BIGINT", "primary_key": True, "nullable": False,
+            {"name": pk_names[0] if pk_names else "id", "type": _rails_id_type(args, source),
+             "primary_key": True, "nullable": False,
              "unique": True, "default": None, "file": rel_path, "line": line}
         )
 
+    checks: list[dict] = []
+    unique_columns: set[str] = set()
     extra_events: list[dict] = []
     do_block = call.child_by_field_name("block") or next(
         (c for c in call.children if c.type == "do_block"), None
@@ -1655,21 +1739,51 @@ def _rails_create_table_events(call: Node, source: bytes, rel_path: str) -> list
                 continue
             inner_args = _rb_args(inner)
             inner_positional = [a for a in inner_args if a.type != "pair"]
-            side_event = _rails_block_side_event(
+            side_events = _rails_block_side_events(
                 method, inner_args, inner_positional, table, source, rel_path, inner_line
             )
-            if side_event is not None:
-                extra_events.append(side_event)
+            if side_events:
+                extra_events.extend(side_events)
                 continue
-            column, relation = _rails_column_from_typed_call(inner, source, rel_path, inner_line)
+            if method == "check_constraint":
+                expression = _rb_symbol_text(inner_positional[0], source) if inner_positional else None
+                name_kw = _rb_kwarg(inner_args, "name", source)
+                if expression:
+                    checks.append(
+                        {"name": _rb_symbol_text(name_kw, source) if name_kw is not None else None,
+                         "column": None, "expression": expression, "file": rel_path, "line": inner_line}
+                    )
+                continue
+            if method in ("exclusion_constraint", "unique_constraint") and inner_positional:
+                names = _rb_symbol_list(inner_positional[0], source)
+                if method == "unique_constraint" and len(names) == 1:
+                    unique_columns.add(names[0])
+                else:
+                    extra_events.append(
+                        {"kind": "unsupported", "file": rel_path, "line": inner_line,
+                         "statement": f"{method} on {table} not modeled: "
+                                      f"{_rb_text(inner_positional[0], source)}"}
+                    )
+                continue
+            if method in ("index", "foreign_key"):
+                continue
+            column, relation = _rails_column_from_typed_call(
+                inner, source, rel_path, inner_line, any_type=schema_file
+            )
             if column is not None:
+                if composite and column["name"] in pk_names:
+                    column["primary_key"] = True
+                    column["nullable"] = False
                 columns.append(column)
             if relation is not None:
                 relations.append(relation)
+    for column in columns:
+        if column["name"] in unique_columns:
+            column["unique"] = True
 
     return [
         {"kind": "create_table", "table": table, "file": rel_path, "line": line,
-         "columns": columns, "relations": relations}
+         "columns": columns, "relations": relations, "checks": checks}
     ] + extra_events
 
 
@@ -1722,11 +1836,9 @@ def _rails_change_table_events(call: Node, source: bytes, rel_path: str) -> list
                     )
             continue
         if method in ("index", "foreign_key"):
-            side_event = _rails_block_side_event(
+            events.extend(_rails_block_side_events(
                 method, inner_args, inner_positional, table, source, rel_path, inner_line
-            )
-            if side_event is not None:
-                events.append(side_event)
+            ))
             continue
         if method == "timestamps":
             for tcol in ("created_at", "updated_at"):
@@ -1792,7 +1904,7 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
             # Explicit name: given but not a statically-resolvable string/symbol
             # literal (e.g. a constant reference) - fall back to Rails' own
             # auto-generated name rather than emitting a nameless index.
-            index_name = f"index_{table}_on_{'_'.join(columns)}"
+            index_name = _rails_index_name(table, columns)
         return [{"kind": "create_index", "table": table, "name": index_name,
                  "columns": columns, "unique": _rb_bool_kwarg(args, "unique", source) is True,
                  "file": rel_path, "line": line}]
@@ -1828,17 +1940,41 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
         to_table = _rb_symbol_text(positional[1], source)
         if not from_table or not to_table:
             return []
-        col_kw = _rb_kwarg(args, "column", source)
-        from_column = _rb_symbol_text(col_kw, source) if col_kw else f"{to_table[:-1]}_id"
-        if from_column is None:
+        return _rails_foreign_key_events(from_table, to_table, args, source, rel_path, line)
+
+    if method == "add_check_constraint":
+        table = _rb_symbol_text(positional[0], source) if len(positional) > 1 else None
+        if not table:
+            return []
+        expression = _rb_symbol_text(positional[1], source)
+        if not expression:
             return [{"kind": "unsupported", "file": rel_path, "line": line,
-                     "statement": f"add_foreign_key with an unresolved column: {_rb_text(col_kw, source)}"}]
-        on_delete_kw = _rb_kwarg(args, "on_delete", source)
-        on_delete = _rb_symbol_text(on_delete_kw, source) if on_delete_kw else None
-        return [{"kind": "add_relation", "table": from_table, "file": rel_path, "line": line,
-                 "relation": {"from_column": from_column, "to_table": to_table, "to_column": "id",
-                              "on_delete": on_delete.upper() if on_delete else None,
-                              "file": rel_path, "line": line}}]
+                     "statement": f"check constraint on {table}: its condition could not be read"}]
+        name_kw = _rb_kwarg(args, "name", source)
+        return [{"kind": "add_check", "table": table, "file": rel_path, "line": line,
+                 "check": {"name": _rb_symbol_text(name_kw, source) if name_kw is not None else None,
+                           "column": None, "expression": expression, "file": rel_path, "line": line}}]
+
+    if method == "remove_check_constraint":
+        table = _rb_symbol_text(positional[0], source) if positional else None
+        name_kw = _rb_kwarg(args, "name", source)
+        name = _rb_symbol_text(name_kw, source) if name_kw is not None else None
+        expression = _rb_symbol_text(positional[1], source) if len(positional) > 1 else None
+        if not table or not (name or expression):
+            return [{"kind": "unsupported", "file": rel_path, "line": line,
+                     "statement": f"remove_check_constraint: which check could not be read"}]
+        return [{"kind": "remove_check", "table": table, "name": name, "expression": expression,
+                 "file": rel_path, "line": line}]
+
+    if method == "remove_unique_constraint":
+        table = _rb_symbol_text(positional[0], source) if positional else None
+        columns = _rb_symbol_list(positional[1], source) if len(positional) > 1 else []
+        if table and len(columns) == 1:
+            return [{"kind": "alter_column", "table": table, "name": columns[0],
+                     "changes": {"unique": False}, "file": rel_path, "line": line}]
+        # By name only: which column the constraint covers is not kept.
+        return [{"kind": "unsupported", "file": rel_path, "line": line,
+                 "statement": f"remove_unique_constraint on {table} not modeled"}]
 
     if method == "remove_column":
         if len(positional) < 2:
@@ -1896,20 +2032,14 @@ def _rails_top_level_events(call: Node, source: bytes, rel_path: str) -> list[di
         if not positional:
             return []
         table = _rb_symbol_text(positional[0], source)
+        # Rails looks an index up by its columns unless it is given a name.
         name_kw = _rb_kwarg(args, "name", source)
-        if name_kw is not None:
-            index_name = _rb_symbol_text(name_kw, source)
-        elif len(positional) > 1:
-            col_kw = positional[1]
-            col_name = _rb_symbol_text(col_kw, source)
-            index_name = f"index_{table}_on_{col_name}" if col_name else None
-        else:
-            column_kw = _rb_kwarg(args, "column", source)
-            col_name = _rb_symbol_text(column_kw, source) if column_kw else None
-            index_name = f"index_{table}_on_{col_name}" if col_name else None
-        if not table or not index_name:
+        name = _rb_symbol_text(name_kw, source) if name_kw is not None else None
+        columns_node = positional[1] if len(positional) > 1 else _rb_kwarg(args, "column", source)
+        columns = _rb_symbol_list(columns_node, source) if columns_node is not None else []
+        if not table or not (name or columns):
             return []
-        return [{"kind": "remove_index", "table": table, "name": index_name,
+        return [{"kind": "remove_index", "table": table, "name": name, "columns": columns,
                  "file": rel_path, "line": line}]
 
     if method == "change_table":
@@ -2046,21 +2176,127 @@ def rails_events_from_source(source: bytes, rel_path: str) -> list[dict]:
     return events
 
 
+_RAILS_SCHEMA_VERSION = re.compile(
+    rb"ActiveRecord::Schema\S*\.define\(\s*(?:version:|:version\s*=>)\s*([\d_]+)"
+)
+# Rails leaves a table it could not write out of the file, with this comment.
+_RAILS_TABLE_NOT_DUMPED = re.compile(rb"^\s*# Could not dump table", re.MULTILINE)
+
+
+def _rails_schema_file_events(source: bytes, rel_path: str) -> tuple[list[dict], int, bool]:
+    """What db/schema.rb declares, the version of the last migration in it, and
+    whether it is complete.
+
+    Rails rewrites this file from the live database after every migration, so
+    it is the whole schema, while db/migrate often is not: applications delete
+    or squash old migrations. Returns no events if it declares no tables.
+    """
+    version = _RAILS_SCHEMA_VERSION.search(source)
+    if version is None:
+        return [], 0, False
+    events: list[dict] = []
+    foreign_keys: list[Node] = []
+    root = _rb_parser().parse(source).root_node
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "call":
+            name = _rb_call_name(node, source)
+            if name == "create_table":
+                table_events = _rails_create_table_events(node, source, rel_path, schema_file=True)
+                for event in table_events:
+                    event["replace"] = not node.has_error
+                events.extend(table_events)
+                continue
+            if name == "add_check_constraint":
+                events.extend(_rails_top_level_events(node, source, rel_path))
+                continue
+            if name == "add_foreign_key":
+                foreign_keys.append(node)
+                continue
+        stack.extend(reversed(node.children))
+    columns = {
+        e["table"]: {c["name"] for c in e["columns"]} for e in events if e["kind"] == "create_table"
+    }
+    if not columns:
+        return [], 0, False
+    for node in foreign_keys:
+        args = _rb_args(node)
+        names = [_rb_symbol_text(a, source) for a in args if a.type != "pair"]
+        if len(names) == 2 and all(names):
+            events.extend(_rails_foreign_key_events(
+                names[0], names[1], args, source, rel_path, node.start_point[0] + 1,
+                own_columns=columns.get(names[0], set()),
+            ))
+    complete = not root.has_error and _RAILS_TABLE_NOT_DUMPED.search(source) is None
+    return events, int(version.group(1).replace(b"_", b"")), complete
+
+
+def _read_rails_schema_file(repo_path: Path, directory: str) -> tuple[str, list[dict], int, bool]:
+    """The schema.rb beside a db/migrate directory: its path, and what
+    _rails_schema_file_events says of it."""
+    schema_file = (repo_path / directory).parent / "schema.rb"
+    rel_path = schema_file.relative_to(repo_path).as_posix()
+    if schema_file.is_symlink() or not schema_file.is_file():
+        return rel_path, [], 0, False
+    try:
+        return rel_path, *_rails_schema_file_events(schema_file.read_bytes(), rel_path)
+    except OSError:
+        return rel_path, [], 0, False
+
+
+def rails_schema_version(repo_path: Path, directory: Path) -> int:
+    """The last migration in `directory` that a complete db/schema.rb already
+    contains, or -1 if there is no such file."""
+    rel_path = directory.relative_to(repo_path).as_posix()
+    if rel_path != "db/migrate" and not rel_path.endswith("/db/migrate"):
+        return -1
+    _, events, version, complete = _read_rails_schema_file(repo_path, rel_path)
+    return version if events and complete else -1
+
+
+def rails_migration_version(path: Path) -> int:
+    digits = path.name.split("_", 1)[0]
+    return int(digits) if digits.isdigit() else 0
+
+
 def extract_rails_migrations(
     repo_path: Path, migration_directories: list[str]
 ) -> tuple[list[dict], list[str]]:
+    """Rails' schema: db/schema.rb when there is one, plus any migration newer
+    than it. Without a usable schema file, every migration is replayed. With an
+    incomplete one, every migration is replayed and the tables it does describe
+    replace what they produced."""
     events: list[dict] = []
     sources: list[str] = []
-    for directory in migration_directories:
-        if directory != "db/migrate" and not directory.endswith("/db/migrate"):
-            continue
-        base = repo_path / directory
-        if not base.is_dir():
-            continue
+    directories = [d for d in migration_directories if d == "db/migrate" or d.endswith("/db/migrate")]
+    if not any(repo_path / d == repo_path / "db/migrate" for d in directories):
+        # Applications can delete every old migration and keep only schema.rb.
+        directories.append("db/migrate")
+    for directory in directories:
         files = sorted(
-            (f for f in base.glob("*.rb") if f.is_file() and not f.is_symlink()),
+            (f for f in (repo_path / directory).glob("*.rb") if f.is_file() and not f.is_symlink()),
             key=lambda p: p.relative_to(repo_path).as_posix(),
         )
+        schema_path, schema_events, version, complete = _read_rails_schema_file(repo_path, directory)
+        if schema_events:
+            sources.append(schema_path)
+            if complete:
+                # The state the newer files build on, so it comes before them.
+                replay_as = directory
+                files = [f for f in files if rails_migration_version(f) > version]
+            else:
+                # After the migrations it includes ("~" sorts after "_").
+                replay_as = f"{directory}/{version}~"
+                for event in schema_events:
+                    # A table cut off half way does not replace a whole one.
+                    event.setdefault("replace", True)
+                schema_events.append(
+                    {"kind": "unsupported", "file": schema_path, "line": 1,
+                     "statement": "the schema file is incomplete, so tables may be missing"}
+                )
+            schema_events[0]["replay_as"] = replay_as
+            events.extend(schema_events)
         for path in files:
             rel_path = path.relative_to(repo_path).as_posix()
             try:
