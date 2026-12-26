@@ -358,14 +358,16 @@ def collect_file_facts(root: Node, source: bytes, rel_path: str, resolve_module:
         args = arguments.named_children if arguments is not None else []
         if not args:
             continue
-        target_index, target = next(((i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None), (None, None))
-        if target is None:
+        targets = [(i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None]
+        if not targets:
             continue
+        first_index = targets[0][0]
         prefix: str | None = ""
-        if target_index and target_index >= 1:
+        if first_index >= 1:
             literal = _string(source, args[0])
             prefix = literal if literal is not None else UNKNOWN
-        mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte)})
+        for _target_index, target in targets:
+            mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte)})
     return {
         "file": rel_path, "routers": routers, "functions": functions, "exports": exports, "imports": imports, "mounts": mounts,
         "reexports": reexports, "star_reexports": star_reexports,

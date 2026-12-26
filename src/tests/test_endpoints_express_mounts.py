@@ -417,3 +417,20 @@ def test_fastify_plugin_with_a_computed_prefix_is_unresolved_not_unprefixed(tmp_
     assert by_path["/a"]["unresolved"] and by_path["/b"]["unresolved"]
     assert not by_path["/c"]["unresolved"]
     assert "/v1/d" in by_path and not by_path["/v1/d"]["unresolved"]
+
+
+def test_app_use_with_multiple_routers_applies_prefix_to_every_router(tmp_path):
+    got = _routes(tmp_path, {
+        "app.js": (
+            "const express = require('express');\n"
+            "const app = express();\n"
+            "const users = express.Router();\n"
+            "const posts = express.Router();\n"
+            "users.get('/users', h1);\n"
+            "posts.get('/posts', h2);\n"
+            "app.use('/api', users, posts);\n"
+        ),
+    })
+    assert ("GET", "/api/users") in got
+    assert ("GET", "/api/posts") in got
+    assert ("GET", "/posts") not in got
