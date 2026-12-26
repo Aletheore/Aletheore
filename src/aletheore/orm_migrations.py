@@ -1622,7 +1622,7 @@ def _rails_foreign_key_events(
             return unread("its column could not be worked out")
     keys = _rb_symbol_list(key_kw, source) if key_kw is not None else ["id"]
     if not columns or len(columns) != len(keys):
-        if column_kw is not None and not columns:
+        if column_kw is not None and not columns and column_kw.type == "string":
             return unread(f"its column could not be read: {_rb_text(column_kw, source)}")
         return unread("its columns could not be read")
     on_delete_kw = _rb_kwarg(args, "on_delete", source)
