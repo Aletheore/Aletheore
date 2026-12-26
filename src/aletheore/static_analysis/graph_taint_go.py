@@ -949,13 +949,22 @@ def _go_path_input_names(function: _Function, path, tainted: set[str], sink) -> 
             item for item in function.assignments
             if item.start_byte < sink.start_byte
             and item.child_by_field_name("left") is not None
-            and _text(source, item.child_by_field_name("left")) == name
+            and any(
+                node.type == "identifier" and _text(source, node) == name
+                for node in _walk(item.child_by_field_name("left"))
+            )
         ]
         if prior:
             assignment = prior[-1]
             right = assignment.child_by_field_name("right")
             if right is not None and right.type == "expression_list" and len(right.named_children) == 1:
                 right = right.named_children[0]
+            if (
+                right is not None and right.type == "call_expression"
+                and _go_filepath_call(function, right, "EvalSymlinks")
+            ):
+                canonical_args = _go_arguments(right)
+                right = canonical_args[0] if len(canonical_args) == 1 else right
             if right is not None and right.type == "call_expression" and _go_is_filepath_join(function, right):
                 candidates.extend(_go_arguments(right))
             elif right is not None and right.type == "identifier":
@@ -981,17 +990,194 @@ def _go_path_input_names(function: _Function, path, tainted: set[str], sink) -> 
 
 
 def _go_path_has_containment_guard(function: _Function, value_name: str, sink, tracked_names: set[str]) -> bool:
-    """Do not treat filepath.IsLocal as a filesystem containment proof.
+    """Prove a fail-closed filepath.Rel/IsLocal check over symlink-resolved paths."""
+    if sink.type != "call_expression":
+        return False
+    body = function.node.child_by_field_name("body")
+    if body is None:
+        return False
 
-    IsLocal is lexical and cannot account for a symlink inside the trusted
-    root that resolves outside it. A finding stays actionable until the path
-    passed to the sink is checked after resolving links (and the check
-    protects that exact value).
-    """
-    # Keep the sink predicate conservative until a Go symlink-aware proof
-    # verifies the canonical path against the trusted root.
-    del function, value_name, sink, tracked_names
-    return False
+    def direct_statement(node):
+        current = node
+        while current is not None and current.parent is not None and current.parent != body:
+            current = current.parent
+        return (
+            current if current is not None and current.parent == body else None
+        )
+
+    def call_named(node, name: str):
+        if node is None or node.type != "call_expression":
+            return None
+        target = node.child_by_field_name("function")
+        if target is None or target.type != "selector_expression":
+            return None
+        package = target.child_by_field_name("operand")
+        method = target.child_by_field_name("field")
+        if (
+            package is None or package.type != "identifier" or method is None
+            or _text(function.source, method) != name
+            or not _go_imported_filepath_is_local(function, _text(function.source, package))
+        ):
+            return None
+        return node
+
+    def assigned_value(assignment, name: str):
+        if assignment is None or assignment.type != "short_var_declaration":
+            return None
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None:
+            return None
+        names = list(left.named_children) if left.type == "expression_list" else [left]
+        values = list(right.named_children) if right.type == "expression_list" else [right]
+        for index, item in enumerate(names):
+            if item.type == "identifier" and _text(function.source, item) == name:
+                return values[index] if index < len(values) else None
+        return None
+
+    def direct_assignment(name: str, before: int):
+        candidates = [
+            assignment for assignment in function.assignments
+            if assignment.type == "short_var_declaration"
+            and assignment.start_byte < before
+            and direct_statement(assignment) is assignment
+            and assigned_value(assignment, name) is not None
+        ]
+        return max(candidates, key=lambda item: item.start_byte) if candidates else None
+
+    def error_returns_after(assignment, before: int) -> bool:
+        if assignment is None:
+            return False
+        for control in _walk(body):
+            if control.type != "if_statement" or not assignment.end_byte < control.start_byte < before:
+                continue
+            if direct_statement(control) is not control:
+                continue
+            condition = control.child_by_field_name("condition")
+            if condition is None or re.sub(r"\s+", "", _text(function.source, condition)) != "err!=nil":
+                continue
+            if _go_go_block_terminates(function, control.child_by_field_name("body")):
+                return True
+        return False
+
+    def error_name(assignment):
+        left = assignment.child_by_field_name("left") if assignment is not None else None
+        names = list(left.named_children) if left is not None and left.type == "expression_list" else [left]
+        return any(item is not None and item.type == "identifier" and _text(function.source, item) == "err" for item in names)
+
+    sink_args = _go_arguments(sink)
+    candidates = [
+        _text(function.source, item) for item in sink_args
+        if item.type == "identifier" and _text(function.source, item) in tracked_names
+    ]
+    candidate_name = next((name for name in candidates if direct_assignment(name, sink.start_byte) is not None), None)
+    if candidate_name is None:
+        return False
+    candidate_assignment = direct_assignment(candidate_name, sink.start_byte)
+    candidate_value = assigned_value(candidate_assignment, candidate_name)
+    canonical_candidate = call_named(candidate_value, "EvalSymlinks")
+    candidate_args = _go_arguments(canonical_candidate) if canonical_candidate is not None else []
+    if len(candidate_args) != 1 or not _go_is_filepath_join(function, candidate_args[0]):
+        return False
+    join_args = _go_arguments(candidate_args[0])
+    if len(join_args) < 2 or join_args[0].type != "identifier":
+        return False
+    root_name = _text(function.source, join_args[0])
+    if not any(
+        (item.type == "identifier" and _text(function.source, item) == value_name)
+        or _go_is_source(item, function.source)
+        for arg in join_args[1:] for item in _walk(arg)
+    ):
+        return False
+    root_assignment = direct_assignment(root_name, candidate_assignment.start_byte)
+    root_value = assigned_value(root_assignment, root_name)
+    canonical_root = call_named(root_value, "EvalSymlinks")
+    root_args = _go_arguments(canonical_root) if canonical_root is not None else []
+    if (
+        len(root_args) != 1 or root_args[0].type != "interpreted_string_literal"
+        or not re.match(r'^"/(?:[^"\\]|\\.)*"$', _text(function.source, root_args[0]))
+        or not error_name(root_assignment)
+    ):
+        return False
+
+    relative_bindings = []
+    for assignment in function.assignments:
+        if assignment.type != "short_var_declaration" or assignment.start_byte >= sink.start_byte:
+            continue
+        left = assignment.child_by_field_name("left")
+        right = assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        names = list(left.named_children) if left.type == "expression_list" else [left]
+        values = list(right.named_children) if right.type == "expression_list" else [right]
+        for index, value in enumerate(values):
+            call = call_named(value, "Rel")
+            args = _go_arguments(call) if call is not None else []
+            if len(args) == 2 and all(item.type == "identifier" for item in args):
+                if [_text(function.source, item) for item in args] == [root_name, candidate_name] and index < len(names):
+                    name = names[index]
+                    if name.type == "identifier":
+                        relative_bindings.append((assignment, _text(function.source, name)))
+    if len(relative_bindings) != 1:
+        return False
+    relative_assignment, relative_name = relative_bindings[0]
+    relative_value = assigned_value(relative_assignment, relative_name)
+    if (
+        relative_value is None or not error_name(candidate_assignment)
+        or not error_name(relative_assignment)
+    ):
+        return False
+
+    root_err_stop = candidate_assignment.start_byte
+    candidate_err_stop = relative_assignment.start_byte
+    guard = None
+    for control in _walk(body):
+        if control.type != "if_statement" or control.start_byte <= relative_assignment.end_byte or control.start_byte >= sink.start_byte:
+            continue
+        condition = control.child_by_field_name("condition")
+        if condition is None:
+            continue
+        normalized = re.sub(r"\s+", "", _text(function.source, condition))
+        match = re.fullmatch(r"!([A-Za-z_]\w*)\.IsLocal\(([A-Za-z_]\w*)\)", normalized)
+        if match is None or match.group(2) != relative_name:
+            continue
+        package_name = match.group(1)
+        if not _go_imported_filepath_is_local(function, package_name):
+            continue
+        if not _go_go_block_terminates(function, control.child_by_field_name("body")):
+            continue
+        guard = control
+        break
+    if guard is None:
+        return False
+    if not (
+        direct_statement(root_assignment) == root_assignment
+        and direct_statement(candidate_assignment) == candidate_assignment
+        and direct_statement(relative_assignment) == relative_assignment
+        and direct_statement(guard) == guard
+        and direct_statement(sink) is not None
+        and direct_statement(root_assignment).parent == direct_statement(sink).parent
+        and direct_statement(candidate_assignment).parent == direct_statement(sink).parent
+        and direct_statement(relative_assignment).parent == direct_statement(sink).parent
+        and direct_statement(guard).parent == direct_statement(sink).parent
+        and root_assignment.end_byte < candidate_assignment.start_byte < relative_assignment.start_byte < guard.start_byte < sink.start_byte
+        and error_returns_after(root_assignment, root_err_stop)
+        and error_returns_after(candidate_assignment, candidate_err_stop)
+        and error_returns_after(relative_assignment, guard.start_byte)
+    ):
+        return False
+    for assignment in function.assignments:
+        if assignment in {root_assignment, candidate_assignment, relative_assignment}:
+            continue
+        if not root_assignment.start_byte < assignment.start_byte < sink.start_byte:
+            continue
+        left = assignment.child_by_field_name("left")
+        if left is not None and any(
+            item.type == "identifier" and _text(function.source, item) in {root_name, candidate_name, relative_name}
+            for item in _walk(left)
+        ):
+            return False
+    return True
 
 
 def _go_go_block_terminates(function: _Function, node) -> bool:
@@ -1004,7 +1190,7 @@ def _go_go_block_terminates(function: _Function, node) -> bool:
     return False
 
 
-def _go_is_filepath_join(function: _Function, call) -> bool:
+def _go_filepath_call(function: _Function, call, method_name: str) -> bool:
     target = call.child_by_field_name("function")
     if target is None or target.type != "selector_expression":
         return False
@@ -1012,9 +1198,13 @@ def _go_is_filepath_join(function: _Function, call) -> bool:
     method = target.child_by_field_name("field")
     return (
         receiver is not None and method is not None
-        and _text(function.source, method) == "Join"
+        and _text(function.source, method) == method_name
         and _go_imported_filepath_is_local(function, _text(function.source, receiver))
     )
+
+
+def _go_is_filepath_join(function: _Function, call) -> bool:
+    return _go_filepath_call(function, call, "Join")
 
 
 def _go_imported_filepath_is_local(function: _Function, package_name: str) -> bool:

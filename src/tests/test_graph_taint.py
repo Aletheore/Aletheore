@@ -10079,6 +10079,76 @@ def test_go_graph_path_flow_does_not_trust_shadowed_filepath_package(tmp_path):
     ]
 
 
+def test_go_graph_path_flow_accepts_symlink_resolved_candidate_with_relative_local_guard(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\n'
+        'func Read(name string) { '
+        'root, err := filepath.EvalSymlinks("/srv/files"); if err != nil { return }; '
+        'candidate, err := filepath.EvalSymlinks(filepath.Join(root, name)); if err != nil { return }; '
+        'rel, err := filepath.Rel(root, candidate); if err != nil { return }; '
+        'if !filepath.IsLocal(rel) { return }; os.ReadFile(candidate) }\n',
+    )
+    findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
+
+    assert skipped == []
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+
+def test_go_graph_path_flow_does_not_accept_relative_guard_without_symlink_resolution(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\n'
+        'func Read(name string) { '
+        'root := "/srv/files"; candidate := filepath.Join(root, name); '
+        'rel, err := filepath.Rel(root, candidate); if err != nil { return }; '
+        'if !filepath.IsLocal(rel) { return }; os.ReadFile(candidate) }\n',
+    )
+    findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings if item.get("cwe") == ["CWE-22"]] == [
+        "go-graph-cross-file-path-traversal",
+    ]
+
+
+@pytest.mark.parametrize(
+    "root_mutation, candidate_mutation, candidate_error_guard, final_guard",
+    [
+        ('root = name; ', '', 'if err != nil { return }; ', 'if !filepath.IsLocal(rel) { return }; '),
+        ('', 'candidate = name; ', 'if err != nil { return }; ', 'if !filepath.IsLocal(rel) { return }; '),
+        ('', '', 'if err != nil { _ = err }; ', 'if !filepath.IsLocal(rel) { return }; '),
+        ('', '', 'if err != nil { return }; ', 'if !filepath.IsLocal(name) { return }; '),
+    ],
+)
+def test_go_graph_path_flow_keeps_symlink_proof_tainted_after_mutation_or_wrong_guard(
+    tmp_path, root_mutation, candidate_mutation, candidate_error_guard, final_guard,
+):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath")\n'
+        'func Read(name string) { '
+        'root, err := filepath.EvalSymlinks("/srv/files"); if err != nil { return }; '
+        f'{root_mutation}'
+        'candidate, err := filepath.EvalSymlinks(filepath.Join(root, name)); '
+        f'{candidate_error_guard}{candidate_mutation}'
+        'rel, err := filepath.Rel(root, candidate); if err != nil { return }; '
+        f'{final_guard}os.ReadFile(candidate) }}\n',
+    )
+    findings, skipped = find_go_graph_sql_candidates(repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}])
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings if item.get("cwe") == ["CWE-22"]] == [
+        "go-graph-cross-file-path-traversal",
+    ]
+
+
 def test_go_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     repo = _go_repo(
         tmp_path,
