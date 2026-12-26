@@ -726,10 +726,20 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None)
     """Find raw request-controlled BSON documents executed by MongoDB collections.
 
     Requiring both the MongoDB driver collection type and a tainted
-    ``BsonDocument.Parse`` call keeps ordinary ``Find`` methods and values
-    supplied through the driver's typed filter builders quiet.
+    ``BsonDocument.Parse`` call keeps unrelated methods and values supplied
+    through the driver's typed filter builders quiet. Query-bearing positions
+    include reads, update filters, replacement filters, deletes, and counts.
+    Replacement and update documents are not query filters and are excluded
+    from this CWE-943 check.
     """
-    if _csharp_name(call, function.source) not in {"Find", "FindAsync"}:
+    if _csharp_name(call, function.source) not in {
+        "Find", "FindAsync",
+        "CountDocuments", "CountDocumentsAsync", "Distinct", "DistinctAsync",
+        "UpdateOne", "UpdateOneAsync", "UpdateMany", "UpdateManyAsync",
+        "ReplaceOne", "ReplaceOneAsync", "DeleteOne", "DeleteOneAsync",
+        "DeleteMany", "DeleteManyAsync", "FindOneAndDelete", "FindOneAndDeleteAsync",
+        "FindOneAndReplace", "FindOneAndReplaceAsync", "FindOneAndUpdate", "FindOneAndUpdateAsync",
+    }:
         return False
     source = function.source.decode("utf-8", errors="replace")
     member = call.child_by_field_name("function")
@@ -741,13 +751,25 @@ def _csharp_is_nosql_sink(function: _Function, call, tainted: set[str], fx=None)
     if not re.search(r"(?m)^\s*using\s+MongoDB\.Driver\s*;", source) or not re.search(collection_type, source):
         return False
     arguments = _csharp_arguments(call)
-    if not arguments or not any(_contains_identifier(argument, function.source, tainted) for argument in arguments):
+    if not arguments:
+        return False
+    method_name = _csharp_name(call, function.source)
+    declared_types = _csharp_declared_types(function)
+    has_session = declared_types.get(_text(function.source, arguments[0]), "").rsplit(".", 1)[-1] == "IClientSessionHandle"
+    if method_name in {"Distinct", "DistinctAsync"}:
+        query_index = 2 if has_session else 1
+    else:
+        query_index = 1 if has_session else 0
+    if query_index >= len(arguments):
+        return False
+    query_arguments = (arguments[query_index],)
+    if not any(_contains_identifier(argument, function.source, tainted) for argument in query_arguments):
         return False
     query_names = {
-        _text(function.source, item) for argument in arguments for item in _walk(argument)
+        _text(function.source, item) for argument in query_arguments for item in _walk(argument)
         if item.type == "identifier" and _text(function.source, item) in tainted
     }
-    for argument in arguments:
+    for argument in query_arguments:
         for candidate in _walk(argument):
             if _csharp_is_raw_bson_parse(candidate, function.source) and any(
                 _csharp_is_source(value, function.source)

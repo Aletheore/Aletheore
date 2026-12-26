@@ -7388,29 +7388,64 @@ def test_rust_graph_detects_route_input_to_redirect_and_keeps_fixed_path_quiet(
 
 
 @pytest.mark.parametrize(
-    ("collection_declaration", "collection_receiver", "filter_expression", "expected"),
+    ("collection_declaration", "collection_receiver", "filter_expression", "sink_call", "expected"),
     [
         (
             "IMongoCollection<BsonDocument> items;", "items",
-            'BsonDocument.Parse(request.Query["filter"])', True,
+            'BsonDocument.Parse(request.Query["filter"])', "Find(filter)", True,
         ),
         (
             "IMongoCollection<BsonDocument> items;", "items",
-            'Builders<BsonDocument>.Filter.Eq("name", request.Query["name"])', False,
+            'Builders<BsonDocument>.Filter.Eq("name", request.Query["name"])', "Find(filter)", False,
         ),
         (
             "IMongoCollection<BsonDocument> items;", "items",
             'BsonDocument.Parse(request.Query["filter"]); filter = new BsonDocument("name", request.Query["name"])',
-            False,
+            "Find(filter)", False,
         ),
         (
             "FakeCollection fake;", "fake",
-            'BsonDocument.Parse(request.Query["filter"])', False,
+            'BsonDocument.Parse(request.Query["filter"])', "Find(filter)", False,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])',
+            'UpdateOne(filter, Builders<BsonDocument>.Update.Set("name", "fixed"))', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])',
+            'DeleteMany(filter)', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])',
+            'FindOneAndUpdate(filter, Builders<BsonDocument>.Update.Set("name", "fixed"))', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])',
+            'Distinct("name", filter)', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])',
+            'Find(session, filter)', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'BsonDocument.Parse(request.Query["filter"])',
+            'Distinct(session, "name", filter)', True,
+        ),
+        (
+            "IMongoCollection<BsonDocument> items;", "items",
+            'Builders<BsonDocument>.Filter.Eq("name", request.Query["name"])',
+            'ReplaceOne(filter, BsonDocument.Parse(request.Query["replacement"]))', False,
         ),
     ],
 )
 def test_csharp_graph_tracks_raw_bson_filter_into_mongodb_collection_query(
-    tmp_path, collection_declaration, collection_receiver, filter_expression, expected,
+    tmp_path, collection_declaration, collection_receiver, filter_expression, sink_call, expected,
 ):
     (tmp_path / "Controller.cs").write_text(
         "using Microsoft.AspNetCore.Http;\n"
@@ -7418,9 +7453,9 @@ def test_csharp_graph_tracks_raw_bson_filter_into_mongodb_collection_query(
         "using MongoDB.Driver;\n"
         "class Controller {\n"
         f"  {collection_declaration}\n"
-        "  public object Handler(HttpRequest request) {\n"
+        "  public object Handler(HttpRequest request, IClientSessionHandle session) {\n"
         f"    var filter = {filter_expression};\n"
-        f"    return {collection_receiver}.Find(filter).FirstOrDefault();\n"
+        f"    return {collection_receiver}.{sink_call};\n"
         "  }\n"
         "}\n",
         encoding="utf-8",

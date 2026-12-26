@@ -9077,6 +9077,26 @@ set. API references: [DirectorySearcher.Filter](https://learn.microsoft.com/en-u
 and [CA3005 LDAP injection guidance](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca3005).
 
 
+### Expand C# MongoDB query-filter graph sinks (2026-12-26)
+
+The C# native route graph now checks raw request-derived `BsonDocument.Parse`
+filters passed to typed MongoDB collection `Find`, `CountDocuments`, `Distinct`,
+`UpdateOne`/`UpdateMany`, `ReplaceOne`, `DeleteOne`/`DeleteMany`, and
+`FindOneAnd*` methods, including session overloads. It checks the method's
+filter position specifically: raw request-derived replacement or update
+documents do not become CWE-943 findings by themselves, and typed filter
+builder values remain quiet. The flow continues to map to the CLI's
+`request-input-to-nosql-injection` category.
+
+Fourteen focused C# graph cases passed across direct and helper-return flows,
+typed-builder controls, safe overwrite behavior, MongoDB operation variants,
+session overloads, and a raw replacement-document control. This remains a
+bounded raw-BSON filter model; aggregation pipelines, custom wrappers, and
+other MongoDB APIs are not covered by this change. MongoDB documents that
+builder values are not themselves a sanitization layer: [C# driver update
+guide](https://www.mongodb.com/docs/drivers/csharp/current/crud/update-one/).
+
+
 ### Kotlin structured-body NoSQL graph flows (2026-12-26)
 
 The native Kotlin graph now distinguishes structured Ktor `receive<Map<...>>()`
