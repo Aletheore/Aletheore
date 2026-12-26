@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from aletheore.call_edges.store import _EXT_LANG, MAX_STORED_EDGES, stored_edges
+from aletheore.call_edges.store import _EXT_LANG, MAX_STORED_EDGES, carried_note, stored_edges
 from aletheore.code_locator import _files_changed_since_scan
 from aletheore.dependents import dependents_of
 from aletheore.diff_symbols import FileChange, _check_ref
@@ -833,6 +833,9 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     coverage = coverage_summary(evidence, seed_languages(seeds))
 
     limits = [_STATIC_LIMIT, *notes]
+    carried = carried_note(evidence)
+    if carried:
+        limits.append(carried)
     if not http_evidence.get("checked"):
         limits.append("HTTP client-to-route matches are unavailable; rescan to collect them")
     elif not http_evidence.get("routes_checked"):
