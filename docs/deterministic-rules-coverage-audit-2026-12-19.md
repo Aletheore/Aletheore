@@ -8864,3 +8864,10 @@ filters are modeled.
 
 - The Java CWE-295 rule now also detects an always-true lambda nested in an Apache `loadTrustMaterial` call. The call-site context keeps unrelated boolean lambdas out of this pattern.
 - Added Apache 4 and 5 unsafe lambda fixtures and a selective-chain safe control. Semgrep 1.177.0 found both unsafe lambdas and kept the safe strategy quiet; the full Java TLS fixture replay remains part of the check.
+
+
+### Java NIO link and rename destinations (2026-12-26)
+
+- The native Java path graph now checks both path arguments to `Files.createLink` and `Files.createSymbolicLink`, and checks the destination passed to `File.renameTo`. It also recognizes `java.io.File.getName()` as a basename sanitizer only when the receiver is a JDK `File`.
+- Added five unsafe route-flow regressions for both arguments to the NIO link APIs and the rename destination, plus a safe basename control. The six focused tests passed (**6 passed**) using the current PR-head Java graph implementation and current model/branch helper files.
+- Other Java filesystem overloads and symlink race behavior remain outside this static path model.

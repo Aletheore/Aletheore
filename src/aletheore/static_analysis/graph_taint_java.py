@@ -1184,48 +1184,54 @@ def _java_path_tainted_names_at(function: _Function, seeds: set[str], before_byt
                 tainted.discard(name)
     return tainted
 def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> bool:
+    def path_is_tainted(path) -> bool:
+        if path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path):
+            return False
+        if path.type == "object_creation_expression":
+            created_type = path.child_by_field_name("type")
+            arguments = _java_arguments(path, function.source)
+            if created_type is not None and _text(function.source, created_type).rsplit(".", 1)[-1].casefold() == "file":
+                return bool(arguments) and path_is_tainted(arguments[0])
+        return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+
     if call.type == "object_creation_expression":
         constructed_type = call.child_by_field_name("type")
         if constructed_type is None or _text(function.source, constructed_type).rsplit(".", 1)[-1].casefold() not in _JAVA_PATH_OPEN_CONSTRUCTORS:
             return False
         arguments = _java_arguments(call, function.source)
-        if not arguments:
-            return False
-        path = arguments[0]
-        if path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path):
-            return False
-        return _java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted)
+        return bool(arguments) and path_is_tainted(arguments[0])
     name = _java_call_name(call, function.source).casefold()
     receiver_node = call.child_by_field_name("object")
     receiver = _text(function.source, receiver_node).casefold()
     if name in _JAVA_FILE_PATH_METHODS:
         if receiver_node is None:
             return False
+        candidates = []
         if receiver_node.type == "object_creation_expression":
             created_type = receiver_node.child_by_field_name("type")
-            arguments = _java_arguments(receiver_node, function.source)
-            if created_type is None or _text(function.source, created_type).rsplit(".", 1)[-1].casefold() != "file" or not arguments:
+            if created_type is None or _text(function.source, created_type).rsplit(".", 1)[-1].casefold() != "file":
                 return False
-            return _java_is_source(arguments[0], function.source) or _contains_identifier(
-                arguments[0], function.source, tainted,
-            )
-        if receiver_node.type != "identifier" or not _java_is_declared_receiver_type(
+            candidates.extend(_java_arguments(receiver_node, function.source)[:1])
+        elif receiver_node.type == "identifier" and _java_is_declared_receiver_type(
             function, _text(function.source, receiver_node), call, {"File"},
         ):
+            candidates.append(receiver_node)
+        else:
             return False
-        return _java_is_source(receiver_node, function.source) or _contains_identifier(
-            receiver_node, function.source, tainted,
-        )
+        if name == "renameto":
+            candidates.extend(_java_arguments(call, function.source)[:1])
+        return any(path_is_tainted(path) for path in candidates)
     if "files" not in receiver or name not in {
         "readallbytes", "readstring", "newinputstream", "newbufferedreader",
         "newoutputstream", "write", "delete", "deleteifexists", "exists",
-        "isregularfile", "isdirectory", "move", "copy",
+        "isregularfile", "isdirectory", "move", "copy", "createlink",
+        "createsymboliclink",
     }:
         return False
     arguments = _java_arguments(call, function.source)
     if not arguments:
         return False
-    paths = arguments[:2] if name == "move" else arguments[1:2] if name == "copy" else arguments[:1]
+    paths = arguments[:2] if name in {"move", "createlink", "createsymboliclink"} else arguments[1:2] if name == "copy" else arguments[:1]
     if name == "copy" and arguments:
         source_path = arguments[0]
         source_is_path = False
@@ -1242,11 +1248,7 @@ def _java_path_traversal_sink(function: _Function, call, tainted: set[str]) -> b
             )
         if source_is_path:
             paths.insert(0, source_path)
-    return any(
-        not (path.type == "method_invocation" and _java_is_path_sanitizer(function.source, path))
-        and (_java_is_source(path, function.source) or _contains_identifier(path, function.source, tainted))
-        for path in paths
-    )
+    return any(path_is_tainted(path) for path in paths)
 
 
 def _java_is_sql_sink(function: _Function, call, tainted: set[str]) -> bool:
@@ -1757,24 +1759,36 @@ def _java_is_declared_receiver_type(
 
 
 def _java_is_path_sanitizer(source: bytes, call) -> bool:
-    """Trust getFileName only when the receiver is proven to be java.nio.Path."""
-    if _java_call_name(call, source) != "getFileName":
-        return False
+    """Trust JDK basename APIs only when their receiver is a declared path or File."""
+    method_name = _java_call_name(call, source)
     receiver = call.child_by_field_name("object")
     if receiver is None:
         return False
     receiver_text = _text(source, receiver)
     source_text = source.decode("utf-8", errors="replace")
-    if re.match(r"(?:java\.nio\.file\.)?Path\.of\s*\(", receiver_text):
-        return receiver_text.startswith("java.nio.file.Path.") or bool(
-            re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
-        )
+    if method_name == "getFileName":
+        if re.match(r"(?:java\.nio\.file\.)?Path\.of\s*\(", receiver_text):
+            return receiver_text.startswith("java.nio.file.Path.") or bool(
+                re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
+            )
+        if receiver.type != "identifier":
+            return False
+        name = re.escape(receiver_text)
+        fully_qualified = re.search(rf"\bjava\.nio\.file\.Path\s+{name}\b", source_text)
+        imported_type = re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
+        simple_declaration = imported_type and re.search(rf"\bPath\s+{name}\b", source_text)
+        return bool(fully_qualified or simple_declaration)
+    if method_name != "getName":
+        return False
+    if receiver.type == "object_creation_expression":
+        created_type = receiver.child_by_field_name("type")
+        return created_type is not None and _text(source, created_type).rsplit(".", 1)[-1] == "File"
     if receiver.type != "identifier":
         return False
     name = re.escape(receiver_text)
-    fully_qualified = re.search(rf"\bjava\.nio\.file\.Path\s+{name}\b", source_text)
-    imported_type = re.search(r"\bimport\s+java\.nio\.file\.Path\s*;", source_text)
-    simple_declaration = imported_type and re.search(rf"\bPath\s+{name}\b", source_text)
+    fully_qualified = re.search(rf"\bjava\.io\.File\s+{name}\b", source_text)
+    imported_type = re.search(r"\bimport\s+java\.io\.File\s*;", source_text)
+    simple_declaration = imported_type and re.search(rf"\bFile\s+{name}\b", source_text)
     return bool(fully_qualified or simple_declaration)
 
 
