@@ -1275,13 +1275,13 @@ def test_internal_graph_taint_does_not_seed_fastapi_dependency_parameter(tmp_pat
 )
 def test_fastapi_parameter_source_reaches_ssrf_but_not_dependency_value(tmp_path, parameter, expected_rule):
     (tmp_path / "app.py").write_text(
-        "from fastapi import Depends, FastAPI\\nfrom helper import fetch_url\\n"
-        "app = FastAPI()\\n@app.get('/proxy')\\n"
-        f"def handler({parameter}):\\n    return fetch_url(url)\\n",
+        "from fastapi import Depends, FastAPI\nfrom helper import fetch_url\n"
+        "app = FastAPI()\n@app.get('/proxy')\n"
+        f"def handler({parameter}):\n    return fetch_url(url)\n",
         encoding="utf-8",
     )
     (tmp_path / "helper.py").write_text(
-        "import requests\\ndef fetch_url(url):\\n    return requests.get(url)\\n",
+        "import requests\ndef fetch_url(url):\n    return requests.get(url)\n",
         encoding="utf-8",
     )
     endpoints = [{"file": "app.py", "handler": "handler", "path": "/proxy", "framework": "fastapi"}]
