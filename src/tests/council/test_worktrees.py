@@ -46,6 +46,10 @@ def test_files_outside_area_detects_escape():
     assert files_outside_area(["redis/x/y.py"], ["redis/**"]) == []
 
 
+def test_files_outside_area_handles_invalid_bracket_range():
+    assert files_outside_area(["redis/[z-a].py", "schema/b.sql"], ["redis/[z-a].py"]) == ["schema/b.sql"]
+
+
 def test_changed_files_uses_forward_slashes(repo, tmp_path):
     p, b = create_worktree(repo, "room1", "codex", tmp_path / "wt")
     (p / "redis" / "deep").mkdir()
