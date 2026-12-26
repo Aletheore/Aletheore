@@ -318,11 +318,29 @@ def _absolute_parts(path: str) -> tuple[bool, tuple[str, ...]]:
     return is_absolute, tuple(part for part in normalized.split("/") if part not in ("", "."))
 
 
-def _root_relative(parts: tuple[str, ...], root_parts: tuple[str, ...]) -> str | None:
+# GitHub Actions checks a repository out to <work folder>/<repo>/<repo>: /home/runner/work and /__w on Linux,
+# D:\\a on Windows, _work on a self-hosted runner.
+_ACTIONS_WORK_FOLDERS = frozenset({"work", "__w", "a", "_work"})
+
+
+def _root_relative(parts: tuple[str, ...], root: Path, root_parts: tuple[str, ...], tail: str = "") -> str | None:
+    """`parts`, a path from another machine, relative to the repository root there. `tail` is a file path below it.
+
+    The root is recognised by its folder name. A package can have that name too, so a path may match in more than one
+    place; the checkout then says which one is right."""
     if not root_parts or not parts:
         return None
     lowered_parts = tuple(part.casefold() for part in parts)
     lowered_root = tuple(part.casefold() for part in root_parts)
+    starts = [index + 1 for index, part in enumerate(lowered_parts) if part == lowered_root[-1]]
+    if len(starts) > 1:
+        for start in starts:
+            if start >= 3 and lowered_parts[start - 2] == lowered_root[-1] and lowered_parts[start - 3] in _ACTIONS_WORK_FOLDERS:
+                return "/".join(parts[start:]) or "."
+        for start in starts:
+            relative = "/".join(parts[start:]) or "."
+            if (root / relative / tail).is_file():
+                return relative
     for width in range(min(len(parts), len(root_parts)), 0, -1):
         suffix_root = lowered_root[-width:]
         for start in range(len(parts) - width, -1, -1):
@@ -366,7 +384,7 @@ def normalize_source_path(
                 return relative or "."
             except (OSError, ValueError):
                 pass
-        relative = _root_relative(raw_parts, root_parts)
+        relative = _root_relative(raw_parts, root, root_parts)
         if relative is not None:
             return relative
 
@@ -380,7 +398,7 @@ def normalize_source_path(
                     raise ValueError("network path")
                 cwd_relative = Path(cwd_text).resolve(strict=False).relative_to(root).as_posix()
             except (OSError, ValueError):
-                cwd_relative = _root_relative(cwd_parts, root_parts)
+                cwd_relative = _root_relative(cwd_parts, root, root_parts, raw)
                 if cwd_relative is None and cwd_parts and root_parts and cwd_parts[-1].casefold() == root_parts[-1].casefold():
                     cwd_relative = "."
         else:

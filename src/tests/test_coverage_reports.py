@@ -667,3 +667,33 @@ def test_normalize_source_path_prefers_longest_root_suffix_over_nested_same_name
     )
     local_file = root / "packages" / "service" / "app.py"
     assert normalize_source_path(str(local_file), root) == "packages/service/app.py"
+
+
+@pytest.mark.parametrize(
+    "checkout",
+    ["/home/runner/work/mysite/mysite", "/__w/mysite/mysite", "D:/a/mysite/mysite", "/opt/actions/_work/mysite/mysite", "/builds/group/mysite"],
+)
+def test_normalize_source_path_keeps_a_package_named_like_the_repository(tmp_path, checkout):
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "mysite" / "settings.py").touch()
+    (root / "manage.py").touch()
+
+    assert normalize_source_path(f"{checkout}/mysite/settings.py", root) == "mysite/settings.py"
+    assert normalize_source_path(f"{checkout}/manage.py", root) == "manage.py"
+    assert normalize_source_path("settings.py", root, report_cwd=f"{checkout}/mysite") == "mysite/settings.py"
+    assert normalize_source_path("mysite/settings.py", root, report_cwd=checkout) == "mysite/settings.py"
+
+
+def test_normalize_source_path_knows_the_github_actions_checkout_without_the_file(tmp_path):
+    # The runner checks out to work/<repo>/<repo>, so the root is certain even for a file that is gone,
+    # and for one whose name exists in both places.
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "conftest.py").touch()
+    (root / "mysite" / "conftest.py").touch()
+    checkout = "/home/runner/work/mysite/mysite"
+
+    assert normalize_source_path(f"{checkout}/mysite/deleted.py", root) == "mysite/deleted.py"
+    assert normalize_source_path(f"{checkout}/conftest.py", root) == "conftest.py"
+    assert normalize_source_path(f"{checkout}/mysite/conftest.py", root) == "mysite/conftest.py"

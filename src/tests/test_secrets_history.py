@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from aletheore.secrets import find_secrets_in_history
 
 
@@ -191,3 +193,36 @@ def test_find_secrets_in_history_always_includes_accepted_key_defaulting_false(t
     result = find_secrets_in_history(repo)
 
     assert result["history_findings"][0]["accepted"] is False
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "café.txt",
+        "my file.txt",
+        pytest.param('say "hi"\t\\ü.txt', marks=pytest.mark.skipif(os.name == "nt", reason="not a legal file name on Windows")),
+    ],
+)
+def test_find_secrets_in_history_reports_the_real_file_name(tmp_path, name):
+    # git quotes a name with special characters and puts a tab after one with a space.
+    repo = init_repo(tmp_path)
+    (repo / "a.txt").write_text("hello\n")
+    (repo / name).write_text('AWS_KEY = "AKIAABCDEFGHIJKLMNOP"\n')
+    run(repo, "add", "-A")
+    commit(repo, "first", "2026-06-01T00:00:00+00:00")
+
+    assert [f["path"] for f in find_secrets_in_history(repo)["history_findings"]] == [name]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.dstPrefix", "new/"), ("color.ui", "always")],
+)
+def test_find_secrets_in_history_ignores_the_users_diff_settings(tmp_path, key, value):
+    repo = init_repo(tmp_path)
+    (repo / "main.py").write_text('AWS_KEY = "AKIAABCDEFGHIJKLMNOP"\n')
+    run(repo, "add", "-A")
+    commit(repo, "first", "2026-06-01T00:00:00+00:00")
+    run(repo, "config", key, value)
+
+    assert [f["path"] for f in find_secrets_in_history(repo)["history_findings"]] == ["main.py"]
