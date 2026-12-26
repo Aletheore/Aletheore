@@ -4150,7 +4150,7 @@ def find_c_cpp_memory_candidates(repo_path: Path, call_graph: CallGraph | None) 
                             if command else "External C/C++ input reaches a filesystem path through Aletheore's resolved call graph; validate it against an approved base directory."
                             if path_flow else "External C/C++ input reaches a SQL text argument through Aletheore's resolved call graph; bind values as parameters and keep query structure fixed."
                             if sql else "External XML input reaches a libxml2 parser with DTD or entity processing enabled; disable those options or use XML_PARSE_NO_XXE."
-                            if xxe else "The request Origin is reflected into Access-Control-Allow-Origin while credentials are enabled on the same libmicrohttpd response; validate Origin against an explicit allowlist."
+                            if xxe else "The request Origin is reflected into Access-Control-Allow-Origin while credentials are enabled on the same response; validate Origin against an explicit allowlist."
                             if cors_flow else "External C/C++ input reaches a CGI response header through Aletheore's resolved call graph; reject or encode CR and LF before writing header values."
                             if header_flow else "External C/C++ input reaches a C/C++ log message through Aletheore's resolved call graph; remove or encode CR and LF before logging untrusted values."
                             if log_flow else "External C/C++ input may reach an unbounded buffer operation through Aletheore's resolved call graph; validate lengths and use bounded APIs."
