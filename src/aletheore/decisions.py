@@ -46,7 +46,7 @@ def _history(repo: Path) -> list[dict] | None:
         try:
             timestamp = int(parts[i + 1])
         except ValueError:
-            continue
+            timestamp = 0  # keep the commit: the record count also says whether history was cut short
         records.append({
             "sha": parts[i],
             "time": timestamp,

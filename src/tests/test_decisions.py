@@ -183,5 +183,5 @@ def test_history_and_changes_since_handle_malformed_git_output(repo, monkeypatch
 
     raw_log = "\x00\x00" + "a" * 40 + "\x00not-a-timestamp\x00msg\x00a.py\x00"
     monkeypatch.setattr(decisions, "_git", lambda r, *args: raw_log if args[0] == "log" else "not-a-count")
-    assert decisions._history(repo) == []
+    assert [(c["sha"], c["time"]) for c in decisions._history(repo)] == [("a" * 40, 0)]
     assert decisions._changes_since(repo, "a" * 40, "a.py", {}) is None
