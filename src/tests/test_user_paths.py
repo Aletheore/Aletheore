@@ -152,3 +152,15 @@ def test_private_fallback_home_falls_through_to_mkdtemp_end_to_end(tmp_path, mon
     path = user_paths._private_fallback_home()
     assert path.is_dir()
     assert stat.S_IMODE(path.lstat().st_mode) != 0o755
+
+
+def test_is_link_or_junction_catches_oserror_in_windows_fallback(monkeypatch):
+    class FakePath:
+        def is_symlink(self):
+            return False
+
+        def lstat(self):
+            raise PermissionError("access denied")
+
+    monkeypatch.setattr(user_paths.os, "name", "nt")
+    assert user_paths.is_link_or_junction(FakePath()) is False
