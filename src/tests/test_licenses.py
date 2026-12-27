@@ -1630,3 +1630,21 @@ def test_functional_source_license_prose_is_read_before_splitting_on_or():
 
 def test_a_project_named_like_an_fsl_version_does_not_hide_its_mit_license():
     assert categorize_license("MIT License\n\nCopyright 2026 FSL-1.1 contributors") == "permissive"
+
+
+def test_a_choice_between_mit_and_the_named_functional_source_license_stays_permissive():
+    assert categorize_license("MIT OR Functional Source License") == "permissive"
+
+
+def test_prose_led_by_an_fsl_identifier_is_not_split_on_or():
+    text = "FSL-1.1-MIT; commercial or non-commercial use; MIT is the Future License"
+    assert categorize_license(text) == "unknown"
+
+
+def test_an_fsl_license_file_is_not_passed_over_for_the_future_mit_one(tmp_path):
+    from aletheore.licenses import detect_repo_license
+
+    (tmp_path / "LICENSE").write_text("Functional Source License, Version 1.1, MIT Future License\n")
+    (tmp_path / "LICENSE-MIT").write_text("MIT License\n")
+
+    assert detect_repo_license(tmp_path) == {"category": "unknown", "detected_from": "LICENSE text match"}
