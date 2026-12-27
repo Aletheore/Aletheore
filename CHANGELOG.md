@@ -5,6 +5,13 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.20.1 - 2026-12-27
+
+- Added: `coverage-diff` and `scan` read Go coverprofiles (`go test -coverprofile`), and find `coverage.out` or `cover.out` at the repository root. The reader takes the execution count from each record; it took the statement count, so code that never ran could read as covered.
+- Added: framework detection names Svelte, Angular, Nuxt, NestJS, Fastify, Hono, Koa, Astro and SolidJS.
+- Fixed: `tests-for` recognizes C and C++ test files such as `foo_test.cc`, `foo_unittest.cc` and `test_foo.cpp`.
+- Fixed: the Functional Source License (`FSL-1.1-MIT` and the like) is reported as unknown, not as the permissive license it turns into later.
+- Fixed: `healthcheck` drops an Express parameter's pattern and modifier from the probed URL, so `/users/:id(\d+)` is probed as `/users/1` and no longer reported unhealthy.
 - Added: `aletheore mcp-install` now also writes a Factory Droid target (`.factory/mcp.json`), selectable with `--target factory`.
 - Removed: `aletheore scan` and `aletheore audit` no longer end with an invitation to install the GitHub App. The hosted app is closed to new installs and new plans, and its PR reviews end on 15 January 2027. The CLI, MCP server and GitHub Action are not affected.
 
