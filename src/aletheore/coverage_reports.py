@@ -1194,7 +1194,9 @@ def parse_go_coverprofile(
                 covered = count > 0
                 line_status = file_line_status.setdefault(source_path, {})
                 # A range is expanded line by line, so the limit is checked before an oversized one is.
-                if end_line - start_line >= max_locations - collected + len(line_status):
+                span = end_line - start_line + 1
+                # Repeating a range adds no location but costs as much, so the expanded total is bounded too.
+                if span > max_locations - collected + len(line_status) or raw_total + span > 10 * max_locations:
                     raise CoverageReportError(
                         f"coverage report exceeds the {max_locations} line/branch location limit"
                     )

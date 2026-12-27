@@ -780,3 +780,13 @@ def test_discovery_passes_over_an_out_file_that_is_not_a_coverprofile(tmp_path):
     (tmp_path / "coverage.out").write_text("just some output\n", encoding="utf-8")
 
     assert [path.name for path, _ in discover_coverage_reports(tmp_path)] == ["coverage.xml"]
+
+
+def test_go_coverprofile_bounds_the_work_of_repeating_one_range(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\n" + "a.go:1.1,8.2 1 0\n" * 20, encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="location limit"):
+        parse_go_coverprofile(path, repo, max_locations=10)
