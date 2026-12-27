@@ -121,14 +121,22 @@ class WakeLock:
         return True
 
     def release(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
-        if self.platform.startswith("win") and self.active:
-            ct = self._ctypes
-            if ct is None:
-                import ctypes as ct  # type: ignore[no-redef]
-            ct.windll.kernel32.SetThreadExecutionState(0x80000000)
-        self.active = False
+        try:
+            if self._proc is not None and self._proc.poll() is None:
+                try:
+                    self._proc.terminate()
+                except (OSError, AttributeError):
+                    pass
+            if self.platform.startswith("win") and self.active:
+                try:
+                    ct = self._ctypes
+                    if ct is None:
+                        import ctypes as ct  # type: ignore[no-redef]
+                    ct.windll.kernel32.SetThreadExecutionState(0x80000000)
+                except (OSError, AttributeError):
+                    pass
+        finally:
+            self.active = False
 
 
 def announce_leaving(store, host: str = "", note: str = "") -> int:
