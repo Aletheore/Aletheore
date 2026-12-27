@@ -37,8 +37,8 @@ raises it when a caller chain is longer."""
 # repositories (#1625, benchmarks/tests-for/RESULTS.md).
 _TEST_PATH = re.compile(
     # The file's own name.
-    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest
-    r"|_tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift)$"  # foo_test.py, foo_test.go, foo_tests.py
+    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb|c|cc|cpp|cxx)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest; C/C++ test_foo.cpp
+    r"|_(?:unit)?tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift|c|cc|cpp|cxx)$"  # foo_test.py, foo_test.go, foo_tests.py; GoogleTest foo_test.cc, foo_unittest.cc
     r"|_spec\.(?:rb|exs?|dart|js|ts|py)$"  # rspec, Dart; a source extension, so openapi_spec.json is not a test
     r"|\.(?:test|spec)\.[A-Za-z0-9]+$"  # Jest, Vitest, Mocha: foo.test.ts, foo.spec.mjs
     r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
