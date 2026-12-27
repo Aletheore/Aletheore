@@ -1839,6 +1839,12 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # with local entries shaped {"type": "local", "command": [...], "enabled": true}
     # - the same shape as opencode.
     "kilo-code": (".kilo/kilo.json", "mcp", _opencode_entry),
+    # Verified against Factory Droid's own docs
+    # (https://docs.factory.ai/cli/configuration/mcp): project-level MCP
+    # config lives at .factory/mcp.json under "mcpServers", with stdio
+    # entries shaped {"command", "args"} (no "type" field) - same shape as
+    # Cursor's entry.
+    "factory": (".factory/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 

@@ -1612,7 +1612,8 @@ every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`),
 (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
 (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`),
 Qwen Code (`.qwen/settings.json`), JetBrains Junie (`.junie/mcp/mcp.json`), Kilo Code
-(`.kilo/kilo.json`, or `kilo.json` if one already exists), and OpenAI Codex CLI (`.codex/config.toml`).
+(`.kilo/kilo.json`, or `kilo.json` if one already exists), Factory Droid (`.factory/mcp.json`),
+and OpenAI Codex CLI (`.codex/config.toml`).
 Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
 created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into

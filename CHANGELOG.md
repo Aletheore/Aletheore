@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: `aletheore mcp-install` now also writes a Factory Droid target (`.factory/mcp.json`), selectable with `--target factory`.
 - Removed: `aletheore scan` and `aletheore audit` no longer end with an invitation to install the GitHub App. The hosted app is closed to new installs and new plans, and its PR reviews end on 15 January 2027. The CLI, MCP server and GitHub Action are not affected.
 
 ## 0.20.0 - 2026-12-27
