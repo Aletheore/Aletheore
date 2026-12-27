@@ -57,6 +57,20 @@ def test_categorize_license_keeps_business_source_license_unknown():
     assert categorize_license("BUSL-1.1") == "unknown"
 
 
+def test_categorize_license_keeps_functional_source_license_unknown():
+    # FSL is source-available (delayed conversion to MIT / Apache-2.0), not permissive.
+    assert categorize_license("FSL-1.1-MIT") == "unknown"
+    assert categorize_license("FSL-1.1-ALv2") == "unknown"
+    assert categorize_license("FSL-1.0-MIT") == "unknown"
+    assert categorize_license("FSL-1.1-Apache-2.0") == "unknown"
+    assert categorize_license("Functional Source License, Version 1.1, MIT Future License") == "unknown"
+    assert categorize_license("FSL-1.1-MIT AND MIT") == "unknown"
+    assert categorize_license("FSL-1.1-MIT OR MIT") == "permissive"
+    assert categorize_license("MIT") == "permissive"
+    assert categorize_license("MIT-0") == "permissive"
+    assert categorize_license("MIT OR Apache-2.0") == "permissive"
+
+
 def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
     assert categorize_license("CC0-1.0") == "permissive"
     assert categorize_license("Public Domain") == "permissive"
@@ -1607,3 +1621,30 @@ def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
 
     assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
     assert categorize_license("GPLv3") == "copyleft-strong"
+
+
+def test_functional_source_license_prose_is_read_before_splitting_on_or():
+    text = "Functional Source License, Version 1.1; commercial or non-commercial use; MIT is the Future License"
+    assert categorize_license(text) == "unknown"
+
+
+def test_a_project_named_like_an_fsl_version_does_not_hide_its_mit_license():
+    assert categorize_license("MIT License\n\nCopyright 2026 FSL-1.1 contributors") == "permissive"
+
+
+def test_a_choice_between_mit_and_the_named_functional_source_license_stays_permissive():
+    assert categorize_license("MIT OR Functional Source License") == "permissive"
+
+
+def test_prose_led_by_an_fsl_identifier_is_not_split_on_or():
+    text = "FSL-1.1-MIT; commercial or non-commercial use; MIT is the Future License"
+    assert categorize_license(text) == "unknown"
+
+
+def test_an_fsl_license_file_is_not_passed_over_for_the_future_mit_one(tmp_path):
+    from aletheore.licenses import detect_repo_license
+
+    (tmp_path / "LICENSE").write_text("Functional Source License, Version 1.1, MIT Future License\n")
+    (tmp_path / "LICENSE-MIT").write_text("MIT License\n")
+
+    assert detect_repo_license(tmp_path) == {"category": "unknown", "detected_from": "LICENSE text match"}
