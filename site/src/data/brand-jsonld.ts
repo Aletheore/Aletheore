@@ -11,6 +11,7 @@ export const brandJsonLd = {
       "@type": "Organization",
       "@id": organizationId,
       name: "Aletheore",
+      alternateName: "Aletheore Labs",
       url,
       logo: `${url}icon-512.png`,
       sameAs: ["https://github.com/Aletheore", ...followOptions.map((o) => o.href)],

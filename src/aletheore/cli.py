@@ -5612,7 +5612,7 @@ def login() -> None:
                 raise typer.Exit(code=1)
             console.print(
                 "[bold yellow]warning:[/bold yellow] No Aletheore GitHub App "
-                "installation found - install it for the full feature set; "
+                "installation found - the hosted plans are closed to new customers; "
                 "you're logged in for Hallbook."
             )
 

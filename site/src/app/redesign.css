@@ -30,7 +30,7 @@ code, .mono { font-family: var(--mono); }
 .nav__in { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem var(--pad); max-width: var(--max); margin: 0 auto; }
 .brand { display: flex; align-items: center; gap: .6rem; font-family: var(--mono); font-weight: 500; letter-spacing: .04em; }
 .brand img { width: 26px; height: 26px; }
-.nav ul { display: flex; gap: .25rem; list-style: none; margin: 0; padding: 0; font-size: .9rem; color: var(--muted); }
+.nav ul { display: flex; align-items: center; gap: .25rem; list-style: none; margin: 0; padding: 0; font-size: .9rem; color: var(--muted); }
 .nav ul a { padding: .45rem .75rem; border-radius: 999px; transition: color .2s, background .2s; }
 .nav ul a:hover { color: var(--ink); background: var(--paper-2); }
 .nav ul a[aria-current="page"] { color: var(--ink); background: var(--paper-2); }
@@ -343,7 +343,7 @@ details.more { margin-top: 1.2rem; } details.more summary { cursor: pointer; fon
 
 /* header "More" menu */
 .nav .more { position: relative; }
-.nav .more > button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: .45rem .75rem; border-radius: 999px; transition: color .2s, background .2s; }
+.nav .more > button { font: inherit; line-height: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: .45rem .75rem; border-radius: 999px; transition: color .2s, background .2s; }
 .nav .more > button:hover, .nav .more > button[aria-expanded="true"] { color: var(--ink); background: var(--paper-2); }
 .more__menu { position: absolute; right: 0; top: calc(100% + .5rem); min-width: 12rem; background: var(--raised); border: 1px solid var(--line); border-radius: 18px; padding: .4rem; display: grid; box-shadow: 0 24px 50px -30px rgb(22 20 15 / .5); }
 .more__menu a, .more__menu button { text-align: left; font: inherit; font-size: .9rem; color: var(--muted); background: none; border: 0; border-radius: 12px; padding: .55rem .8rem; cursor: pointer; }
