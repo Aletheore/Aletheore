@@ -37,6 +37,14 @@ def test_file_is_private_and_a_damaged_file_is_just_forgotten(tmp_path):
     assert ResumeStore(p).last_room() == ""
 
 
+def test_read_seq_and_pins_reject_boolean_values(tmp_path):
+    p = tmp_path / "resume.json"
+    p.write_text('{"rooms": {"r1": {"read_seq": true, "pins": [true, false, 3, "x"]}}}')
+    store = ResumeStore(p)
+    assert store.read_seq("r1") == 0
+    assert store.pins("r1") == [3]
+
+
 def test_unread_shows_in_the_room_list():
     s = [RoomSummary("r1", "Cache", "interactive", "live", [], 0, ""), RoomSummary("r2", "Billing", "interactive", "live", [], 0, "", unread=3)]
     text = tui_rooms.room_list_text(s, "r1").plain
