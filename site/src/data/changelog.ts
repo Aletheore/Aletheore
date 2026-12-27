@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-27",
+    title: "Aletheore 0.20.0: find the code that uses a database column, see why a file is built the way it is, and check which changed lines no test ran",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.20.0 is on PyPI (pip install --upgrade aletheore). New: query column-use lists the code that uses a database column in Django, SQLAlchemy, Rails and Laravel; query decisions lists the recorded reasons behind a file from ADRs, commit messages and comments; coverage-diff lists changed lines that no test ran. Rails apps are now mapped from db/schema.rb, more calls are resolved in C, C++, Go, Kotlin and Swift, watch keeps the call graph after an edit, and many vulnerability, license and secret checks that returned wrong or empty answers are fixed.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-24",
     title: "Aletheore 0.19.1: clearer errors from three commands",
     tags: ["fix"],
