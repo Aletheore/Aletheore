@@ -41,3 +41,23 @@ def test_local_put_rejects_oversized(tmp_path, monkeypatch):
     src.write_bytes(b"x" * 11)
     with pytest.raises(ValueError):
         store.put_bundle("room-1", hashlib.sha256(b"x" * 11).hexdigest(), src)
+
+
+def test_local_put_bundle_and_blob_check_size_before_read_bytes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr("aletheore.council.bundle_store.MAX_BUNDLE_BYTES", 10)
+    monkeypatch.setattr("aletheore.council.attachments.MAX_IMAGE_BYTES", 10)
+    store = LocalBundleStore(tmp_path / "b")
+    src = tmp_path / "big.bin"
+    src.write_bytes(b"x" * 11)
+    sha = hashlib.sha256(b"x" * 11).hexdigest()
+
+    def fail_read_bytes(self):
+        raise AssertionError("read_bytes should not be called for oversized files")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
+    with pytest.raises(ValueError, match="bundle too large"):
+        store.put_bundle("room-1", sha, src)
+    with pytest.raises(ValueError, match="image too large"):
+        store.put_blob("room-1", sha, src)
