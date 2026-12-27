@@ -28,7 +28,7 @@ export const FACTS: readonly Fact[] = [
   { id: "labs", title: "Aletheore Labs", text: labs.hero.body, href: "/" },
   { id: "mcp", title: mcpHead.title, text: mcpHead.intro, href: "/developers#mcp" },
   ...plans.map((plan) => ({ id: `price-${plan.id}`, title: `${plan.name} pricing`, text: `${plan.name}: ${plan.price} ${plan.priceNote}. ${plan.desc}${plan.id === "community" ? "" : " Closed to new customers."}`, href: plan.id === "community" ? "/developers" : "/terms" })),
-  { id: "plans-closed", title: "Pricing, subscribing and the end of pull request reviews", text: `${closed.title} ${closed.intro} ${closed.free}`, href: "/changelog" },
+  { id: "plans-closed", title: "Pricing, buying, subscribing, purchase and the end of pull request reviews", text: `${closed.title} ${closed.intro} ${closed.free}`, href: "/changelog" },
   ...paragraphs(legal.privacy.html, "The free CLI").map((text, index) => ({ id: `privacy-cli-${index}`, title: "CLI privacy and network activity", text, href: "/privacy" })),
   ...paragraphs(legal.security.html, "Your source code").map((text, index) => ({ id: `security-code-${index}`, title: "Hosted source code handling", text, href: "/security" })),
   ...paragraphs(legal.security.html, "Where we're honest about gaps").map((text, index) => ({ id: `security-gaps-${index}`, title: "Certification limits", text, href: "/security" })),
@@ -56,7 +56,7 @@ const STOP_WORDS = new Set("a an the is are i we you it to of for in on and or m
 const SYNONYMS: Record<string, string[]> = {
   cost: ["pricing"], costs: ["pricing"], price: ["pricing"], prices: ["pricing"], pay: ["pricing"], paid: ["pricing"], paying: ["pricing"], much: ["pricing"],
   fee: ["pricing"], fees: ["pricing"], charge: ["pricing"], charges: ["pricing"], plan: ["pricing"], plans: ["pricing"], tier: ["pricing"], tiers: ["pricing"],
-  subscription: ["pricing"], subscribe: ["pricing"], billing: ["pricing"], cheap: ["pricing"], expensive: ["pricing"], upgrade: ["pricing"],
+  subscription: ["pricing"], subscribe: ["pricing", "subscribing"], buy: ["pricing", "subscribing", "buying"], purchase: ["pricing", "subscribing", "buying"], billing: ["pricing"], cheap: ["pricing"], expensive: ["pricing"], upgrade: ["pricing"],
   money: ["refund"], reimburse: ["refund"], chargeback: ["refund"], returns: ["refund"],
   unsubscribe: ["cancel"], terminate: ["cancel"], canceling: ["cancel"], cancelling: ["cancel"],
   contact: ["support"], email: ["support"], reach: ["support"], human: ["support", "theo"], person: ["support"],

@@ -36,7 +36,7 @@
 
 /* ---------- the ocean story ---------- */
 .lab-story { height: 380svh; color: var(--foam); background: #17444F; }
-.lab-story__pin { position: sticky; top: 0; height: 100svh; min-height: 35rem; overflow: clip; }
+.lab-story__pin { position: sticky; top: 0; height: 100svh; overflow: clip; }
 .lab-story__say { position: absolute; inset: auto 0 0; z-index: 2; padding-bottom: clamp(2.5rem, 7vh, 5rem); opacity: 0; visibility: hidden; transform: translateY(24px); transition: opacity .6s, transform .7s var(--out), visibility 0s .6s; }
 .lab-story__say[data-now="true"] { opacity: 1; visibility: visible; transform: none; transition: opacity .6s, transform .7s var(--out); }
 .lab-story :is(h1, h2) { max-width: 12ch; font-weight: 500; font-size: clamp(2.6rem, 5vw, 4.8rem); line-height: 1; letter-spacing: -.045em; } .lab-story .lab-sub { color: #D7E6E4; }

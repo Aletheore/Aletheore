@@ -61,6 +61,14 @@ export async function main() {
           page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
           page.on("pageerror", (e) => errors.push(String(e)));
           if (p.reduced) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+          // The test browser renders in software, which the scene rejects anyway: count attempts, not canvases.
+          if (p.reduced) {
+            await page.evaluateOnNewDocument(() => {
+              const orig = HTMLCanvasElement.prototype.getContext;
+              window.__webglAsked = 0;
+              HTMLCanvasElement.prototype.getContext = function (t, ...a) { if (/webgl/i.test(t)) window.__webglAsked++; return orig.call(this, t, ...a); };
+            });
+          }
           if (p.noWebGL) {
             await page.evaluateOnNewDocument(() => {
               const orig = HTMLCanvasElement.prototype.getContext;
@@ -89,6 +97,7 @@ export async function main() {
           const paintings = await page.evaluate(() => document.querySelectorAll(".lab-art canvas").length);
           if ((p.reduced || p.noWebGL) && paintings) fail(p.name, "a live painting started although it must be off in this pass");
           if (route === "/models/tethys" && !p.reduced && seen.size < 3) fail(p.name, `the story only reached lines ${[...seen].join(",")}`);
+          if (p.reduced && await page.evaluate(() => window.__webglAsked)) fail(p.name, "WebGL was asked for although motion is reduced");
           results.push({ route, pass: p.name, height, overflow, steps: [...seen], paintings });
         } finally {
           await page.close();

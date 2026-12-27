@@ -78,7 +78,7 @@ export function Header() {
       <div className="drawer">
         {[...primaryLinks, ...moreLinks].map((l) => <NavLink key={l.href} l={l} path={path} onClick={() => setOpen(false)} />)}
         <a href="#" onClick={(e) => { e.preventDefault(); setOpen(false); setFollow(true); }}>Follow Updates</a>
-        <Link className="pill pill--solid" href={getStartedHref}>Install the CLI</Link>
+        <Link className="pill pill--solid" href={getStartedHref} onClick={() => setOpen(false)}>Install the CLI</Link>
       </div>
       <FollowDialog open={follow} onOpenChange={setFollow} />
     </>

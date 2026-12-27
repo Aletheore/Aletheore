@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { clamp, easeOutCubic } from "@/lib/motion";
 import type { Scene } from "@/lib/painted-mountain";
+import { useReducedMotion } from "./use-reduced-motion";
 
 export type MountainView = "rise" | "dawn" | "story" | "route";
 const CAMPS = ["file", "line", "symbol", "owner", "commit", "risk"] as const;
@@ -13,9 +14,12 @@ export function MountainScene({ view }: { view: MountainView }) {
   const host = useRef<HTMLDivElement>(null);
   const route = useRef<SVGSVGElement>(null);
 
+  const reduced = useReducedMotion();
+
   useEffect(() => {
     const el = host.current;
-    if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el || reduced) return;
+    delete el.dataset.still;
     let scene: Scene | null = null, gone = false;
     let pointer = 0, sway = 0;
     const onMove = (e: PointerEvent) => { pointer = e.clientX / innerWidth - 0.5; };
@@ -68,9 +72,9 @@ export function MountainScene({ view }: { view: MountainView }) {
 
       scene = startScene(el, view === "rise" ? { up: 0.12, dawn: 0 } : view === "story" ? { up: 0, dawn: 0 } : view === "route" ? { day: 1, dawn: 0, pitch: 0.2 } : { pitch: 0.13 }, tick, view === "route" ? drawRoute : undefined);
       if (!scene) el.dataset.still = "true";
-    });
+    }).catch(() => { if (!gone) el.dataset.still = "true"; });
     return () => { gone = true; removeEventListener("pointermove", onMove); scene?.stop(); };
-  }, [view]);
+  }, [view, reduced]);
 
   return (
     <div className={`lab-art lab-art--${view}`} aria-hidden="true">

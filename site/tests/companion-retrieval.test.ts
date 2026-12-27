@@ -87,3 +87,8 @@ describe("chat shorthand is expanded only as whole words", () => {
     ["does it parse src/wat.py", "does it parse src/wat.py"],
   ])("%s", (input, expected) => expect(normalizeQuestion(input)).toBe(expected));
 });
+
+describe("buying a closed plan", () => {
+  it.each(["Can I buy AIR?", "how do I purchase it", "can I subscribe"])("%s reaches the closure notice", (question) =>
+    expect(ids(question)).toContain("plans-closed"));
+});
