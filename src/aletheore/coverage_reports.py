@@ -73,7 +73,8 @@ def discover_coverage_reports(repo_root: str | Path) -> list[tuple[Path, str]]:
     reports = []
     for relative_path in CONVENTIONAL_REPORT_PATHS:
         candidate = root / relative_path
-        if candidate.is_file():
+        # Many tools write .out files; only Go's coverprofile is a coverage report.
+        if candidate.is_file() and (candidate.suffix != ".out" or _has_go_coverprofile_header(candidate)):
             reports.append((candidate, infer_coverage_format(candidate)))
     return reports
 
@@ -1152,6 +1153,7 @@ def parse_go_coverprofile(
     raw_covered = raw_total = 0
     mode: str | None = None
     file_line_status: dict[str, dict[int, bool]] = {}
+    collected = 0
 
     try:
         with path.open("r", encoding="utf-8") as stream:
@@ -1172,7 +1174,7 @@ def parse_go_coverprofile(
                     continue
                 match = re.match(
                     r"^(?P<source_path>.+):(?P<start>\d+)\.(?P<start_col>\d+),"
-                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<count>\d+)",
+                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<statements>\d+)\s+(?P<count>\d+)\s*$",
                     line,
                 )
                 if not match:
@@ -1191,10 +1193,21 @@ def parse_go_coverprofile(
                     source_path = source_path[len(module_path) + 1:]
                 covered = count > 0
                 line_status = file_line_status.setdefault(source_path, {})
+                # A range is expanded line by line, so the limit is checked before an oversized one is.
+                if end_line - start_line >= max_locations - collected + len(line_status):
+                    raise CoverageReportError(
+                        f"coverage report exceeds the {max_locations} line/branch location limit"
+                    )
+                before = len(line_status)
                 for ln in range(start_line, end_line + 1):
                     line_status[ln] = line_status.get(ln, False) or covered
                     raw_total += 1
                     raw_covered += covered
+                collected += len(line_status) - before
+                if collected > max_locations:
+                    raise CoverageReportError(
+                        f"coverage report exceeds the {max_locations} line/branch location limit"
+                    )
     except CoverageReportError:
         raise
     except UnicodeDecodeError as exc:

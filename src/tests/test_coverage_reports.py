@@ -514,9 +514,9 @@ def test_parse_go_coverprofile_reads_mode_set_and_strips_module(tmp_path):
     path = tmp_path / "coverage.out"
     path.write_text(
         "mode: set\n"
-        "example.com/hello/src/mod.go:1.2,2.1 1\n"
-        "example.com/hello/src/mod.go:3.1,3.1 0\n"
-        "example.com/hello/other.go:1.2,2.1 5\n",
+        "example.com/hello/src/mod.go:1.2,2.1 1 1\n"
+        "example.com/hello/src/mod.go:3.1,3.1 1 0\n"
+        "example.com/hello/other.go:1.2,2.1 2 5\n",
         encoding="utf-8",
     )
     report = parse_go_coverprofile(path, repo)
@@ -629,7 +629,7 @@ def test_parsers_dispatch_new_formats(tmp_path):
     assert parse_coverage_report(path, "jacoco", repo).format == "jacoco"
 
     path = tmp_path / "coverage.out"
-    path.write_text("mode: set\nexample.com/mod.go:1.2,1.1 1\n", encoding="utf-8")
+    path.write_text("mode: set\nexample.com/mod.go:1.2,1.1 1 1\n", encoding="utf-8")
     (repo / "go.mod").write_text("module example.com\n", encoding="utf-8")
     assert parse_coverage_report(path, "go-coverprofile", repo).format == "go-coverprofile"
 
@@ -747,3 +747,36 @@ def test_normalize_source_path_knows_the_github_actions_checkout_without_the_fil
     assert normalize_source_path(f"{checkout}/mysite/deleted.py", root) == "mysite/deleted.py"
     assert normalize_source_path(f"{checkout}/conftest.py", root) == "conftest.py"
     assert normalize_source_path(f"{checkout}/mysite/conftest.py", root) == "mysite/conftest.py"
+
+
+def test_go_coverprofile_uses_the_execution_count_not_the_statement_count(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\na.go:1.1,1.2 1 0\n", encoding="utf-8")
+
+    report = parse_go_coverprofile(path, repo)
+
+    assert report.files[0].missed_lines == (1,)
+    assert report.files[0].covered_lines == ()
+
+
+@pytest.mark.parametrize("body", [
+    "a.go:1.1,1000000000.2 1 0\n",
+    "a.go:1.1,6.2 1 0\nb.go:1.1,6.2 1 0\n",
+])
+def test_go_coverprofile_stops_at_the_location_limit_before_expanding(tmp_path, body):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\n" + body, encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="location limit"):
+        parse_go_coverprofile(path, repo, max_locations=10)
+
+
+def test_discovery_passes_over_an_out_file_that_is_not_a_coverprofile(tmp_path):
+    (tmp_path / "coverage.xml").write_text("<coverage/>", encoding="utf-8")
+    (tmp_path / "coverage.out").write_text("just some output\n", encoding="utf-8")
+
+    assert [path.name for path, _ in discover_coverage_reports(tmp_path)] == ["coverage.xml"]
