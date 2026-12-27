@@ -57,6 +57,20 @@ def test_categorize_license_keeps_business_source_license_unknown():
     assert categorize_license("BUSL-1.1") == "unknown"
 
 
+def test_categorize_license_keeps_functional_source_license_unknown():
+    # FSL is source-available (delayed conversion to MIT / Apache-2.0), not permissive.
+    assert categorize_license("FSL-1.1-MIT") == "unknown"
+    assert categorize_license("FSL-1.1-ALv2") == "unknown"
+    assert categorize_license("FSL-1.0-MIT") == "unknown"
+    assert categorize_license("FSL-1.1-Apache-2.0") == "unknown"
+    assert categorize_license("Functional Source License, Version 1.1, MIT Future License") == "unknown"
+    assert categorize_license("FSL-1.1-MIT AND MIT") == "unknown"
+    assert categorize_license("FSL-1.1-MIT OR MIT") == "permissive"
+    assert categorize_license("MIT") == "permissive"
+    assert categorize_license("MIT-0") == "permissive"
+    assert categorize_license("MIT OR Apache-2.0") == "permissive"
+
+
 def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
     assert categorize_license("CC0-1.0") == "permissive"
     assert categorize_license("Public Domain") == "permissive"

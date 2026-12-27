@@ -278,6 +278,14 @@ def _categorize_spdx_expression(text: str) -> str | None:
     return None if tokens else category
 
 
+# Functional Source License (e.g. FSL-1.1-MIT, FSL-1.1-ALv2, FSL-1.1-Apache-2.0)
+# is source-available with a non-compete period before converting to its future
+# open-source license, so the trailing "-MIT" / "-Apache-2.0" must not classify
+# it as permissive.
+_NON_OSS_MARKERS = ("functional source license",)
+_NON_OSS_ID_RE = re.compile(r"\bfsl-\d+(?:\.\d+)*\b")
+
+
 def categorize_license(license_text: str | None, versions: bool = True) -> str:
     if not license_text:
         return "unknown"
@@ -290,6 +298,8 @@ def categorize_license(license_text: str | None, versions: bool = True) -> str:
         results = [categorize_license(alt, versions) for alt in alternatives]
         return min(results, key=lambda category: _PERMISSIVENESS_RANK[category])
     text = license_text.lower()
+    if _NON_OSS_ID_RE.search(text) or any(_contains_marker(text, marker, versions=False) for marker in _NON_OSS_MARKERS):
+        return "unknown"
     if any(_contains_marker(text, marker, versions) for marker in _AGPL_MARKERS):
         return "copyleft-strong"
     if any(_contains_marker(text, marker, versions) for marker in _LGPL_MARKERS):
