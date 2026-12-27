@@ -91,7 +91,7 @@ precision highp float;precision highp int;out vec4 o;uniform vec2 res;uniform fl
 float gr(vec2 q,int oc){vec2 p=(q-vec2(peak+2.2,0.))*.2+vec2(31.7,12.3);float a=.5,s=0.,w=1.;for(int i=0;i<oc;i++){float n=1.-abs(2.*vn(p)-1.);n*=n;s+=a*n*w;w=min(1.,n*1.7);p=mat2(.8,.6,-.6,.8)*p*2.03;a*=.5;}
 vec2 e=q-vec2(peak,14.);float R=length(e*vec2(1.,.8));return (s*(1.7+1.9*exp(-e.x*e.x/14.-e.y*e.y/22.))+4.1*exp(-R/2.5)*(.72+.42*s))*smoothstep(5.5,12.,q.y+vn(vec2(q.x*.6,3.))*1.6)*up-.16;}
 #define STEP .52
-float cutAt(vec2 q,float g){return cut<.001?0.:smoothstep(5.2,3.6,length((q-vec2(peak-.4,11.6))*vec2(.8,1.)))*smoothstep(0.,.35,g-mix(6.5,.35,cut));}
+float cutAt(vec2 q,float g){return cut<.001?0.:(1.-smoothstep(3.6,5.2,length((q-vec2(peak-.4,11.6))*vec2(.8,1.))))*smoothstep(0.,.35,g-mix(6.5,.35,cut));}
 float hm(vec2 q,int oc){float g=gr(q,oc),k=cutAt(q,g);if(k<.001)return g;float w=.14*vn(q*.6),b=min(gr(q,min(oc,4)),5.5)/STEP+w,f=fract(b);
 return mix(g,(floor(b)+smoothstep(.88,.98,f)-w)*STEP-.1,k);}
 vec3 sun(){return normalize(vec3(-.8,mix(.27,.62,day),-.42));}
@@ -101,7 +101,7 @@ vec3 dw=mix(vec3(.98,.70,.50),vec3(.80,.47,.42),smoothstep(0.,.13,y));dw=mix(dw,
 vec3 dy=mix(vec3(.97,.96,.94),vec3(.86,.89,.88),smoothstep(0.,.6,y));
 vec3 c=mix(mix(night,dw,dawn),dy,day);
 float cl=vn(vec2(d.x*3.+time*.012,y*13.)*1.6)*.6+vn(vec2(d.x*8.-time*.02,y*30.))*.4;
-c=mix(c,mix(vec3(.19,.36,.41),vec3(1.,.66,.47),dawn)*(1.-day)+day*vec3(1.),smoothstep(.52,.8,cl)*.5*smoothstep(.02,.12,y)*smoothstep(.62,.22,y));
+c=mix(c,mix(vec3(.19,.36,.41),vec3(1.,.66,.47),dawn)*(1.-day)+day*vec3(1.),smoothstep(.52,.8,cl)*.5*smoothstep(.02,.12,y)*(1.-smoothstep(.22,.62,y)));
 float st=step(.9965,vn(floor(d.xy*210.)))*(1.-dawn)*(1.-day)*smoothstep(.12,.4,y);return c+st*.6;}
 vec3 land(vec3 p,vec3 rd,float t){float e=.012+.0035*t;float h=hm(p.xz,8);vec3 n=normalize(vec3(h-hm(p.xz+vec2(e,0),8),e,h-hm(p.xz+vec2(0,e),8)));
 vec3 L=sun();float df=max(dot(n,L),0.);float sh=1.;for(int i=1;i<7;i++){vec3 q=p+L*float(i)*.42;sh=min(sh,smoothstep(-.35,.12,q.y-hm(q.xz,4)));}df*=sh;
@@ -119,7 +119,7 @@ float foot=smoothstep(.0,.62,u),lip=smoothstep(.80,.93,u),side=smoothstep(-.35,.
 vec3 warm=mix(key,vec3(dot(key,vec3(.4,.4,.2))),.62),cool=mix(amb,vec3(.40,.50,.60),dawn*.6);
 vec3 stone=mix(cool*.62,warm*.80+cool*.34,(.12+.88*foot)*mix(.42,1.,side))*alb*tone*joint+mix(key,warm,.4)*.26*lip*mix(.5,1.,side);
 return mix(lit,stone,mk);}
-vec3 haze(vec3 d){return mix(mix(vec3(.11,.27,.32),vec3(.70,.52,.47),dawn*smoothstep(.5,-.9,d.x)*.85+dawn*.1),vec3(.93,.93,.91),day);}
+vec3 haze(vec3 d){return mix(mix(vec3(.11,.27,.32),vec3(.70,.52,.47),dawn*(1.-smoothstep(-.9,.5,d.x))*.85+dawn*.1),vec3(.93,.93,.91),day);}
 float march(vec3 ro,vec3 rd,int st,float t){for(int i=0;i<st;i++){vec3 p=ro+rd*t;if(p.y>7.5&&rd.y>0.)return -1.;float d=p.y-hm(p.xz,6);if(d<.0025*t)return t;t+=max(.02,d*.42);if(t>38.)return -1.;}return t;}
 vec3 fogged(vec3 c,vec3 p,vec3 rd,float t){vec3 hz=haze(rd);c=mix(c,hz,1.-exp(-pow(t*.036,2.)));
 float m=vn(vec2(p.x*.5+time*.055,p.z*.35-time*.02))*.65+vn(vec2(p.x*1.4-time*.05,p.y*3.))*.35;
