@@ -185,3 +185,12 @@ def test_concurrent_flush_does_not_drop_queued_messages(tmp_path):
     assert inner.sent == ["one", "two"]
     assert store.queued("r1") == []
     assert sum(s for s, _ in results) == 2
+
+
+def test_outbox_handles_null_or_non_list_json_fields(tmp_path):
+    p = tmp_path / "outbox.json"
+    for payload in ('{"queued": null, "rejected": null}', '{"queued": 42, "rejected": "bad"}', "[]"):
+        p.write_text(payload, encoding="utf-8")
+        box = Outbox(p)
+        assert box.pending() == []
+        assert box.rejected == []

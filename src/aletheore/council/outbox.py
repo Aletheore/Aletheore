@@ -36,8 +36,12 @@ class Outbox:
         self.rejected: list[dict] = []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            self._items, self.rejected = list(data.get("queued", [])), list(data.get("rejected", []))
-        except (OSError, ValueError, AttributeError):
+            if isinstance(data, dict):
+                queued = data.get("queued", [])
+                rejected = data.get("rejected", [])
+                self._items = list(queued) if isinstance(queued, list) else []
+                self.rejected = list(rejected) if isinstance(rejected, list) else []
+        except (OSError, ValueError, AttributeError, TypeError):
             pass  # no file, or a damaged one: start empty rather than refuse to run
 
     def _save(self) -> None:
