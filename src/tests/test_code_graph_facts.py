@@ -117,3 +117,17 @@ def test_whole_sections_are_stored_as_the_scan_wrote_them_and_replaced_on_the_ne
     st.apply(build_rows([mod("a.py", [F("f", 1, 2)])], graph(), {"repository.environment_variables": [{"name": "B"}]}), META)
     got = st.facts_sections()
     assert got["repository.environment_variables"] == [{"name": "B"}] and "repository.infrastructure" not in got
+
+
+def test_extract_rejects_boolean_line_numbers():
+    from aletheore.code_graph.facts import extract
+
+    sections = {
+        "git.hotspots": [{"path": "a.py", "line": True}],
+        "repository.error_handling": {
+            "raise_sites": [{"file": "b.py", "line": True, "error_type": "Boom"}],
+        },
+    }
+    facts, _ = extract(sections)
+    lines = {f.path: f.line for f, _ in facts}
+    assert lines == {"a.py": 0, "b.py": 0}

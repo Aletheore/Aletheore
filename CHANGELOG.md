@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: `tree-sitter-swift` is held below 0.7.5, with which the code graph missed calls to a Swift method named `each`.
+
 ## 0.20.1 - 2026-12-27
 
 - Added: `coverage-diff` and `scan` read Go coverprofiles (`go test -coverprofile`), and find `coverage.out` or `cover.out` at the repository root. The reader takes the execution count from each record; it took the statement count, so code that never ran could read as covered.

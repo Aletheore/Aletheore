@@ -85,3 +85,39 @@ def test_no_fallback_notice_when_the_agent_writes_the_report_itself(tmp_path):
     content = Path(report_path).read_text()
     assert content == "# Real Report\n\nreal findings\n"
     assert "Note:" not in content
+
+
+def test_run_reasoning_phase_uses_st_mtime_ns_for_fast_writes(tmp_path, monkeypatch):
+    repo = tmp_path
+    (repo / ".aletheore").mkdir()
+    report_file = repo / ".aletheore" / "audit-report.md"
+    report_file.write_text("# Old Report\n")
+
+    class FakeStat:
+        def __init__(self, mtime, mtime_ns):
+            self.st_mtime = mtime
+            self.st_mtime_ns = mtime_ns
+            self.st_mode = orig_stat(report_file).st_mode
+
+    state = {"phase": "before"}
+    orig_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self == report_file:
+            if state["phase"] == "before":
+                return FakeStat(1000.0, 1000_000_000_000)
+            return FakeStat(1000.0, 1000_000_000_001)
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+    def fake_invoke(instruction, cwd):
+        report_file.write_text("# Updated Report\n")
+        state["phase"] = "after"
+        return "raw stdout"
+
+    adapter = MagicMock()
+    adapter.invoke.side_effect = fake_invoke
+
+    report_path = run_reasoning_phase(adapter, repo_path=str(repo), manual_dir="manual")
+    assert Path(report_path).read_text() == "# Updated Report\n"
