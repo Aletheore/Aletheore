@@ -212,11 +212,17 @@ _CLASS_NAMED_TESTS = {".cs": "cs", ".php": "php", ".swift": "swift", ".scala": "
 _JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 
 
+_C_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
+
+
 def _matches_naming_convention(target: str, path: str) -> bool:
     target_path, test_path = PurePosixPath(target), PurePosixPath(path)
     stem = target_path.stem
     without_ext = _EXT.sub("", test_path.name)
-    if without_ext in (f"test_{stem}", f"{stem}_test", f"{stem}_tests", f"{stem}_unittest", f"{stem}_spec", f"{stem}.test", f"{stem}.spec"):
+    # C and C++ tests sit beside their sources; a shared stem across that line (foo.py, foo_test.cc) says nothing.
+    if (target_path.suffix in _C_SUFFIXES) != (test_path.suffix in _C_SUFFIXES):
+        return False
+    if without_ext in (f"test_{stem}", f"{stem}_test", f"{stem}_tests", f"{stem}_unittest", f"{stem}_unittests", f"{stem}_spec", f"{stem}.test", f"{stem}.spec"):
         return True
     if without_ext == stem and "__tests__" in test_path.parts and {target_path.suffix, test_path.suffix} <= _JS_SUFFIXES:  # Jest: src/__tests__/foo.ts tests src/foo.ts
         return True
