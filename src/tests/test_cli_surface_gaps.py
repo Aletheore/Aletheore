@@ -498,7 +498,7 @@ def test_locate_ranks_definitions_above_bodies_that_mention_the_name(tmp_path):
 # --- low items ---------------------------------------------------------------------------------------------------
 
 
-def test_scan_progress_and_promo_go_to_stderr(tmp_path):
+def test_scan_progress_goes_to_stderr_and_nothing_promotes_the_app(tmp_path):
     repo = tmp_path / "p"
     repo.mkdir()
     (repo / "a.py").write_text("x = 1\n")
@@ -506,9 +506,9 @@ def test_scan_progress_and_promo_go_to_stderr(tmp_path):
     assert result.exit_code == 0
     assert "Detecting languages" not in result.stdout
     assert "Scanning" not in result.stdout
-    assert "GitHub App" not in result.stdout
     err = " ".join(result.stderr.split())
-    assert "Detecting languages" in err and "GitHub App" in err
+    assert "Detecting languages" in err
+    assert "GitHub App" not in result.output
     assert "Evidence written to" in result.stdout
 
 
