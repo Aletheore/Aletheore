@@ -22,6 +22,7 @@
 .lab-art--route .lab-art__canvas { background-image: url("/labs/day.jpg"); }
 @media (prefers-reduced-motion: no-preference) { :is(.lab-art--rise, .lab-art--story) .lab-art__canvas:not([data-still]) { background: linear-gradient(#0E2A33, #235462 62%, #12333c 63%, #0b252c); } }
 .lab-art canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .5s; } .lab-art canvas[data-painted] { opacity: 1; }
+.lab-story__pin::before { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(90% 75% at 0% 100%, rgb(6 28 34 / .7), transparent); pointer-events: none; }
 :is(.lab-hero, .lab-end, .lab-story__pin)::after { content: ""; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgb(6 28 34 / .8)); pointer-events: none; }
 .lab-hero > .lab-in, .lab-end > .lab-in { position: absolute; inset: auto 0 0; z-index: 2; padding-bottom: clamp(2rem, 5vw, 4rem); }
 .lab-hero { height: 100svh; min-height: 36rem; }
@@ -34,11 +35,11 @@
 .lab-route { position: absolute; inset: 0; width: 100%; height: 100%; } .lab-route g { transition: opacity .3s; }
 .lab-route text { font: 500 15px var(--mono); fill: var(--ink); paint-order: stroke; stroke: #EDEFEC; stroke-width: 5px; }
 
-/* ---------- the ocean story ---------- */
+/* ---------- the marble story ---------- */
 .lab-story { height: 380svh; color: var(--foam); background: #17444F; }
 .lab-story__pin { position: sticky; top: 0; height: 100svh; overflow: clip; }
-.lab-story__say { position: absolute; inset: auto 0 0; z-index: 2; padding-bottom: clamp(2.5rem, 7vh, 5rem); opacity: 0; visibility: hidden; transform: translateY(24px); transition: opacity .6s, transform .7s var(--out), visibility 0s .6s; }
-.lab-story__say[data-now="true"] { opacity: 1; visibility: visible; transform: none; transition: opacity .6s, transform .7s var(--out); }
+.lab-story__say { position: absolute; inset: auto 0 0; z-index: 2; padding-bottom: clamp(2.5rem, 7vh, 5rem); opacity: 0; visibility: hidden; transform: translateY(24px); transition: opacity .22s, transform 0s .22s, visibility 0s .22s; }
+.lab-story__say[data-now="true"] { opacity: 1; visibility: visible; transform: none; transition: opacity .5s .2s, transform .6s .2s var(--out); }
 .lab-story :is(h1, h2) { max-width: 12ch; font-weight: 500; font-size: clamp(2.6rem, 5vw, 4.8rem); line-height: 1; letter-spacing: -.045em; } .lab-story .lab-sub { color: #D7E6E4; }
 
 /* ---------- parts ---------- */
@@ -69,10 +70,15 @@
 .nav--sea.open { background: var(--paper); color: var(--ink); } .nav--sea.open .brand img { filter: none; } .nav--sea.open .burger i { background: transparent; } .nav--sea.open .burger i::before, .nav--sea.open .burger i::after { background: var(--ink); }
 
 @media (max-width: 900px) {
-  .lab-intro, .lab-split, .lab-work { grid-template-columns: minmax(0, 1fr); } .lab-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.5rem; } .lab-facts > div:first-child { grid-column: 1 / -1; }
+  .lab-intro, .lab-split, .lab-work { grid-template-columns: minmax(0, 1fr); } .lab-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.5rem; align-items: start; } .lab-facts > div:first-child { grid-column: 1 / -1; }
   .lab-repos li { grid-template-columns: minmax(0, 1fr) auto; } .lab-repos p { grid-column: 1 / -1; grid-row: 2; } .lab-route text { font-size: 13px; }
 }
-@media (max-width: 699px) { .lab-map { aspect-ratio: 20 / 19; } }
+@media (max-width: 699px) {
+  .lab-map { aspect-ratio: 20 / 19; }
+  /* The painting is tall and narrow here, so the words sit on rock: darken it earlier and more than on a wide screen. */
+  :is(.lab-hero, .lab-end, .lab-story__pin)::after { inset: 34% 0 0; background: linear-gradient(transparent, rgb(6 28 34 / .72) 42%, rgb(6 28 34 / .92)); }
+  .lab-story__say .lab-sub { max-width: 17.5rem; }
+}
 @media (prefers-reduced-motion: reduce) {
   .lab-story { height: auto; } .lab-story__pin { position: relative; height: auto; min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; gap: 3rem; padding-block: 8rem 4rem; }
   .lab-story__say { position: relative; inset: auto; opacity: 1; visibility: visible; transform: none; padding: 0; transition: none; } .lab-story__pin::after { inset: 0; background: rgb(6 28 34 / .55); }

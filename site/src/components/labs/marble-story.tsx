@@ -1,11 +1,11 @@
 "use client";
-// Three lines over one painting: scrolling raises the mountain out of the sea.
+// Three lines over one painting: scrolling cuts the mountain into steps of white marble.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clamp, onFrame } from "@/lib/motion";
 import { MountainScene } from "./mountain-scene";
 import { useReducedMotion } from "./use-reduced-motion";
 
-export function OceanStory({ children }: { children: ReactNode[] }) {
+export function MarbleStory({ children }: { children: ReactNode[] }) {
   const ref = useRef<HTMLElement>(null);
   const [now, setNow] = useState(0);
   const reduced = useReducedMotion();

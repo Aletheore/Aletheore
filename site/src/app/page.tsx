@@ -3,14 +3,14 @@ import Link from "next/link";
 import { ExpertMap } from "@/components/labs/expert-map";
 import { MountainScene } from "@/components/labs/mountain-scene";
 import { End, Repos, Work } from "@/components/labs/sections";
-import { TethysMark } from "@/components/labs/tethys-mark";
+import { PenteliMark } from "@/components/labs/penteli-mark";
 import { SubscribedNotice } from "@/components/site/subscribed-notice";
-import { labs, tethys } from "@/content/labs";
+import { labs, penteli } from "@/content/labs";
 import { brandJsonLd } from "@/data/brand-jsonld";
 import { getStartedHref } from "@/data/site-links";
 
 const title = "Aletheore Labs | Small Coding Models and Open Tools for Real Code";
-const description = "Aletheore Labs builds small coding models and open tools that run on the computer you own: Tethys, a 10 GB coding model, and the Aletheore CLI.";
+const description = "Aletheore Labs builds small coding models and open tools that run on the computer you own: Penteli, a 10.6 GB coding model, and the Aletheore CLI.";
 
 export const metadata: Metadata = {
   title: { absolute: title },
@@ -31,7 +31,7 @@ export default function LabsHome() {
           <h1>{labs.hero.title}</h1>
           <p className="lab-sub">{labs.hero.body}</p>
           <div className="btns">
-            <Link className="pill lab-pill" href="/models/tethys">Meet Tethys</Link>
+            <Link className="pill lab-pill" href="/models/penteli">Meet Penteli</Link>
             <Link className="pill" href={getStartedHref}>Install the CLI</Link>
           </div>
         </div>
@@ -40,12 +40,12 @@ export default function LabsHome() {
       <section className="lab-band lab-band--sea">
         <div className="lab-in lab-intro">
           <div data-reveal>
-            <p className="lab-name"><TethysMark />Tethys</p>
+            <p className="lab-name"><PenteliMark />Penteli</p>
             <h2>{labs.intro.title}</h2>
             <p className="lab-sub">{labs.intro.body}</p>
-            <div className="btns"><Link className="pill" href="/models/tethys">See the model</Link></div>
+            <div className="btns"><Link className="pill" href="/models/penteli">See the model</Link></div>
           </div>
-          <div><ExpertMap label={tethys.map.label} /></div>
+          <div><ExpertMap label={penteli.map.label} /></div>
         </div>
       </section>
 

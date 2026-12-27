@@ -338,7 +338,7 @@ details.more { margin-top: 1.2rem; } details.more summary { cursor: pointer; fon
   .reel__track { margin-top: 1.5rem; padding-left: var(--pad); } .rcard { width: 74vw; min-height: 24rem; }
   .flow__pin { padding-top: 5rem; gap: 1rem; align-content: start; } .flow .term { min-height: 15rem; } .flow-step p { display: none; }
 }
-@media (max-width: 520px) { .how { grid-template-columns: 1fr; } .foot__in { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .how { grid-template-columns: 1fr; } .foot__in > :is(:first-child, :nth-last-child(2)) { grid-column: 1 / -1; } .foot { padding-bottom: 7rem; } }
 @media (prefers-reduced-motion: reduce) { .strip__row, .sbanner::before { animation: none; } }
 
 /* header "More" menu */

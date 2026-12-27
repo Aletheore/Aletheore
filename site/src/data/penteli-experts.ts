@@ -1,4 +1,4 @@
-/** Which of the 256 experts Tethys keeps in each of its 40 blocks: one bit per expert, 32 bytes per block, lowest bit first. */
+/** Which of the 256 experts Penteli keeps in each of its 40 blocks: one bit per expert, 32 bytes per block, lowest bit first. */
 export const BLOCKS = 40;
 export const EXPERTS = 256;
 export const KEPT_PER_BLOCK = 160;
