@@ -5,6 +5,11 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-27
+
+- Added: endpoint evidence includes Go Huma and Java Servlet routes.
+- Fixed: licenses written with an attached version, such as `GPLv3`, `MPLv2` or `Apache2`, are recognized.
+- Fixed: a large set of smaller bugs, mostly crashes or wrong results on unusual input, in scanner report parsing, route and API contract extraction, trace and coverage reading, call edges, the MCP server, the site scripts and Council. Council also gained fixes for a path traversal, snapshot decompression limits and storage quota races.
 - Fixed: the MCP `aletheore_search` tool's `path_glob` reads `**` as any number of folders. `src/**/*.py` searched only files exactly one folder below `src`, without saying the rest was left out. `{a,b}`, a folder name and paths with brackets such as `app/[id]/*` work too.
 - Fixed: file and folder arguments written as `./src/app.py` or as an absolute path work in every query. `query secrets` and `query ownership` answered that there was nothing, and blast radius, symbol path and import cycle answers were wrong.
 - Fixed: `aletheore locate` and `usages` find code in files not yet added to git, and no longer lose their results when git is set to `color.ui=always`.
@@ -31,7 +36,6 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: Packagist packages get their license for every version. Only the newest version, or one where the license changed, had it, and versions tagged with a `v` (`v6.4.0`) were never found.
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under `#ifdef` now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
 - Fixed: a private key stored on one line, as in a Google service-account JSON file or an `.env` file, is reported. It was marked as a placeholder and left out of the dashboard, map and scan diffs.
-- Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under a preprocessor condition now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
 - Fixed: NuGet packages with many versions, such as Serilog, get their license. The registry splits their version list into pages, which were not read.
 - Fixed: more C++ calls get an edge: through namespace aliases and `using a::b;`, on type aliases, `make_shared`/`make_unique` results, casts, vector elements and lambda parameters, and written `(name)(x)` ([#1530](https://github.com/Aletheore/Aletheore/issues/1530)).
 - Fixed: license expressions with parentheses and `AND` are read as SPDX defines them. `(MIT OR Apache-2.0) AND GPL-3.0-only` was reported as permissive and is strong copyleft.
