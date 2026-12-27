@@ -8,7 +8,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## 0.20.0 - 2026-12-27
 
 - Added: endpoint evidence includes Go Huma and Java Servlet routes.
-- Fixed: licenses written with an attached version, such as `GPLv3`, `MPLv2` or `Apache2`, are recognised.
+- Fixed: licenses written with an attached version, such as `GPLv3`, `MPLv2` or `Apache2`, are recognized.
 - Fixed: a large set of smaller bugs, mostly crashes or wrong results on unusual input, in scanner report parsing, route and API contract extraction, trace and coverage reading, call edges, the MCP server, the site scripts and Council. Council also gained fixes for a path traversal, snapshot decompression limits and storage quota races.
 - Fixed: the MCP `aletheore_search` tool's `path_glob` reads `**` as any number of folders. `src/**/*.py` searched only files exactly one folder below `src`, without saying the rest was left out. `{a,b}`, a folder name and paths with brackets such as `app/[id]/*` work too.
 - Fixed: file and folder arguments written as `./src/app.py` or as an absolute path work in every query. `query secrets` and `query ownership` answered that there was nothing, and blast radius, symbol path and import cycle answers were wrong.
