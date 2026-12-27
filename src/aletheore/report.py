@@ -109,11 +109,11 @@ def run_reasoning_phase(adapter: AgentAdapter, repo_path: str, manual_dir: str) 
     report_path = Path(repo_path) / ".aletheore" / "audit-report.md"
     report_path.parent.mkdir(parents=True, exist_ok=True)
 
-    before_mtime = report_path.stat().st_mtime if report_path.exists() else None
+    before_mtime = report_path.stat().st_mtime_ns if report_path.exists() else None
 
     output = adapter.invoke(instruction, cwd=repo_path)
 
-    after_mtime = report_path.stat().st_mtime if report_path.exists() else None
+    after_mtime = report_path.stat().st_mtime_ns if report_path.exists() else None
     agent_wrote_report = after_mtime is not None and after_mtime != before_mtime
 
     if not agent_wrote_report:
