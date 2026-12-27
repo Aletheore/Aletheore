@@ -283,7 +283,8 @@ def _categorize_spdx_expression(text: str) -> str | None:
 # open-source license, so the trailing "-MIT" / "-Apache-2.0" must not classify
 # it as permissive.
 _NON_OSS_MARKERS = ("functional source license",)
-_NON_OSS_ID_RE = re.compile(r"\bfsl-\d+(?:\.\d+)*\b")
+# Only the full identifier: a bare "FSL-1.1" can be a project's name in a copyright line.
+_NON_OSS_ID_RE = re.compile(r"\bfsl-\d+\.\d+-(?:mit|alv2|apache-2\.0)\b")
 
 
 def categorize_license(license_text: str | None, versions: bool = True) -> str:
@@ -292,13 +293,16 @@ def categorize_license(license_text: str | None, versions: bool = True) -> str:
     category = _categorize_spdx_expression(license_text)
     if category is not None:
         return category
+    # Before the text is split on "or": the terms of an FSL text use that word, and name the future license after it.
+    if any(_contains_marker(license_text.lower(), marker, versions=False) for marker in _NON_OSS_MARKERS):
+        return "unknown"
     # Not a well-formed expression ("GPL v3 or MIT License", a license file's text): read it by its words.
     alternatives = _SPDX_OR_SPLIT_RE.split(license_text)
     if len(alternatives) > 1:
         results = [categorize_license(alt, versions) for alt in alternatives]
         return min(results, key=lambda category: _PERMISSIVENESS_RANK[category])
     text = license_text.lower()
-    if _NON_OSS_ID_RE.search(text) or any(_contains_marker(text, marker, versions=False) for marker in _NON_OSS_MARKERS):
+    if _NON_OSS_ID_RE.search(text):
         return "unknown"
     if any(_contains_marker(text, marker, versions) for marker in _AGPL_MARKERS):
         return "copyleft-strong"

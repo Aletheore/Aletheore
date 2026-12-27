@@ -1621,3 +1621,12 @@ def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
 
     assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
     assert categorize_license("GPLv3") == "copyleft-strong"
+
+
+def test_functional_source_license_prose_is_read_before_splitting_on_or():
+    text = "Functional Source License, Version 1.1; commercial or non-commercial use; MIT is the Future License"
+    assert categorize_license(text) == "unknown"
+
+
+def test_a_project_named_like_an_fsl_version_does_not_hide_its_mit_license():
+    assert categorize_license("MIT License\n\nCopyright 2026 FSL-1.1 contributors") == "permissive"
