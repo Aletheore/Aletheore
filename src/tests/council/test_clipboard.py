@@ -50,3 +50,17 @@ def test_missing_tools_are_not_an_error(tmp_path):
         raise FileNotFoundError(argv[0])
     assert read_clipboard_image(tmp_path, run=boom, platform="linux") is None
     assert read_clipboard_image(tmp_path, run=boom, platform="darwin") is None
+
+
+def test_oversized_clipboard_image_is_rejected_before_read_bytes(tmp_path, monkeypatch):
+    from aletheore.council import clipboard
+
+    run = FakeRun({"clipboard info": (0, "«class PNGf», 99999999", None), "write": (0, "", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)})
+    monkeypatch.setattr(clipboard, "MAX_IMAGE_BYTES", 10)
+
+    def fail_read_bytes(self):
+        raise AssertionError("read_bytes should not be called for oversized files")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
+    assert read_clipboard_image(tmp_path, run=run, platform="darwin") is None
+    assert not list(tmp_path.glob("*.png"))

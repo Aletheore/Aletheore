@@ -69,6 +69,27 @@ def test_ref_names_cannot_escape_the_destination(tmp_path):
     assert path.parent == tmp_path / "dest"
 
 
+def test_fetch_attachment_rejects_oversized_blob_before_read_bytes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    blobs = LocalBundleStore(tmp_path / "blobs")
+    sha = "a" * 64
+    blob_path = tmp_path / "blobs" / "r1" / f"{sha}.blob"
+    blob_path.parent.mkdir(parents=True, exist_ok=True)
+    blob_path.write_bytes(b"0" * (MAX_IMAGE_BYTES + 1))
+
+    real_read_bytes = Path.read_bytes
+
+    def guarded_read_bytes(self):
+        if self.suffix == ".part":
+            raise AssertionError("read_bytes must not be called for an oversized attachment")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read_bytes)
+    with pytest.raises(ValueError, match="does not match its sha-256"):
+        fetch_attachment(blobs, "r1", {"name": "big.png", "sha256": sha, "size": MAX_IMAGE_BYTES + 1}, tmp_path / "dest")
+
+
 @pytest.fixture
 def remote(tmp_path):
     app = create_app(SqliteRoomStore(tmp_path / "s.db"), {"tok-a": "alice"}, tmp_path / "bundles")
