@@ -102,6 +102,33 @@ def test_infer_coverage_format(name, expected):
     assert infer_coverage_format(name) == expected
 
 
+def test_infer_coverage_format_reads_go_coverprofile_header(tmp_path):
+    profile = tmp_path / "coverage.out"
+    profile.write_text("mode: set\n", encoding="utf-8")
+    assert infer_coverage_format(profile) == "go-coverprofile"
+
+
+def test_infer_coverage_format_rejects_other_out_files(tmp_path):
+    other = tmp_path / "output.out"
+    other.write_text("just some output\n", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="cannot infer coverage report format"):
+        infer_coverage_format(other)
+
+
+def test_conventional_report_discovery_finds_go_coverprofiles(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "coverage.out").write_text("mode: set\n", encoding="utf-8")
+    (repo / "cover.out").write_text("mode: atomic\n", encoding="utf-8")
+
+    reports = discover_coverage_reports(repo)
+
+    assert [(path.relative_to(repo).as_posix(), kind) for path, kind in reports] == [
+        ("coverage.out", "go-coverprofile"),
+        ("cover.out", "go-coverprofile"),
+    ]
+
+
 def test_coverage_report_conversion_preserves_normalized_data_and_reported_totals(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

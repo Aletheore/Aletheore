@@ -57,10 +57,11 @@ when a valid explicit or conventional report is found. It stores normalized
 per-file covered/missed line numbers, optional branch counts, totals, and the
 selected report format/path. No report leaves the section absent; older `0.11.x`
 evidence remains readable. Automatic discovery checks `coverage/lcov.info`,
-`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`, then
-`coverage/coverage.json`. If more than one exists, the first is used and other
-conventional reports are named in the scan output; `--coverage PATH` overrides
-that order.
+`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`,
+`coverage/coverage.json`, `coverage.out`, then `cover.out` (a file whose first
+line starts with `mode:` is read as a Go coverprofile). If more than one exists,
+the first is used and other conventional reports are named in the scan output;
+`--coverage PATH` overrides that order.
 
 ### Reading older evidence
 

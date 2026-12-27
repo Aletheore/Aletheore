@@ -32,6 +32,8 @@ CONVENTIONAL_REPORT_PATHS = (
     "coverage/coverage.xml",
     "coverage.json",
     "coverage/coverage.json",
+    "coverage.out",
+    "cover.out",
 )
 
 
@@ -39,17 +41,29 @@ class CoverageReportError(ValueError):
     """A coverage report is malformed, unsupported, or exceeds configured limits."""
 
 
+def _has_go_coverprofile_header(report_path: Path) -> bool:
+    """Return whether the file starts with Go's ``mode:`` coverprofile line."""
+    try:
+        with report_path.open("rb") as stream:
+            return stream.readline(64).startswith(b"mode:")
+    except OSError:
+        return False
+
+
 def infer_coverage_format(report_path: str | Path) -> str:
-    """Infer a supported report format from its conventional filename suffix."""
-    suffix = Path(report_path).suffix.lower()
+    """Infer a supported report format from its suffix or Go coverprofile header."""
+    path = Path(report_path)
+    suffix = path.suffix.lower()
     if suffix in (".info", ".lcov"):
         return "lcov"
     if suffix == ".xml":
         return "cobertura"
     if suffix == ".json":
         return "coverage.py-json"
+    if _has_go_coverprofile_header(path):
+        return "go-coverprofile"
     raise CoverageReportError(
-        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, or .json"
+        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, .json, or a Go coverprofile"
     )
 
 
