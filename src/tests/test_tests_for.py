@@ -830,3 +830,9 @@ def test_c_and_cpp_names_that_only_contain_test_are_not(path):
     from aletheore.tests_for import _is_test_path
 
     assert _is_test_path(path) is False
+
+
+def test_a_unittest_file_is_a_naming_match_for_its_source():
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention("src/foo.cc", "src/foo_unittest.cc") is True
