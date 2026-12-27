@@ -1,5 +1,7 @@
 // Server-side allowlist. Wording comes from the same data rendered by public pages.
 import { flow, languageSupport, mcpHead, mcpSetup, quickstart } from "@/data/developers";
+import { labs, tethys } from "@/content/labs";
+import { TETHYS_RELEASED } from "@/data/launch";
 import { hallbook } from "@/data/hallbook";
 import { hallbookCopy } from "@/data/hallbook-copy";
 import { closed, plans } from "@/data/pricing";
@@ -22,6 +24,8 @@ function paragraphs(html: string, section: string): string[] {
 export const FACTS: readonly Fact[] = [
   ...flow.map((item) => ({ id: `flow-${item.id}`, title: item.title, text: item.body, href: "/developers" })),
   ...quickstart.commands.map((item, index) => ({ id: `quickstart-${index}`, title: item.title, text: `${item.title}: ${item.body}`, command: item.code, href: "/developers#quickstart" })),
+  { id: "tethys", title: "Tethys, the Aletheore Labs coding model", text: `${tethys.story[2].body} ${TETHYS_RELEASED ? "It is free to download." : "It is in testing and cannot be downloaded yet."} ${tethys.run.body}`, href: "/models/tethys" },
+  { id: "labs", title: "Aletheore Labs", text: labs.hero.body, href: "/" },
   { id: "mcp", title: mcpHead.title, text: mcpHead.intro, href: "/developers#mcp" },
   ...plans.map((plan) => ({ id: `price-${plan.id}`, title: `${plan.name} pricing`, text: `${plan.name}: ${plan.price} ${plan.priceNote}. ${plan.desc}${plan.id === "community" ? "" : " Closed to new customers."}`, href: plan.id === "community" ? "/developers" : "/terms" })),
   { id: "plans-closed", title: "Pricing, subscribing and the end of pull request reviews", text: `${closed.title} ${closed.intro} ${closed.free}`, href: "/changelog" },
@@ -46,7 +50,7 @@ export const FACTS: readonly Fact[] = [
   // Theo's own description and data handling, so questions about the assistant are answered from the policy, not from the CLI's.
   ...paragraphs(legal.privacy.html, "Theo, the website assistant").map((text, index) => ({ id: `theo-${index}`, title: "Theo, the website assistant", text, href: "/privacy" })),
 ];
-export const CORPUS_VERSION = "public-site-v3";
+export const CORPUS_VERSION = "public-site-v4";
 const STOP_WORDS = new Set("a an the is are i we you it to of for in on and or my me can do does how what about with please aletheore".split(" "));
 // Words people use that the documentation phrases differently. Each maps to words that really appear in the target facts.
 const SYNONYMS: Record<string, string[]> = {

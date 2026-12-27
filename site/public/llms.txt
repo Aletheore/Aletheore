@@ -6,6 +6,9 @@ Aletheore separates two things most tools mix: **finding out what is true about 
 
 The free tier is genuinely free: `scan`, `query`, `diff`, the MCP server, and the local dashboard need no account and no API key.
 
+- Made by Aletheore Labs, which builds small coding models and open tools: https://www.aletheore.com/
+- Aletheore CLI: https://www.aletheore.com/cli
+- Tethys (a 10.24 GB coding model from Aletheore Labs, in testing and not yet downloadable): https://www.aletheore.com/models/tethys
 - Repository: https://github.com/Aletheore/Aletheore
 - Benchmarks (separate repo, reproducible): https://github.com/Aletheore/aletheore-benchmarks
 - Install: `pip install aletheore`

@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { getStartedHref, moreLinks, prefetchFor, primaryLinks, type SiteLink } from "@/data/site-links";
+import { getStartedHref, moreLinks, prefetchFor, primaryLinks, seaPaths, type SiteLink } from "@/data/site-links";
 import { FollowDialog } from "./follow-dialog";
 
 const here = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
@@ -26,8 +26,17 @@ export function Header() {
   const setOpen = (v: boolean | ((x: boolean) => boolean)) => setOpenAt((cur) => ((typeof v === "function" ? v(cur === path) : v) ? path : null));
   const setMore = (v: boolean | ((x: boolean) => boolean)) => setMoreAt((cur) => ((typeof v === "function" ? v(cur === path) : v) ? path : null));
   const [follow, setFollow] = useState(false);
+  const sea = seaPaths.has(path);
+  const bar = useRef<HTMLElement>(null);
   const moreRef = useRef<HTMLLIElement>(null);
 
+  useEffect(() => {
+    if (!sea) return;
+    const mark = () => { if (bar.current) bar.current.dataset.scrolled = String(scrollY > 40); };
+    mark();
+    addEventListener("scroll", mark, { passive: true });
+    return () => removeEventListener("scroll", mark);
+  }, [sea, path]);
   useEffect(() => { document.body.classList.toggle("menu", open); }, [open]);
   useEffect(() => {
     if (!more) return;
@@ -40,10 +49,10 @@ export function Header() {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <header className={`nav${open ? " open" : ""}`}>
+      <header ref={bar} className={`nav${sea ? " nav--sea" : ""}${open ? " open" : ""}`}>
         <div className="nav__in">
-          <Link className="brand" href="/" aria-label="Aletheore home">
-            <Image src="/logo-mark.png" alt="" width={26} height={26} priority />aletheore
+          <Link className="brand" href="/" aria-label="Aletheore Labs home">
+            <Image src="/logo-mark.png" alt="" width={26} height={26} priority />aletheore labs
           </Link>
           <nav aria-label="Main">
             <ul>
@@ -60,7 +69,7 @@ export function Header() {
             </ul>
           </nav>
           <div className="nav__cta">
-            <Link className="pill pill--solid pill--sm" href={getStartedHref}>Get Started</Link>
+            <Link className="pill pill--solid pill--sm" href={getStartedHref}>Install the CLI</Link>
             <button type="button" className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><i /></button>
           </div>
         </div>
@@ -69,7 +78,7 @@ export function Header() {
       <div className="drawer">
         {[...primaryLinks, ...moreLinks].map((l) => <NavLink key={l.href} l={l} path={path} onClick={() => setOpen(false)} />)}
         <a href="#" onClick={(e) => { e.preventDefault(); setOpen(false); setFollow(true); }}>Follow Updates</a>
-        <Link className="pill pill--solid" href={getStartedHref}>Get Started</Link>
+        <Link className="pill pill--solid" href={getStartedHref}>Install the CLI</Link>
       </div>
       <FollowDialog open={follow} onOpenChange={setFollow} />
     </>

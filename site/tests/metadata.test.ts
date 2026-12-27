@@ -3,7 +3,7 @@ import { brandJsonLd } from "@/data/brand-jsonld";
 import ld from "@/data/jsonld.json";
 import { siteMetadata as metadata } from "@/lib/site-metadata";
 
-describe("homepage metadata", () => {
+describe("site metadata", () => {
   it("describes the product with the same words as the GitHub repo", () => {
     expect(metadata.title).toMatchObject({ default: "Aletheore | Open-Source Code Intelligence for AI Agents and PR Review" });
     expect(metadata.description).toMatch(/^Open-source code intelligence for AI agents and PR review\./);

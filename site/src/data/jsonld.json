@@ -2,7 +2,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Aletheore",
-  "url": "https://www.aletheore.com/",
+  "url": "https://www.aletheore.com/cli",
   "sameAs": ["https://github.com/Aletheore/Aletheore", "https://pypi.org/project/aletheore/"],
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
