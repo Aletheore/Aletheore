@@ -69,6 +69,15 @@ FRAMEWORK_MARKERS_JS = {
     "vue": "vue",
     "express": "express",
     "next": "next",
+    "svelte": "svelte",
+    "@angular/core": "angular",
+    "nuxt": "nuxt",
+    "@nestjs/core": "nestjs",
+    "fastify": "fastify",
+    "hono": "hono",
+    "koa": "koa",
+    "astro": "astro",
+    "solid-js": "solidjs",
 }
 
 AI_PROVIDER_MARKERS_PY = {
