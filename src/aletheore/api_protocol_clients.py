@@ -447,8 +447,37 @@ def _graphql_root_selection(tokens, opening: int, closing: int):
             cursor = end + 1 if end is not None else cursor + 1
             continue
         if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):  # nosec B105 - a parser token, not a password
-            if cursor + 3 < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor + 3][0]):
-                spreads.append(tokens[cursor + 3][0])
+            nxt = tokens[cursor + 3][0] if cursor + 3 < closing else None
+            if nxt == "on" and cursor + 4 < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor + 4][0]):
+                cursor += 5
+                while cursor < closing and tokens[cursor][0] == "@":
+                    cursor += 1
+                    if cursor < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor][0]):
+                        cursor += 1
+                    if cursor < closing and tokens[cursor][0] == "(":
+                        end = _matching(tokens, cursor, "(", ")")
+                        cursor = end + 1 if end is not None else cursor + 1
+                if cursor < closing and tokens[cursor][0] == "{":
+                    inline_end = _matching(tokens, cursor, "{", "}")
+                    if inline_end is not None:
+                        if depth == 1:
+                            sub_fields, sub_spreads = _graphql_root_selection(tokens, cursor, inline_end)
+                            fields.extend(sub_fields)
+                            spreads.extend(sub_spreads)
+                        cursor = inline_end + 1
+                continue
+            if nxt == "{":
+                inline_end = _matching(tokens, cursor + 3, "{", "}")
+                if inline_end is not None:
+                    if depth == 1:
+                        sub_fields, sub_spreads = _graphql_root_selection(tokens, cursor + 3, inline_end)
+                        fields.extend(sub_fields)
+                        spreads.extend(sub_spreads)
+                    cursor = inline_end + 1
+                    continue
+            if nxt is not None and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", nxt):
+                if depth == 1:
+                    spreads.append(nxt)
                 cursor += 4
             else:
                 cursor += 3

@@ -10,6 +10,7 @@ from tree_sitter import Language, Node
 
 from aletheore.scanner import graph as _g
 
+from ..names import called, quoted
 from ..spec import LanguageSpec, register
 
 _ANON = frozenset({"arrow_function", "function_expression", "function", "generator_function"})
@@ -44,17 +45,19 @@ def _name(node: Node, src: bytes) -> str:
     if parent.type == "arguments" and parent.parent is not None:
         call = parent.parent
         callee = call.child_by_field_name("function")
-        callee_text = _text(callee, src) if callee is not None else "call"
+        callee_text = called(_text(callee, src)) if callee is not None else "call"
         first = parent.named_children[0] if parent.named_children else None
         if first is not None and first.type in ("string", "template_string"):
-            return f"{callee_text}({_text(first, src)})"
+            return f"{callee_text}({quoted(_text(first, src))})"
         return f"{callee_text}(...)"
     if parent.type == "variable_declarator":
         n = parent.child_by_field_name("name")
         return _text(n, src) if n is not None else ""
     if parent.type in ("pair", "public_field_definition", "assignment_expression"):
         n = parent.child_by_field_name("key") or parent.child_by_field_name("name") or parent.child_by_field_name("left")
-        return _text(n, src) if n is not None else ""
+        if n is not None and n.type == "string" and re.fullmatch(r"[A-Za-z_$][\w$]*", _text(n, src)[1:-1]):
+            return _text(n, src)[1:-1]                   # `{"a": () => 1}`
+        return quoted(_text(n, src)) if n is not None and n.type == "string" else called(_text(n, src)) if n is not None else ""
     return ""
 
 

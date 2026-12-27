@@ -8,7 +8,7 @@ const h2 = (html: string) => (html.match(/<h2>/g) ?? []).length;
 
 describe("ported policy pages", () => {
   it("keep every section of the published pages", () => {
-    expect(h2(legal.privacy.html)).toBe(6);
+    expect(h2(legal.privacy.html)).toBe(8);
     expect(h2(legal.terms.html)).toBe(6);
     expect(h2(legal.refund.html)).toBe(4);
     expect(h2(legal.security.html)).toBe(7);

@@ -287,7 +287,10 @@ AIR_JSON_SCHEMA: dict = {
                         "unreachable_modules": _ANY_LIST,
                         "unused_dependencies": _ANY_LIST,
                         "entry_points_detected": _ANY_LIST,
-                    }
+                        "reachable_by_call": _ANY_LIST,
+                    },
+                    # scans made before call edges were used have no reachable_by_call
+                    required=["unreachable_modules", "unused_dependencies", "entry_points_detected"],
                 ),
                 "call_graph": _obj(
                     {
@@ -299,6 +302,8 @@ AIR_JSON_SCHEMA: dict = {
                         "edges": _ANY_LIST,
                         "truncated": _BOOL,
                         "stats": _ANY_OBJECT,
+                        # The scan the calls were read in, when a quick rescan kept an earlier scan's call graph.
+                        "carried_from": _STR,
                     },
                     required=["checked"],
                 ),

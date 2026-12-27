@@ -21,3 +21,18 @@ def test_openapi_entry_count_is_capped():
     paths = "".join(f"  /p{i}:\n    get: {{operationId: o{i}}}\n    post: {{operationId: q{i}}}\n" for i in range(15000))
     out = contract_routes.extract_openapi_routes("openapi: 3.0.0\npaths:\n" + paths, "a.yaml")
     assert len(out) <= contract_routes._MAX_ENTRIES + 2
+
+
+def test_recent_activity_names_files_as_the_scan_does(tmp_path):
+    import subprocess
+
+    from aletheore.symbol_intent import _recent_activity
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "café.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "other.py").write_text("x = 1\n")
+    for args in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.email=a@example.com", "-c", "user.name=A", "commit", "-q", "-m", "one"]):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+    assert _recent_activity(tmp_path) == {"pkg/café.py": 1, "other.py": 1}
+    assert _recent_activity(tmp_path / "pkg") == {"café.py": 1}  # relative to the folder being scanned

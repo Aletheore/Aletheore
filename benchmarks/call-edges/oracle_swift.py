@@ -60,9 +60,18 @@ time.sleep(3)
 
 parser = Parser(Language(tss.language()))
 skip = {".build", ".git", "Pods", "Carthage"}
-files = [p for p in sorted(repo.rglob("*.swift")) if not (set(p.relative_to(repo).parts) & skip)]
+# One entry per real file, recorded under its real path: the extractor skips symlinks, so truth listed under a symlinked
+# path (KeychainAccess's Sources/Keychain.swift) could never be matched. The symlinked path is still the one opened,
+# because it is the one the SwiftPM target compiles.
+files = {}
+for p in sorted(repo.rglob("*.swift"), key=lambda p: (p.is_symlink(), p)):
+    real = p.resolve()
+    if set(p.relative_to(repo).parts) & skip or not real.is_relative_to(repo):
+        continue
+    if p.is_symlink() or real not in files:
+        files[real] = p
 results = []
-for f in files:
+for real, f in sorted(files.items()):
     src = f.read_bytes()
     root = parser.parse(src).root_node
     sites = []
@@ -85,7 +94,7 @@ for f in files:
         continue
     uri = f.as_uri()
     send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "swift", "version": 1, "text": src.decode(errors="ignore")}}})
-    rel = str(f.relative_to(repo))
+    rel = str(real.relative_to(repo))
     for name in sites:
         line, col = name.start_point
         # LSP columns are UTF-16 code units
@@ -99,7 +108,7 @@ for f in files:
             r = loc.get("range") or loc.get("targetSelectionRange")
             if not u or not r:
                 continue
-            p = Path(unquote(urlparse(u).path))
+            p = Path(unquote(urlparse(u).path)).resolve()
             try:
                 trel = str(p.relative_to(repo))
             except ValueError:

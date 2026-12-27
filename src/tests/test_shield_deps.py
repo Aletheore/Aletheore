@@ -157,6 +157,41 @@ def test_requirements_index_url_line_is_private(tmp_path):
     assert refs == [] and len(not_checked) == 1
 
 
+def test_utf16_requirements_files_are_read_by_their_byte_order_mark(tmp_path):
+    # `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes UTF-16 with a byte order mark.
+    repo = _init(tmp_path / "r", {"app.py": "x = 1\n"})
+    (repo / "requirements.txt").write_bytes("zzqdeclared==1.0\r\n".encode("utf-16"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "utf-16 requirements")
+    _write(repo, "app.py", "import zzqdeclared\n")
+    assert added_dependencies(repo) == ([], [])  # declared in the UTF-16 file, so not a new import
+
+    # the base side comes from a git blob: an unchanged UTF-16 pin is not new
+    (repo / "requirements.txt").write_bytes("zzqdeclared==1.0\r\nfastjsonx==1.0\r\n".encode("utf-16"))
+    assert added_dependencies(repo)[0] == [DepRef("PyPI", "fastjsonx", "manifest", "requirements.txt")]
+
+    (repo / "requirements.txt").write_bytes(
+        "--extra-index-url https://x.example/simple\r\nzzqdeclared==1.0\r\nb==2\r\n".encode("utf-16"))
+    refs, not_checked = added_dependencies(repo)
+    assert refs == [] and len(not_checked) == 1  # the private index is seen
+
+
+def test_index_url_after_unicode_whitespace_is_private(tmp_path):
+    # pip strips any leading whitespace from a requirements line, not only spaces and tabs
+    repo = _init(tmp_path / "r", {"app.py": "x = 1\n"})
+    _write(repo, "requirements.txt", "\u00a0--extra-index-url https://x.example/simple\nfastjsonx==1.0\n")
+    refs, not_checked = added_dependencies(repo)
+    assert refs == [] and len(not_checked) == 1
+
+
+def test_index_url_on_a_line_ending_in_a_lone_carriage_return_is_private(tmp_path):
+    # old Mac line endings: "\r" alone ends each line
+    repo = _init(tmp_path / "r", {"app.py": "x = 1\n"})
+    (repo / "requirements.txt").write_bytes(b"# comment\r--extra-index-url https://x.example/simple\rfastjsonx==1\r")
+    refs, not_checked = added_dependencies(repo)
+    assert refs == [] and len(not_checked) == 1
+
+
 def test_repo_without_head_treats_base_as_empty(tmp_path):
     repo = _init(tmp_path / "r", {"requirements.txt": "fastjsonx==1.0\n"}, commit=False)
     refs, _ = added_dependencies(repo)
@@ -359,7 +394,7 @@ def test_a_corrupt_pins_cache_is_ignored_and_replaced(tmp_path, parsed):
     cache.write_text('{"v": 1, "units": {"k": [[1, 2]]}', encoding="utf-8")
     _write(repo, "requirements.txt", "requests==2.0\nfastjsonx==1.0\n")
     assert added_dependencies(repo)[0] == [DepRef("PyPI", "fastjsonx", "manifest", "requirements.txt")]
-    assert json.loads(cache.read_text(encoding="utf-8"))["v"] == 1
+    assert json.loads(cache.read_text(encoding="utf-8"))["v"] == _deps._PINS_CACHE_VERSION
     parsed.clear()
     assert added_dependencies(repo)[0] == [DepRef("PyPI", "fastjsonx", "manifest", "requirements.txt")]
     assert parsed == [("requirements.txt",)]
@@ -406,7 +441,7 @@ def test_an_over_full_cache_evicts_old_entries_and_catches_up(tmp_path, monkeypa
     junk = {f"{i:064x}": [[f"oldpkg{i}-" + "x" * 300, "1.0", "PyPI"]] for i in range(5)}
     cache = _cache_file(repo)
     cache.parent.mkdir()
-    cache.write_text(json.dumps({"v": 1, "parser": _deps._parser_version(), "units": junk}), encoding="utf-8")
+    cache.write_text(json.dumps({"v": _deps._PINS_CACHE_VERSION, "parser": _deps._parser_version(), "units": junk}), encoding="utf-8")
     monkeypatch.setattr(_deps, "PINS_CACHE_MAX_BYTES", cache.stat().st_size + 900)
     clock = _Clock()
     real = _deps.pins_in_directory

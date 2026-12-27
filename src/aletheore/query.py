@@ -71,6 +71,15 @@ def normalize_module_target(evidence: dict, file_path: str | None) -> str | None
     return posixpath.normpath(text.replace("\\", "/"))
 
 
+def _scope_prefix(evidence: dict, scope: str | None) -> str:
+    """The repo-relative directory a `scope` names ("" for the whole repository): `./src`, `src/` and an absolute path
+    inside the repository all mean `src`."""
+    if scope and scope != scope.strip():
+        return scope.strip("/")  # a directory name with a space at either end
+    normalized = (normalize_module_target(evidence, scope) or "").strip("/")
+    return "" if normalized == "." else normalized
+
+
 def _module_path_suggestions(evidence: dict, wanted: str) -> list[str]:
     paths = [m["path"] for m in evidence["repository"]["modules"] if m.get("path")]
     base = posixpath.basename(wanted)
@@ -112,6 +121,7 @@ def find_transitive_imports(evidence: dict, target: str | None) -> dict:
     "how many modules does this depend on" usually means.
     """
     module = _find_module(evidence, target)
+    target = module["path"]  # `./src/app.py` and an absolute path are the same file; compare the scan's own form
     by_path = {m["path"]: m for m in evidence["repository"]["modules"] if m.get("path")}
     direct = [p for p in _unique(module.get("imports") or []) if p != target]
     seen = {target, *direct}
@@ -204,15 +214,20 @@ def find_branch(evidence: dict, target: str | None) -> dict:
 
 def find_ownership(evidence: dict, target: str | None) -> list[dict]:
     if target:
-        return evidence["git"].get("file_ownership", {}).get(target, [])
+        owners = evidence["git"].get("file_ownership", {})
+        # As given first: a file name may begin or end with a space, which normalizing strips.
+        return owners.get(target if target in owners else normalize_module_target(evidence, target), [])
     return evidence["git"].get("ownership", [])
 
 
 def find_secrets_for_file(evidence: dict, target: str | None) -> list[dict]:
+    # An unnormalized `./app.py` or absolute path matched nothing, which reads as "this file has no secrets".
+    exact = any(f["path"] == target for f in evidence["security"]["secrets"]["findings"])
+    wanted = target if exact else normalize_module_target(evidence, target)
     return [
         finding
         for finding in evidence["security"]["secrets"]["findings"]
-        if finding["path"] == target
+        if finding["path"] == wanted
     ]
 
 
@@ -394,6 +409,26 @@ _BLAST_TEST_PATH = re.compile(
 )
 
 
+def _symbol_callers(evidence: dict, target: str, symbol: str) -> dict:
+    from aletheore.change_impact import CallIndex, ImpactError, resolve_seeds, attach_quals, walk_callers
+
+    index = CallIndex.from_evidence(evidence)
+    if not index.available:
+        return {"available": False, "reason": "this scan has no call graph; run `aletheore scan` again", "callers": []}
+    try:
+        seeds, _notes = resolve_seeds(evidence, Path("."), targets=[f"{target}:{symbol}"])
+    except ImpactError as exc:
+        return {"available": False, "reason": str(exc), "callers": []}
+    walk = walk_callers(index, attach_quals(seeds, index), depth=3, limit=_BLAST_RADIUS_CONFIRMED_CALLERS_SHOWN)
+    return {
+        "available": True,
+        "callers": [{k: c[k] for k in ("file", "symbol", "depth", "call_site", "confidence")} for c in walk["callers"]],
+        **{k: walk[k] for k in ("total_found", "truncated", "depth_capped")},
+        "note": "calls the call graph could resolve, up to 3 deep. It is not proof that nothing else calls this: "
+                "dynamic and unresolved calls are missing.",
+    }
+
+
 def find_blast_radius(
     evidence: dict, repo_path: Path, target: str, symbol: str | None = None
 ) -> dict:
@@ -429,6 +464,9 @@ def find_blast_radius(
     away in the same file. Excludes matches on `symbol`'s own def/class
     line so the symbol's own definition never counts as calling itself.
 
+    `symbol_callers` comes from the call graph: every function that reaches the symbol within 3 resolved calls, in any
+    file. It says when it cannot answer (no call graph, unknown name); an empty list is not proof of no callers.
+
     layer_violations reports EXISTING violations (evidence's own
     architecture.layer_violations) that already touch a module in this
     blast radius - not a prospective simulation of what a signature change
@@ -436,6 +474,7 @@ def find_blast_radius(
     this scanner doesn't have.
     """
     module = _find_module(evidence, target)
+    target = module["path"]  # `./src/app.py` and an absolute path are the same file; compare the scan's own form
     # imported_by lists a file once per import statement; counting it raw inflated every total.
     direct_dependents = _unique(module.get("imported_by") or [])
     by_path = {m["path"]: m for m in evidence["repository"]["modules"] if m.get("path")}
@@ -513,6 +552,7 @@ def find_blast_radius(
         result["symbol"] = symbol
         result["confirmed_callers"] = confirmed_callers
         result["same_file_caller"] = same_file_caller
+        result["symbol_callers"] = _symbol_callers(evidence, module["path"], symbol)
 
     blast_radius_modules = {target, *direct_dependents, *all_transitive}
     violations = evidence.get("architecture", {}).get("layer_violations", {}).get("violations") or []
@@ -585,6 +625,7 @@ def find_symbol_path(
     """
     source_module = _find_module(evidence, source)
     target_module = _find_module(evidence, target)
+    source, target = source_module["path"], target_module["path"]
     if not _has_symbol(source_module, source_symbol):
         raise SymbolNotFoundInEvidenceError(source, source_symbol)
     if not _has_symbol(target_module, target_symbol):
@@ -709,7 +750,7 @@ def find_unimported_modules(
     imported depends on the question. With `ignore_test_importers` (a "non-test" question) such a file counts
     as unimported and the separate list is empty.
     """
-    prefix = (scope or "").strip("/")
+    prefix = _scope_prefix(evidence, scope)
     wanted = {lang.lower() for lang in languages or []}
     unimported: list[str] = []
     tests_only: list[str] = []
@@ -772,7 +813,7 @@ def find_most_imported_modules(
     caller can tell an arbitrary tie-break from a clear top.
     """
     limit = max(1, min(int(limit), _MOST_IMPORTED_MAX))
-    prefix = (scope or "").strip("/")
+    prefix = _scope_prefix(evidence, scope)
     counted: list[tuple[int, str]] = []
     for module in evidence["repository"]["modules"]:
         path = module.get("path") or ""
@@ -922,7 +963,7 @@ def find_import_cycles(evidence: dict, scope: str | None = None, ignore_test_fil
     imports the first), the shortest one found. Test files are included unless `ignore_test_files` (a "non-test"
     question) removes them from the graph. `scope` limits the graph to a directory.
     """
-    prefix = (scope or "").strip("/")
+    prefix = _scope_prefix(evidence, scope)
     groups, self_importers, graph = import_cycle_components(evidence, prefix, ignore_test_files)
     groups.sort(key=lambda c: (-len(c), c[0]))
     listed = []

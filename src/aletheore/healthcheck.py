@@ -9,7 +9,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import certifi
 
@@ -218,7 +218,10 @@ def _check_endpoint(endpoint: dict, base_url: str, opener, timeout: float) -> di
     reachability_only = method not in ("GET", "ANY")
 
     resolved_path, had_params = _substitute_path_params(endpoint["path"])
-    url = base_url.rstrip("/") + "/" + resolved_path.lstrip("/")
+    # Percent-encode so spaces and non-ASCII reach the wire legally; "%" is
+    # kept safe so an already-encoded %20 is not encoded twice.
+    encoded_path = quote(resolved_path.lstrip("/"), safe="/%?&=:@!$'()*+,;~")
+    url = base_url.rstrip("/") + "/" + encoded_path
     notes = []
     if had_params:
         notes.append("path contains parameters, tested with placeholder value(s)")
@@ -245,7 +248,7 @@ def _check_endpoint(endpoint: dict, base_url: str, opener, timeout: float) -> di
         entry["status_code"] = exc.code
         entry["reachable"] = True
         entry["response_shape"] = None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         entry["status_code"] = None
         entry["reachable"] = False
         entry["response_shape"] = None

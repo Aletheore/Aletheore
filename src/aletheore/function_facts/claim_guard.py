@@ -85,7 +85,11 @@ def check_answer(answer: str, repo: Path) -> list[Violation]:
             if path is None:
                 add("missing_file", m.group(0), f"{cited} is not a file in the repository")
                 continue
-            data = path.read_bytes()
+            try:
+                data = path.read_bytes()
+            except OSError:
+                add("missing_file", m.group(0), f"{cited} could not be read")
+                continue
             # A final newline ends the last line; it does not start another one.
             lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
             if start < 1 or end > lines or end < start:
@@ -96,14 +100,22 @@ def check_answer(answer: str, repo: Path) -> list[Violation]:
             name = m.group(1)
             if name not in known and re.split(r"\.|::", name)[-1] not in known:
                 add("unknown_symbol", f"{name}()", "no function or call with this name in the index")
-        mentioned = [fns for n in _BACKTICK_NAME.findall(sentence) if (fns := by_name.get(n))]
+        seen_mentions: set[frozenset[tuple[str, str]]] = set()
+        mentioned: list[list[FunctionFacts]] = []
+        for n in _BACKTICK_NAME.findall(sentence):
+            if (fns := by_name.get(n)):
+                sig_key = frozenset((fn.file, fn.qualified_name) for fn in fns)
+                if sig_key not in seen_mentions:
+                    seen_mentions.add(sig_key)
+                    mentioned.append(fns)
         if len(mentioned) == 1 and _STATUS_WORDS.search(sentence):
             fns = mentioned[0]
             held = set().union(*(_statuses(f) for f in fns))
             for f in fns:                       # one level of callees: a handler often answers through a helper
                 for c in f.calls:
                     for g in by_name.get(c.resolved_name or "", []):
-                        held |= _statuses(g)
+                        if not c.resolved_file or g.file == c.resolved_file:
+                            held |= _statuses(g)
             if held:
                 for code in _CODE.findall(sentence):
                     if code not in held:

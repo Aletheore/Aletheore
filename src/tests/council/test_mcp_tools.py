@@ -102,3 +102,16 @@ def test_thread_id_with_newline_rejected(store):
     server = build_server(store, "r1", "alice", "claude")
     err, _ = call(server, "council_post", {"type": "claim", "thread_id": "t\nfake", "text": "x"})
     assert err and store.last_seq("r1") == 0
+
+
+def test_broker_handles_non_object_json_error_body(monkeypatch):
+    import httpx
+    from aletheore.council.mcp_tools import build_broker_server
+
+    def fake_request(self, method, path, **kw):
+        return httpx.Response(502, json=["bad-gateway"])
+
+    monkeypatch.setattr(httpx.Client, "request", fake_request)
+    server = build_broker_server("http://127.0.0.1:9", "tok")
+    err, text = call(server, "council_status")
+    assert err and "502" in text

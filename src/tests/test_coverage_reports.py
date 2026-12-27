@@ -161,6 +161,29 @@ def test_parse_lcov_normalizes_paths_and_checks_line_and_branch_totals(tmp_path)
     assert (report.covered_branches, report.missed_branches) == (1, 1)
 
 
+def test_parse_lcov_skips_function_mcdc_and_call_graph_records(tmp_path):
+    base = "SF:a.c\nDA:1,1\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nBRF:1\nBRH:1\nend_of_record\n"
+    extra = (
+        "SF:a.c\nFNL:0,1,3\nFNA:0,1,main\nFNM:0,main\nFNF:1\nFNH:1\n"
+        "MCDC:1,2,t,1,0,c\nMCF:1\nMCH:1\nFNC:1,0,main\nFNCF:1\nFNCH:1\n"
+        "DA:1,1\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nBRF:1\nBRH:1\nend_of_record\n"
+    )
+    plain = tmp_path / "plain.info"
+    rich = tmp_path / "rich.info"
+    plain.write_text(base, encoding="utf-8")
+    rich.write_text(extra, encoding="utf-8")
+
+    assert parse_lcov(rich, tmp_path).files == parse_lcov(plain, tmp_path).files
+
+
+def test_parse_lcov_still_rejects_unknown_records(tmp_path):
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a.c\nBOGUS:1\nend_of_record\n", encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="unsupported LCOV record BOGUS"):
+        parse_lcov(report, tmp_path)
+
+
 def test_parse_lcov_merges_repeated_source_records_and_keeps_missing_files(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -656,3 +679,44 @@ def test_lcov_record_that_grows_past_the_location_limit_stops_early(tmp_path):
     report.write_text("SF:a.py\n" + "".join(f"DA:{i},1\n" for i in range(1, 50)) + "end_of_record\n")
     with pytest.raises(CoverageReportError, match="location limit"):
         parse_coverage_report(report, "lcov", tmp_path, max_locations=10)
+
+
+def test_normalize_source_path_prefers_longest_root_suffix_over_nested_same_named_dir(tmp_path):
+    root = tmp_path / "acme" / "service"
+    root.mkdir(parents=True)
+    assert (
+        normalize_source_path("/ci/builds/acme/service/packages/service/app.py", root)
+        == "packages/service/app.py"
+    )
+    local_file = root / "packages" / "service" / "app.py"
+    assert normalize_source_path(str(local_file), root) == "packages/service/app.py"
+
+
+@pytest.mark.parametrize(
+    "checkout",
+    ["/home/runner/work/mysite/mysite", "/__w/mysite/mysite", "D:/a/mysite/mysite", "/opt/actions/_work/mysite/mysite", "/builds/group/mysite"],
+)
+def test_normalize_source_path_keeps_a_package_named_like_the_repository(tmp_path, checkout):
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "mysite" / "settings.py").touch()
+    (root / "manage.py").touch()
+
+    assert normalize_source_path(f"{checkout}/mysite/settings.py", root) == "mysite/settings.py"
+    assert normalize_source_path(f"{checkout}/manage.py", root) == "manage.py"
+    assert normalize_source_path("settings.py", root, report_cwd=f"{checkout}/mysite") == "mysite/settings.py"
+    assert normalize_source_path("mysite/settings.py", root, report_cwd=checkout) == "mysite/settings.py"
+
+
+def test_normalize_source_path_knows_the_github_actions_checkout_without_the_file(tmp_path):
+    # The runner checks out to work/<repo>/<repo>, so the root is certain even for a file that is gone,
+    # and for one whose name exists in both places.
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "conftest.py").touch()
+    (root / "mysite" / "conftest.py").touch()
+    checkout = "/home/runner/work/mysite/mysite"
+
+    assert normalize_source_path(f"{checkout}/mysite/deleted.py", root) == "mysite/deleted.py"
+    assert normalize_source_path(f"{checkout}/conftest.py", root) == "conftest.py"
+    assert normalize_source_path(f"{checkout}/mysite/conftest.py", root) == "mysite/conftest.py"

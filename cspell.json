@@ -20,10 +20,14 @@
     "docs/**/*.md"
   ],
   "words": [
+    "Huma",
     "Alamofire",
+    "Serilog",
     "callees",
     "dataclasses",
     "getattr",
+    "haml",
+    "ifdef",
     "jbuilder",
     "rescan",
     "clikt",
@@ -412,6 +416,8 @@
     "CRAN",
     "Bioconductor",
     "callees",
-    "Junie"
+    "Junie",
+    "rebar",
+    "noprefix"
   ]
 }

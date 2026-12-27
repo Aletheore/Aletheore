@@ -90,8 +90,10 @@ jobs:
       - name: Install and compile the extension
         working-directory: vscode
         run: npm ci && npm run compile
-      - name: Gate unit tests (a rise under the floor passes, a 2x slowdown fails)
-        run: node --test benchmarks/vscode-extension/gate.test.mjs
+      - name: Gate and activation unit tests (a rise under the floor passes, a 2x slowdown fails)
+        run:
+          node --test benchmarks/vscode-extension/gate.test.mjs
+          benchmarks/vscode-extension/activation.test.mjs
       - name: Benchmark against the committed baseline
         run: |
           args=(--repo "${BENCH_REPO}" --label itsdangerous
@@ -111,6 +113,9 @@ jobs:
         run:
           node benchmarks/vscode-extension/activation.mjs --runs 5 --out
           benchmarks/vscode-extension/results/activation-ci.json
+      - name: Benchmark argument unit tests
+        run: node --test benchmarks/vscode-extension/bench.test.mjs
+
       - name: Upload the benchmark output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

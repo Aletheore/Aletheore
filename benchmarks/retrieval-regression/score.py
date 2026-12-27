@@ -69,6 +69,40 @@ def _summarise(rows: list[dict]) -> dict:
     }
 
 
+def write_ranks(path: Path, rows: list[dict]) -> None:
+    Path(path).write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def read_ranks(path: Path) -> list[dict]:
+    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+
+
+def _rank(row: dict) -> int | None:
+    truth = row["ground_truth_files"]
+    return next((i for i, f in enumerate(row["ranked_files"], 1) if f in truth), None)
+
+
+def compare_ranks(before: list[dict], after: list[dict]) -> list[str]:
+    """One line per question whose first expected file moved, worse ones first."""
+    old = {r["id"]: r for r in before}
+    worse, better = [], []
+    for row in after:
+        if row["id"] not in old:
+            continue
+        was, now = _rank(old[row["id"]]), _rank(row)
+        if was == now:
+            continue
+        lost = now is None or (was is not None and now > was)
+        files = ", ".join(row["ground_truth_files"])
+        was_text, now_text = (f"rank {r}" if r else "not returned" for r in (was, now))
+        (worse if lost else better).append(
+            f"  {'WORSE' if lost else 'better'} {row['id']}: {files} ({was_text} -> {now_text})")
+    new_ids = {r["id"] for r in after}
+    return ([f"{len(worse)} worse, {len(better)} better"] + worse + better
+            + [f"  only in baseline: {i}" for i in old if i not in new_ids]
+            + [f"  only in this run: {i}" for i in sorted(new_ids - old.keys())])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -79,6 +113,7 @@ def main() -> int:
         "--update-baseline", action="store_true",
         help="write the just-measured score into baseline.json instead of gating on it",
     )
+    parser.add_argument("--ranks", type=Path, help="write one line per question to this file")
     args = parser.parse_args()
 
     repo = _workspace()
@@ -97,14 +132,29 @@ def main() -> int:
 
     score = _summarise(rows)
     print(json.dumps(score, indent=2))
+    if args.ranks:
+        write_ranks(args.ranks, rows)
+    baseline_ranks = HERE / "baseline.ranks.jsonl"
 
     baseline_path = HERE / "baseline.json"
     if args.update_baseline:
         baseline = json.loads(baseline_path.read_text())
         baseline.update(score)
         baseline_path.write_text(json.dumps(baseline, indent=2) + "\n")
-        print(f"baseline.json updated: mrr {score['mrr']:.4f}")
+        write_ranks(baseline_ranks, rows)
+        print(f"baseline.json and {baseline_ranks.name} updated: mrr {score['mrr']:.4f}")
         return 0
+
+    # Information only: the MRR limit below is the one thing that fails the job.
+    if baseline_ranks.is_file():
+        report = "\n".join(compare_ranks(read_ranks(baseline_ranks), rows))
+    else:
+        report = "No baseline.ranks.jsonl yet, so no per-question comparison."
+    print(report)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as handle:
+            handle.write(f"### Retrieval, question by question\n\n```text\n{report}\n```\n")
 
     baseline = json.loads(baseline_path.read_text())
     drop = baseline["mrr"] - score["mrr"]

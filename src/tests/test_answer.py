@@ -119,3 +119,24 @@ def test_answer_question_allow_hosted_defaults_to_true(mock_search_index, tmp_pa
     answer_question(tmp_path, "how does login work", adapter)
 
     assert mock_search_index.call_args.kwargs["allow_hosted"] is True
+
+
+@patch("aletheore.answer.search_index")
+def test_answer_question_does_not_confidence_gate_high_bm25_keyword_only_hits(mock_search_index, tmp_path):
+    mock_search_index.return_value = [
+        {
+            "module_path": "auth.py",
+            "symbol_name": "login",
+            "text": "def login(): pass",
+            "score": 4.82,
+            "keyword_only": True,
+        }
+    ]
+    adapter = MagicMock()
+    adapter.simple_completion.return_value = "auth.py::login handles login."
+
+    result = answer_question(tmp_path, "how does login work", adapter)
+
+    assert result["confidence_gated"] is False
+    assert result["cited_chunks"] == ["auth.py::login"]
+    adapter.simple_completion.assert_called_once()

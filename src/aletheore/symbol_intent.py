@@ -164,7 +164,8 @@ def _adr_documents(repo: Path, ignored_paths=None) -> tuple[list[dict], dict]:
 def _recent_activity(repo: Path) -> dict[str, int]:
     """Commits per file over the last year: the files people are changing now are the ones whose history matters."""
     try:
-        result = subprocess.run([git_executable(), "log", "--since=1 year ago", "-n", "5000", "--name-only", "--pretty=format:"],  # nosec B404 B603 - git with a fixed argv, no shell
+        result = subprocess.run([git_executable(), "-c", "core.quotepath=off", "log", "--since=1 year ago", "-n", "5000", "--name-only",  # nosec B404 B603 - git with a fixed argv, no shell
+                                 "--relative", "--pretty=format:"],
                                 cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=15, check=False)
     except (OSError, subprocess.TimeoutExpired):

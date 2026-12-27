@@ -147,7 +147,14 @@ def _csharp(node: Node, src: bytes):
         elif c.type == "enum_member_declaration":
             fields.append(FieldFacts(_t(c.child_by_field_name("name"), src, 80), "", ("enum member",), None, c.start_point[0] + 1))
     bases = next((c for c in node.children if c.type == "base_list"), None)
-    return tuple(_t(b, src, 80) for b in (bases.named_children if bases is not None else [])), (), fields
+    annotations = tuple(_t(c, src, 120) for c in node.children if c.type == "attribute_list")
+    return tuple(_t(b, src, 80) for b in (bases.named_children if bases is not None else [])), annotations, fields
+
+
+def _decorators_of(node: Node, src: bytes) -> tuple[str, ...]:
+    """Decorators on the class, or on the `export` in front of it."""
+    outer = node.parent if node.parent is not None and node.parent.type == "export_statement" else None
+    return tuple(_t(c, src, 120) for n in (outer, node) if n is not None for c in n.children if c.type == "decorator")
 
 
 def _typescript(node: Node, src: bytes):
@@ -167,7 +174,7 @@ def _typescript(node: Node, src: bytes):
             v = c.child_by_field_name("value")
             fields.append(FieldFacts(_t(c.child_by_field_name("name") or c, src, 80), "", ("enum member",), _t(v, src, 80) if v is not None else None, c.start_point[0] + 1))
     heritage = next((c for c in node.children if c.type == "class_heritage"), None) or next((c for c in node.children if c.type in ("extends_type_clause",)), None)
-    return tuple(_t(heritage, src, 120).replace("extends ", "").replace("implements ", "").split(",")) if heritage is not None else (), (), fields
+    return tuple(_t(heritage, src, 120).replace("extends ", "").replace("implements ", "").split(",")) if heritage is not None else (), _decorators_of(node, src), fields
 
 
 def _go_fields(lst: Node | None, src: bytes, prefix: str = "", depth: int = 0) -> list[FieldFacts]:
@@ -216,6 +223,11 @@ def _rust(node: Node, src: bytes):
     return (), tuple(annotations), fields
 
 
+def _php_attributes(node: Node, src: bytes) -> tuple[str, ...]:
+    attributes = node.child_by_field_name("attributes")
+    return tuple(_t(c, src, 120) for c in attributes.named_children) if attributes is not None else ()
+
+
 def _php(node: Node, src: bytes):
     fields = []
     body = node.child_by_field_name("body")
@@ -235,7 +247,7 @@ def _php(node: Node, src: bytes):
             d = el.child_by_field_name("default_value")
             fields.append(FieldFacts(_t(el.child_by_field_name("name"), src, 80), typ, (vis,) if vis else (), _t(d, src, 160) if d is not None else None, c.start_point[0] + 1))
     base = next((c for c in node.children if c.type == "base_clause"), None)
-    return tuple(_t(b, src, 80) for b in (base.named_children if base is not None else [])), (), fields
+    return tuple(_t(b, src, 80) for b in (base.named_children if base is not None else [])), _php_attributes(node, src), fields
 
 
 def _swift(node: Node, src: bytes):
@@ -251,7 +263,9 @@ def _swift(node: Node, src: bytes):
             for n in _names(c, "name", src):
                 fields.append(FieldFacts(n, "", ("enum member",), None, c.start_point[0] + 1))
     bases = [_t(c.child_by_field_name("inherits_from"), src, 80) for c in node.children if c.type == "inheritance_specifier"]
-    return tuple(bases), (), fields
+    mods = next((c for c in node.children if c.type == "modifiers"), None)
+    annotations = tuple(_t(c, src, 120) for c in (mods.children if mods is not None else []) if c.type == "attribute")
+    return tuple(bases), annotations, fields
 
 
 def _c_like(node: Node, src: bytes):
@@ -264,7 +278,8 @@ def _c_like(node: Node, src: bytes):
         d = c.child_by_field_name("default_value")
         fields.append(FieldFacts(_t(c.child_by_field_name("declarator"), src, 80), _t(c.child_by_field_name("type"), src, 80), cons, _t(d, src, 80) if d is not None else None, c.start_point[0] + 1))
     base = next((c for c in node.children if c.type == "base_class_clause"), None)
-    return tuple(_t(b, src, 80) for b in (base.named_children if base is not None else [])), (), fields
+    annotations = tuple(_t(c, src, 120) for c in node.children if c.type == "attribute_declaration")
+    return tuple(_t(b, src, 80) for b in (base.named_children if base is not None else [])), annotations, fields
 
 
 _Extractor = Callable[[Node, bytes], tuple]
@@ -286,7 +301,7 @@ _LANGS: dict[str, tuple[dict[str, str], _Extractor]] = {
 
 
 def extract_types(path: str, source: bytes, spec: LanguageSpec, root: Node | None = None) -> list[TypeFacts]:
-    """Every type declaration in the file that has at least one field. Pass `root` to reuse an existing parse."""
+    """Every type declaration in the file that has a field or an annotation. Pass `root` to reuse an existing parse."""
     if spec.name == "ruby":
         from . import ruby_data
 
@@ -325,7 +340,7 @@ def extract_types(path: str, source: bytes, spec: LanguageSpec, root: Node | Non
                     kind = "enum"
                 if spec.name == "swift" and any(c.type == "enum_class_body" for c in node.children):
                     kind = "enum"
-                if name and fields:
+                if name and (fields or annotations):
                     cut = max(0, len(fields) - MAX_FIELDS)
                     kept = tuple(fields[:MAX_FIELDS])
                     rel = tuple(f"{f.name}: {f.type_text} ({m.group(0)})" for f in kept for m in [_RELATION.search(" ".join((*f.constraints, f.default or "")))] if m)

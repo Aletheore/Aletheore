@@ -412,3 +412,129 @@ or overloads).
 **Fix:** pass one of the listed full symbol IDs (`path::Qualified.name`), or
 narrow an ambiguous name with `FILE:NAME` or `Class.method` (note that `FILE:NAME`
 can still match multiple definitions inside the same file).
+
+## Function facts errors (`aletheore facts`)
+
+### Repository not scanned for facts yet
+
+**Example message:**
+
+```text
+not indexed yet, run aletheore scan
+```
+
+**Why:** `.aletheore/` has no function-facts table yet (for example, the repository
+has not been scanned or the scan ran with `ALETHEORE_NO_FUNCTION_FACTS=1`).
+
+**Fix:** run `aletheore scan ./my-project` without `ALETHEORE_NO_FUNCTION_FACTS=1`,
+then rerun `aletheore facts <target>`.
+
+### Target file or function not found in facts
+
+**Example message:**
+
+```text
+no facts for src/missing.py
+```
+
+**Why:** `<target>` did not match any indexed file path or qualified/method name
+in the stored facts (generated, minified, or >1 MB files are skipped during scan,
+and new files added since the last scan are not indexed yet).
+
+**Fix:** check the repository-relative path or symbol name, or rerun `aletheore scan`
+if the file was recently added.
+
+## Citation verification errors (`aletheore verify`)
+
+### Missing report, unreadable report, or invalid UTF-8
+
+**Example messages:**
+
+```text
+error: report file not found: report.md
+error: could not read report.md: ...
+error: report.md is not valid UTF-8: ...
+```
+
+**Why:** the report path passed to `aletheore verify` does not exist, could not
+be read, or contains non-UTF-8 bytes.
+
+**Fix:** verify the report file path and encoding (UTF-8), then rerun
+`aletheore verify <report> --path ./my-project`.
+
+### Missing or unusable scan evidence
+
+**Example message:**
+
+```text
+error: no usable evidence at /path/to/repo/.aletheore/air.json - run 'aletheore scan /path/to/repo' first
+```
+
+**Why:** `aletheore verify` checks citations against `.aletheore/air.json`, which
+has not been created yet or could not be loaded.
+
+**Fix:** run `aletheore scan ./my-project` first, then rerun `aletheore verify`.
+
+### Unverified citations (`exit code 1`)
+
+**Example message:**
+
+```text
+3 of 5 citations in report.md verified against /path/to/repo.
+Unverified citations:
+  - src/app.py:999 (line out of range)
+```
+
+**Why:** one or more `file:line` references in the report point to a missing file,
+a non-existent line number, or a location not yet in the index.
+
+**Fix:** correct or remove the reported citations in the markdown file (use
+`--json` if consuming results in CI).
+
+## MCP installation errors (`aletheore mcp-install`)
+
+### Workspace guard blocks a broad directory
+
+**Example message:**
+
+```text
+/home/user is your home directory, not a project: no .git, package.json, pyproject.toml or other project files were found there. Using it would read everything inside.
+```
+
+**Why:** running `aletheore mcp-install` (or `scan`) against a filesystem root,
+home directory, or personal folder without project markers triggers the workspace
+guard. In interactive terminals it prompts `[y/N]`; non-interactive runs exit `2`.
+
+**Fix:** pass the project directory (`aletheore mcp-install ./my-project`), or pass
+`--yes` (or set `ALETHEORE_ASSUME_YES=1`) if you intentionally want to proceed.
+
+### Unknown MCP client target
+
+**Example message:**
+
+```text
+error: unknown target(s): foo. Valid targets: claude-code, cursor, vscode, kiro, opencode, antigravity, roo, zed, gemini-cli, qwen-code, junie, kilo-code, codex-cli, claude-desktop, windsurf
+```
+
+**Why:** one or more `--target` values are not recognized client names.
+
+**Fix:** choose from the listed valid targets, or omit `--target` (use
+`--dry-run` first to preview config paths).
+
+### Skipped JSONC/commented config files or symlink escapes
+
+**Example messages:**
+
+```text
+zed: skipped (existing file is JSONC and rewriting would destroy comments or trailing commas): ...
+error: at least one target was skipped because its config path escapes the repo via a symlink - see the per-target lines above for which one.
+error: nothing was written; skipped or failed: ...
+```
+
+**Why:** existing JSON config files containing comments or invalid JSON are not
+overwritten automatically (so comments are not stripped), and config paths
+pointing outside the repository through a symlink are blocked for safety.
+
+**Fix:** for JSONC files, merge the printed JSON snippet manually into your client
+config; for symlink errors, replace the symlink inside the repository with a regular
+directory/file and rerun `aletheore mcp-install`.

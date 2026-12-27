@@ -16,6 +16,7 @@ describe("marketing sitemap", () => {
     expect(urls).toEqual(expect.arrayContaining([
       "https://www.aletheore.com/",
       "https://www.aletheore.com/developers",
+      "https://www.aletheore.com/guides/python-change-impact",
       "https://www.aletheore.com/hallbook",
       "https://www.aletheore.com/council",
     ]));

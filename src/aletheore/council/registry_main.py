@@ -10,6 +10,7 @@ environment or on a command line:
   COUNCIL_REGISTRY_DATA          directory for the database and the signing key (a volume; back it up)
   COUNCIL_REGISTRY_SLOTS         how many free slots to keep (0 = create none; slots are only ever added, never removed under a holder)
   COUNCIL_REGISTRY_HOST_PORT     the local port each host's tunnel forwards to (8765)
+  COUNCIL_REGISTRY_SENTRY_DSN    where crashes are reported (optional; error types and code locations only, see crash_reports.py)
   COUNCIL_TRUSTED_PROXIES        addresses whose client-address header is believed (the tunnel sidecar's network)
 The signing key is made on first start and kept in the data directory; its PUBLIC half is printed so it can be pinned in clients.
 Losing the key means every client pin stops matching, so it is part of the backup."""
@@ -22,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import crypto
+from . import crash_reports, crypto
 from .cloudflare_provider import CloudflareProvider
 from .registry_server import create_registry_app
 from .tunnel_registry import Registry
@@ -61,6 +62,7 @@ def sweep_loop(registry: Registry, stop: threading.Event, every: float = SWEEP_E
         try:
             registry.sweep()
         except Exception as exc:  # noqa: BLE001 - the loop must outlive any single failure
+            crash_reports.report_repeating(exc, "sweep")
             on_error(exc)
 
 
@@ -81,6 +83,7 @@ def grow_pool(registry: Registry, wanted: int, stop: threading.Event, pause: flo
             registry.ensure_slots(have + 1)
             say(f"slots: {have + 1}/{wanted}")
         except Exception as exc:  # noqa: BLE001 - report, wait, try again
+            crash_reports.report_repeating(exc, "pool")
             say(f"could not make slot {have + 1}: {exc}; trying again in {int(retry_s)} s")
             if stop.wait(retry_s):
                 return
@@ -92,6 +95,7 @@ def grow_pool(registry: Registry, wanted: int, stop: threading.Event, pause: flo
 def main(environ=os.environ) -> int:
     import uvicorn
 
+    crash_reports.start(environ.get("COUNCIL_REGISTRY_SENTRY_DSN", "").strip(), "council-registry")
     try:
         domain = environ["COUNCIL_REGISTRY_DOMAIN"]
         provider = CloudflareProvider(read_secret("COUNCIL_CF_TOKEN_FILE", environ), environ["COUNCIL_REGISTRY_ACCOUNT_ID"],
@@ -102,6 +106,7 @@ def main(environ=os.environ) -> int:
         admin = read_secret("COUNCIL_REGISTRY_ADMIN_TOKEN_FILE", environ, required=False)
         trusted = [t.strip() for t in environ.get("COUNCIL_TRUSTED_PROXIES", "127.0.0.1").split(",") if t.strip()]
     except (KeyError, ValueError, OSError) as exc:
+        crash_reports.report(exc)
         print(f"cannot start: {exc}", file=sys.stderr)
         return 2
     registry = Registry(data / "registry.db", provider, domain, (sk, vk), slots=0)  # slots are made in the background below

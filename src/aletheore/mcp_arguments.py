@@ -28,6 +28,7 @@ _PAGING = {
 _TARGET_FILE = {"target": _FILE_PATH}
 
 ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
+    "aletheore_decisions": {"target": "A file path relative to the repository root."},
     "aletheore_ask": {
         "question": (
             "The question in plain words, e.g. 'which modules under src/api does nothing import' or "
@@ -76,7 +77,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "aletheore_get_blast_radius": {
         "target": "Repo-relative file path whose change you want to assess, e.g. src/app.py.",
-        "symbol": "Optional function or class name defined in target; adds the dependents that actually call it.",
+        "symbol": "Optional function name defined in target; adds the functions that call it, directly or through other calls.",
     },
     "aletheore_symbol_path": {
         "source": "Repo-relative file path that defines source_symbol.",
@@ -145,6 +146,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "depth": "Caller hops, 1-10.",
         "limit": "Most callers listed, 1-1000.",
     },
+    "aletheore_column_use": {"column": "TABLE.COLUMN, e.g. users.email."},
     "aletheore_explain": {
         "symbol": "Name, FILE:NAME, Class.method, path::name.",
     },

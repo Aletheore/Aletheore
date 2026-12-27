@@ -310,3 +310,22 @@ def test_unknown_ref_raises_diff_error_with_gits_message(repo):
 def test_not_a_git_repo_raises_diff_error(tmp_path):
     with pytest.raises(DiffError):
         git_diff_text(tmp_path, None)
+
+
+def test_parse_unified_diff_unquotes_c_escaped_header_for_empty_added_or_deleted_file():
+    added = (
+        'diff --git "a/caf\\303\\251.py" "b/caf\\303\\251.py"\n'
+        "new file mode 100644\n"
+        "index 0000000..e69de29\n"
+    )
+    deleted = (
+        'diff --git "a/dir \\"q\\"/caf\\303\\251.py" "b/dir \\"q\\"/caf\\303\\251.py"\n'
+        "deleted file mode 100644\n"
+        "index e69de29..0000000\n"
+    )
+    assert [(c.path, c.old_path, c.status, c.hunks) for c in parse_unified_diff(added)] == [
+        ("café.py", None, "added", [])
+    ]
+    assert [(c.path, c.old_path, c.status, c.hunks) for c in parse_unified_diff(deleted)] == [
+        ('dir "q"/café.py', 'dir "q"/café.py', "deleted", [])
+    ]

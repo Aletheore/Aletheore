@@ -41,6 +41,12 @@ def _lookup(node, name):
     return next((value for key, value in _pairs(node) if key.value == name), None)
 
 
+def _scalar_str(node):
+    if not isinstance(node, ScalarNode) or node.tag == "tag:yaml.org,2002:null":
+        return None
+    return node.value
+
+
 def _walk(node):
     # Alias graphs may contain cycles. Visit each YAML node at most once.
     stack, seen = [node], set()
@@ -174,17 +180,15 @@ def detect_declarations(repo_path, ignored_paths=None):
             for doc in docs:
                 found.extend(_unique(_yaml_entries(doc, rel, fmt)))
                 if fmt == "kubernetes" and _lookup(doc, "apiVersion") is not None:
-                    kind_node = _lookup(doc, "kind")
-                    kind = kind_node.value if isinstance(kind_node, ScalarNode) else ""
+                    kind = _scalar_str(_lookup(doc, "kind")) or ""
                     meta = _lookup(doc, "metadata")
-                    name = _lookup(meta, "name")
-                    namespace = _lookup(meta, "namespace")
-                    namespace = namespace.value if isinstance(namespace, ScalarNode) else None
-                    if kind in {"ConfigMap", "Secret"} and isinstance(name, ScalarNode):
-                        config_objects.add((kind, name.value, namespace))
+                    name_val = _scalar_str(_lookup(meta, "name"))
+                    namespace = _scalar_str(_lookup(meta, "namespace")) or None
+                    if kind in {"ConfigMap", "Secret"} and name_val:
+                        config_objects.add((kind, name_val, namespace))
                         for section in ("data", "binaryData", "stringData"):
                             for key, _ in _pairs(_lookup(doc, section)):
-                                definitions.append((kind, name.value, namespace, rel, key))
+                                definitions.append((kind, name_val, namespace, rel, key))
                     for node in _walk(doc):
                         for key, value in _pairs(node):
                             if key.value not in {"containers", "initContainers", "ephemeralContainers"} or not isinstance(value, SequenceNode):
@@ -194,12 +198,11 @@ def detect_declarations(repo_path, ignored_paths=None):
                                 if not isinstance(envfrom, SequenceNode):
                                     continue
                                 for ref in envfrom.value:
-                                    prefix_node = _lookup(ref, "prefix")
-                                    prefix = prefix_node.value if isinstance(prefix_node, ScalarNode) else ""
+                                    prefix = _scalar_str(_lookup(ref, "prefix")) or ""
                                     for field, target_kind in (("configMapRef", "ConfigMap"), ("secretRef", "Secret")):
-                                        ref_name = _lookup(_lookup(ref, field), "name")
-                                        if isinstance(ref_name, ScalarNode) and len(references) < _MAX_ENTRIES_PER_FILE * 5:
-                                            references.append((target_kind, ref_name.value, namespace, prefix, rel, ref))
+                                        ref_name_val = _scalar_str(_lookup(_lookup(ref, field), "name"))
+                                        if ref_name_val and len(references) < _MAX_ENTRIES_PER_FILE * 5:
+                                            references.append((target_kind, ref_name_val, namespace, prefix, rel, ref))
         except (yaml.YAMLError, UnicodeError, RecursionError):
             # Never record parser messages: they may include secret values.
             skipped.append({"path": rel, "reason": "invalid or unsupported YAML"})

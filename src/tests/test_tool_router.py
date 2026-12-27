@@ -357,3 +357,11 @@ def test_an_unresolved_explicit_target_does_not_become_a_repo_wide_search():
     question = "what are the tests that cover the thing we do with this when it is configured in a different way than usual"
     result = tr.answer(question, "src/new_file.py", _EMPTY_EVIDENCE, Path("."), semantic=True, search=search)
     assert result["confidence"] == "low"
+
+
+def test_skill_override_with_target_does_not_compare_against_stale_skill_score():
+    result = tr.route("how to set up endpoints in src/app.py", None, ["src/app.py"])
+    assert result.confidence == "high"
+    assert result.intent == "endpoints"
+    assert result.tool == "aletheore_endpoints"
+    assert result.target == "src/app.py"

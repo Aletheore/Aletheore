@@ -25,11 +25,14 @@ def check_pointer(root: Path, pointer: str) -> str | None:
         path = root / m.group("p")
         if not path.is_file():
             return f"no such file {m.group('p')}"
-        n = len(path.read_text(errors="ignore").splitlines())
+        n = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
         for seg in (m.group("l") or "").replace(" ", "").split(","):
             if seg:
-                a, _, b = seg.partition("-")
-                if int(a) < 1 or int(b or a) > n or int(b or a) < int(a):
+                a, sep, b = seg.partition("-")
+                if not a.isdigit() or (sep and not b.isdigit()):
+                    return f"cannot parse line range {seg!r} in {part.strip()!r}"
+                start, end = int(a), int(b) if sep else int(a)
+                if start < 1 or end > n or end < start:
                     return f"{m.group('p')}:{seg} is outside the file ({n} lines)"
     return None
 
@@ -67,7 +70,8 @@ def main() -> int:
     ap.add_argument("questions", type=Path)
     ap.add_argument("--root", type=Path, required=True)
     args = ap.parse_args()
-    qs = json.load(open(args.questions))
+    with args.questions.open(encoding="utf-8") as fh:
+        qs = json.load(fh)
     problems = validate(qs, args.root)
     kinds = sorted({q["kind"] for q in qs if "kind" in q})
     print(f"{len(qs)} questions, kinds {kinds}, {sum(len(q.get('gold_facts', [])) for q in qs)} gold facts, {len(problems)} problems")

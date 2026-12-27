@@ -16,7 +16,7 @@ from pathlib import Path
 
 from aletheore import tree_walk
 from aletheore.repo_config import is_ignored, load_repo_config
-from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths
+from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, visible_key
 
 # Exact file names the dependency parsers read (a directory holding any of
 # them is a manifest directory), plus the two suffix families.
@@ -84,41 +84,27 @@ def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, s
     skipping vendored, build, dependency and ignored paths."""
     visible = git_visible_paths(repo_path)
     found: dict[str, set[str]] = {}
-
-    def note(rel_dir: str, name: str) -> None:
-        if matches(name):
-            found.setdefault(rel_dir, set()).add(name)
-
-    def dir_skipped(rel_dir_parts: list[str]) -> bool:
-        return any(part in IGNORED_DIRS or part in EXTRA_SKIPPED_DIRS for part in rel_dir_parts)
-
-    if visible is not None:
-        for rel in visible[0]:
-            parent, _, name = rel.rpartition("/")
-            if not matches(name):
-                continue
-            if parent and dir_skipped(parent.split("/")):
-                continue
+    nested = [str(root) for root in _nested_git_roots(repo_path)]
+    root_str = str(repo_path)
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
+        rel_dir = "." if dirpath == root_str else Path(dirpath).relative_to(repo_path).as_posix()
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in IGNORED_DIRS and d not in EXTRA_SKIPPED_DIRS
+            and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
+            and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
+        ]
+        if any(dirpath == r or dirpath.startswith(r + os.sep) for r in nested):
+            dirnames[:] = []
+            continue
+        for filename in filenames:
+            rel = f"{rel_dir}/{filename}" if rel_dir != "." else filename
             if is_ignored(rel, patterns):
                 continue
-            note(parent or ".", name)
-    else:
-        nested = [str(root) for root in _nested_git_roots(repo_path)]
-        root_str = str(repo_path)
-        for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
-            rel_dir = "." if dirpath == root_str else Path(dirpath).relative_to(repo_path).as_posix()
-            dirnames[:] = [
-                d for d in dirnames
-                if d not in IGNORED_DIRS and d not in EXTRA_SKIPPED_DIRS
-                and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
-            ]
-            if any(dirpath == r or dirpath.startswith(r + os.sep) for r in nested):
-                dirnames[:] = []
+            if visible is not None and visible_key(rel) not in visible[0]:
                 continue
-            for filename in filenames:
-                if is_ignored(f"{rel_dir}/{filename}" if rel_dir != "." else filename, patterns):
-                    continue
-                note(rel_dir, filename)
+            if matches(filename):
+                found.setdefault(rel_dir, set()).add(filename)
     return found
 
 
@@ -134,8 +120,12 @@ def discover_named_files(repo_path: Path, names: frozenset[str], ignored_paths: 
 
 
 @lru_cache(maxsize=32)
-def _discover(repo_path: Path, ignored_key: tuple[str, ...]) -> dict:
+def _discover(repo_path: Path, ignored_key: tuple[str, ...], project_only: bool = False) -> dict:
     found = _collect_named(repo_path, list(ignored_key), _is_manifest_name)
+    if project_only:  # before the cap, so sample folders cannot use it up
+        from aletheore.scanner.detect import _is_non_project_dir
+
+        found = {d: names for d, names in found.items() if d == "." or not _is_non_project_dir(d)}
     dirs = sorted(found, key=lambda d: ((0, "") if d == "." else (1 + d.count("/"), d)))
     total = len(dirs)
     truncated = total > MAX_MANIFEST_DIRS
@@ -149,7 +139,7 @@ def _discover(repo_path: Path, ignored_key: tuple[str, ...]) -> dict:
     }
 
 
-def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
+def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None, project_only: bool = False) -> dict:
     """{"dirs": [repo-relative dir, "." for the root, shallowest first],
     "files": {dir: [manifest file names]}, "total": int, "truncated": bool}.
 
@@ -158,7 +148,7 @@ def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None) 
     repo_path = Path(repo_path)
     if ignored_paths is None:
         ignored_paths = load_repo_config(repo_path)["ignored_paths"]
-    return _discover(repo_path, tuple(ignored_paths))
+    return _discover(repo_path, tuple(ignored_paths), project_only)
 
 
 def manifest_dir_paths(repo_path: Path, ignored_paths: list[str] | None = None) -> list[tuple[str, Path]]:
@@ -190,3 +180,15 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
 
 def is_project_manifest(name: str) -> bool:
     return name in _PROJECT_MANIFESTS or name.endswith((".csproj", ".gemspec"))
+
+
+def is_dependency_file(path: Path) -> bool:
+    """A file the dependency checks read versions from: any manifest or lock file, and the files a requirements.txt
+    includes, which have no fixed name (requirements/base.txt, requirements-dev.txt)."""
+    name = path.name
+    return (
+        _is_manifest_name(name)
+        or name in ("Project.toml", "gleam.toml", "libs.versions.toml")
+        or name.endswith(".lockfile")
+        or (name.endswith(".txt") and ("requirements" in name or path.parent.name == "requirements"))
+    )

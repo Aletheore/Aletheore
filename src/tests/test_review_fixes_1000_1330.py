@@ -188,17 +188,35 @@ def test_hook_waits_end_before_the_hard_stop(tmp_path, monkeypatch):
 
 
 def test_hook_main_sets_and_the_budget_shrinks(monkeypatch):
-    import time
-
     from aletheore.shield import fsutil
 
-    fsutil.set_hook_deadline(time.monotonic() + 1.0)
+    now = [1_000_000.0]
+    monkeypatch.setattr(fsutil.time, "monotonic", lambda: now[0])
+
+    fsutil.set_hook_deadline(now[0] + 1.0)
     try:
-        assert 0.0 < fsutil.bounded_budget(5.0) <= 1.0
-        fsutil.set_hook_deadline(time.monotonic() - 1.0)
+        assert fsutil.bounded_budget(5.0) == 1.0
+        now[0] += 0.25
+        assert fsutil.bounded_budget(5.0) == 0.75
+        fsutil.set_hook_deadline(now[0] - 1.0)
         assert fsutil.bounded_budget(5.0) == 0.0
     finally:
         fsutil.set_hook_deadline(None)
+
+
+def test_bounded_budget_clamps_negative_and_nan_values(monkeypatch):
+    from aletheore.shield import fsutil
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", None)
+    assert fsutil.bounded_budget(-2.0) == 0.0
+    assert fsutil.bounded_budget(float("nan")) == 0.0
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", float("nan"))
+    assert fsutil.bounded_budget(5.0) == 0.0
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", fsutil.time.monotonic() + 10.0)
+    assert fsutil.bounded_budget(-1.0) == 0.0
+    assert fsutil.bounded_budget(float("nan")) == 0.0
 
 
 @pytest.mark.parametrize("worker_raises", [False, True])

@@ -125,7 +125,7 @@ def in_scope(path: str, exclude: list[str], under: list[str], no_tests: bool) ->
 
 # kind -> {list key in the result: key holding that entry's path, or None when the entry is the path string itself}
 SCOPABLE: dict[str, dict[str, str | None]] = {
-    "dead-code": {"unreachable_modules": "path", "entry_points_detected": None},
+    "dead-code": {"unreachable_modules": "path", "entry_points_detected": None, "reachable_by_call": "path"},
     "error-handling": {"error_types": "file", "raise_sites": "file", "handlers": "file"},
 }
 
@@ -138,6 +138,8 @@ def scope_result(kind: str, result: dict, exclude: list[str], under: list[str], 
     left_out: dict[str, int] = {}
     no_path: dict[str, int] = {}
     for key, path_key in SCOPABLE[kind].items():
+        if kind == "dead-code" and key not in result:
+            continue  # evidence from an earlier scan may lack a list
         items = result.get(key) or []
         kept = []
         for item in items:

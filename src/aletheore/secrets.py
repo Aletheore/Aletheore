@@ -525,6 +525,9 @@ _KEY_BODY_RUN_RE = re.compile(rf"[A-Za-z0-9+/]{{{_KEY_BODY_MIN_RUN_LENGTH},}}")
 # concluding no body follows - bounded so a huge file with a stray header
 # line can't turn this into an unbounded scan.
 _KEY_BODY_LOOKAHEAD_LINES = 3
+# How far to look on the header's own line. Room for a few armor headers before the body, but bounded: minified code
+# that only builds a PEM header has unrelated text further along the same line.
+_KEY_BODY_SAME_LINE_CHARS = 200
 # ASCII-armored PGP blocks (`Version:`, `Comment:`, `Charset:`, `Hash:`) and
 # legacy encrypted PEM keys (`Proc-Type:`, `DEK-Info:`) can precede the base64
 # body with key-value header lines; skip a bounded number so they do not exhaust
@@ -533,10 +536,18 @@ _KEY_ARMOR_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s")
 _KEY_ARMOR_MAX_HEADERS = 10
 
 
-def _private_key_header_has_no_body(lines: list[str], header_line_no: int) -> bool:
-    """header_line_no is the 1-indexed line the header itself matched on;
+def _private_key_header_has_no_body(lines: list[str], header_line_no: int, header_end: int) -> bool:
+    """header_line_no is the 1-indexed line the header itself matched on,
+    and header_end the column where the match ends;
     lines is the full file, 0-indexed - so lines[header_line_no:] is
     everything after it."""
+    # JSON and .env files hold the whole key on one line, with its line breaks written as "\\n".
+    # Sliced, not split: this runs once per header, and one generated line can hold thousands.
+    header_line = lines[header_line_no - 1]
+    # Nothing after the END line or the next header belongs to this key.
+    window = header_line[header_end : header_end + _KEY_BODY_SAME_LINE_CHARS].split("-----END ")[0].split("-----BEGIN ")[0]
+    if _KEY_BODY_RUN_RE.search(window):
+        return False
     checked = 0
     armor_headers = 0
     for candidate in lines[header_line_no:]:
@@ -778,7 +789,7 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                 if (
                     not likely_placeholder
                     and pattern_name == "private_key_header"
-                    and _private_key_header_has_no_body(lines, line_no)
+                    and _private_key_header_has_no_body(lines, line_no, match.end())
                 ):
                     likely_placeholder = True
                 findings.append(
@@ -816,6 +827,25 @@ def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
 
 DEFAULT_SECRETS_HISTORY_TIMEOUT_SECONDS = 300.0
 
+_GIT_QUOTED_ESCAPE_RE = re.compile(r'\\([0-7]{3}|["\\abfnrtv])')
+_GIT_QUOTED_ESCAPES = {
+    '"': '"', "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
+}
+
+
+def _diff_new_path(line: str) -> str | None:
+    """The file named by a `+++ b/...` diff line, or None for any other line."""
+    line = line.removesuffix("\t")  # git ends the line with a tab when the name holds a space
+    if line.startswith("+++ b/"):
+        return line[len("+++ b/"):]
+    if line.startswith('+++ "b/') and line.endswith('"'):
+        # A name with a quote, a backslash or a control character is written as a C string. The other characters
+        # stay as they are, because find_secrets_in_history turns core.quotePath off.
+        return _GIT_QUOTED_ESCAPE_RE.sub(
+            lambda match: _GIT_QUOTED_ESCAPES.get(match[1]) or chr(int(match[1], 8)), line[len('+++ "b/'):-1]
+        )
+    return None
+
 
 def find_secrets_in_history(
     repo_path: Path,
@@ -844,7 +874,11 @@ def find_secrets_in_history(
     # and returns whatever was gathered before the stall, flagged as
     # incomplete rather than presented as a full scan.
     accepted_keys = _baseline_keys(baseline)
-    args = [git_executable(), "log", "-p", "--format=COMMIT_START\x1f%H\x1f%ad", "--date=iso-strict"]
+    # The user's git config can color the diff or change its path prefixes, and the lines below are read literally.
+    args = [
+        git_executable(), "-c", "core.quotePath=false", "log", "-p", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+        "--format=COMMIT_START\x1f%H\x1f%ad", "--date=iso-strict",
+    ]
     if max_commits is not None:
         args += ["-n", str(max_commits)]
     process = subprocess.Popen(
@@ -885,8 +919,9 @@ def find_secrets_in_history(
                 if current_commit:
                     scanned_commits.add(current_commit)
                 continue
-            if line.startswith("+++ b/"):
-                current_file = line[len("+++ b/"):]
+            new_path = _diff_new_path(line)
+            if new_path is not None:
+                current_file = new_path
                 continue
             if line.startswith("+++"):
                 continue

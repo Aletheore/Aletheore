@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .model import FileFacts, FunctionFacts, TestFact, TypeFacts
+from .model import MODULE, SCRIPT, FileFacts, FunctionFacts, TestFact, TypeFacts
 
 _ANON = {"", "<inline handler>", "<anonymous>", "<unresolved>", None}
 _AUTH = re.compile(
@@ -69,6 +69,10 @@ class ServiceCard:
     note: str | None = None
 
 
+def _outside_functions(fn: FunctionFacts) -> bool:
+    return fn.qualified_name in (MODULE, SCRIPT) or "<class body>" in fn.qualified_name
+
+
 def _handler_tail(name: str) -> str:
     return re.split(r"@|::|\.|#", name.strip())[-1]
 
@@ -84,10 +88,10 @@ def _find_handler(ep: dict, facts: dict[str, FileFacts], by_tail: dict[str, list
         wide = by_tail.get(tail, [])
         if len(wide) == 1:
             return wide[0]
-    inside = [f for f in own if f.start_line <= line <= f.end_line and "<class body>" not in f.qualified_name]
+    inside = [f for f in own if f.start_line <= line <= f.end_line and not _outside_functions(f)]
     if inside:
         return min(inside, key=lambda f: f.end_line - f.start_line)
-    after = [f for f in own if line <= f.start_line <= line + 12 and "<class body>" not in f.qualified_name]
+    after = [f for f in own if line <= f.start_line <= line + 12 and not _outside_functions(f)]
     return min(after, key=lambda f: f.start_line) if after else None
 
 
@@ -265,7 +269,7 @@ def build_route_cards(
 
 def _enclosing(files: dict[str, FileFacts], file: str, line: int) -> str | None:
     f = files.get(file)
-    inside = [fn for fn in (f.functions if f else ()) if fn.start_line <= line <= fn.end_line and "<class body>" not in fn.qualified_name]
+    inside = [fn for fn in (f.functions if f else ()) if fn.start_line <= line <= fn.end_line and not _outside_functions(fn)]
     return min(inside, key=lambda fn: fn.end_line - fn.start_line).qualified_name if inside else None
 
 

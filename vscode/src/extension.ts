@@ -15,10 +15,12 @@ import {
   McpToolError,
   McpTransportError,
 } from './mcp';
+import { readCliPreference, reportCrash } from './crash';
 import * as model from './model';
 
 let output: vscode.OutputChannel;
 let diagnostics: vscode.DiagnosticCollection;
+let extensionVersion = 'unknown';
 const clients = new McpClientPool<McpClient>((repoPath) => {
   const executable = resolveExecutable(repoPath, configuredExecutable(), { trusted: vscode.workspace.isTrusted });
   return new McpClient({ command: executable.command, args: [...executable.args, 'mcp'], repoPath });
@@ -32,6 +34,7 @@ interface Target {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  extensionVersion = String(context.extension?.packageJSON?.version ?? 'unknown');
   output = vscode.window.createOutputChannel('Aletheore');
   diagnostics = vscode.languages.createDiagnosticCollection('aletheore');
   context.subscriptions.push(
@@ -89,6 +92,32 @@ export function activate(context: vscode.ExtensionContext): void {
       }),
     );
     show('Tests', model.formatTestsFor(payload));
+  });
+
+  register('aletheore.showFacts', async (target) => {
+    if (!hasScan(target.repoPath)) {
+      throw new NoScanError();
+    }
+    const executable = executableFor(target);
+    let payload: model.FunctionFactItem[] = [];
+    try {
+      payload = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Window,
+          title: `Aletheore: loading function facts for ${target.relPath}`,
+        },
+        () => runJson<model.FunctionFactItem[]>(executable, ['facts', target.relPath, '--json'], {
+          cwd: target.repoPath,
+        }),
+      );
+    } catch (error) {
+      // A scanned file with no extracted functions makes `aletheore facts` exit 1
+      // with `no facts for <file>`; treat that as empty rather than an error.
+      if (!(error instanceof AletheoreCliError && error.message.startsWith('no facts for '))) {
+        throw error;
+      }
+    }
+    show(`Function facts (${target.relPath})`, model.formatFacts(payload));
   });
 
   register('aletheore.showCallers', (target) => showCalls(target, 'callers'));
@@ -545,6 +574,17 @@ async function report(error: unknown, target: Target): Promise<void> {
     void vscode.window.showErrorMessage(`Aletheore: ${error.message}`);
     return;
   }
+  // Everything expected has returned above, so this is a bug in the extension.
+  void reportCrash(
+    error,
+    { extension: extensionVersion, vscode: vscode.version },
+    {
+      telemetryEnabled: vscode.env.isTelemetryEnabled,
+      setting: vscode.workspace.getConfiguration('aletheore').get<boolean>('crashReporting', true),
+      env: process.env.ALETHEORE_CRASH_REPORTING,
+      cliPreference: readCliPreference(),
+    },
+  );
   const message = error instanceof Error ? error.message : String(error);
   void vscode.window.showErrorMessage(`Aletheore: ${message}`);
 }

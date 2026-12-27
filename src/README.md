@@ -4,7 +4,7 @@
 
 # Aletheore
 
-<!-- mcp-name: io.github.aletheore/aletheore -->
+<!-- mcp-name: io.github.Aletheore/aletheore -->
 
 Evidence-grounded repository intelligence: a deterministic scanner (tree-sitter + git log, no
 LLM, fully unit-tested) reads a repository and writes `.aletheore/air.json` — languages, module
@@ -507,11 +507,14 @@ If the CLI itself crashes with an unhandled exception, it sends a crash report s
 on some operating systems or Python versions can be found. It is on by default.
 
 - **Sent:** the exception details and stack trace, the Aletheore, OS and Python versions, and recent log
-  lines. Your home directory is replaced with `~`. Command-line arguments, the machine name, local
-  variables and request data are removed first. An exception message can still name a file or path from
+  lines. Home directories are replaced with `~`, and the full paths of code files are left out.
+  Command-line arguments, the machine name, local variables, request data, and the commands and web
+  requests Aletheore made are removed first. An exception message can still name a file or path from
   the project you were scanning.
 - **Never sent:** usage events, timing, performance traces or repository contents. Nothing is sent unless
   the CLI crashes.
+- **Council:** a crash in `council` or `aletheore council` sends only the error type, where in the code it
+  happened, and the versions. Error text is left out, because it could quote a message or an invitation.
 - **Turn it off:** `aletheore config crash-reporting off`, or set `ALETHEORE_CRASH_REPORTING=0` (also
   `false`, `no`, `off`). `aletheore config crash-reporting on` turns it back on, and
   `aletheore config crash-reporting` with no argument, like `aletheore status`, shows the current state.
@@ -811,6 +814,7 @@ aletheore query hotspots --path .                     # files with the most git 
 aletheore query database --path .                     # detected ORMs, connection strings, migrations
 aletheore query infrastructure --path .                # detected Docker/CI/IaC config
 aletheore query environment-variables --path .
+aletheore query column-use users.email --path .
 aletheore query evidence-for-endpoint "GET /users/:id" --path .
 aletheore query observed --path .                     # what ingested OpenTelemetry traces reached (see ingest-traces)
 aletheore query observed "GET /users/7" --path .      # one endpoint, as a template or a concrete path
@@ -973,6 +977,23 @@ tests/test_checkout.py
   `coverage`. With `--since` it prints `changed`, `files`, `unscanned`, `tests` (each with `for`, the changed files it
   covers) and `suite`.
 
+### `aletheore coverage-diff [path] [--base REF] [--coverage PATH] [--fail-under N] [--json]`
+
+Which added or changed lines did no test run? Reads a coverage report you already produced and the git diff: the working
+tree against `HEAD`, or `BASE...HEAD` with `--base`. It does not run tests and needs no scan.
+
+```bash
+pytest --cov --cov-report=lcov:lcov.info
+aletheore coverage-diff --base main --fail-under 80
+```
+
+- Only lines the report measured count, so comments and blank lines never count against a change.
+- Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
+  so read that list.
+- With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
+- A file edited after the report was written is listed too: its line numbers may no longer match.
+- Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
 ### `aletheore watch [path] [--debounce SECONDS] [--yes]`
 
 Keeps the evidence current while you work: re-scans whenever source files change, and refreshes the search index if one
@@ -1091,7 +1112,7 @@ commit crashed: files that differ from it are downgraded, which also covers the 
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
 can still show the old line number.
 
-### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
+### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--check-columns] [--json]`
 
 What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
 (`Class.method` works), or `--diff` for the working tree against `HEAD` (untracked files included), or `--diff --base main`
@@ -1114,6 +1135,8 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
+- **dropped columns** (diff input, only with `--check-columns`): code that still uses a database column the change drops or renames. It is off by
+  default because only 10 of 33 reports were real problems when measured. Details: [`docs/column-use.md`](../docs/column-use.md).
 - **risk**: two separate signals, because they predict different things and blending them was worse for both.
   - **The level** (low, medium, high, plus the raw file risk score) answers "does this code tend to get fixed again?". It is the
     riskiest changed file's churn-and-size score (medium from 0.6, high from 0.9), raised by *severity floors*: an incompatible
@@ -1218,7 +1241,19 @@ Depth 2 (1):
 - **`--json`** prints one object with `symbol`, `direction` (`up`, `down` or `both`), `depth` and `levels`; each level has
   `depth`, `total`, `nodes` (`id` and `confidence`) and `left_out`.
 
-### `aletheore ingest-traces <files...> [--path <repo>]`
+### `aletheore facts <target> [path] [--json]`
+
+Prints per-function facts (signature, decorators, ordered calls resolved against the call graph, early-exit guards, returns, raises with HTTP statuses, and `self`/`this` field accesses) extracted deterministically during `aletheore scan`. `<target>` can be a repository-relative file path or a function name (`Class.method` or `method`), and `--path` is an alias for `[path]`.
+
+```bash
+aletheore facts shop/cart.py
+aletheore facts Cart.total --json
+```
+
+- **`--json`** prints a JSON array of `FunctionFacts` entries (`file`, `qualified_name`, `start_line`, `end_line`, `signature`, `decorators`, `docstring`, `calls`, `guards`, `returns`, `raises`, `fields`, `flags`, `omitted`).
+- See [the function-facts guide](../docs/function-facts.md) for language coverage, credential redaction, and `ALETHEORE_NO_FUNCTION_FACTS=1`.
+
+### `aletheore ingest-traces <files...> [--path <repo>] [--listen PORT] [--json]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
 handler ever called?" has an answer from evidence. It needs a prior `aletheore scan` of the repository the traces came
@@ -1275,6 +1310,12 @@ is listed as ambiguous with its candidates. Nothing is guessed. Spans with `code
 replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` flags observations of endpoints a later
 scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
 [`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
+
+### Which code uses a database column
+
+Run `aletheore query column-use users.nick` or call the `aletheore_column_use` MCP tool to list the lines that use a column, in Django, SQLAlchemy,
+Rails and Laravel code. `used` holds queries on the model, objects of it and relations to it; `possible` holds lines where only a variable's name
+fits. It reads the migrations and the code on disk, so it needs no scan. What it cannot see is in [`docs/column-use.md`](../docs/column-use.md).
 
 ### HTTP clients and routes
 
@@ -1371,6 +1412,7 @@ when started with `--agent`:
   source. Says so when a file changed after the last scan and its line ranges may be off.
 - `aletheore_change_impact(target, diff_base, depth=3, limit=200)` — what a change reaches: callers, affected endpoints, tests, signature
   changes, risk and what the call graph could not see (same as `aletheore impact`). `diff_base` is `"working"` or a ref.
+- `aletheore_column_use(column)` — the code that uses a database column, given as `TABLE.COLUMN` (same as `aletheore query column-use`).
 - `aletheore_verify_citations(report_text)` — checks every `file:line` citation in a report
   against this repo's real evidence and real file line counts, same check as `aletheore verify`.
 - `aletheore_runtime_error(trace, commit="")` — maps a pasted stack trace to this repo's functions, with a confidence per frame

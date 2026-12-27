@@ -9,17 +9,18 @@ analysis.
 | Dependents of this file | `Aletheore: Show Dependents of This File` | MCP `aletheore_imported_by` |
 | Blast radius of this file | `Aletheore: Show Blast Radius` | MCP `aletheore_get_blast_radius` |
 | Tests for this file | `Aletheore: Show Tests for This File` | CLI `aletheore tests-for --json` |
+| Function facts for this file | `Aletheore: Show Function Facts for This File` | CLI `aletheore facts --json` |
 | Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
 | Usages of the symbol under the cursor | `Aletheore: Show Usages of Symbol Under Cursor` | CLI `aletheore usages --json` |
 | Explain the symbol under the cursor | `Aletheore: Explain Symbol Under Cursor` | MCP `aletheore_explain` |
 | Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
 
-Why MCP for six of the eight: the server returns structured answers (path
+Why MCP for six of the nine: the server returns structured answers (path
 lists, call edges with `from`/`to`/`confidence`, symbol explanations with
 callers/callees/tests, findings with severity and line), so nothing parses the
-CLI's human-readable text. `tests-for` and `usages` have no MCP tool yet, and
-their `--json` output is the same data the text reports render from.
+CLI's human-readable text. `tests-for`, `facts`, and `usages` have no MCP tool
+yet, and their `--json` output is the same data the text reports render from.
 
 `tests-for --json` requires Aletheore **0.18.0** or newer. A CLI without
 the flag gets "update Aletheore" instead of a parse error. The command costs
@@ -28,6 +29,18 @@ the CLI as a subprocess: that is process start, not analysis.
 
 MCP results are TOON-encoded; the extension decodes them with the format's
 reference implementation (`@toon-format/toon`) instead of a local parser.
+
+## Crash reports
+
+If the extension itself fails with an unexpected error, it sends a report to
+Aletheore's error tracker (Sentry): the error type, function names and line
+numbers inside the extension, and the extension, VS Code, Node and operating
+system versions. It never sends file paths, symbols, code or your workspace's
+name, and nothing is sent unless there is a failure.
+
+It is on by default. Any one of these turns it off: `aletheore.crashReporting`,
+VS Code's own telemetry setting, `aletheore config crash-reporting off`, or
+`ALETHEORE_CRASH_REPORTING=0`.
 
 ## Requirements
 

@@ -125,6 +125,26 @@ def test_check_vulnerabilities_degrades_gracefully_on_network_failure(tmp_path):
     assert result["findings"] == []
 
 
+@pytest.mark.parametrize("body", [b"<html>login</html>", b"{}", b"[]", b'{"results": null}'])
+def test_check_vulnerabilities_degrades_gracefully_on_unreadable_reply(tmp_path, body):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("fastapi==0.100.0\n")
+    cache_path = tmp_path / "cache.json"
+    response = MagicMock()
+    response.read.return_value = body
+    response.__enter__.return_value = response
+    response.__exit__.return_value = False
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", return_value=response):
+        result = check_vulnerabilities(repo, cache_path=cache_path)
+
+    assert result["checked"] is False
+    assert "could not be read" in result["reason"]
+    assert result["findings"] == []
+    assert not cache_path.exists()
+
+
 def test_check_vulnerabilities_degrades_gracefully_when_a_manifest_read_fails(tmp_path):
     # Real gap found via audit: none of the _parse_*_pins() functions guard
     # their own read_text() against a manifest disappearing between its
@@ -138,7 +158,7 @@ def test_check_vulnerabilities_degrades_gracefully_when_a_manifest_read_fails(tm
     (repo / "requirements.txt").write_text("fastapi==0.100.0\n")
 
     with patch(
-        "aletheore.vulnerabilities.Path.read_text",
+        "aletheore.vulnerabilities.Path.read_bytes",
         side_effect=OSError("simulated: path too long"),
     ):
         result = check_vulnerabilities(repo)
@@ -922,6 +942,26 @@ def test_parse_pep508_dependency_keeps_unpinned_marker_qualified_dependency():
     ) == ("requests", "2.0", "PyPI")
 
 
+def test_parse_pep508_dependency_ignores_the_version_in_an_inline_comment():
+    # The version used to be looked for in the whole line, comment included, so
+    # a note about a version the project does not use became its pin and the
+    # vulnerability and license checks looked that version up.
+    from aletheore.vulnerabilities import _parse_pep508_dependency
+
+    assert _parse_pep508_dependency("requests  # was ==2.0.0") == ("requests", "*", "PyPI")
+    assert _parse_pep508_dependency("requests<3  # fixed in >=2.31.0") == ("requests", "*", "PyPI")
+    assert _parse_pep508_dependency("django==4.2.1  # ok") == ("django", "4.2.1", "PyPI")
+    # A ";" in the comment does not cut the declaration short, and a marker
+    # before the comment still does.
+    assert _parse_pep508_dependency("django==4.2.1  # pinned; see #123") == ("django", "4.2.1", "PyPI")
+    assert _parse_pep508_dependency(
+        'requests>=2.0; python_version < "3.10"  # old runners'
+    ) == ("requests", "2.0", "PyPI")
+    # A comment needs whitespace before its "#": the fragment of a direct URL
+    # is part of the URL, and such a line is still not a package declaration.
+    assert _parse_pep508_dependency("https://example.com/pkg.whl#sha256=abc") is None
+
+
 def test_parse_pip_pins_reads_poetry_dependencies(tmp_path):
     from aletheore.vulnerabilities import _parse_pip_pins
 
@@ -1212,6 +1252,34 @@ def test_parse_pipfile_lock_with_no_pypi_pins_falls_back_to_requirements(tmp_pat
 
     assert _parse_pipfile_lock_pins(repo / "Pipfile.lock") == []
     assert _parse_python_pins(repo) == [("requests", "2.32.3", "PyPI")]
+
+
+def test_parse_npm_pins_reads_packages_installed_inside_a_workspace(tmp_path):
+    # npm keys a dependency it cannot hoist by the workspace that holds it. The workspace's own entry and the
+    # link to it are the repository's own code, not packages from the registry.
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "root", "version": "1.0.0", "workspaces": ["packages/*"]},
+                    "node_modules/lodash": {"version": "4.17.21"},
+                    "node_modules/web": {"resolved": "packages/web", "link": True},
+                    "packages/web": {"name": "web", "version": "1.0.0"},
+                    "packages/web/node_modules/lodash": {"version": "4.17.4"},
+                    "packages/web/node_modules/a/node_modules/@scope/b": {"version": "2.0.0"},
+                },
+            }
+        )
+    )
+
+    assert _parse_npm_pins(tmp_path) == [
+        ("lodash", "4.17.21", "npm"),
+        ("lodash", "4.17.4", "npm"),
+        ("@scope/b", "2.0.0", "npm"),
+    ]
 
 
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
@@ -1751,6 +1819,51 @@ def test_parse_gradle_pins_empty_when_no_gradle_files(tmp_path):
     repo.mkdir()
 
     assert _parse_gradle_pins(repo) == []
+
+
+def test_check_vulnerabilities_splits_a_large_query_into_osv_sized_batches(tmp_path):
+    # OSV.dev answers HTTP 400 "too many queries" above 1000 queries in one request.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    packages = {f"node_modules/pkg-{i}": {"version": "1.0.0"} for i in range(1001)}
+    (repo / "package-lock.json").write_text(json.dumps({"packages": packages}))
+    batch_sizes = []
+
+    def osv(request, **_kwargs):
+        if request.data is None:
+            return _mock_response({"summary": "bad", "severity": []})
+        queries = json.loads(request.data)["queries"]
+        batch_sizes.append(len(queries))
+        if len(queries) > 1000:
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, None)
+        # Only the very last package is vulnerable, so results must stay lined up with their pins.
+        return _mock_response(
+            {"results": [{"vulns": [{"id": "X-1"}]} if q["package"]["name"] == "pkg-1000" else {} for q in queries]}
+        )
+
+    with patch("aletheore.vulnerabilities.urllib.request.urlopen", side_effect=osv):
+        result = check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert result["checked"] is True
+    assert batch_sizes == [1000, 1]
+    assert [f["package"] for f in result["findings"]] == ["pkg-1000"]
+
+
+def test_check_vulnerabilities_is_not_checked_when_a_later_batch_fails(tmp_path):
+    # A partial answer must not read as "the rest is clean".
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    packages = {f"node_modules/pkg-{i}": {"version": "1.0.0"} for i in range(1001)}
+    (repo / "package-lock.json").write_text(json.dumps({"packages": packages}))
+
+    with patch(
+        "aletheore.vulnerabilities.urllib.request.urlopen",
+        side_effect=[_mock_response({"results": [{}] * 1000}), urllib.error.URLError("offline")],
+    ):
+        result = check_vulnerabilities(repo, cache_path=tmp_path / "cache.json")
+
+    assert result["checked"] is False
+    assert "offline" in result["reason"]
 
 
 def test_check_vulnerabilities_includes_gradle_pins(tmp_path, monkeypatch):
@@ -2833,6 +2946,19 @@ def test_parse_pip_pins_follows_requirements_includes(tmp_path):
     assert "ignored-pkg" not in names
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_parse_pip_pins_reads_requirements_with_a_byte_order_mark(tmp_path, encoding):
+    """PowerShell 5.1 writes `pip freeze > requirements.txt` as UTF-16, and pip reads that file."""
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    mark = "\ufeff" if encoding in ("utf-16-le", "utf-16-be") else ""
+    text = f"{mark}flask==2.0.0\r\n-r base.txt\r\n"
+    (tmp_path / "requirements.txt").write_bytes(text.encode(encoding))
+    (tmp_path / "base.txt").write_bytes(f"{mark}requests==2.19.0\r\n".encode(encoding))
+
+    assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI"), ("requests", "2.19.0", "PyPI")]
+
+
 def test_parse_pip_pins_skips_bare_urls_and_paths(tmp_path):
     from aletheore.vulnerabilities import _parse_pip_pins
 
@@ -2868,3 +2994,29 @@ def test_parse_pip_pins_handles_include_cycles_and_outside_repo(tmp_path):
     pins = _parse_pip_pins(repo)
     names = {p[0] for p in pins}
     assert names == {"pkg-a", "pkg-b"}
+
+
+def test_parse_pip_pins_survives_a_file_rewritten_while_it_is_read(tmp_path, monkeypatch):
+    """The byte order mark and the text must come from the same read."""
+    import io
+
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_bytes("flask==2.0.0\r\n".encode("utf-16"))
+    real_open = io.open
+
+    def open_then_rewrite(file, mode="r", *args, **kwargs):
+        handle = real_open(file, mode, *args, **kwargs)
+        if str(file).endswith("requirements.txt") and "r" in mode:
+            data = handle.read()
+            handle.close()
+            with real_open(file, "wb") as out:
+                out.write(b"flask==2.0.0\n")
+            return io.BytesIO(data) if "b" in mode else io.TextIOWrapper(
+                io.BytesIO(data), encoding=kwargs.get("encoding") or args[1], errors="ignore")
+        return handle
+
+    monkeypatch.setattr(io, "open", open_then_rewrite)
+
+    assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI")]

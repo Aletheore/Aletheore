@@ -139,3 +139,49 @@ def test_other_calls_pass_straight_through_and_the_file_is_private(world):
         assert stat.S_IMODE((tmp / "o.json").stat().st_mode) == 0o600
     (tmp / "o.json").write_text("{damaged")
     assert Outbox(tmp / "o.json").pending() == []  # a damaged file is forgotten, not a crash
+
+
+def test_concurrent_flush_does_not_drop_queued_messages(tmp_path):
+    import threading
+
+    first_started = threading.Event()
+    allow_finish = threading.Event()
+
+    class SlowStore:
+        def __init__(self):
+            self.down = True
+            self.sent = []
+            self.lock = threading.Lock()
+
+        def append(self, d):
+            if self.down:
+                raise ConnectionError("offline")
+            if d.client_event_id == "c1" and not first_started.is_set():
+                first_started.set()
+                assert allow_finish.wait(timeout=5.0)
+            with self.lock:
+                self.sent.append(d.body["text"])
+            return d
+
+    inner = SlowStore()
+    store = OutboxStore(inner, tmp_path / "outbox.json")
+    store.append(draft("c1", "one"))
+    store.append(draft("c2", "two"))
+    inner.down = False
+
+    results = []
+    t1 = threading.Thread(target=lambda: results.append(store.flush()))
+    t2 = threading.Thread(target=lambda: results.append(store.flush()))
+    t1.start()
+    assert first_started.wait(timeout=5.0)
+    t2.start()
+    # Give t2 a moment to attempt flushing before t1 finishes sending c1.
+    threading.Event().wait(0.05)
+    allow_finish.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert not t1.is_alive() and not t2.is_alive()
+    assert inner.sent == ["one", "two"]
+    assert store.queued("r1") == []
+    assert sum(s for s, _ in results) == 2

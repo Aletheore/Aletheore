@@ -27,7 +27,7 @@ _PHRASES = {
 _STATUS_HOLDERS = {"httpstatus", "httpstatuscode", "httpstatuscodes", "statuscodes", "status", "http", "statuscode", "codes", "response", "httpresponse"}
 
 _ASSIGN = re.compile(
-    r"^(?P<indent>[ \t]*)(?P<pre>(?:[\w$\x3c\x3e\[\],.?*&:@]+\s+)*?)(?P<name>[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+?)?\s*=(?!=)\s*(?P<val>.+?)\s*;?\s*$"
+    r"^(?P<indent>[ \t]*)(?P<pre>(?:[\w$\x3c\x3e\[\],.?*&:@]+\s+)*?)[*&]*(?P<name>[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+?)?\s*=(?!=)\s*(?P<val>.+?)\s*;?\s*$"
 )
 _DEFINE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.+?)\s*$")
 _CLASS = re.compile(r"^\s*(?:[\w@()\"',.\s]*?\s)?(?:class|interface|object|struct|enum|trait|impl|module)\s+([A-Za-z_]\w*)")
@@ -240,7 +240,7 @@ def apply_to_facts(files: list[FileFacts], table: ConstantTable) -> list[FileFac
     return out
 
 
-def attach_constant_cards(files: list[FileFacts], table: ConstantTable, min_constants: int = 2, cap: int = 40) -> list[FileFacts]:
+def attach_constant_cards(files: list[FileFacts], table: ConstantTable, min_constants: int = 1, cap: int = 40) -> list[FileFacts]:
     """Add a `constants` type to each file that holds module-level literal constants (error strings, settings, limits), so
     a question about them finds the values. Only literals count: `app = FastAPI()` is not a constant."""
     from .model import FieldFacts, TypeFacts

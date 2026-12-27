@@ -3,12 +3,15 @@
  * a change there must fail here, not surface as `undefined` in the editor.
  */
 import assert from 'node:assert/strict';
+import * as os from 'node:os';
 import { test } from 'node:test';
 import { encode } from '@toon-format/toon';
 import {
+  AletheoreNotFoundError,
   decodeToolText,
   isNoIndexToolError,
   isNoScanToolError,
+  McpClient,
   McpClientLike,
   McpClientPool,
   McpToolError,
@@ -252,4 +255,77 @@ test('no-index detection uses the server error code and ignores transport errors
 
   assert.equal(isNoIndexToolError(new McpToolError('other error', NO_SCAN_ERROR_CODE)), false);
   assert.equal(isNoIndexToolError(new McpTransportError('no code graph index')), false);
+});
+
+test('McpClient marks itself dead on ENOENT spawn error and rejects pending calls', async () => {
+  const client = new McpClient({
+    command: 'aletheore-command-that-definitely-does-not-exist-xyz',
+    args: ['mcp'],
+    repoPath: os.tmpdir(),
+    timeoutMs: 2_000,
+  });
+
+  await assert.rejects(() => client.start(), AletheoreNotFoundError);
+  assert.equal(client.alive, false);
+  client.dispose();
+});
+
+test('McpClient rejects immediately when stdin is closed instead of waiting for timeout', async () => {
+  const script =
+    'const readline = require("node:readline");'
+    + 'const rl = readline.createInterface({ input: process.stdin });'
+    + 'rl.on("line", (line) => {'
+    + '  const msg = JSON.parse(line);'
+    + '  if (msg.method === "initialize") {'
+    + '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18" } }) + "\\n");'
+    + '  }'
+    + '});'
+    // Outlive a closed stdin, so only the client's own check can reject: a
+    // server that exited would reject the call through the 'exit' handler.
+    + 'setInterval(() => {}, 1000);';
+  const client = new McpClient({
+    command: process.execPath,
+    args: ['-e', script],
+    repoPath: os.tmpdir(),
+    timeoutMs: 10_000,
+  });
+
+  try {
+    await client.start();
+    assert.equal(client.alive, true);
+    const child = (client as unknown as { child?: { stdin: { destroy: () => void } } }).child;
+    child?.stdin.destroy();
+    const start = Date.now();
+    await assert.rejects(() => client.callTool('aletheore_list'), McpTransportError);
+    assert.ok(Date.now() - start < 2_000, 'request should reject immediately when stdin is destroyed');
+  } finally {
+    client.dispose();
+  }
+});
+
+test('McpClient marks itself dead when the server process reports an error', async () => {
+  const script =
+    'require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {'
+    + '  const msg = JSON.parse(line);'
+    + '  if (msg.method === "initialize") {'
+    + '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");'
+    + '  }'
+    + '});';
+  const client = new McpClient({ command: process.execPath, args: ['-e', script], repoPath: os.tmpdir() });
+
+  try {
+    await client.start();
+    // Node can emit 'error' with no 'exit', for example when a kill fails.
+    const child = (client as unknown as { child: { emit: (event: string, error: Error) => void } }).child;
+    // The mock never answers a tool call, so this one is still pending.
+    const pending = client.callTool('aletheore_list');
+    // callTool sends the request after it awaits start().
+    await new Promise((resolve) => setImmediate(resolve));
+    child.emit('error', new Error('kill failed'));
+    // A transport error is what makes the extension drop the client.
+    await assert.rejects(pending, McpTransportError);
+    assert.equal(client.alive, false);
+  } finally {
+    client.dispose();
+  }
 });

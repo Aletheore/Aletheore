@@ -144,9 +144,11 @@ def is_host_only(etype: EventType, body: dict) -> bool:
     if etype is EventType.DECISION:
         return True
     if etype is EventType.SYSTEM:
-        return body.get("subtype") in HOST_ONLY_SYSTEM
+        subtype = body.get("subtype")
+        return isinstance(subtype, str) and subtype in HOST_ONLY_SYSTEM
     if etype is EventType.TASK:
-        return body.get("op") in HOST_ONLY_TASK_OPS
+        op = body.get("op")
+        return isinstance(op, str) and op in HOST_ONLY_TASK_OPS
     return False
 
 

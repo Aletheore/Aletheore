@@ -1,7 +1,10 @@
 import json
+import time
 import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from aletheore.licenses import categorize_license, check_dependency_licenses, detect_repo_license
 
@@ -72,6 +75,20 @@ def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"
 
 
+def test_categorize_license_recognizes_versions_written_without_a_separator():
+    for text in ("GPLv3", "GPLv2+", "GNU GPLv3", "AGPLv3"):
+        assert categorize_license(text) == "copyleft-strong", text
+    for text in ("LGPLv3+", "MPLv2"):
+        assert categorize_license(text) == "copyleft-weak", text
+    for text in ("Apache2", "BSD3"):
+        assert categorize_license(text) == "permissive", text
+
+
+def test_categorize_license_version_suffix_does_not_loosen_word_boundaries():
+    assert categorize_license("example") == "unknown"
+    assert categorize_license("BUSL-1.1") == "unknown"
+
+
 def test_categorize_license_recognizes_agpl_before_generic_gpl_match():
     # "agpl" contains "gpl" as a literal substring - this only passes if AGPL is
     # checked before the generic GPL fallback, not incidentally.
@@ -122,6 +139,33 @@ def test_categorize_license_and_expression_still_uses_most_restrictive_component
     # change AND's own, already-correct behavior.
     assert categorize_license("GPL-3.0-only AND MIT") == "copyleft-strong"
     assert categorize_license("MIT AND Apache-2.0") == "permissive"
+
+
+@pytest.mark.parametrize(
+    ("expression", "category"),
+    [
+        ("(MIT OR Apache-2.0) AND GPL-3.0-only", "copyleft-strong"),
+        ("GPL-3.0-only AND (MIT OR Apache-2.0)", "copyleft-strong"),
+        ("(MIT OR Apache-2.0) AND Unicode-3.0", "permissive"),
+        ("(MIT AND GPL-3.0-only) OR Apache-2.0", "permissive"),
+        # AND binds tighter than OR.
+        ("MIT OR Apache-2.0 AND GPL-3.0-only", "permissive"),
+        ("LGPL-2.1-only AND MIT", "copyleft-weak"),
+        ("((MIT) OR (GPL-2.0-only)) AND (MPL-2.0 OR GPL-3.0-only)", "copyleft-weak"),
+        ("Apache-2.0 WITH LLVM-exception OR GPL-3.0-only", "permissive"),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", "copyleft-strong"),
+        # Every part of an AND applies, so an unrecognised part is not permissive.
+        ("MIT AND LicenseRef-Acme-Commercial", "unknown"),
+        ("GPL-3.0-only AND LicenseRef-Acme-Commercial", "copyleft-strong"),
+    ],
+)
+def test_categorize_license_follows_spdx_expression_structure(expression, category):
+    assert categorize_license(expression) == category
+
+
+@pytest.mark.parametrize("text", ["(MIT", "MIT)", "MIT AND", "OR MIT", "(" * 5000 + "MIT" + ")" * 5000, "MIT AND " * 5000 + "MIT"])
+def test_categorize_license_still_reads_text_that_is_not_a_valid_expression(text):
+    assert categorize_license(text) == "permissive"
 
 
 def test_categorize_license_unknown_for_none_or_unrecognized():
@@ -678,6 +722,62 @@ def test_check_dependency_licenses_second_scan_skips_network_call_entirely(tmp_p
     assert second == first
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.URLError("offline"),
+        TimeoutError("slow"),
+        urllib.error.HTTPError("https://pypi.org", 503, "Service Unavailable", {}, None),
+        urllib.error.HTTPError("https://pypi.org", 429, "Too Many Requests", {}, None),
+    ],
+)
+def test_check_dependency_licenses_does_not_cache_a_failed_lookup(tmp_path, failure):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n")
+    cache_path = tmp_path / "cache.json"
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=failure):
+        offline = check_dependency_licenses(repo, cache_path=cache_path)
+    assert [f["category"] for f in offline["findings"]] == ["unknown"]
+
+    response = _mock_response({"info": {"license": "Apache 2.0", "classifiers": []}})
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        online = check_dependency_licenses(repo, cache_path=cache_path)
+    assert online["findings"] == []
+
+
+def test_check_dependency_licenses_remembers_a_package_the_registry_does_not_have(tmp_path):
+    # A 404 is an answer (a private package), so it is not asked again on every scan.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("acme-internal==1.0.0\n")
+    cache_path = tmp_path / "cache.json"
+    not_found = urllib.error.HTTPError("https://pypi.org", 404, "Not Found", {}, None)
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=not_found) as mock_urlopen:
+        check_dependency_licenses(repo, cache_path=cache_path)
+        check_dependency_licenses(repo, cache_path=cache_path)
+
+    assert mock_urlopen.call_count == 1
+
+
+def test_check_dependency_licenses_asks_again_after_a_day_when_no_license_was_found(tmp_path):
+    # Caches written before failures were left out hold them as "no license", for up to 30 days.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n")
+    cache_path = tmp_path / "cache.json"
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    cache_path.write_text(json.dumps({"PyPI|requests|2.31.0": {"license": None, "cached_at": two_days_ago}}))
+
+    response = _mock_response({"info": {"license": "Apache 2.0", "classifiers": []}})
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo, cache_path=cache_path)
+
+    assert result["findings"] == []
+
+
 def test_check_dependency_licenses_different_repo_reuses_the_same_global_cache(tmp_path):
     # The license cache is keyed purely by (ecosystem, name, version), not
     # by repo path - two entirely different repos pinning the same exact
@@ -768,6 +868,46 @@ def test_check_dependency_licenses_falls_back_to_classifiers_when_license_field_
         result = check_dependency_licenses(repo)
 
     assert len(result["findings"]) == 1
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_prefers_pypi_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("pep639pkg==1.0.0\n")
+
+    response = _mock_response(
+        {
+            "info": {
+                "license_expression": "GPL-3.0-only",
+                "license": "MIT",
+                "classifiers": [],
+            }
+        }
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL-3.0-only"
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_ignores_an_empty_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("legacylicense==1.0.0\n")
+
+    response = _mock_response(
+        {"info": {"license_expression": "", "license": "GPL v3", "classifiers": []}}
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL v3"
     assert result["findings"][0]["category"] == "copyleft-strong"
 
 
@@ -1214,6 +1354,50 @@ def test_fetch_packagist_license_joins_a_dual_license_array_as_an_or_expression(
     assert categorize_license(result) == "permissive"
 
 
+def test_fetch_packagist_license_expands_minified_metadata():
+    # Packagist's p2 files list newest first and leave out every field equal to the entry above; "__unset" removes one.
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {
+        "minified": "composer/2.0",
+        "packages": {
+            "monolog/monolog": [
+                {"version": "3.14.0", "license": ["MIT"]},
+                {"version": "3.5.0"},
+                {"version": "2.0.0", "license": ["GPL-3.0-only"]},
+                {"version": "1.0.0", "license": "__unset"},
+            ]
+        },
+    }
+
+    def lookup(version):
+        with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+            return _fetch_packagist_license("monolog/monolog", version, timeout=10)
+
+    assert lookup("3.5.0") == "MIT"
+    assert lookup("2.0.0") == "GPL-3.0-only"
+    assert lookup("1.0.0") is None
+
+
+def test_fetch_packagist_license_does_not_carry_a_license_over_in_full_metadata():
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {"packages": {"a/b": [{"version": "2.0.0", "license": ["MIT"]}, {"version": "1.0.0"}]}}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+        assert _fetch_packagist_license("a/b", "1.0.0", timeout=10) is None
+
+
+def test_fetch_packagist_license_matches_a_tag_that_starts_with_v():
+    # composer.lock pins are stored without the "v" that symfony and many others put in their tags.
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {"packages": {"symfony/console": [{"version": "v6.4.0", "license": ["MIT"]}]}}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+        assert _fetch_packagist_license("symfony/console", "6.4.0", timeout=10) == "MIT"
+
+
 def test_check_dependency_licenses_reports_a_php_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1253,6 +1437,64 @@ def test_fetch_nuget_license_matches_exact_version():
         result = _fetch_nuget_license("Newtonsoft.Json", "13.0.3", timeout=10)
 
     assert result == "MIT"
+
+
+def _nuget_registry(pages):
+    """urlopen stand-in for a package whose index only links to its pages, and the URLs asked for."""
+    base = "https://api.nuget.org/v3/registration5-semver1/serilog"
+    asked = []
+
+    def urlopen(request, **_kwargs):
+        asked.append(request.full_url)
+        if request.full_url == f"{base}/index.json":
+            return _mock_response(
+                {"items": [{"@id": f"{base}/page/{i}.json", "lower": low, "upper": up} for i, (low, up, _) in enumerate(pages)]}
+            )
+        number = int(request.full_url.rsplit("/", 1)[1].removesuffix(".json"))
+        return _mock_response(
+            {"items": [{"catalogEntry": {"version": v, "licenseExpression": text}} for v, text in pages[number][2].items()]}
+        )
+
+    return urlopen, asked
+
+
+def test_fetch_nuget_license_reads_the_page_that_holds_the_version():
+    from aletheore.licenses import _fetch_nuget_license
+
+    urlopen, asked = _nuget_registry(
+        [
+            ("0.1.6", "2.9.0", {"2.9.0": "MIT"}),
+            ("2.10.0", "3.1.1", {"2.10.0": "Apache-2.0", "3.1.1": "Apache-2.0"}),
+            ("4.0.0-dev-1", "4.3.0", {"4.3.0": "MIT"}),
+        ]
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=urlopen):
+        result = _fetch_nuget_license("Serilog", "3.1.1", timeout=10)
+
+    assert result == "Apache-2.0"
+    assert [url.rsplit("/", 1)[1] for url in asked] == ["index.json", "1.json"]
+
+
+def test_fetch_nuget_license_finds_a_prerelease_at_the_edge_of_a_page():
+    from aletheore.licenses import _fetch_nuget_license
+
+    urlopen, _ = _nuget_registry(
+        [("1.0.0", "3.0.0-dev-2", {"3.0.0-dev-2": "MIT"}), ("3.0.0-dev-3", "3.1.0", {"3.0.0-dev-3": "Apache-2.0"})]
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=urlopen):
+        assert _fetch_nuget_license("Serilog", "3.0.0-dev-3", timeout=10) == "Apache-2.0"
+
+
+def test_fetch_nuget_license_does_not_follow_a_page_link_to_another_host():
+    from aletheore.licenses import _fetch_nuget_license
+
+    index = {"items": [{"@id": "https://example.com/page.json", "lower": "1.0.0", "upper": "2.0.0"}]}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(index)) as mock_urlopen:
+        assert _fetch_nuget_license("Serilog", "1.5.0", timeout=10) is None
+    assert mock_urlopen.call_count == 1
 
 
 def test_check_dependency_licenses_reports_a_nuget_dependency(tmp_path):
@@ -1338,3 +1580,30 @@ def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path)
         result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
     fetch.assert_not_called()
     assert result["checked"] is True
+
+
+def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerror(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pubspec.lock").write_text(
+        "packages:\n"
+        "  http:\n"
+        "    dependency: \"direct main\"\n"
+        "    description:\n"
+        "      name: http\n"
+        "      url: \"https://pub.dev\"\n"
+        "    source: hosted\n"
+        "    version: \"1.2.0\"\n"
+    )
+    result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    assert result["checked"] is True
+    assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
+        ("Pub", "http", None, "unknown")
+    ]
+
+
+def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
+    from aletheore.licenses import _categorize_license_file_text
+
+    assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
+    assert categorize_license("GPLv3") == "copyleft-strong"

@@ -568,3 +568,68 @@ test('formatExplain handles empty relations, multiple definitions, and missing p
     ],
   );
 });
+
+test('formatFacts formats function facts and handles empty or missing payloads', () => {
+  assert.deepEqual(model.formatFacts(undefined), ['No function facts extracted for this file.']);
+  assert.deepEqual(model.formatFacts([]), ['No function facts extracted for this file.']);
+
+  const lines = model.formatFacts([
+    {
+      file: 'src/app.py',
+      qualified_name: 'Service.save',
+      start_line: 10,
+      end_line: 25,
+      signature: 'def save(self, item: Item) -> bool',
+      decorators: ['@transactional'],
+      docstring: 'Persist item.\nMore details.',
+      guards: [{ line: 12, condition: 'item is None', action: 'raise ValueError', action_line: 13 }],
+      calls: [
+        {
+          line: 15,
+          callee_text: 'repo.write',
+          args_text: 'item',
+          resolved_file: 'src/repo.py',
+          resolved_name: 'write',
+          confidence: 'resolved',
+          when: 'if item.valid',
+        },
+        { line: 18, callee_text: 'audit', args_text: '', confidence: 'external' },
+      ],
+      returns: [{ line: 24, text: 'True', status: '200' }],
+      raises: [{ line: 13, exc_type: 'ValueError', message: 'missing', status: '400' }],
+      fields: [{ line: 16, target: 'self.count', mode: 'write' }],
+      flags: ['partial_parse'],
+      omitted: [['calls', 3]],
+    },
+    {
+      file: 'src/app.py',
+      qualified_name: 'helper',
+      start_line: 30,
+      end_line: 32,
+      signature: 'def helper() -> None',
+    },
+  ]);
+
+  assert.deepEqual(lines, [
+    'Service.save (src/app.py:10-25)',
+    '  signature: def save(self, item: Item) -> bool',
+    '  decorators: @transactional',
+    '  doc: Persist item.',
+    '  Guards (1):',
+    '    L12: if item is None -> raise ValueError',
+    '  Calls (2):',
+    '    L15: repo.write(item) -> src/repo.py::write (when if item.valid)',
+    '    L18: audit() [external]',
+    '  Returns (1):',
+    '    L24: True [200]',
+    '  Raises (1):',
+    '    L13: ValueError: missing [400]',
+    '  Fields (1):',
+    '    L16: self.count (write)',
+    '  Flags: partial_parse',
+    '  Omitted: 3 calls',
+    '',
+    'helper (src/app.py:30-32)',
+    '  signature: def helper() -> None',
+  ]);
+});

@@ -233,6 +233,60 @@ def test_regression_fence_end_to_end_against_the_real_scanner(tmp_path):
     )
 
 
+def test_is_backward_compatible_change_handles_arrows_comparisons_and_quoted_equals():
+    # A newly required TypeScript callback with an arrow return type (`=>`)
+    # must NOT be treated as having a default value (`=`).
+    assert is_backward_compatible_change("(a: string)", "(a: string, cb: (x: number) => void)") is False
+    # A callback parameter whose inner parameter has a default is still required itself.
+    assert is_backward_compatible_change("(a)", "(a, cb: (x = 1) => void)") is False
+    # A string-literal union type containing `=` is also still required.
+    assert is_backward_compatible_change("(a)", "(a, mode: 'a=b' | 'c')") is False
+
+    # Adding an arrow callback WITH a default, plus subsequent params, must split and pass.
+    assert (
+        is_backward_compatible_change(
+            "(a: string)",
+            "(a: string, fn: (x: number) => number = (x) => x > 0 ? 1 : 2, b: number = 3)",
+        )
+        is True
+    )
+    # Unpaired comparisons (`<`, `>`, `<=`, `>=`) and shifts (`<<`, `>>`) must not corrupt comma splitting.
+    assert is_backward_compatible_change("(a)", "(a, mask = 1 << 2, shifted = 16 >> 2, limit = x < y, next_opt = 0)") is True
+    # Comparison `<` and later comparison `>` across a required parameter `c` must not pair as `<...>`.
+    assert is_backward_compatible_change("(a)", "(a, limit = x < y, c, next_opt = z > w)") is False
+    assert is_backward_compatible_change("(a)", "(a, limit = x<y, c, next_opt = z>w)") is False
+    # Generic angle brackets with commas inside (including nested `>>` and `>=` spacing) must stay intact.
+    assert (
+        is_backward_compatible_change(
+            "(a)",
+            "(a, handlers: Map<string, (x: number) => void> = new Map())",
+        )
+        is True
+    )
+    assert (
+        is_backward_compatible_change(
+            "(a)",
+            "(a, m: Map<string, Set<number>> = new Map(), xs: Array<number>= [], ys: Array<number> = [])",
+        )
+        is True
+    )
+    # A backtick inside a JS/TS regex literal default must not start a template literal and swallow `, required`.
+    assert is_backward_compatible_change("(a: string)", "(a: string, pattern = /`/, required: string)") is False
+    # Positional-only `/` followed by division `/` in a default must not behave like a regex literal.
+    assert is_backward_compatible_change("(a, /)", "(a, /, x = 1 / 2, b = 3)") is True
+    # An unmatched apostrophe inside a flattened comment must not swallow later parameters.
+    assert is_backward_compatible_change("(a)", "(a, b = 1  # don't\n, c: int)") is False
+    # Block comments around parameters/defaults must not trigger regex scanning across commas.
+    assert is_backward_compatible_change("(a)", "(a, b = 1 /* one */, required /* two */)") is False
+    # Postfix `++`/`--`/`!` followed by `/` is division, while `return /` opens a regex literal.
+    assert is_backward_compatible_change("(a)", "(a, b = i++ / 2, required, c = i / 3)") is False
+    assert is_backward_compatible_change("(a)", "(a, b = x! / 2, required, c = y / 3)") is False
+    assert is_backward_compatible_change("(x: int)", "(x: int, f = () => { return /`/ }, required: int)") is False
+    # Generic callbacks with multiple default type params and spaced type generics must stay paired.
+    assert is_backward_compatible_change("(a: string)", "(a: string, cb: <T = string, U = number>() => void)") is False
+    assert is_backward_compatible_change("(a)", "(a, m: Map < string, number > = new Map())") is True
+
+
 def test_regression_fence_stays_silent_when_only_a_body_changes(tmp_path):
     # The most likely false-positive source for a merge-blocking check:
     # ordinary edits that don't touch any signature must produce nothing.
@@ -330,3 +384,49 @@ def test_find_regression_fence_violations_stays_silent_for_an_additive_change():
     )
 
     assert find_regression_fence_violations(old, new, changed_files=["billing.py"]) == []
+
+
+def test_division_and_ordinary_names_do_not_open_a_regex():
+    assert is_backward_compatible_change("(a)", "(a, b=8 // 2, *, required, c=9 // 3)") is False
+    # `new` is an ordinary name in Python, and a keyword before a regex in TypeScript.
+    assert is_backward_compatible_change("(a)", "(a, b = new / 2, *, required, c = value / 3)", "pkg/mod.py") is False
+    assert is_backward_compatible_change("(a)", "(a, b = /[,)]/, c = 1)", "src/mod.ts") is True
+
+
+def test_a_comment_between_parameters_is_not_part_of_the_signature(tmp_path):
+    def changed(before, after, name="m.py"):
+        found = []
+        for side, text in (("base", before), ("head", after)):
+            (tmp_path / side).mkdir(exist_ok=True)
+            (tmp_path / side / name).write_text(text)
+            found.append(_scan(tmp_path / side))
+            (tmp_path / side / name).unlink()
+        return [c["function"] for c in find_changed_signatures(*found)]
+
+    old = "def f(a):\n    pass\n"
+    assert changed(old, "def f(a,  # x=1\n      d):\n    pass\n") == ["f"]
+    assert changed(old, "def f(a, *, b=1  # don't\n      , c, d='x'):\n    pass\n") == ["f"]
+    assert changed(old, "def f(a):  # one\n    pass\n") == []
+    assert changed("def f(a,  # one\n      b):\n    pass\n", "def f(a,  # two\n      b):\n    pass\n") == []
+    assert changed("def f(a, b='#1'):\n    pass\n", "def f(a, b='#2'):\n    pass\n") == ["f"]
+    old = "export function f(a: number) {}\n"
+    assert changed(old, "export function f(a: number, c = 1 // note, e = 2\n, e: number) {}\n", "m.ts") == ["f"]
+
+
+def test_swift_regex_defaults_stay_one_parameter():
+    old = "(a: Int)"
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex<Substring> = /[(]/, required: Int)", "f.swift") is False
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex<Substring> = /a,b/)", "f.swift") is True
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex = /,x/)", "f.swift") is True
+    assert is_backward_compatible_change(old, "(a: Int, re: Regex = /,x/, required: Int)", "f.swift") is False
+    assert is_backward_compatible_change(old, "(a: Int, half: Int = total / 2, required: Int, c: Int = n / 3)", "f.swift") is False
+    # `new` is an ordinary Swift identifier (not a regex-prefix keyword), so `new / 2` stays division.
+    assert is_backward_compatible_change(old, "(a: Int, b: Int = new / 2, needed: Int, c: Int = value / 3)", "f.swift") is False
+    assert is_backward_compatible_change("(a)", "(a, /, re = /,x/)") is True
+
+
+def test_comparisons_pair_as_type_arguments_only_where_a_language_has_them():
+    assert is_backward_compatible_change("(a)", "(a, *, limit=x<y, required: z>w)", "m.py") is False
+    assert is_backward_compatible_change("(a)", "(a, *, limit=x<y, other=z>w)", "m.py") is True
+    assert is_backward_compatible_change("(a)", "(a, f = g<x, y>(c))", "m.ts") is True
+    assert is_backward_compatible_change("(a)", "(a, m: Map<string, number>)", "m.ts") is False

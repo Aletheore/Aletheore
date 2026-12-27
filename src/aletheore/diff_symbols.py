@@ -29,14 +29,17 @@ class FileChange:
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_HEADER = re.compile(r'^diff --git "?a/(?P<a>.+?)"? "?b/(?P<b>.+?)"?$')
+_HEADER = re.compile(
+    r'^diff --git (?:"a/(?P<aq>(?:[^"\\]|\\.)+)"|a/(?P<a>.+?)) '
+    r'(?:"b/(?P<bq>(?:[^"\\]|\\.)+)"|b/(?P<b>.+?))$'
+)
 
 
 _ESCAPE = re.compile(r'\\([0-7]{3}|.)', re.DOTALL)
 _SIMPLE = {"t": b"\t", "n": b"\n", "r": b"\r", "a": b"\a", "b": b"\b", "f": b"\f", "v": b"\v"}
 
 
-def _unquote(body: str) -> str:
+def unquote_c_path(body: str) -> str:
     """Git's C-style quoting, decoded in one pass: backslash escapes (quote, backslash, t, n ...) and octal bytes (UTF-8 for non-ASCII names)."""
     def one(match: re.Match) -> str:
         token = match.group(1)
@@ -56,7 +59,7 @@ def _clean_path(raw: str, *, strip_prefix: bool = True, strip_tab: bool = True) 
     if path == "/dev/null":
         return None
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
-        path = _unquote(path[1:-1])
+        path = unquote_c_path(path[1:-1])
     return path[2:] if strip_prefix and path[:2] in ("a/", "b/") else path
 
 
@@ -78,11 +81,9 @@ def _parse_header(line: str) -> tuple[str | None, str | None, bool]:
         return path, path, False
     header = _HEADER.match(line)
     if header:
-        return (
-            _clean_path(header["a"], strip_prefix=False, strip_tab=False),
-            _clean_path(header["b"], strip_prefix=False, strip_tab=False),
-            True,
-        )
+        old = unquote_c_path(header["aq"]) if header["aq"] is not None else header["a"]
+        new = unquote_c_path(header["bq"]) if header["bq"] is not None else header["b"]
+        return old, new, True
     return None, None, False
 
 
@@ -168,6 +169,7 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     if base is not None:
         _check_ref(base)
     done = _git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames",
+                "--no-relative", "--inter-hunk-context=0",      # whatever the user's git config says
                 "--src-prefix=a/", "--dst-prefix=b/",
                 "HEAD" if base is None else f"{base}...HEAD", "--")
     if done.returncode != 0:
@@ -175,11 +177,20 @@ def git_diff_text(repo: Path, base: str | None) -> str:
     return done.stdout
 
 
-def git_changes(repo: Path, base: str | None) -> list[FileChange]:
+def git_prefix(repo: Path) -> str:
+    """Where `repo` sits below the top of its git repository: "" at the top, "pkg/" one level down."""
+    done = _git(repo, "rev-parse", "--show-prefix")
+    if done.returncode != 0:
+        raise DiffError((done.stderr or "not a git repository").strip())
+    return done.stdout.rstrip("\n")
+
+
+def git_changes(repo: Path, base: str | None, untracked_from_top: bool = False) -> list[FileChange]:
     """The parsed diff, plus (for the working tree) untracked files as added: `git diff` cannot see them."""
     changes = parse_unified_diff(git_diff_text(repo, base))
     if base is None:
-        listed = _git(repo, "ls-files", "--others", "--exclude-standard", "-z")
+        listed = _git(repo, "ls-files", "--others", "--exclude-standard",
+                      *(["--full-name"] if untracked_from_top else []), "-z")
         if listed.returncode == 0:
             changes.extend(FileChange(name, None, "added", []) for name in listed.stdout.split("\0") if name)
     return changes

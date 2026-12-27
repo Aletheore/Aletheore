@@ -253,3 +253,12 @@ def test_an_expired_or_unreachable_broker_is_explained_to_the_agent(env):
     clock.now += 120
     msg = _tool_error(server, "council_status", {})
     assert "expired" in msg  # the broker's own words reach the agent, not just the bare "Error executing tool" prefix
+
+
+def test_unhashable_type_returns_422_instead_of_crashing_worker(env):
+    _, broker, url, _ = env
+    token = broker.mint("alice-claude")
+    for bad_type in (["claim"], {"kind": "claim"}, 123, None):
+        r = post(url, token, type=bad_type)
+        assert r.status_code == 422
+        assert "type" in r.json()["detail"]

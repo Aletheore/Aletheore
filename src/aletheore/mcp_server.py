@@ -13,7 +13,7 @@ import sys
 import threading
 from collections.abc import Callable
 from typing import Any
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
@@ -33,6 +33,7 @@ from aletheore.healthcheck import run_healthcheck, save_healthcheck
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
 from aletheore.managed_audit_client import run_managed_audit_request
+from aletheore.column_use import ColumnUseError, column_use
 from aletheore.mcp_budget import BudgetError, apply_budget, budget_chars
 from aletheore.query import (
     BranchNotFoundInEvidenceError,
@@ -53,7 +54,7 @@ from aletheore.query import (
     list_clusters,
     list_modules,
 )
-from aletheore.repo_config import load_repo_config
+from aletheore.repo_config import load_repo_config, path_glob_matcher
 from aletheore.secrets import iter_all_files
 from aletheore.search_index import (
     EmbeddingProviderUnavailableError,
@@ -567,10 +568,11 @@ def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | N
     truncated = False
     total_chars = 0
     ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    glob_matches = path_glob_matcher(path_glob) if path_glob is not None else None
 
     for path in iter_all_files(repo_path, ignored_paths):
         rel_path = path.relative_to(repo_path).as_posix()
-        if path_glob is not None and not PurePath(rel_path).match(path_glob):
+        if glob_matches is not None and not glob_matches(rel_path):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -854,6 +856,12 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         for name, kind in _TOOL_NAME_TO_QUERY_KIND.items()
         if only is None or name in only
     }
+    if pageable and only is None:
+        # Reads migrations and code instead of the scan evidence, so its first argument is unused.
+        pageable["aletheore_column_use"] = (lambda _evidence, target: column_use(repo_path, target), True, False, "column-use")
+    if only is None:
+        # Not an evidence query (it reads the repository itself), but its list is cut the same way.
+        pageable["aletheore_decisions"] = (None, True, False, "decisions")
     if pageable:
         _register_page_tool(mcp_instance, repo_path, pageable, query_budget_chars)
 
@@ -942,10 +950,15 @@ def _register_page_tool(mcp_instance: MCPServer, repo_path: Path, pageable: dict
         func, requires_target, optional_target, kind = entry
         if requires_target and not optional_target and not target:
             return _error_result({"error": f"{tool} needs a target: pass the same target you gave it"})
-        evidence = read_evidence(repo_path)
         try:
-            result = func(evidence, target if (requires_target or optional_target) else None)
-        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
+            if func is None:  # aletheore_decisions: needs no scan
+                from aletheore.decisions import find_decisions
+
+                result = find_decisions(repo_path, target)
+            else:
+                evidence = None if tool == "aletheore_column_use" else read_evidence(repo_path)
+                result = func(evidence, target if (requires_target or optional_target) else None)
+        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ColumnUseError, ValueError) as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(
             repo_path, result,
@@ -1124,6 +1137,22 @@ def _register_neighborhood_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         )
 
 
+def _register_decisions_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_decisions", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_decisions(target: str) -> str:
+        """Why `target` (repo-relative file) is built this way: ADRs, commit reasons, WHY/NOTE/DECISION comments, each
+        with evidence. possibly_stale: the file changed a lot since. Empty means none found.
+        """
+        from aletheore.decisions import find_decisions
+
+        try:
+            result = find_decisions(repo_path, target)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
+                               how_to_get_more=_how_to_page("aletheore_decisions", target))
+
+
 def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_get_blast_radius", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1135,18 +1164,17 @@ def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         existing layer-boundary violations already touching a module in
         that blast radius.
 
-        Pass `symbol` (a function/class name defined in target) to also get
-        confirmed_callers: which of the direct dependents actually CALL
-        that symbol, verified against their real file content - not just
-        "imports the file", which says nothing about which of possibly
-        many exported names is actually used.
+        Pass `symbol` (a function name defined in target) to also get
+        symbol_callers: the functions that reach it through resolved calls, up
+        to 3 deep and in any file, each with its call site and confidence.
+        It says when it cannot answer; an empty list is not proof that nothing
+        calls the symbol. confirmed_callers is the older, narrower check: which
+        direct dependents have `symbol(` in their text.
 
         layer_violations are EXISTING violations already on record, not a
-        prediction of what a signature change to `symbol` would newly
-        break - this repo has no per-call-site type/signature data to
-        simulate that against.
+        prediction of what a change to `symbol` would newly break.
         """
-        evidence = read_evidence(repo_path)
+        evidence = read_evidence(repo_path, calls=symbol is not None)
         try:
             return _toon_result(find_blast_radius(evidence, repo_path, target, symbol))
         except ModuleNotFoundInEvidenceError as exc:
@@ -1477,6 +1505,11 @@ def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             return _error_result({"error": "pattern must not be empty or whitespace-only"})
         if path_glob is not None and not path_glob.strip():
             return _error_result({"error": "path_glob must not be empty"})
+        if path_glob is not None:
+            try:
+                path_glob_matcher(path_glob)
+            except re.error as exc:
+                return _error_result({"error": f"invalid path_glob: {exc}"})
         if not regex:
             return _toon_result(_search_files(repo_path, pattern, regex, path_glob))
 
@@ -1728,6 +1761,18 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
         except (ImpactError, DiffError) as exc:
             return _error_result({"error": str(exc)})
         return _toon_result(result)
+
+
+def _register_column_use_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_column_use", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_column_use(column: str) -> str:
+        """Code that uses a database column (Django, SQLAlchemy, Rails, Laravel)."""
+        try:
+            result = column_use(repo_path, column)
+        except ColumnUseError as exc:
+            return _error_result({"error": str(exc)})
+        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
+                               how_to_get_more=_how_to_page("aletheore_column_use", column))
 
 
 def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
@@ -2110,7 +2155,7 @@ def _watch_report(message: str) -> None:
         pass
 
 
-def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
+def ensure_watcher(repo_path: Path, allow_hosted: bool = True, allow_network: bool = True) -> None:
     """Start the background watcher for this repository if it is not running.
 
     Safe to call repeatedly (after every scan). A start that was refused for a
@@ -2121,7 +2166,8 @@ def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
     just left at its True default here - see build_server's watching setup
     (Strix security review, 2026-10-15: the watcher used to always allow
     hosted embedding on every edit-triggered reindex regardless of whether
-    `external` was denied).
+    `external` was denied). allow_network is the `network` grant, for the
+    dependency checks a manifest or lock file edit runs again.
     """
     with _watchers_lock:
         existing = _watchers.get(repo_path)
@@ -2130,7 +2176,8 @@ def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
         if repo_path in _watch_declined:
             return
         had_evidence = (repo_path / ".aletheore" / "air.json").exists()
-        watcher = start_background_watch(repo_path, _watch_report, allow_hosted=allow_hosted)
+        watcher = start_background_watch(
+            repo_path, _watch_report, allow_hosted=allow_hosted, allow_network=allow_network)
         if watcher is not None:
             _watchers[repo_path] = watcher
         elif had_evidence:
@@ -2325,6 +2372,7 @@ def build_server(
     _register_changes_tool(mcp_instance, repo_path)
     _register_neighborhood_tool(mcp_instance, repo_path)
     _register_blast_radius_tool(mcp_instance, repo_path)
+    _register_decisions_tool(mcp_instance, repo_path)
     _register_symbol_path_tool(mcp_instance, repo_path)
     _register_list_tool(mcp_instance, repo_path)
     _register_overview_tool(mcp_instance, repo_path)
@@ -2338,6 +2386,7 @@ def build_server(
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_runtime_error_tool(mcp_instance, repo_path)
     _register_change_impact_tool(mcp_instance, repo_path)
+    _register_column_use_tool(mcp_instance, repo_path)
     _register_explain_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 
@@ -2355,14 +2404,14 @@ def build_server(
             f"file watching off: it rewrites .aletheore/ and the write effect is not permitted (see {_ALLOW_ENV_VAR})"
         )
 
-    allow_hosted = EFFECT_EXTERNAL in effects
+    grants = {"allow_hosted": EFFECT_EXTERNAL in effects, "allow_network": EFFECT_NETWORK in effects}
 
     if permitted("aletheore_scan"):
         _register_scan_tool(
             mcp_instance,
             repo_path,
             after_scan=(
-                (lambda path: ensure_watcher(path, allow_hosted=allow_hosted)) if watching else None
+                (lambda path: ensure_watcher(path, **grants)) if watching else None
             ),
         )
     if permitted("aletheore_healthcheck"):
@@ -2383,7 +2432,7 @@ def build_server(
         _register_lsp_references_tool(mcp_instance, repo_path)
 
     if watching:
-        ensure_watcher(repo_path, allow_hosted=allow_hosted)
+        ensure_watcher(repo_path, **grants)
 
     if withheld:
         # stderr, not stdout: stdout is the MCP transport. The operator is the

@@ -104,4 +104,13 @@ jobs:
 
       - name: Score retrieval and gate on a real MRR regression
         working-directory: benchmarks/retrieval-regression
-        run: python3 score.py
+        run: python3 score.py --ranks ranks.jsonl
+
+      # So the next unexplained shift has rankings to compare against.
+      - name: Keep this run's rankings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: retrieval-ranks
+          path: benchmarks/retrieval-regression/ranks.jsonl
+          if-no-files-found: ignore

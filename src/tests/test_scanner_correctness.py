@@ -698,3 +698,45 @@ def test_collect_unreadable_root_with_trailing_separator_is_dot(tmp_path):
     safe_io.reset_unreadable()
     safe_io.record_unreadable(str(tmp_path) + "/", "root with slash")
     assert [e["path"] for e in safe_io.collect_unreadable(tmp_path)] == ["."]
+
+
+def test_relative_to_root_handles_slash_root_and_unicode_normcase_length_changes(monkeypatch):
+    from aletheore import safe_io
+
+    monkeypatch.setattr(safe_io.os.path, "normcase", lambda p: p)
+    monkeypatch.setattr(safe_io.os, "sep", "/")
+    assert safe_io._relative_to_root("/", ["/"]) == "."
+    assert safe_io._relative_to_root("/sub/a.py", ["/"]) == "sub/a.py"
+    assert safe_io._relative_to_root("rel/a.py", ["/"]) == "rel/a.py"
+
+    # Turkish 'İ' (len 1) folds under .lower() to 'i\u0307' (len 2): prefix slicing
+    # must locate the separator boundary rather than indexing with len(folded_root).
+    monkeypatch.setattr(safe_io.os.path, "normcase", lambda p: p.lower())
+    assert safe_io._relative_to_root("/İrepo/sub/a.py", ["/İrepo"]) == "sub/a.py"
+
+
+def test_discover_manifests_preserves_mixed_case_in_git_repo_when_visible_paths_fold_case(tmp_path):
+    from aletheore.manifests import discover_named_files
+
+    repo = tmp_path / "repo"
+    _write(
+        repo,
+        {
+            ".gitignore": "ignored/\n",
+            "crates/Cargo.toml": '[package]\nname = "demo"\n',
+            "ruby/Gemfile": "source 'https://rubygems.org'\n",
+            "Pods/Dep/Package.resolved": "{}\n",
+            "docker/Dockerfile": "FROM python:3.12\n",
+            "ignored/Cargo.toml": '[package]\nname = "skip"\n',
+        },
+    )
+    folded = (
+        frozenset({"crates/cargo.toml", "ruby/gemfile", "pods/dep/package.resolved", "docker/dockerfile"}),
+        frozenset({"crates", "ruby", "pods", "pods/dep", "docker"}),
+    )
+    with patch("aletheore.scanner.detect._CASE_INSENSITIVE_FS", True), \
+         patch("aletheore.manifests.git_visible_paths", return_value=folded):
+        found = discover_manifests(repo, [])
+        named = discover_named_files(repo, frozenset({"Dockerfile"}), [])
+    assert found["files"] == {"crates": ["Cargo.toml"], "ruby": ["Gemfile"]}
+    assert named == ["docker/Dockerfile"]

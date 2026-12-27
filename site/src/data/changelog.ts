@@ -30,10 +30,31 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
-    date: "2026-12-23",
+    date: "2026-12-27",
     title: "Pull request reviews end on 15 January 2027, and the hosted plans are closed to new customers",
     tags: ["feature"],
     body: "We are ending pull request reviews to focus on the free, open-source CLI. The GitHub App takes no new installs and no new plans. Reviews on repositories that already use it keep running until 15 January 2027, then stop. The CLI, the MCP server, the local dashboard and the GitHub Action are not affected and stay free. Existing customers can cancel at any time and the refund policy still applies; email support@aletheore.com with any question.",
+  },
+  {
+    date: "2026-12-27",
+    title: "Aletheore 0.20.0: find the code that uses a database column, see why a file is built the way it is, and check which changed lines no test ran",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.20.0 is on PyPI (pip install --upgrade aletheore). New: query column-use lists the code that uses a database column in Django, SQLAlchemy, Rails and Laravel; query decisions lists the recorded reasons behind a file from ADRs, commit messages and comments; coverage-diff lists changed lines that no test ran. Rails apps are now mapped from db/schema.rb, more calls are resolved in C, C++, Go, Kotlin and Swift, watch keeps the call graph after an edit, and many vulnerability, license and secret checks that returned wrong or empty answers are fixed.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-24",
+    title: "Aletheore 0.19.1: clearer errors from three commands",
+    tags: ["fix"],
+    body: "Aletheore 0.19.1 is on PyPI (pip install --upgrade aletheore). aletheore path --max-hops and aletheore neighbors --depth now reject values below 1, and aletheore facts --path rejects a path that is not a directory and prints its \"not indexed yet\" message to stderr. The troubleshooting guide now covers errors from facts, verify and mcp-install.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-23",
+    title: "Aletheore 0.19.0: more lockfiles checked for vulnerabilities, more coding tools set up, and new static analysis rules",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.19.0 is on PyPI (pip install --upgrade aletheore). The vulnerability check now reads R, Julia, Haskell, Erlang, Gleam and Deno lockfiles and PEP 735 dependency groups, and no longer skips or misreads versions in NuGet, Gradle, Swift, npm, Cargo and Bundler files. mcp-install also writes config for Kilo Code, Junie and Qwen Code and has a --dry-run option. New static analysis rules cover Kotlin deserialization, Ruby constantize and PHP SQL built from request data, and Go request data converted to template.URL. New in this release, every scan records function facts for 12 languages (what each function calls, what makes it stop early, what it returns and raises): aletheore facts prints them and aletheore_explain returns them to your coding agent.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
   },
   {
     date: "2026-12-18",

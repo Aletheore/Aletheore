@@ -13,6 +13,7 @@
  *   aletheore_secrets       -> SecretFinding[] (per file)
  *   tests-for --json        -> { target, likely[], transitive_only[], all[], signals, coverage, not_covered[] }
  *   usages --json           -> { symbol, name, definitions[], usages[], total, left_out, truncated, search, groups[], remainder, resolved_left_out, coverage }
+ *   facts <file> --json     -> FunctionFactItem[]
  */
 import * as path from 'node:path';
 
@@ -20,6 +21,60 @@ export interface LayerViolation {
   from?: string;
   to?: string;
   reason?: string;
+}
+
+export interface FactCall {
+  line?: number;
+  callee_text?: string;
+  args_text?: string;
+  resolved_file?: string | null;
+  resolved_name?: string | null;
+  confidence?: string;
+  col?: number;
+  when?: string;
+}
+
+export interface FactGuard {
+  line?: number;
+  condition?: string;
+  action?: string;
+  action_line?: number;
+}
+
+export interface FactReturn {
+  line?: number;
+  text?: string;
+  status?: string | null;
+}
+
+export interface FactRaise {
+  line?: number;
+  exc_type?: string;
+  message?: string | null;
+  status?: string | null;
+}
+
+export interface FactFieldAccess {
+  line?: number;
+  target?: string;
+  mode?: string;
+}
+
+export interface FunctionFactItem {
+  file?: string;
+  qualified_name?: string;
+  start_line?: number;
+  end_line?: number;
+  signature?: string;
+  decorators?: string[];
+  docstring?: string | null;
+  calls?: FactCall[];
+  guards?: FactGuard[];
+  returns?: FactReturn[];
+  raises?: FactRaise[];
+  fields?: FactFieldAccess[];
+  flags?: string[];
+  omitted?: Array<[string, number]>;
 }
 
 export interface BlastRadiusPayload {
@@ -596,6 +651,77 @@ export function formatUsages(payload: UsagesPayload | undefined): string[] {
   if (changed.length > 0) {
     lines.push(`Changed since the scan: ${changed.join(', ')}`);
   }
+  return lines;
+}
+
+/** Formats `aletheore facts <file> --json` entries for the Output channel. */
+export function formatFacts(items: FunctionFactItem[] | undefined): string[] {
+  if (!items || items.length === 0) {
+    return ['No function facts extracted for this file.'];
+  }
+  const lines: string[] = [];
+  items.forEach((fn, index) => {
+    if (index > 0) {
+      lines.push('');
+    }
+    const loc = `${fn.file || '?'}:${fn.start_line ?? '?'}-${fn.end_line ?? '?'}`;
+    lines.push(`${fn.qualified_name || '(anonymous)'} (${loc})`);
+    if (fn.signature) {
+      lines.push(`  signature: ${fn.signature}`);
+    }
+    if (fn.decorators && fn.decorators.length > 0) {
+      lines.push(`  decorators: ${fn.decorators.join(', ')}`);
+    }
+    if (fn.docstring) {
+      const firstDocLine = fn.docstring.trim().split('\n')[0];
+      if (firstDocLine) {
+        lines.push(`  doc: ${firstDocLine}`);
+      }
+    }
+    if (fn.guards && fn.guards.length > 0) {
+      lines.push(`  Guards (${fn.guards.length}):`);
+      for (const guard of fn.guards) {
+        lines.push(`    L${guard.line ?? '?'}: if ${guard.condition || '?'} -> ${guard.action || '?'}`);
+      }
+    }
+    if (fn.calls && fn.calls.length > 0) {
+      lines.push(`  Calls (${fn.calls.length}):`);
+      for (const call of fn.calls) {
+        const target = call.resolved_name && call.resolved_file
+          ? ` -> ${call.resolved_file}::${call.resolved_name}`
+          : call.confidence ? ` [${call.confidence}]` : '';
+        const branch = call.when ? ` (when ${call.when})` : '';
+        lines.push(`    L${call.line ?? '?'}: ${call.callee_text || '?'}(${call.args_text || ''})${target}${branch}`);
+      }
+    }
+    if (fn.returns && fn.returns.length > 0) {
+      lines.push(`  Returns (${fn.returns.length}):`);
+      for (const ret of fn.returns) {
+        const status = ret.status ? ` [${ret.status}]` : '';
+        lines.push(`    L${ret.line ?? '?'}: ${ret.text || ''}${status}`);
+      }
+    }
+    if (fn.raises && fn.raises.length > 0) {
+      lines.push(`  Raises (${fn.raises.length}):`);
+      for (const exc of fn.raises) {
+        const msg = exc.message ? `: ${exc.message}` : '';
+        const status = exc.status ? ` [${exc.status}]` : '';
+        lines.push(`    L${exc.line ?? '?'}: ${exc.exc_type || '?'}${msg}${status}`);
+      }
+    }
+    if (fn.fields && fn.fields.length > 0) {
+      lines.push(`  Fields (${fn.fields.length}):`);
+      for (const field of fn.fields) {
+        lines.push(`    L${field.line ?? '?'}: ${field.target || '?'} (${field.mode || 'read'})`);
+      }
+    }
+    if (fn.flags && fn.flags.length > 0) {
+      lines.push(`  Flags: ${fn.flags.join(', ')}`);
+    }
+    if (fn.omitted && fn.omitted.length > 0) {
+      lines.push(`  Omitted: ${fn.omitted.map(([kind, count]) => `${count} ${kind}`).join(', ')}`);
+    }
+  });
   return lines;
 }
 

@@ -63,7 +63,7 @@ from aletheore.preferences import (
     stored_crash_reporting_enabled,
 )
 from aletheore import skill_hub
-from aletheore.sentry_reporting import init_cli_sentry
+from aletheore.sentry_reporting import init_cli_sentry, start_council_reporting
 from aletheore.evidence import (
     EvidenceWriteError,
     IncompatibleEvidenceVersionError,
@@ -196,8 +196,8 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
-    "History": ["branch", "ownership", "hotspots", "changes"],
+    "Runtime": ["endpoints", "http-clients", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
+    "History": ["branch", "ownership", "hotspots", "changes", "decisions"],
     "Evidence": [
         "coverage",
         "evidence-for-symbol",
@@ -210,7 +210,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
 # Derived from the groups rather than maintained beside them - a kind added
 # to QUERY_FUNCTIONS but forgotten in a group would otherwise silently vanish
 # from the listing while still being dispatchable. The four kinds not in
-# QUERY_FUNCTIONS ("changes", "search-codebase", "answer", "symbol-source")
+# QUERY_FUNCTIONS ("changes", "search-codebase", "answer", "column-use"...)
 # are dispatched by hand inside _query, so the check runs one way only.
 QUERY_KIND_CHOICES = [kind for kinds in QUERY_KIND_GROUPS.values() for kind in kinds]
 
@@ -445,6 +445,7 @@ _COMMAND_SUMMARIES = [
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
     ("runtime-error", "resolve a pasted stack trace to the functions it names in this repo"),
     ("impact", "what a change to a symbol, a file or the working-tree diff reaches: callers, endpoints, tests, risk"),
+    ("coverage-diff", "which changed lines no test ran, from a coverage report and the git diff"),
     ("watch", "re-scan and re-index automatically as files change"),
     ("init", "scaffold a repository-local .aletheore.json config file"),
     ("hook", "commands for coding-agent hooks (read guard)"),
@@ -475,7 +476,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "coverage-diff"],
     ),
     ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
@@ -1191,6 +1192,7 @@ _QUERY_TARGET_HINTS = {
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
     "environment-variables": "an exact setting name; omit for all settings",
+    "column-use": "a database column as TABLE.COLUMN, e.g. users.email",
     "http-clients": "an exact source file or route path; omit for all HTTP evidence",
 }
 
@@ -1238,6 +1240,9 @@ def _query(
     if not Path(repo_path).exists():
         _stderr_console.print(_markup('[bold red]error:[/bold red] path does not exist: {}', Path(repo_path).resolve()))
         return 1
+    if not Path(repo_path).is_dir():
+        _stderr_console.print(_markup('[bold red]error:[/bold red] path is not a directory: {}', Path(repo_path).resolve()))
+        return 1
 
     if kind == "schema":
         return _query_schema(repo_path)
@@ -1265,6 +1270,20 @@ def _query(
             return 1
         if any(item.get("keyword_only") for item in result):
             console.print("[dim]keyword-only: embeddings still building[/dim]")
+        _print_query_result(result)
+        return 0
+
+    if kind == "column-use":
+        from aletheore.column_use import ColumnUseError, column_use
+
+        if target is None:
+            print("error: query type 'column-use' requires a column as TABLE.COLUMN", file=sys.stderr)
+            return 1
+        try:
+            result = column_use(Path(repo_path).resolve(), target)
+        except ColumnUseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
         _print_query_result(result)
         return 0
 
@@ -1337,6 +1356,19 @@ def _query(
         except Exception:  # noqa: BLE001 - no scan yet: compute on demand
             stored = None
         _print_query_result(find_calls(repo, target, symbol, stored))
+        return 0
+    if kind == "decisions":
+        if target is None:
+            print("error: query type 'decisions' requires a repo-relative file path (aletheore query decisions src/app.py)", file=sys.stderr)
+            return 1
+        from aletheore.decisions import find_decisions
+
+        try:
+            result = find_decisions(repo, target)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        _print_query_result(result)
         return 0
     evidence = _load_evidence_or_exit(repo)
 
@@ -2713,7 +2745,7 @@ _COMMAND_RUNS = {
     "demo": ["demo"],
     "scan": ["scan", "."], "audit": ["audit", "."], "query": ["query"], "dashboard": ["dashboard", "."],
     "init": ["init", "."], "cycles": ["cycles"], "login": ["login"], "logout": ["logout"], "status": ["status"], "doctor": ["doctor"],
-    "index": ["index", "."], "watch": ["watch", "."],
+    "index": ["index", "."], "watch": ["watch", "."], "coverage-diff": ["coverage-diff", "."],
 }
 _COMMAND_PROMPTS = {
     "diff": ["Baseline evidence file (old air.json)", "Evidence file to compare (new air.json)"],
@@ -2845,7 +2877,7 @@ def _query_flow(kwargs: dict) -> bool:
         start = [row.key for row in rows].index(picked.key)
         kind = picked.key
         required = QUERY_FUNCTIONS.get(kind, (None, False))[1] or kind in (
-            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls"
+            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls", "column-use"
         )
         target = None
         if required or kind not in ("schema", "changes"):
@@ -3743,6 +3775,27 @@ def cycles(
         print(cycles_report(evidence, repo, exclude, under))
 
 
+def _print_dropped_columns(columns: list[dict]) -> None:
+    """Dropped columns with the code that uses them: the sure ones in full, then a few of the possible ones."""
+    for title, some in (("still used", [c for c in columns if c["used"]]),
+                        ("possibly used", [c for c in columns if not c["used"] and c["possible_total"]])):
+        if some:
+            print(f"dropped or renamed columns {title} in code ({len(some)}):")
+        for column in some:
+            renamed = f", now {column['renamed_to']}" if column["renamed_to"] else ""
+            print(f"  {column['table']}.{column['column']}{renamed}  ({column['file']}:{column['line']})")
+            for use in column["used"]:
+                print(f"    {use['file']}:{use['line']}  {use['text']}")
+            if column["used_total"] > len(column["used"]):
+                print(f"    ... and {column['used_total'] - len(column['used'])} more")
+            if column["possible_total"]:
+                print(f"    possibly used in {column['possible_total']} more places:" if column["used"] else "    only the variable or method name suggests it:")
+            for use in column["possible"]:
+                print(f"      {use['file']}:{use['line']}  {use['text']}")
+            if column["possible_total"] > len(column["possible"]):
+                print(f"      ... and {column['possible_total'] - len(column['possible'])} more")
+
+
 def _print_impact(result: dict) -> None:
     """The change-impact result as readable text: what changed, who is reached, what the answer cannot see."""
     if result.get("message"):
@@ -3800,6 +3853,7 @@ def _print_impact(result: dict) -> None:
         print("signature changes (incompatible):")
         for item in result["signature_changes"]:
             print(f"  {item['file']}:{item['function']}  {item['old_params']} -> {item['new_params']}")
+    _print_dropped_columns(result.get("dropped_columns") or [])
     risk = result["risk"]
     scored = risk.get("file_risk")
     print(f"risk: {risk['level']}" + (f" (file risk {scored['score']:.2f} in {scored['file']})" if scored else ""))
@@ -3895,6 +3949,7 @@ def impact(
     path_option: Optional[str] = _PATH_OPTION,
     diff: bool = typer.Option(False, "--diff", help="trace the change in the working tree (against HEAD), or against --base"),
     base: Optional[str] = typer.Option(None, "--base", help="with --diff: compare BASE...HEAD instead of the working tree"),
+    check_columns: bool = typer.Option(False, "--check-columns", help="with --diff: also list code that uses a database column the change drops or renames; under a third of its reports were real problems when measured, so check each one"),
     depth: int = typer.Option(3, "--depth", min=1, max=10, help="how many caller hops to follow"),
     limit: int = typer.Option(200, "--limit", min=1, help="most callers to list (the total is always counted)"),
     candidates: int = typer.Option(25, "--candidates", min=0, help="most import and filename candidate tests to list, strongest first (0 lists all)"),
@@ -3910,9 +3965,11 @@ def impact(
     try:
         if base is not None and not diff:
             raise ImpactError("--base only applies with --diff")
+        if check_columns and not diff:
+            raise ImpactError("--check-columns only applies with --diff")
         changes = git_changes(repo, base) if diff else None
         result = change_impact(evidence, repo, targets=targets or (), changes=changes, base_ref=base, depth=depth, limit=limit,
-                               candidate_limit=candidates or None)
+                               candidate_limit=candidates or None, check_columns=check_columns)
     except (ImpactError, DiffError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3920,6 +3977,70 @@ def impact(
         typer.echo(json.dumps(result, ensure_ascii=False))
     else:
         _print_impact(result)
+
+
+@app.command(
+    name="coverage-diff",
+    help=(
+        "which added or changed lines no test ran, from a coverage report and the git diff. "
+        "e.g. aletheore coverage-diff --base main --fail-under 80"
+    ),
+)
+def coverage_diff(
+    path: str = typer.Argument(".", help="repository path"),
+    path_option: Optional[str] = _PATH_OPTION,
+    base: Optional[str] = typer.Option(None, "--base", help="compare BASE...HEAD instead of the working tree"),
+    coverage: Optional[str] = typer.Option(
+        None, "--coverage", metavar="PATH",
+        help="coverage report (relative to the repository or absolute); conventional reports are detected automatically",
+    ),
+    fail_under: Optional[float] = typer.Option(
+        None, "--fail-under", min=0, max=100, help="exit 1 if less than this percentage of the changed lines ran",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
+) -> None:
+    from aletheore.coverage_reports import discover_coverage_reports, infer_coverage_format, parse_coverage_report
+    from aletheore.diff_symbols import DiffError
+    from aletheore.patch_coverage import line_ranges, patch_changes, patch_coverage
+
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    _checked_dir(str(repo))
+    try:
+        if coverage is not None:
+            report_path = Path(coverage).expanduser()
+            if not report_path.is_absolute():
+                report_path = repo / report_path
+            report_format = infer_coverage_format(report_path)
+        else:
+            found = discover_coverage_reports(repo)
+            if not found:
+                raise ValueError("no coverage report found at the usual paths; name one with --coverage PATH")
+            report_path, report_format = found[0]
+        report = parse_coverage_report(report_path, report_format, repo)
+        result = patch_coverage(repo, report, report_path.resolve(), patch_changes(repo, base))
+    except (DiffError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=2)
+
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        if result["total"]:
+            typer.echo(f"{result['covered']} of {result['total']} changed lines ran ({result['percent']}%)")
+        else:
+            typer.echo("No changed line is measured by the coverage report.")
+        for file in result["files"]:
+            if file["uncovered_lines"]:
+                typer.echo(f"  {file['path']}: {line_ranges(file['uncovered_lines'])}")
+        for heading, key in (("Changed but not in the report:", "not_in_report"),
+                             ("Edited after the report was written, so its line numbers may be off:", "changed_after_report")):
+            if result[key]:
+                typer.echo(heading)
+                for name in result[key]:
+                    typer.echo(f"  {name}")
+    # from the counts, not the rounded percentage: 2 of 3 must not pass 66.67
+    if fail_under is not None and result["total"] and result["covered"] * 100 < fail_under * result["total"]:
+        raise typer.Exit(code=1)
 
 
 def _stdin_is_tty() -> bool:
@@ -4243,10 +4364,10 @@ def facts(
     from aletheore.function_facts import store as facts_store
     from aletheore.function_facts.render import render_function
 
-    repo = Path(_resolve_path(path, path_option)).resolve()
+    repo = Path(_checked_dir(_resolve_path(path, path_option))).resolve()
     files = facts_store.load(repo)
     if not files:
-        print("not indexed yet, run aletheore scan")
+        print("not indexed yet, run aletheore scan", file=sys.stderr)
         raise typer.Exit(code=1)
     wanted = target.replace("\\", "/").lstrip("./")
     by_file = [f for f in files if f.file == wanted]
@@ -4255,7 +4376,9 @@ def facts(
         if fn.qualified_name == target or fn.qualified_name.endswith("." + target)
     ]
     if not funcs:
-        print(f"no facts for {target}", file=sys.stderr)
+        why = {"too_large": "it is over 1 MB", "minified": "it looks minified", "unreadable": "it could not be read", "failed": "reading it failed"}
+        skipped = next((why.get(f.skipped, f.skipped) for f in by_file if f.skipped), "")
+        print(f"no facts for {target}" + (f": the scan skipped this file because {skipped}" if skipped else ""), file=sys.stderr)
         raise typer.Exit(code=1)
     if as_json:
         typer.echo(json.dumps([asdict(fn) for fn in funcs], ensure_ascii=False, indent=2))
@@ -4324,7 +4447,7 @@ def path(
     target: str = typer.Argument(..., help="where it should end"),
     repo_path: str = typer.Argument(".", help="repository path"),
     any_direction: bool = typer.Option(False, "--any-direction", help="also walk calls backwards (relatedness, not a call chain)"),
-    max_hops: int = typer.Option(12, "--max-hops", help="longest chain to look for"),
+    max_hops: int = typer.Option(12, "--max-hops", min=1, help="longest chain to look for"),
     references: bool = typer.Option(False, "--references", help="also step through references: base classes, type annotations, functions handed on as values"),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
     path_option: Optional[str] = _PATH_OPTION,
@@ -4358,7 +4481,7 @@ def path(
 def neighbors(
     symbol: str = typer.Argument(..., help="a name, FILE:NAME, Class.method or a full path::name id"),
     path: str = typer.Argument(".", help="repository path"),
-    depth: int = typer.Option(2, "--depth", help="how many calls out to look"),
+    depth: int = typer.Option(2, "--depth", min=1, help="how many calls out to look"),
     up: bool = typer.Option(False, "--up", help="only callers"),
     down: bool = typer.Option(False, "--down", help="only callees"),
     references: bool = typer.Option(False, "--references", help="also follow references: base classes, type annotations, functions handed on as values"),
@@ -4753,13 +4876,13 @@ def healthcheck(
     path = _resolve_path(path, path_option)
     _checked_dir(path)
     if base_url is None:
-        console.print(
+        _stderr_console.print(
             "[bold red]error:[/bold red] --base-url is required - it is the root URL of a "
             "*running* instance of this repo, which healthcheck probes using the endpoints "
             "already mapped in .aletheore/air.json."
         )
-        console.print("\n  aletheore healthcheck . --base-url http://localhost:8000", style="cyan")
-        console.print(
+        _stderr_console.print("\n  aletheore healthcheck . --base-url http://localhost:8000", style="cyan")
+        _stderr_console.print(
             "\nOnly GET endpoints are probed, and no request body is ever sent.", style="dim"
         )
         raise typer.Exit(code=1)
@@ -5140,7 +5263,9 @@ def skill_hub_snippet() -> None:
 
 
 @skill_hub_app.command(
-    "suggest", help="suggest a Hallbook skill for a UserPromptSubmit hook (reads JSON on stdin)"
+    "suggest",
+    help="suggest a Hallbook skill for a UserPromptSubmit hook (reads JSON on stdin)",
+    context_settings={"help_option_names": ["-h", "--help"]},
 )
 def skill_hub_suggest(
     mode: str = typer.Option("hint", "--mode", help="hint or inject"),
@@ -5826,7 +5951,10 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    init_cli_sentry()
+    if sys.argv[1:2] == ["council"]:
+        start_council_reporting(notice=False)  # the notice below covers it
+    else:
+        init_cli_sentry()
     # With crash reporting off (the env var or the saved preference) there is
     # nothing to disclose, and a read-only command must not write
     # preferences.json just to remember that.

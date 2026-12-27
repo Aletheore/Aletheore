@@ -193,3 +193,26 @@ def test_messaging_cli_json_output_unchanged(tmp_path):
     result = CliRunner().invoke(app, ["messaging", str(tmp_path), "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == event_messaging
+
+
+def test_concurrent_extract_event_messaging_does_not_clobber_constants(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    repos = []
+    for i in range(6):
+        repo = tmp_path / f"repo_{i}"
+        repo.mkdir()
+        (repo / "pub.py").write_text(
+            f'import redis\nTOPIC = "chan_{i}"\ndef send(r):\n    r.publish(TOPIC, "hi")\n',
+            encoding="utf-8",
+        )
+        repos.append((i, repo))
+
+    def check(item):
+        idx, repo = item
+        for _ in range(10):
+            res = extract_event_messaging(repo)
+            assert [p["destination"] for p in res["producers"]] == [f"chan_{idx}"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(check, repos))
