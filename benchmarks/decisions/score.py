@@ -18,8 +18,8 @@ def score(key: list[dict], labellers: list[list[dict]]) -> dict:
     def is_decision(row):
         return row["id"] in agreed and labels[0][row["id"]]["decision"]
 
-    precision = [is_decision(row) for row in key if row["pool"] == "extracted" and row["id"] in agreed]
-    recall = [row["extracted"] for row in key if row["pool"] == "all" and is_decision(row)]
+    precision = [is_decision(row) for row in key if "extracted" in row["pools"] and row["id"] in agreed]
+    recall = [row["extracted"] for row in key if "all" in row["pools"] and is_decision(row)]
     linked = []
     for row in key:
         gold = {f for one in labels for f in one[row["id"]]["files"]} if is_decision(row) else set()

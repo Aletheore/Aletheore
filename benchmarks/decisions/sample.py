@@ -27,8 +27,14 @@ def _git(repo: Path, *args: str) -> str:
                           text=True, encoding="utf-8", errors="replace").stdout
 
 
+def _inside(repo: Path, name: str) -> bool:
+    """A file of this repository: a tracked link can point anywhere."""
+    path = repo / name
+    return path.is_file() and path.resolve().is_relative_to(repo)
+
+
 def _files(repo: Path) -> list[str]:
-    return [f for f in _git(repo, "ls-files").splitlines() if Path(f).suffix in _CODE and (repo / f).is_file()]
+    return [f for f in _git(repo, "ls-files").splitlines() if Path(f).suffix in _CODE and _inside(repo, f)]
 
 
 def _candidates(repo: Path) -> list[dict]:
@@ -57,37 +63,45 @@ def collect(repo: Path, per_pool: int, max_files: int, seed: int) -> list[dict]:
 
     def decisions(name: str) -> list[dict]:
         if name not in cache:
-            cache[name] = find_decisions(repo, name)["decisions"] if (repo / name).is_file() else []
+            cache[name] = find_decisions(repo, name)["decisions"] if _inside(repo, name) else []
         return cache[name]
 
-    def predicted(evidence: str, names: list[str]) -> list[str]:
+    tracked = _files(repo)
+
+    def predicted(row: dict, seen: list[str]) -> list[str]:
         """Files the feature ties the item to, strongest link first."""
         rank = {"mentioned": 0, "in_file": 0, "same_commit": 1, "co_change": 2}
-        hits = [(rank[d["link"]], name) for name in names[:max_files] for d in decisions(name)
-                if d["evidence"] == evidence]
+        # the feature also returns a commit for a file its message names but it never changed
+        mentioned = [f for f in tracked if f in row["text"]]
+        names = dict.fromkeys([*seen, *mentioned, *row["in_files"][:max_files]])
+        hits = [(rank[d["link"]], name) for name in names for d in decisions(name)
+                if d["evidence"] == row["evidence"]]
         return [name for _, name in sorted(hits)]
 
     candidates = _candidates(repo)
     by_evidence = {c["evidence"]: c for c in candidates}
 
-    files = _files(repo)
     extracted: dict[str, dict] = {}
-    for name in rng.sample(files, min(max_files, len(files))):
+    for name in rng.sample(tracked, min(max_files, len(tracked))):
         for found in decisions(name):
             evidence = found["evidence"]
             known = by_evidence.get(evidence, {"text": found["title"], "in_files": [name]})
-            extracted.setdefault(evidence, {"source": found["source"], "evidence": evidence, "text": known["text"],
-                                            "in_files": known["in_files"]})
+            row = extracted.setdefault(evidence, {"source": found["source"], "evidence": evidence,
+                                                  "text": known["text"], "in_files": known["in_files"], "seen": []})
+            row["seen"].append(name)
 
-    items = []
+    items: dict[str, dict] = {}
     for pool, rows in (("extracted", list(extracted.values())), ("all", candidates)):
         for row in rng.sample(rows, min(per_pool, len(rows))):
-            links = predicted(row["evidence"], row["in_files"])
-            digest = hashlib.sha256(f"{repo.name}:{pool}:{row['evidence']}".encode()).hexdigest()[:12]
-            items.append({"id": digest, "pool": pool, "repo": repo.name, "source": row["source"],
-                          "evidence": row["evidence"], "text": row["text"], "extracted": bool(links),
-                          "predicted_files": links})
-    return items
+            evidence = row["evidence"]
+            if evidence not in items:
+                links = predicted(row, extracted.get(evidence, {}).get("seen", []))
+                digest = hashlib.sha256(f"{repo.name}:{evidence}".encode()).hexdigest()[:12]
+                items[evidence] = {"id": digest, "pools": [], "repo": repo.name, "source": row["source"],
+                                   "evidence": evidence, "text": row["text"], "extracted": bool(links),
+                                   "predicted_files": links}
+            items[evidence]["pools"].append(pool)
+    return list(items.values())
 
 
 def write(items: list[dict], out: Path) -> None:
@@ -100,7 +114,7 @@ def write(items: list[dict], out: Path) -> None:
             handle.write(json.dumps({**row, "decision": None, "files": []}) + "\n")
     with open(out / "key.jsonl", "w", encoding="utf-8") as handle:
         for i in shown:
-            handle.write(json.dumps({k: i[k] for k in ("id", "pool", "extracted", "predicted_files")}) + "\n")
+            handle.write(json.dumps({k: i[k] for k in ("id", "pools", "extracted", "predicted_files")}) + "\n")
 
 
 if __name__ == "__main__":
