@@ -788,5 +788,5 @@ def test_go_coverprofile_bounds_the_work_of_repeating_one_range(tmp_path):
     path = tmp_path / "coverage.out"
     path.write_text("mode: set\n" + "a.go:1.1,8.2 1 0\n" * 20, encoding="utf-8")
 
-    with pytest.raises(CoverageReportError, match="location limit"):
+    with pytest.raises(CoverageReportError, match="expands to more than 100 lines"):
         parse_go_coverprofile(path, repo, max_locations=10)
