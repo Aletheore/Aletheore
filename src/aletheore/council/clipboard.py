@@ -70,6 +70,9 @@ def read_clipboard_image(dest_dir: Path, run=subprocess.run, platform: str | Non
                 break
     if not out.is_file():
         return None
+    if out.stat().st_size > MAX_IMAGE_BYTES:
+        out.unlink(missing_ok=True)
+        return None
     data = out.read_bytes()
     if len(data) > MAX_IMAGE_BYTES or sniff_image(data) is None:
         out.unlink(missing_ok=True)
