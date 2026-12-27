@@ -41,8 +41,10 @@ def test_read_seq_and_pins_reject_boolean_values(tmp_path):
     p = tmp_path / "resume.json"
     p.write_text('{"rooms": {"r1": {"read_seq": true, "pins": [true, false, 3, "x"]}}}')
     store = ResumeStore(p)
-    assert store.read_seq("r1") == 0
+    assert type(store.read_seq("r1")) is int and store.read_seq("r1") == 0  # False == 0, so check the type too
     assert store.pins("r1") == [3]
+    p.write_text('{"rooms": {"r1": {"read_seq": false}}}')
+    assert type(ResumeStore(p).read_seq("r1")) is int
 
 
 def test_unread_shows_in_the_room_list():
