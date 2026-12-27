@@ -2071,38 +2071,13 @@ def test_scan_command_reports_git_analysis_error_cleanly(tmp_path):
     assert not isinstance(result.exception, GitAnalysisError)
 
 
-def test_scan_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
+def test_scan_command_does_not_advertise_the_closed_github_app(tmp_path):
     (tmp_path / "main.py").write_text("x = 1\n")
 
     result = runner.invoke(app, ["scan", str(tmp_path)])
 
     assert result.exit_code == 0
-    assert "github.com/apps/aletheore/installations/new" in result.output
-
-
-def test_scan_command_nudge_states_the_current_free_review_allowance(tmp_path):
-    # Keep the nudge aligned with the README's current allowance and shared
-    # global budget rather than the old generic rate-limit wording.
-    (tmp_path / "main.py").write_text("x = 1\n")
-
-    result = runner.invoke(app, ["scan", str(tmp_path)])
-
-    assert result.exit_code == 0
-    output = " ".join(result.output.split())
-    assert "20 free AI PR reviews a month per installation" in output
-    assert "shared global monthly budget" in output
-    assert "rate-limited" not in output
-
-
-def test_scan_command_does_not_nudge_after_a_git_analysis_error(tmp_path):
-    with patch(
-        "aletheore.cli.scan_repository",
-        side_effect=GitAnalysisError("git log was killed (likely out of memory)"),
-    ):
-        result = runner.invoke(app, ["scan", str(tmp_path)])
-
-    assert result.exit_code == GIT_ANALYSIS_RESOURCE_EXIT_CODE
-    assert "github.com/apps/aletheore/installations/new" not in result.output
+    assert "github.com/apps/aletheore" not in result.output
 
 
 def test_audit_command_bails_out_cleanly_when_scan_hits_git_analysis_error(tmp_path):
@@ -2205,32 +2180,7 @@ def test_audit_sponsor_panel_does_not_claim_nothing_left_the_machine(tmp_path):
     assert "nothing leaves this machine" not in result.output.lower()
 
 
-def test_audit_helper_itself_does_not_print_the_free_tier_nudge(tmp_path, capsys):
-    # The nudge must live in the top-level `audit` command body, not inside
-    # _audit() - _audit() has exactly one caller today, but a comment
-    # claiming "top-level command bodies only" that's only true by
-    # coincidence of call-site count isn't actually enforcing anything.
-    # Flagged by Aletheore's own Flash Review on PR #385.
-    from aletheore.cli import _audit
-
-    repo = tmp_path
-    (repo / "main.py").write_text("x = 1\n")
-
-    fake_adapter = MagicMock()
-    fake_adapter.name = "openai"
-    fake_adapter.requires_consent = True
-    fake_adapter.invoke.return_value = "## Summary\n\nreport text"
-
-    with patch("aletheore.cli.select_adapter", return_value=fake_adapter):
-        with patch("builtins.input", return_value="y"):
-            exit_code = _audit(str(repo), None, None, None, None, None, None)
-
-    captured = capsys.readouterr()
-    assert exit_code == 0
-    assert "github.com/apps/aletheore/installations/new" not in captured.out
-
-
-def test_audit_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
+def test_audit_command_does_not_advertise_the_closed_github_app(tmp_path):
     repo = tmp_path
     (repo / "main.py").write_text("x = 1\n")
 
@@ -2244,7 +2194,7 @@ def test_audit_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
             result = runner.invoke(app, ["audit", str(repo)])
 
     assert result.exit_code == 0
-    assert "github.com/apps/aletheore/installations/new" in result.output
+    assert "github.com/apps/aletheore" not in result.output
 
 
 def test_audit_cancels_cleanly_when_consent_is_declined(tmp_path):

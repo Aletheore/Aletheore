@@ -44,7 +44,7 @@ export async function main() {
     headless: "new",
     args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
-  const ROUTES = (process.env.ROUTES ?? "/,/pricing,/developers,/benchmarks,/dogfooding,/status,/privacy,/terms,/refund,/security").split(",");
+  const ROUTES = (process.env.ROUTES ?? "/,/developers,/benchmarks,/dogfooding,/status,/privacy,/terms,/refund,/security").split(",");
   const results = [];
   let failed = false;
   let currentRoute = "/";
