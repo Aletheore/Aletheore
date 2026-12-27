@@ -41,9 +41,19 @@ def _history(repo: Path) -> list[dict] | None:
     if out is None:
         return None
     parts = out.split("\x00")
-    return [{"sha": parts[i], "time": int(parts[i + 1]), "message": parts[i + 2].strip(),
-             "files": [line for line in parts[i + 3].splitlines() if line]}
-            for i in range(2, len(parts) - 3, 5)]
+    records = []
+    for i in range(2, len(parts) - 3, 5):
+        try:
+            timestamp = int(parts[i + 1])
+        except ValueError:
+            continue
+        records.append({
+            "sha": parts[i],
+            "time": timestamp,
+            "message": parts[i + 2].strip(),
+            "files": [line for line in parts[i + 3].splitlines() if line],
+        })
+    return records
 
 
 def _mentions(text: str, path: str) -> bool:
@@ -58,7 +68,10 @@ def _changes_since(repo: Path, sha: str, target: str, counted: dict) -> int | No
     """Commits after `sha` that changed target, by history rather than clock, merges included."""
     if sha not in counted:
         out = _git(repo, "rev-list", "--count", f"{sha}..HEAD", "--", target)
-        counted[sha] = int(out) if out is not None else None
+        try:
+            counted[sha] = int(out) if out is not None else None
+        except ValueError:
+            counted[sha] = None
     return counted[sha]
 
 
