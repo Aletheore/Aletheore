@@ -161,33 +161,31 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(self._connection_class, req)
 
 
-_PATH_PARAM_PATTERNS = (
-    re.compile(r"<[^>]+>"),
-    re.compile(r"\{[^}]+\}"),
-)
-# Express-style params can carry a regex, as in /users/:id(\d+) or
-# /users/:id((?:a|b)+). The regex describes the parameter, so it goes with it:
-# replacing only the name leaves /users/1(\d+), which the route never matches
-# and which is then reported as an unhealthy endpoint. re cannot match balanced
-# parentheses, so the group is skipped by hand below.
-_COLON_PARAM_PATTERN = re.compile(r":[A-Za-z_][A-Za-z0-9_]*")
+# <int:id>, {id} and Express's :id, matched in one pass from the left so that no style rewrites text belonging to
+# another (a "<" inside an Express param's regex, say).
+_PATH_PARAM_PATTERN = re.compile(r"<[^>]+>|\{[^}]+\}|(?P<colon>:[A-Za-z_][A-Za-z0-9_]*)")
 MAX_BODY_BYTES_FOR_SHAPE = 65_536
 
 
 def _skip_balanced_group(path: str, start: int) -> int:
     """The index just past the parenthesised group that opens at ``start``.
 
-    An unbalanced group runs to the end of the path: either way there is no URL
-    left to probe, and the caller only needs a position.
+    Brackets that are escaped or inside a character class are literal. An unbalanced group runs to the end of the
+    path: either way there is no URL left to probe, and the caller only needs a position.
     """
     depth = 0
+    in_class = False
     index = start
     while index < len(path):
         char = path[index]
         if char == "\\":
-            index += 2  # an escaped bracket is literal: :id(\(\d+\))
+            index += 2
             continue
-        if char == "(":
+        if in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+        elif char == "(":
             depth += 1
         elif char == ")":
             depth -= 1
@@ -198,26 +196,25 @@ def _skip_balanced_group(path: str, start: int) -> int:
 
 
 def _substitute_path_params(path: str) -> tuple[str, bool]:
-    substituted = path
-    had_params = False
-    for pattern in _PATH_PARAM_PATTERNS:
-        if pattern.search(substituted):
-            had_params = True
-            substituted = pattern.sub("1", substituted)
+    """``path`` with a placeholder for each parameter, and whether there was one.
+
+    An Express param can carry a regex and a modifier, as in /users/:id(\\d+)? or /files/:path*. Both describe the
+    parameter, so they go with it: left in, the probed path does not match the route and a healthy endpoint is
+    reported as unhealthy.
+    """
     pieces: list[str] = []
     cursor = 0
-    for match in _COLON_PARAM_PATTERN.finditer(substituted):
-        if match.start() < cursor:
-            continue  # a colon inside a regex group that was already consumed
-        had_params = True
-        pieces.append(substituted[cursor:match.start()])
-        pieces.append("1")
+    # Searched from the cursor each time, not with finditer: a match inside a skipped regex group would reach past it.
+    while match := _PATH_PARAM_PATTERN.search(path, cursor):
+        pieces += [path[cursor:match.start()], "1"]
         cursor = match.end()
-        if cursor < len(substituted) and substituted[cursor] == "(":
-            cursor = _skip_balanced_group(substituted, cursor)
-    if not pieces:
-        return substituted, had_params
-    pieces.append(substituted[cursor:])
+        if match.group("colon"):
+            if path.startswith("(", cursor):
+                cursor = _skip_balanced_group(path, cursor)
+            if path[cursor:cursor + 1] in ("?", "+", "*"):
+                cursor += 1
+    had_params = bool(pieces)
+    pieces.append(path[cursor:])
     return "".join(pieces), had_params
 
 

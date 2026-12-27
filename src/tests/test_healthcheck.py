@@ -669,3 +669,16 @@ def test_run_healthcheck_reports_non_http_server_as_unreachable_and_continues():
     entry = result["results"][0]
     assert entry["reachable"] is False
     assert entry["healthy"] is False
+
+
+@pytest.mark.parametrize("path, expected", [
+    (r"/users/:id([1(])/posts", "/users/1/posts"),  # a bracket inside a character class is literal
+    (r"/users/:id([)]+)/posts", "/users/1/posts"),
+    (r"/users/:id([^<]+)/posts/:post_id([^>]+)", "/users/1/posts/1"),
+    (r"/users/:id(\d+)+", "/users/1"),
+    (r"/users/:id(\d+)?/posts", "/users/1/posts"),
+    ("/users/:id?/posts", "/users/1/posts"),
+    ("/files/:path*", "/files/1"),
+])
+def test_substitute_path_params_reads_the_whole_express_parameter(path, expected):
+    assert _substitute_path_params(path) == (expected, True)
