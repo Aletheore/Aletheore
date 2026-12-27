@@ -16,7 +16,7 @@ describe("site links", () => {
     for (const l of all.filter((x) => x.external)) expect(l.href).toMatch(/^(https:\/\/|mailto:)/);
   });
   it("puts the lab's sections in the top bar, and keeps the CLI docs one step away", () => {
-    expect(primaryLinks.map((l) => l.href)).toEqual(["/models/tethys", "/cli", "/research", "/open-source"]);
+    expect(primaryLinks.map((l) => l.href)).toEqual(["/models/penteli", "/cli", "/research", "/open-source"]);
     expect(navLinks.map((l) => l.href)).toEqual(expect.arrayContaining(["/developers", "/changelog", "/benchmarks"]));
     for (const p of seaPaths) expect(internalPaths).toContain(p);
   });

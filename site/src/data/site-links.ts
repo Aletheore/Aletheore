@@ -1,9 +1,9 @@
-import { COUNCIL_LAUNCHED, HALLBOOK_LAUNCHED, TETHYS_RELEASED } from "./launch";
+import { COUNCIL_LAUNCHED, HALLBOOK_LAUNCHED, PENTELI_RELEASED } from "./launch";
 
 export type SiteLink = { label: string; href: string; external?: boolean };
 
 export const internalPaths = [
-  "/", "/models/tethys", "/cli", "/research", "/open-source", "/developers", "/guides/python-change-impact", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
+  "/", "/models/penteli", "/cli", "/research", "/open-source", "/developers", "/guides/python-change-impact", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
 ] as const;
 
 /** Pages that exist in this app. Links to the rest are not prefetched (they would 404) until they ship. */
@@ -16,14 +16,14 @@ export const githubActionHref = "https://github.com/marketplace/actions/aletheor
 
 /** Top-level bar: a few links only. Everything else sits under "More" so the header stays clean. */
 export const primaryLinks: SiteLink[] = [
-  { label: "Models", href: "/models/tethys" },
+  { label: "Models", href: "/models/penteli" },
   { label: "CLI", href: "/cli" },
   { label: "Research", href: "/research" },
   { label: "Open source", href: "/open-source" },
 ];
 
 /** Pages that open on a painting or a deep sea band, where the header sits on top of it. */
-export const seaPaths: ReadonlySet<string> = new Set(["/", "/models/tethys", "/open-source"]);
+export const seaPaths: ReadonlySet<string> = new Set(["/", "/models/penteli", "/open-source"]);
 
 export const moreLinks: SiteLink[] = [
   { label: "Developers", href: "/developers" },
@@ -50,7 +50,7 @@ export const footerColumns: { title: string; links: SiteLink[] }[] = [
   {
     title: "Product",
     links: [
-      { label: "Tethys", href: "/models/tethys" },
+      { label: "Penteli", href: "/models/penteli" },
       { label: "Aletheore CLI", href: "/cli" },
       { label: "Research", href: "/research" },
       { label: "Developers", href: "/developers" },
@@ -66,7 +66,7 @@ export const footerColumns: { title: string; links: SiteLink[] }[] = [
     title: "Community",
     links: [
       { label: "Open source", href: "/open-source" },
-      ...(TETHYS_RELEASED ? [{ label: "Hugging Face", href: "https://huggingface.co/AletheoreLabs", external: true }] : []),
+      ...(PENTELI_RELEASED ? [{ label: "Hugging Face", href: "https://huggingface.co/AletheoreLabs", external: true }] : []),
       { label: "LinkedIn", href: "https://www.linkedin.com/company/aletheore", external: true },
       { label: "Sponsor", href: "https://github.com/sponsors/ArihantK15", external: true },
       { label: "Issues", href: "https://github.com/Aletheore/Aletheore/issues", external: true },

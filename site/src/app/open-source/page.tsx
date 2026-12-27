@@ -4,7 +4,7 @@ import { labs } from "@/content/labs";
 
 export const metadata: Metadata = {
   title: "Open Source",
-  description: `Where to find the Aletheore CLI, Tethys and our benchmarks. ${labs.openSource.body}`,
+  description: `Where to find the Aletheore CLI, Penteli and our benchmarks. ${labs.openSource.body}`,
   alternates: { canonical: "/open-source" },
 };
 

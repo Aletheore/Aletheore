@@ -7,6 +7,7 @@ export type SceneState = {
   /** Night to sunrise, 0 to 1. */ dawn: number;
   /** Pale daylight, used on the CLI band. */ day: number;
   /** Where the summit stands, left to right, in world units. */ peak: number;
+  /** How far the face has been quarried into marble steps, from the summit down, 0 to 1. */ cut: number;
   pan: number;
   /** Camera tilt. Higher values push the mountain down the frame. */ pitch: number;
 };
@@ -37,7 +38,7 @@ function noise(x: number, y: number) {
   return mix(mix(at(i, j), at(i + 1, j), f), mix(at(i, j + 1), at(i + 1, j + 1), f), g);
 }
 
-/** Height of the ground. Must stay the same formula as hm() in the shader below. */
+/** Height of the ground before any stone is cut. Must stay the same formula as gr() in the shader below. */
 export function groundHeight(x: number, z: number, up: number, peak: number) {
   let px = (x - peak - 2.2) * 0.2 + 31.7, py = z * 0.2 + 12.3, a = 0.5, s = 0, w = 1;
   for (let i = 0; i < 5; i++) {
@@ -86,9 +87,13 @@ return mix(mix(T(0,0),T(1,0),f.x),mix(T(0,1),T(1,1),f.x),f.y);}`;
 const VERTEX = `#version 300 es
 void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1);}`;
 const LANDSCAPE = `#version 300 es
-precision highp float;precision highp int;out vec4 o;uniform vec2 res;uniform float time,up,dawn,day,peak,pan,pitch;${NOISE_GLSL}
-float hm(vec2 q,int oc){vec2 p=(q-vec2(peak+2.2,0.))*.2+vec2(31.7,12.3);float a=.5,s=0.,w=1.;for(int i=0;i<oc;i++){float n=1.-abs(2.*vn(p)-1.);n*=n;s+=a*n*w;w=min(1.,n*1.7);p=mat2(.8,.6,-.6,.8)*p*2.03;a*=.5;}
+precision highp float;precision highp int;out vec4 o;uniform vec2 res;uniform float time,up,dawn,day,peak,pan,pitch,cut;${NOISE_GLSL}
+float gr(vec2 q,int oc){vec2 p=(q-vec2(peak+2.2,0.))*.2+vec2(31.7,12.3);float a=.5,s=0.,w=1.;for(int i=0;i<oc;i++){float n=1.-abs(2.*vn(p)-1.);n*=n;s+=a*n*w;w=min(1.,n*1.7);p=mat2(.8,.6,-.6,.8)*p*2.03;a*=.5;}
 vec2 e=q-vec2(peak,14.);float R=length(e*vec2(1.,.8));return (s*(1.7+1.9*exp(-e.x*e.x/14.-e.y*e.y/22.))+4.1*exp(-R/2.5)*(.72+.42*s))*smoothstep(5.5,12.,q.y+vn(vec2(q.x*.6,3.))*1.6)*up-.16;}
+#define STEP .52
+float cutAt(vec2 q,float g){return cut<.001?0.:smoothstep(5.2,3.6,length((q-vec2(peak-.4,11.6))*vec2(.8,1.)))*smoothstep(0.,.35,g-mix(6.5,.35,cut));}
+float hm(vec2 q,int oc){float g=gr(q,oc),k=cutAt(q,g);if(k<.001)return g;float w=.14*vn(q*.6),b=min(gr(q,min(oc,4)),5.5)/STEP+w,f=fract(b);
+return mix(g,(floor(b)+smoothstep(.88,.98,f)-w)*STEP-.1,k);}
 vec3 sun(){return normalize(vec3(-.8,mix(.27,.62,day),-.42));}
 vec3 sky(vec3 d){float y=max(d.y,0.);
 vec3 night=mix(vec3(.13,.31,.36),vec3(.015,.075,.105),smoothstep(0.,.55,y));
@@ -103,9 +108,17 @@ vec3 L=sun();float df=max(dot(n,L),0.);float sh=1.;for(int i=1;i<7;i++){vec3 q=p
 float sn=smoothstep(.45,.72,n.y+.24*(vn(p.xz*5.)-.5)+.09*(p.y-1.6))*smoothstep(.35,1.3,p.y+vn(p.xz*2.)*.6);
 vec3 rock=mix(vec3(.06,.155,.185),vec3(.17,.25,.27),vn(p.xz*7.+p.y*4.));rock=mix(rock,vec3(.35,.42,.44),day);
 vec3 alb=mix(rock,vec3(.80,.89,.90),sn);
+float mk=cutAt(p.xz,gr(p.xz,6)+.05);alb=mix(alb,mix(vec3(.80,.82,.80),vec3(.99,.97,.93),vn(p.xz*vec2(2.,5.)+p.y*6.)),mk*.94);
 vec3 key=mix(mix(vec3(.38,.60,.64),vec3(1.7,.88,.56),dawn),vec3(.95,.92,.87),day);
 vec3 amb=mix(mix(vec3(.15,.27,.32),vec3(.24,.38,.50),dawn),vec3(.52,.57,.60),day);
-return alb*(key*df*1.25+amb*(.65+.35*n.y));}
+vec3 lit=alb*(key*df*1.25+amb*(.65+.35*n.y));if(mk<.01)return lit;
+// Cut stone: each step is bright at its lip and dark at its foot, with joints between the blocks and a shaded side away from the sun.
+float v=(p.y+.1)/STEP+.14*vn(p.xz*.6),u=fract(v),row=floor(v),bx=(p.x+p.z*.35)/.62+.5*mod(row,2.)+.3*vn(vec2(row*3.7,1.));
+float joint=smoothstep(.0,.05,abs(fract(bx)-.5))*.45+.55,tone=.86+.22*vn(vec2(floor(bx+.5)*5.3,row*7.1));
+float foot=smoothstep(.0,.62,u),lip=smoothstep(.80,.93,u),side=smoothstep(-.35,.55,dot(normalize(n.xz+1e-4),normalize(L.xz)));
+vec3 warm=mix(key,vec3(dot(key,vec3(.4,.4,.2))),.62),cool=mix(amb,vec3(.40,.50,.60),dawn*.6);
+vec3 stone=mix(cool*.62,warm*.80+cool*.34,(.12+.88*foot)*mix(.42,1.,side))*alb*tone*joint+mix(key,warm,.4)*.26*lip*mix(.5,1.,side);
+return mix(lit,stone,mk);}
 vec3 haze(vec3 d){return mix(mix(vec3(.11,.27,.32),vec3(.70,.52,.47),dawn*smoothstep(.5,-.9,d.x)*.85+dawn*.1),vec3(.93,.93,.91),day);}
 float march(vec3 ro,vec3 rd,int st,float t){for(int i=0;i<st;i++){vec3 p=ro+rd*t;if(p.y>7.5&&rd.y>0.)return -1.;float d=p.y-hm(p.xz,6);if(d<.0025*t)return t;t+=max(.02,d*.42);if(t>38.)return -1.;}return t;}
 vec3 fogged(vec3 c,vec3 p,vec3 rd,float t){vec3 hz=haze(rd);c=mix(c,hz,1.-exp(-pow(t*.036,2.)));
@@ -199,7 +212,7 @@ export function startScene(host: HTMLElement, initial: Partial<SceneState>, tick
     return true;
   };
 
-  const state: SceneState = { up: 1, dawn: 1, day: 0, peak: 2.4, pan: 0, pitch: 0.17, ...initial };
+  const state: SceneState = { up: 1, dawn: 1, day: 0, peak: 2.4, cut: 0, pan: 0, pitch: 0.17, ...initial };
   const draw = (seconds: number) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.viewport(0, 0, w, h);
@@ -207,7 +220,7 @@ export function startScene(host: HTMLElement, initial: Partial<SceneState>, tick
     gl.uniform1i(landscape.at("nz"), 1);
     gl.uniform2f(landscape.at("res"), w, h);
     gl.uniform1f(landscape.at("time"), seconds);
-    for (const k of ["up", "dawn", "day", "peak", "pan", "pitch"] as const) gl.uniform1f(landscape.at(k), state[k]);
+    for (const k of ["up", "dawn", "day", "peak", "pan", "pitch", "cut"] as const) gl.uniform1f(landscape.at(k), state[k]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, W, H);

@@ -1,7 +1,7 @@
 "use client";
 // Every expert in the model as one mark. The removed ones fall away when the map comes into view.
 import { useEffect, useRef } from "react";
-import { BLOCKS, EXPERTS, isKept } from "@/data/tethys-experts";
+import { BLOCKS, EXPERTS, isKept } from "@/data/penteli-experts";
 import { clamp } from "@/lib/motion";
 
 export function ExpertMap({ label }: { label: string }) {

@@ -1,7 +1,7 @@
 // Server-side allowlist. Wording comes from the same data rendered by public pages.
 import { flow, languageSupport, mcpHead, mcpSetup, quickstart } from "@/data/developers";
-import { labs, tethys } from "@/content/labs";
-import { TETHYS_RELEASED } from "@/data/launch";
+import { labs, penteli } from "@/content/labs";
+import { PENTELI_RELEASED } from "@/data/launch";
 import { hallbook } from "@/data/hallbook";
 import { hallbookCopy } from "@/data/hallbook-copy";
 import { closed, plans } from "@/data/pricing";
@@ -24,7 +24,7 @@ function paragraphs(html: string, section: string): string[] {
 export const FACTS: readonly Fact[] = [
   ...flow.map((item) => ({ id: `flow-${item.id}`, title: item.title, text: item.body, href: "/developers" })),
   ...quickstart.commands.map((item, index) => ({ id: `quickstart-${index}`, title: item.title, text: `${item.title}: ${item.body}`, command: item.code, href: "/developers#quickstart" })),
-  { id: "tethys", title: "Tethys, the Aletheore Labs coding model", text: `${tethys.story[2].body} ${TETHYS_RELEASED ? "It is free to download." : "It is in testing and cannot be downloaded yet."} ${tethys.run.body}`, href: "/models/tethys" },
+  { id: "penteli", title: "Penteli, the Aletheore Labs coding model", text: `${penteli.story[2].body} ${PENTELI_RELEASED ? "It is free to download." : "It is in testing and cannot be downloaded yet."} ${penteli.run.body}`, href: "/models/penteli" },
   { id: "labs", title: "Aletheore Labs", text: labs.hero.body, href: "/" },
   { id: "mcp", title: mcpHead.title, text: mcpHead.intro, href: "/developers#mcp" },
   ...plans.map((plan) => ({ id: `price-${plan.id}`, title: `${plan.name} pricing`, text: `${plan.name}: ${plan.price} ${plan.priceNote}. ${plan.desc}${plan.id === "community" ? "" : " Closed to new customers."}`, href: plan.id === "community" ? "/developers" : "/terms" })),

@@ -8,7 +8,7 @@ The free tier is genuinely free: `scan`, `query`, `diff`, the MCP server, and th
 
 - Made by Aletheore Labs, which builds small coding models and open tools: https://www.aletheore.com/
 - Aletheore CLI: https://www.aletheore.com/cli
-- Tethys (a 10.24 GB coding model from Aletheore Labs, in testing and not yet downloadable): https://www.aletheore.com/models/tethys
+- Penteli (a 10.56 GB coding model from Aletheore Labs, in testing and not yet downloadable): https://www.aletheore.com/models/penteli
 - Repository: https://github.com/Aletheore/Aletheore
 - Benchmarks (separate repo, reproducible): https://github.com/Aletheore/aletheore-benchmarks
 - Install: `pip install aletheore`

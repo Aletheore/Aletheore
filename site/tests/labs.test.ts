@@ -1,32 +1,32 @@
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { labs, tethys } from "@/content/labs";
-import { BLOCKS, EXPERTS, isKept, KEPT_PER_BLOCK } from "@/data/tethys-experts";
+import { labs, penteli } from "@/content/labs";
+import { BLOCKS, EXPERTS, isKept, KEPT_PER_BLOCK } from "@/data/penteli-experts";
 import { groundHeight, isSoftwareName, routeToSummit, smooth } from "@/lib/painted-mountain";
 
 const read = (p: string) => readFileSync(p, "utf8");
-const copy = JSON.stringify({ labs, tethys });
+const copy = JSON.stringify({ labs, penteli });
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
 describe("Labs copy", () => {
   it("carries no em or en dashes", () => expect(copy).not.toMatch(/[–—]/));
-  it("credits the model Tethys is built on, as its licence requires", () => {
-    expect(Object.fromEntries(tethys.run.spec).Credits).toBe("Built on Swift-Qwen4-35B-A3B by UkisAI, Apache 2.0");
+  it("credits the model Penteli is built on, as its licence requires", () => {
+    expect(Object.fromEntries(penteli.run.spec).Credits).toBe("Built on Swift-Qwen4-35B-A3B by UkisAI, Apache 2.0");
   });
   it("shows every compared model's full size next to its score, and says smaller copies exist", () => {
-    for (const r of tethys.sizes.rows) { expect(r.gb).toBeGreaterThan(0); expect(r.score).not.toBe(""); }
-    expect(tethys.sizes.note).toMatch(/full-precision/);
-    expect(tethys.sizes.note).toMatch(/compressed copies/);
+    for (const r of penteli.sizes.rows) { expect(r.gb).toBeGreaterThan(0); expect(r.score).not.toBe(""); }
+    expect(penteli.sizes.note).toMatch(/full-precision/);
+    expect(penteli.sizes.note).toMatch(/compressed copies/);
   });
   it("has the still pictures shown when motion is reduced or WebGL is missing", () => {
     for (const f of ["dawn", "day"]) expect(existsSync(`public/labs/${f}.jpg`)).toBe(true);
   });
 });
 
-describe("Tethys release switch", () => {
+describe("Penteli release switch", () => {
   const load = async (flag: string) => {
-    vi.stubEnv("NEXT_PUBLIC_TETHYS_RELEASED", flag);
+    vi.stubEnv("NEXT_PUBLIC_PENTELI_RELEASED", flag);
     vi.resetModules();
     const { labs } = await import("@/content/labs");
     const { footerColumns } = await import("@/data/site-links");
@@ -34,14 +34,14 @@ describe("Tethys release switch", () => {
   };
   it("is off by default: no links to files that are not public yet", async () => {
     const page = await load("");
-    expect(page.repos).not.toMatch(/tethys|huggingface/);
+    expect(page.repos).not.toMatch(/penteli|huggingface/);
     expect(page.footer).not.toMatch(/huggingface/);
     expect(page.intro).toMatch(/in testing/);
-    expect(read("src/app/models/tethys/page.tsx")).toMatch(/TETHYS_RELEASED \? <CopyPre/);
+    expect(read("src/app/models/penteli/page.tsx")).toMatch(/PENTELI_RELEASED \? <CopyPre/);
   });
   it("opens the links on release", async () => {
     const page = await load("1");
-    expect(page.repos).toMatch(/Aletheore\/tethys/);
+    expect(page.repos).toMatch(/Aletheore\/penteli/);
     expect(page.footer).toMatch(/huggingface\.co\/AletheoreLabs/);
     expect(page.intro).not.toMatch(/in testing/);
   });
@@ -72,7 +72,7 @@ describe("painted mountain", () => {
     expect(smooth(0, 1, 0.5)).toBe(0.5);
   });
   it("draws the route upwards, ending far above where it starts", () => {
-    const state = { up: 1, dawn: 0, day: 1, peak: 2.9, pan: 0, pitch: 0.2 };
+    const state = { up: 1, dawn: 0, day: 1, peak: 2.9, cut: 0, pan: 0, pitch: 0.2 };
     const path = routeToSummit(state, 1.7);
     const y = ([x, z]: [number, number]) => groundHeight(x, z, 1, state.peak);
     expect(path).toHaveLength(61);

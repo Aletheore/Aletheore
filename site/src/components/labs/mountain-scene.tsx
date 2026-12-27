@@ -45,9 +45,9 @@ export function MountainScene({ view }: { view: MountainView }) {
         } else if (view === "story") {
           const r = section.getBoundingClientRect();
           progress += (clamp(-r.top / Math.max(1, r.height - innerHeight)) - progress) * 0.09;
-          state.up = smooth(0.12, 0.74, progress);
-          state.dawn = smooth(0.3, 0.92, progress);
-          state.pitch = 0.13 + 0.06 * progress;
+          state.cut = smooth(0.14, 0.72, progress);
+          state.dawn = smooth(0.36, 0.92, progress);
+          state.pitch = 0.18 + 0.03 * progress;
         } else if (view === "route") state.pitch = narrow() ? 0.43 : 0.2;
       };
 
@@ -70,7 +70,7 @@ export function MountainScene({ view }: { view: MountainView }) {
         });
       };
 
-      scene = startScene(el, view === "rise" ? { up: 0.12, dawn: 0 } : view === "story" ? { up: 0, dawn: 0 } : view === "route" ? { day: 1, dawn: 0, pitch: 0.2 } : { pitch: 0.13 }, tick, view === "route" ? drawRoute : undefined);
+      scene = startScene(el, view === "rise" ? { up: 0.12, dawn: 0 } : view === "story" ? { cut: 0, dawn: 0 } : view === "route" ? { day: 1, dawn: 0, pitch: 0.2 } : { pitch: 0.13 }, tick, view === "route" ? drawRoute : undefined);
       if (!scene) el.dataset.still = "true";
     }).catch(() => { if (!gone) el.dataset.still = "true"; });
     return () => { gone = true; removeEventListener("pointermove", onMove); scene?.stop(); };

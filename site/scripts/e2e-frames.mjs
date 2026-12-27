@@ -44,7 +44,7 @@ export async function main() {
     headless: "new",
     args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
-  const ROUTES = (process.env.ROUTES ?? "/,/models/tethys,/cli,/research,/open-source,/developers,/benchmarks,/dogfooding,/status,/privacy,/terms,/refund,/security").split(",");
+  const ROUTES = (process.env.ROUTES ?? "/,/models/penteli,/cli,/research,/open-source,/developers,/benchmarks,/dogfooding,/status,/privacy,/terms,/refund,/security").split(",");
   const results = [];
   let failed = false;
   let currentRoute = "/";
@@ -80,7 +80,7 @@ export async function main() {
 
           const height = await page.evaluate(() => document.documentElement.scrollHeight);
           const seen = new Set();
-          // The Tethys story changes line as the page scrolls. Hop less than one viewport so no line is stepped over.
+          // The Penteli story changes line as the page scrolls. Hop less than one viewport so no line is stepped over.
           const scrollHop = Math.round(p.viewport.height * 0.45);
           let i = 0;
           for (let y = 0; y < height; y += scrollHop, i++) {
@@ -96,7 +96,7 @@ export async function main() {
           if (errors.length) fail(p.name, `console errors: ${errors.slice(0, 3).join(" | ")}`);
           const paintings = await page.evaluate(() => document.querySelectorAll(".lab-art canvas").length);
           if ((p.reduced || p.noWebGL) && paintings) fail(p.name, "a live painting started although it must be off in this pass");
-          if (route === "/models/tethys" && !p.reduced && seen.size < 3) fail(p.name, `the story only reached lines ${[...seen].join(",")}`);
+          if (route === "/models/penteli" && !p.reduced && seen.size < 3) fail(p.name, `the story only reached lines ${[...seen].join(",")}`);
           if (p.reduced && await page.evaluate(() => window.__webglAsked)) fail(p.name, "WebGL was asked for although motion is reduced");
           results.push({ route, pass: p.name, height, overflow, steps: [...seen], paintings });
         } finally {

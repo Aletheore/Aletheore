@@ -18,7 +18,7 @@ export default function ResearchPage() {
           <p className="lab-sub">{labs.research.body}</p>
           <Work />
           <div className="btns">
-            <Link className="pill pill--solid" href="/models/tethys">See Tethys</Link>
+            <Link className="pill pill--solid" href="/models/penteli">See Penteli</Link>
             <Link className="pill pill--ghost" href="/benchmarks">CLI benchmarks</Link>
           </div>
         </div>
