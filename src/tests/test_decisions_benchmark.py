@@ -109,5 +109,5 @@ def test_a_link_alias_does_not_become_a_second_predicted_file(tmp_path):
     symlink_or_skip(repo / "0alias.py", "a.py")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     items = sample.collect(repo, per_pool=20, max_files=10, seed=1)
-    note = next(i for i in items if i["text"] == "NOTE: retries are capped")
-    assert note["predicted_files"] == ["a.py"]
+    notes = [i for i in items if i["text"] == "NOTE: retries are capped"]
+    assert [(i["evidence"], i["predicted_files"]) for i in notes] == [("a.py:1", ["a.py"])]

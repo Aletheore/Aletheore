@@ -34,7 +34,9 @@ def _inside(repo: Path, name: str) -> bool:
 
 
 def _files(repo: Path) -> list[str]:
-    return [f for f in _git(repo, "ls-files").splitlines() if Path(f).suffix in _CODE and _inside(repo, f)]
+    names = (f for f in _git(repo, "ls-files").splitlines() if Path(f).suffix in _CODE and _inside(repo, f))
+    # a link is listed under its target, once, as the feature names it
+    return list(dict.fromkeys((repo / f).resolve().relative_to(repo).as_posix() for f in names))
 
 
 def _candidates(repo: Path) -> list[dict]:
