@@ -84,3 +84,12 @@ def test_render_is_plain_text_one_line_per_task_and_clips_long_instructions(worl
     assert len(out.splitlines()) == 2 and "schema" in out and "bob/claude" in out and "waiting" in out
     assert len(out.splitlines()[1]) < 200
     assert render_board([]) == "No tasks yet."
+
+
+def test_board_ts_handles_non_string_created_at():
+    from types import SimpleNamespace
+
+    from aletheore.council.board import _ts
+
+    assert _ts(SimpleNamespace(created_at=None)) == 0.0
+    assert _ts(SimpleNamespace(created_at=12345)) == 0.0

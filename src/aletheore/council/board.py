@@ -30,7 +30,7 @@ class BoardRow:
 def _ts(e: Event) -> float:
     try:
         return datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, AttributeError, TypeError):
         return 0.0
 
 
