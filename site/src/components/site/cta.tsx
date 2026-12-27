@@ -1,5 +1,4 @@
 import { home } from "@/content/home";
-import { installGitHubAppHref } from "@/data/site-links";
 import Link from "next/link";
 
 /** The closing band: pitch, a terminal, and the wordmark sized edge to edge by <Motion/>. */
@@ -13,8 +12,8 @@ export function Cta() {
           <h2 id="cta-title">{c.title}</h2>
           <p>{c.body}</p>
           <div className="btns">
-            <a className="pill pill--solid" href={installGitHubAppHref} rel="noopener">Install the GitHub App <span className="arr">→</span></a>
-            <Link className="pill pill--ghost" href="/pricing">See pricing</Link>
+            <Link className="pill pill--solid" href="/developers#quickstart">Install the CLI <span className="arr">→</span></Link>
+            <a className="pill pill--ghost" href="https://github.com/Aletheore/Aletheore" rel="noopener">View on GitHub</a>
           </div>
         </div>
         <div className="term" data-reveal style={{ "--i": 2 } as React.CSSProperties} role="img" aria-label="Terminal: aletheore scan output">

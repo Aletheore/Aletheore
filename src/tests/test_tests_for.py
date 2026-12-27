@@ -804,3 +804,49 @@ def test_a_similar_name_is_not_a_naming_match(tmp_path, source, test):
     from aletheore.tests_for import _matches_naming_convention
 
     assert _matches_naming_convention(source, test) is False
+
+
+@pytest.mark.parametrize("path", [
+    "src/foo_test.cc",  # GoogleTest's usual name
+    "src/foo_unittest.cc",  # Chromium's
+    "src/test_foo.cpp",
+    "src/foo_tests.cpp",
+    "src/foo_test.c",
+    "src/foo_test.cxx",
+])
+def test_c_and_cpp_test_files_are_recognised(path):
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path(path) is True
+
+
+@pytest.mark.parametrize("path", [
+    "src/contest.cc",  # ends in "test" without the separator
+    "src/testing.h",  # a header, and "testing" is not "test_"
+    "src/foo_test.h",  # a header is never collected
+    "src/latest.cpp",
+])
+def test_c_and_cpp_names_that_only_contain_test_are_not(path):
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path(path) is False
+
+
+def test_a_unittest_file_is_a_naming_match_for_its_source():
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention("src/foo.cc", "src/foo_unittest.cc") is True
+
+
+@pytest.mark.parametrize("source, test, expected", [
+    ("src/foo.cc", "src/foo_unittests.cc", True),
+    ("src/foo.h", "src/foo_test.cc", True),
+    ("src/foo.c", "src/test_foo.cpp", True),
+    ("src/foo.py", "src/foo_test.cc", False),
+    ("src/foo.py", "src/test_foo.cpp", False),
+    ("src/foo.cc", "src/foo_test.py", False),
+])
+def test_c_and_cpp_naming_matches_stay_inside_the_language(source, test, expected):
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention(source, test) is expected
