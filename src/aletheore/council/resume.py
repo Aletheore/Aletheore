@@ -37,7 +37,7 @@ class ResumeStore:
 
     def read_seq(self, room_id: str) -> int:
         value = self._room(room_id).get("read_seq", 0)
-        return value if isinstance(value, int) and value >= 0 else 0
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
     def set_read(self, room_id: str, seq: int) -> None:
         if seq > self.read_seq(room_id):  # reading only moves forward
@@ -58,7 +58,7 @@ class ResumeStore:
 
     def pins(self, room_id: str) -> list[int]:
         value = self._room(room_id).get("pins", [])
-        return [v for v in value if isinstance(v, int)] if isinstance(value, list) else []
+        return [v for v in value if isinstance(v, int) and not isinstance(v, bool)] if isinstance(value, list) else []
 
     def toggle_pin(self, room_id: str, seq: int) -> bool:
         """Pin or unpin a message; True when it is now pinned."""
