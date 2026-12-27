@@ -17,7 +17,7 @@ from pathlib import Path
 
 from aletheore.decisions import find_decisions
 
-_COMMENT = re.compile(r"^\s*(?:#(?!!)|//|--\s|/\*+|\*\s)\s*(.*?)\s*(?:\*/)?\s*$")
+_COMMENT = re.compile(r"^\s*(?:#(?!!)|//|--|;|/\*+|\*\s)\s*(.*?)\s*(?:\*/)?\s*$")
 _CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".c", ".h", ".cpp",
          ".cs", ".swift", ".scala", ".sh", ".sql"}
 
@@ -73,7 +73,9 @@ def collect(repo: Path, per_pool: int, max_files: int, seed: int) -> list[dict]:
         rank = {"mentioned": 0, "in_file": 0, "same_commit": 1, "co_change": 2}
         # the feature also returns a commit for a file its message names but it never changed
         mentioned = [f for f in tracked if f in row["text"]]
-        names = dict.fromkeys([*seen, *mentioned, *row["in_files"][:max_files]])
+        # a link and its target are one file to the feature, so count it once
+        names = dict.fromkeys((repo / f).resolve().relative_to(repo).as_posix()
+                              for f in [*seen, *mentioned, *row["in_files"][:max_files]] if _inside(repo, f))
         hits = [(rank[d["link"]], name) for name in names for d in decisions(name)
                 if d["evidence"] == row["evidence"]]
         return [name for _, name in sorted(hits)]

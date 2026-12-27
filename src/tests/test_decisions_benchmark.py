@@ -9,6 +9,8 @@ sys.path.insert(0, str(BENCH))
 import sample  # noqa: E402
 import score  # noqa: E402
 
+from tests.symlinks import symlink_or_skip  # noqa: E402
+
 
 def _repo(tmp_path):
     def git(*args):
@@ -88,7 +90,24 @@ def test_a_link_pointing_outside_the_repository_is_skipped(tmp_path):
     (tmp_path / "external.py").write_text("# NOTE: not ours\n")
     (tmp_path / "repo").mkdir()
     repo = _repo(tmp_path / "repo")
-    (repo / "outside.py").symlink_to("../external.py")
+    symlink_or_skip(repo / "outside.py", "../external.py")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     items = sample.collect(repo, per_pool=10, max_files=10, seed=1)
     assert "NOTE: not ours" not in {i["text"] for i in items}
+
+
+def test_every_comment_marker_the_feature_reads_is_a_recall_candidate(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "q.sql").write_text("--WHY: avoid locking\n;WHY: keep it short\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    everything = {i["text"] for i in sample.collect(repo, per_pool=20, max_files=10, seed=1) if "all" in i["pools"]}
+    assert {"WHY: avoid locking", "WHY: keep it short"} <= everything
+
+
+def test_a_link_alias_does_not_become_a_second_predicted_file(tmp_path):
+    repo = _repo(tmp_path)
+    symlink_or_skip(repo / "0alias.py", "a.py")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    items = sample.collect(repo, per_pool=20, max_files=10, seed=1)
+    note = next(i for i in items if i["text"] == "NOTE: retries are capped")
+    assert note["predicted_files"] == ["a.py"]
