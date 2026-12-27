@@ -29,8 +29,12 @@ class AgentSlots:
         while True:
             for i in range(self.limit):
                 fh = open(self.dir / f"slot-{i}.lock", "a+b")
-                if try_lock(fh):
-                    return fh
+                try:
+                    if try_lock(fh):
+                        return fh
+                except BaseException:
+                    fh.close()
+                    raise
                 fh.close()
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("no free agent slot")
