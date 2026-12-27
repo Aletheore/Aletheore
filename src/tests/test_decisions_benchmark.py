@@ -1,13 +1,21 @@
+import importlib.util
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[2] / "benchmarks" / "decisions"
-sys.path.insert(0, str(BENCH))
 
-import sample  # noqa: E402
-import score  # noqa: E402
+
+def _load(name):
+    """Load by path under a unique name: other benchmarks have a module called ``score`` too."""
+    spec = importlib.util.spec_from_file_location(f"decisions_{name}", BENCH / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sample = _load("sample")
+score = _load("score")
 
 from tests.symlinks import symlink_or_skip  # noqa: E402
 
