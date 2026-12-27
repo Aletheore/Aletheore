@@ -6,7 +6,7 @@ import urllib.error
 import pytest
 from unittest.mock import MagicMock, patch
 
-from aletheore.healthcheck import run_healthcheck, save_healthcheck
+from aletheore.healthcheck import _substitute_path_params, run_healthcheck, save_healthcheck
 
 
 def _mock_response(status: int, headers: dict | None = None, body: bytes = b""):
@@ -114,6 +114,51 @@ def test_run_healthcheck_substitutes_path_params_and_notes_it():
 
     called_url = mock_urlopen.call_args[0][0].full_url
     assert called_url == "http://localhost:5000/users/1"
+    assert result["results"][0]["note"] == (
+        "path contains parameters, tested with placeholder value(s)"
+    )
+
+
+def test_substitute_path_params_drops_express_regex_suffixes():
+    cases = [
+        ("/users/:id", "/users/1"),
+        (r"/users/:id(\d+)", "/users/1"),
+        (r"/users/:id((?:a|b)+)", "/users/1"),
+        (r"/users/:id(\d+)/posts/:post_id", "/users/1/posts/1"),
+        (r"/users/:id(\(\d+\))", "/users/1"),
+        ("/users/<int:id>", "/users/1"),
+        ("/users/{id}", "/users/1"),
+        ("/health", "/health"),
+    ]
+    for path, expected in cases:
+        assert _substitute_path_params(path)[0] == expected, path
+
+
+def test_substitute_path_params_reports_whether_a_parameter_was_replaced():
+    assert _substitute_path_params(r"/users/:id(\d+)")[1] is True
+    assert _substitute_path_params("/users/{id}")[1] is True
+    assert _substitute_path_params("/health")[1] is False
+
+
+def test_run_healthcheck_drops_the_express_regex_from_the_probed_url():
+    endpoints = [
+        {
+            "method": "GET",
+            "path": r"/users/:id(\d+)",
+            "framework": "express",
+            "file": "routes.js",
+            "line": 1,
+            "handler": "getUser",
+            "unresolved": False,
+        }
+    ]
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", return_value=_mock_response(404)
+    ) as mock_urlopen:
+        result = run_healthcheck(endpoints, "http://localhost:3000")
+
+    assert mock_urlopen.call_args[0][0].full_url == "http://localhost:3000/users/1"
     assert result["results"][0]["note"] == (
         "path contains parameters, tested with placeholder value(s)"
     )

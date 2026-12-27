@@ -164,9 +164,37 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
 _PATH_PARAM_PATTERNS = (
     re.compile(r"<[^>]+>"),
     re.compile(r"\{[^}]+\}"),
-    re.compile(r":[A-Za-z_][A-Za-z0-9_]*"),
 )
+# Express-style params can carry a regex, as in /users/:id(\d+) or
+# /users/:id((?:a|b)+). The regex describes the parameter, so it goes with it:
+# replacing only the name leaves /users/1(\d+), which the route never matches
+# and which is then reported as an unhealthy endpoint. re cannot match balanced
+# parentheses, so the group is skipped by hand below.
+_COLON_PARAM_PATTERN = re.compile(r":[A-Za-z_][A-Za-z0-9_]*")
 MAX_BODY_BYTES_FOR_SHAPE = 65_536
+
+
+def _skip_balanced_group(path: str, start: int) -> int:
+    """The index just past the parenthesised group that opens at ``start``.
+
+    An unbalanced group runs to the end of the path: either way there is no URL
+    left to probe, and the caller only needs a position.
+    """
+    depth = 0
+    index = start
+    while index < len(path):
+        char = path[index]
+        if char == "\\":
+            index += 2  # an escaped bracket is literal: :id(\(\d+\))
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return len(path)
 
 
 def _substitute_path_params(path: str) -> tuple[str, bool]:
@@ -176,7 +204,21 @@ def _substitute_path_params(path: str) -> tuple[str, bool]:
         if pattern.search(substituted):
             had_params = True
             substituted = pattern.sub("1", substituted)
-    return substituted, had_params
+    pieces: list[str] = []
+    cursor = 0
+    for match in _COLON_PARAM_PATTERN.finditer(substituted):
+        if match.start() < cursor:
+            continue  # a colon inside a regex group that was already consumed
+        had_params = True
+        pieces.append(substituted[cursor:match.start()])
+        pieces.append("1")
+        cursor = match.end()
+        if cursor < len(substituted) and substituted[cursor] == "(":
+            cursor = _skip_balanced_group(substituted, cursor)
+    if not pieces:
+        return substituted, had_params
+    pieces.append(substituted[cursor:])
+    return "".join(pieces), had_params
 
 
 def _response_shape(response) -> list[str] | None:
