@@ -31,6 +31,13 @@ export type ChangelogEntry = {
 export const changelogEntries: ChangelogEntry[] = [
   {
     date: "2026-12-27",
+    title: "Aletheore 0.20.1: Go coverage reports, C and C++ tests, and more JavaScript frameworks",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.20.1 is on PyPI (pip install --upgrade aletheore). coverage-diff and scan now read Go coverprofiles, tests-for recognizes C and C++ test files, mcp-install can set up Factory Droid, and nine more JavaScript frameworks are detected. It also fixes how Functional Source License projects are categorized and how healthcheck probes Express routes with patterns.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-27",
     title: "Pull request reviews end on 15 January 2027, and the hosted plans are closed to new customers",
     tags: ["feature"],
     body: "We are ending pull request reviews to focus on the free, open-source CLI. The GitHub App takes no new installs and no new plans. Reviews on repositories that already use it keep running until 15 January 2027, then stop. The CLI, the MCP server, the local dashboard and the GitHub Action are not affected and stay free. Existing customers can cancel at any time and the refund policy still applies; email support@aletheore.com with any question.",
