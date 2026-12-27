@@ -1,0 +1,114 @@
+"""Draw items to label from a repository.
+
+Two pools: `extracted` (what the feature returns, for precision) and `all` (every commit message and comment line,
+listed here without the feature's code, for recall). Labellers get to_label.jsonl; key.jsonl holds what the feature
+said and is read only by score.py.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import re
+import subprocess
+from pathlib import Path
+
+from aletheore.decisions import find_decisions
+
+_COMMENT = re.compile(r"^\s*(?:#(?!!)|//|--\s|/\*+|\*\s)\s*(.*?)\s*(?:\*/)?\s*$")
+_CODE = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".c", ".h", ".cpp",
+         ".cs", ".swift", ".scala", ".sh", ".sql"}
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=repo, check=True, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace").stdout
+
+
+def _files(repo: Path) -> list[str]:
+    return [f for f in _git(repo, "ls-files").splitlines() if Path(f).suffix in _CODE and (repo / f).is_file()]
+
+
+def _candidates(repo: Path) -> list[dict]:
+    """Every commit message and comment line, with the files each one sits in."""
+    found = []
+    parts = _git(repo, "log", "--no-merges", "--name-only", "--pretty=format:%x00%x00%H%x00%B%x00").split("\x00")
+    for i in range(2, len(parts) - 2, 4):
+        message = parts[i + 1].strip()
+        if message:
+            found.append({"source": "commit", "evidence": parts[i], "text": message,
+                          "in_files": [f for f in parts[i + 2].splitlines() if f]})
+    for name in _files(repo):
+        lines = (repo / name).read_text(encoding="utf-8", errors="replace").split("\n")
+        for number, line in enumerate(lines, 1):
+            match = _COMMENT.match(line)
+            if match and match.group(1):
+                found.append({"source": "comment", "evidence": f"{name}:{number}", "text": match.group(1),
+                              "in_files": [name]})
+    return found
+
+
+def collect(repo: Path, per_pool: int, max_files: int, seed: int) -> list[dict]:
+    repo = Path(repo).resolve()
+    rng = random.Random(seed)
+    cache: dict[str, list[dict]] = {}
+
+    def decisions(name: str) -> list[dict]:
+        if name not in cache:
+            cache[name] = find_decisions(repo, name)["decisions"] if (repo / name).is_file() else []
+        return cache[name]
+
+    def predicted(evidence: str, names: list[str]) -> list[str]:
+        """Files the feature ties the item to, strongest link first."""
+        rank = {"mentioned": 0, "in_file": 0, "same_commit": 1, "co_change": 2}
+        hits = [(rank[d["link"]], name) for name in names[:max_files] for d in decisions(name)
+                if d["evidence"] == evidence]
+        return [name for _, name in sorted(hits)]
+
+    candidates = _candidates(repo)
+    by_evidence = {c["evidence"]: c for c in candidates}
+
+    files = _files(repo)
+    extracted: dict[str, dict] = {}
+    for name in rng.sample(files, min(max_files, len(files))):
+        for found in decisions(name):
+            evidence = found["evidence"]
+            known = by_evidence.get(evidence, {"text": found["title"], "in_files": [name]})
+            extracted.setdefault(evidence, {"source": found["source"], "evidence": evidence, "text": known["text"],
+                                            "in_files": known["in_files"]})
+
+    items = []
+    for pool, rows in (("extracted", list(extracted.values())), ("all", candidates)):
+        for row in rng.sample(rows, min(per_pool, len(rows))):
+            links = predicted(row["evidence"], row["in_files"])
+            digest = hashlib.sha256(f"{repo.name}:{pool}:{row['evidence']}".encode()).hexdigest()[:12]
+            items.append({"id": digest, "pool": pool, "repo": repo.name, "source": row["source"],
+                          "evidence": row["evidence"], "text": row["text"], "extracted": bool(links),
+                          "predicted_files": links})
+    return items
+
+
+def write(items: list[dict], out: Path) -> None:
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    shown = sorted(items, key=lambda i: i["id"])  # sorted by hash, so the two pools are mixed
+    with open(out / "to_label.jsonl", "w", encoding="utf-8") as handle:
+        for i in shown:
+            row = {k: i[k] for k in ("id", "repo", "source", "evidence", "text")}
+            handle.write(json.dumps({**row, "decision": None, "files": []}) + "\n")
+    with open(out / "key.jsonl", "w", encoding="utf-8") as handle:
+        for i in shown:
+            handle.write(json.dumps({k: i[k] for k in ("id", "pool", "extracted", "predicted_files")}) + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--per-pool", type=int, default=40)
+    parser.add_argument("--max-files", type=int, default=150)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+    write(collect(args.repo, args.per_pool, args.max_files, args.seed), args.out)

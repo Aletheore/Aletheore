@@ -1,0 +1,62 @@
+{"id": "00a8edcc3daa", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "05f27d39f918", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "05f50557e076", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/dead_code.py", "src/aletheore/endpoints.py", "src/tests/test_dead_code.py", "src/tests/test_endpoints.py"]}
+{"id": "0ab133e86793", "pool": "extracted", "extracted": true, "predicted_files": ["src/tests/council/test_wait.py", "src/tests/council/test_wait_results.py", "src/tests/council/test_wake.py", "src/tests/council/test_wake_server.py", "src/tests/council/world_fixture.py"]}
+{"id": "0b3760ea88da", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/aletheore/licenses.py", "src/aletheore/scanner/graph.py", "src/aletheore/vulnerabilities.py", "src/pyproject.toml", "src/tests/test_endpoints.py", "src/tests/test_graph_kotlin.py", "src/tests/test_licenses.py", "src/tests/test_vulnerabilities.py"]}
+{"id": "0ea4a25c980d", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "1adc90814dfa", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/tests/test_endpoints.py"]}
+{"id": "260fc30a07d2", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/citation_verifier.py", "src/tests/test_citation_verifier.py"]}
+{"id": "285181a9709b", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "2ca5504f636a", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "34cb492d104c", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/aletheore/scanner/graph.py", "src/tests/test_endpoints.py", "src/tests/test_graph.py", "src/tests/test_graph_java.py", "src/tests/test_graph_php.py", "src/tests/test_graph_rust.py"]}
+{"id": "3649fd5882e5", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "38f147f55ffd", "pool": "extracted", "extracted": true, "predicted_files": ["CHANGELOG.md", "benchmarks/hallbook-search/chatty_prompts.json", "benchmarks/hallbook-search/eval.py", "src/aletheore/hallbook_hook.py", "src/aletheore/skill_hub.py", "src/tests/test_hallbook_search_quality.py"]}
+{"id": "3ee02a5429c6", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "49dae79efb12", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "545b16a889eb", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "5499e1688258", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "579a1ab8b935", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "57dd0039c9f0", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "5832d0561b75", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "6cef8155d4db", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "731d4d3f38b9", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "759bdc0daffc", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "7d7d5f5db3c7", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "807490d7ca0e", "pool": "all", "extracted": true, "predicted_files": ["site/src/content/home.ts", "site/tests/home-content.test.ts"]}
+{"id": "83975cf7b1b3", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "87a004bab304", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/council/board.py", "src/aletheore/council/cli.py", "src/aletheore/council/conductor.py", "src/aletheore/council/daemon.py", "src/aletheore/council/runners.py", "src/aletheore/council/view_model.py", "src/aletheore/council/waiting.py", "src/tests/council/test_board.py", "src/tests/council/test_chat_task.py", "src/tests/council/test_runners.py", "src/tests/council/test_task_stalls.py", "src/tests/council/test_view_model.py", "src/tests/council/test_wait_results.py", "src/tests/council/test_wake.py", "src/tests/council/test_wake_prompt.py"]}
+{"id": "8dbfbdfab258", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/aletheore/scanner/graph.py", "src/aletheore/secrets.py", "src/aletheore/vulnerabilities.py", "src/tests/test_endpoints.py", "src/tests/test_graph.py", "src/tests/test_secrets.py", "src/tests/test_vulnerabilities.py"]}
+{"id": "948e7dff8db1", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "95847805aab8", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "965c30ec084b", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/tests/test_endpoints.py"]}
+{"id": "9a844ea84659", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "9db0b0934b00", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "a0b10960bf99", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "a0cf0b13d425", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/cli.py", "src/aletheore/endpoints.py", "src/tests/test_cli.py", "src/tests/test_endpoints.py"]}
+{"id": "a3c15e1b6398", "pool": "extracted", "extracted": true, "predicted_files": ["README.md", "src/README.md", "src/aletheore/dead_code.py", "src/aletheore/endpoints.py", "src/aletheore/licenses.py", "src/aletheore/scanner/graph.py", "src/aletheore/schema_map.py", "src/aletheore/vulnerabilities.py", "src/pyproject.toml", "src/tests/test_dead_code.py", "src/tests/test_endpoints.py", "src/tests/test_graph.py", "src/tests/test_graph_swift.py", "src/tests/test_licenses.py", "src/tests/test_vulnerabilities.py"]}
+{"id": "aac9ce88fc89", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/citation_verifier.py", "src/aletheore/evidence.py", "src/tests/test_citation_verifier.py", "src/tests/test_evidence.py"]}
+{"id": "af0d6f2f9e7b", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/aletheore/scanner/graph.py", "src/aletheore/vulnerabilities.py", "src/tests/test_endpoints.py", "src/tests/test_graph_kotlin.py"]}
+{"id": "af1893d7c614", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/citation_verifier.py", "src/tests/test_citation_verifier.py", "src/tests/test_signature_diff.py"]}
+{"id": "b4a2edaddaa0", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "bc9f897089c2", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "c14da6cf706f", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "c3558908566f", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/dead_code.py", "src/aletheore/endpoints.py", "src/aletheore/evidence.py", "src/tests/test_dead_code.py", "src/tests/test_endpoints.py"]}
+{"id": "c3c4fead0172", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/scanner/graph.py", "src/tests/test_graph.py", "src/tests/test_graph_go.py", "src/tests/test_graph_rust.py"]}
+{"id": "c7ed6db1a421", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/citation_verifier.py", "src/aletheore/evidence.py", "src/tests/test_citation_verifier.py", "src/tests/test_evidence.py"]}
+{"id": "cada270753b7", "pool": "extracted", "extracted": true, "predicted_files": ["benchmarks/endpoint-realworld/check_rules.py"]}
+{"id": "cbd353a97820", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "cf061c304787", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "d0cbe9473de1", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "d0d7880c4118", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "d19854209037", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "d2ef5c4adbb5", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "d78a69a88f93", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "d98e86f10781", "pool": "extracted", "extracted": true, "predicted_files": ["CHANGELOG.md", "src/aletheore/skill_hub.py", "src/tests/test_hallbook_search_quality.py"]}
+{"id": "dddfb1afd7eb", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "e676fddd7113", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "e6fa0d9f7963", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "f2381972272f", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "f676d9fdafd6", "pool": "all", "extracted": false, "predicted_files": []}
+{"id": "f81b3497afc6", "pool": "extracted", "extracted": true, "predicted_files": ["src/aletheore/endpoints.py", "src/tests/test_endpoints.py"]}
+{"id": "fa17da505cd9", "pool": "extracted", "extracted": true, "predicted_files": ["CHANGELOG.md", "src/README.md", "src/aletheore/cli.py", "src/aletheore/cli_presentation.py", "src/tests/council/test_menu.py", "src/tests/test_cli_presentation.py", "src/tests/test_ui.py"]}
+{"id": "fa2d3cbcb44e", "pool": "all", "extracted": false, "predicted_files": []}
