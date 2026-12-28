@@ -25,6 +25,8 @@ from aletheore.tests_for import collected_test_rule  # noqa: E402
 
 os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
+LINK = "120000"  # git's mode of a symbolic link, whose content is only the path it points to
+
 
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=True)
@@ -32,13 +34,17 @@ def git(repo: Path, *args: str) -> str:
 
 
 def commits(repo: Path, count: int):
-    """(sha, subject, [(status, path)]). Two kinds of git call, each with nothing but NUL-separated fields, because a
+    """(sha, subject, [(status, path, whether it was a link, whether it is one)]). Two kinds of git call, each with nothing but NUL-separated fields, because a
     path or a subject may hold any other character."""
     fields = git(repo, "log", "--no-merges", "-z", f"-{count}", "--format=%H%x00%P%x00%s").split("\0")
     for sha, parent, subject in zip(fields[::3], fields[1::3], fields[2::3]):
         if parent:  # not the first commit
-            changes = git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-status", parent, sha).split("\0")
-            yield sha, subject, list(zip(changes[::2], changes[1::2]))
+            changes = git(repo, "diff-tree", "-r", "-z", "--no-renames", parent, sha).split("\0")
+            rows = []
+            for info, path in zip(changes[::2], changes[1::2]):  # ":<old mode> <new mode> <old id> <new id> <status>"
+                was, now, _, _, status = info.lstrip(":").split(" ")
+                rows.append((status, path, was == LINK, now == LINK))
+            yield sha, subject, rows
 
 
 @contextlib.contextmanager
@@ -51,7 +57,10 @@ def test_rule(repo: Path, sha: str, paths: list[str]):
             folders.update("/".join(parts[:n]) + "/" for n in range(1, len(parts) + 1) if parts[0])
     names = [folder + name for folder in sorted(folders) for name in ("package.json", *_CONFIG_FILES)]
     found = cat_file_batch(repo, [f"{sha}:{n}" for n in names], timeout=60)
-    if found is None:  # git did not answer: not the same as a commit without these files
+    links = found and any(
+        row.startswith(LINK) for row in git(repo, "--literal-pathspecs", "ls-tree", "-z", sha, "--", *(n.split(":", 1)[1] for n in found)).split("\0")
+    )
+    if found is None or links:  # git did not answer, or the settings are behind a link: not the same as having none
         yield None
         return
     with tempfile.TemporaryDirectory() as folder:
@@ -76,17 +85,22 @@ def main() -> None:
         slowest = 0.0
         for sha, subject, changes in commits(repo, args.commits):
             total += 1
-            paths = [(s, p) for s, p in changes if weakened.relevant(p)]
+            paths = [row for row in changes if weakened.relevant(row[1])]
             if not paths or len(paths) > 200:
                 continue
-            want_old = [f"{sha}~1:{p}" for s, p in paths if s != "A"]
-            want_new = [f"{sha}:{p}" for s, p in paths if s != "D"]
+            want_old = [f"{sha}~1:{p}" for s, p, *_ in paths if s != "A"]
+            want_new = [f"{sha}:{p}" for s, p, *_ in paths if s != "D"]
             old = cat_file_batch(repo, want_old, timeout=60)
             new = cat_file_batch(repo, want_new, timeout=60)
             if old is None or new is None or set(old) != set(want_old) or set(new) != set(want_new):
                 unavailable += 1  # a missing object would read as a removed or added file
                 continue
-            with test_rule(repo, sha, [p for _, p in paths]) as is_test:
+            for _, path, was_link, is_link in paths:  # not followed, as in the guard
+                if was_link:
+                    old[f"{sha}~1:{path}"] = b"\0"
+                if is_link:
+                    new[f"{sha}:{path}"] = b"\0"
+            with test_rule(repo, sha, [row[1] for row in paths]) as is_test:
                 if is_test is None:
                     unavailable += 1
                     continue

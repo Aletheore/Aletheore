@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from aletheore.shield.changes import ChangeSet
-from aletheore.shield.gitutil import UNLIMITED, Budget, cat_file_batch, run_git
+from aletheore.shield.gitutil import UNLIMITED, Budget, cat_file_batch, object_sizes, run_git
 
 MAX_FILE_BYTES = 512 * 1024
 MAX_FILES = 300
@@ -166,6 +166,20 @@ def _always_skips(node: ast.AST) -> bool:
     return False
 
 
+_TEST_CLASS = re.compile(r"Test|Mixin|Base")
+_PLAIN_BASES = {"object", "ABC", "Protocol", "NamedTuple", "Enum"}
+
+
+def _may_hold_tests(node: ast.ClassDef, bases_here: set[str]) -> bool:
+    """False for a plain helper class, whose `test_...` methods no runner collects. A class with a base may be a
+    `unittest.TestCase` through it, and one that is used as a base or named like one lends its tests to others."""
+    return (
+        bool(_TEST_CLASS.search(node.name))
+        or node.name in bases_here
+        or any(_leaf(base) not in _PLAIN_BASES for base in node.bases)
+    )
+
+
 def _own_nodes(function: ast.AST):
     """The nodes of a function, without the bodies of functions and classes defined inside it."""
     stack = list(ast.iter_child_nodes(function))
@@ -187,6 +201,7 @@ def _python(text: str, is_test_file: bool) -> FileFacts:
     if not is_test_file:
         return facts
     tree = ast.parse(text)
+    bases_here = {_leaf(base) for node in ast.walk(tree) if isinstance(node, ast.ClassDef) for base in node.bases}
 
     def marks(body: list[ast.stmt]) -> bool:
         for statement in body:
@@ -202,6 +217,8 @@ def _python(text: str, is_test_file: bool) -> FileFacts:
     def visit(body: list[ast.stmt], prefix: str, skipped: bool) -> None:
         for node in body:
             if isinstance(node, ast.ClassDef):
+                if not _may_hold_tests(node, bases_here):
+                    continue
                 here = skipped or marks(node.body) or any(_always_skips(d) for d in node.decorator_list)
                 visit(node.body, f"{prefix}{node.name}.", here)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
@@ -219,7 +236,9 @@ def _python(text: str, is_test_file: bool) -> FileFacts:
                     or isinstance(s, ast.Raise) and s.exc is not None and _leaf(s.exc) == "SkipTest"
                     for s in node.body
                 )
-                source = "\n".join(text_lines[node.lineno : node.end_lineno])
+                first = node.body[0]  # may be on the line of the `def`, whose name is not part of the body
+                start = text_lines[first.lineno - 1].encode()[first.col_offset :].decode("utf-8", "replace")
+                source = "\n".join([start, *text_lines[first.lineno : node.end_lineno]])
                 name = prefix + node.name
                 facts.tests[name] = TestCase(name, asserts, skipped or own, node.name, spread, source)
             elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):  # a test may be defined under if/else, try/except/finally or with
@@ -295,13 +314,14 @@ _ATTRIBUTE = re.compile(rf"[ \t]*(?:@\w[\w.]*(?:{_GROUP}|(?![\w.(]))|#?!?\[[^\[\
 _OPEN_ATTRIBUTE = re.compile(r"[ \t]*(?:@\w|#?\[)")  # one that goes on over the next lines
 _TYPE = re.compile(r"[^\n(={]*\b(?:class|struct|object|record|actor|extension)[ \t]+\w")
 _FUNCTION = r"[^\n(]*?\b(?P<name>\w+)[ \t]*(?:<[^>\n]*>)?[ \t]*\("
+_CALLED = r"(?:(?:\.\w{1,20}){0,2}[ \t]*\(|\.each[ \t]*$)"  # `.each` before a table in backticks, which is blanked
 _RULES = {
     "js": _Rules(
         start=re.compile(r"[ \t]*(?P<marks>(?:it|test|xit|xtest|fit)(?:\.\w+){0,4})[ \t]*(?:\([^()]*\)[ \t]*)?\((?=[ \t]|$)"),
         asserts=re.compile(r"(?<![\w$.])(?:expect\w{0,40}|assert|should|t|sinon)(?:\.\w{1,60}){0,6}[ \t]*\(|\.should\b"),
         skip=re.compile(r"^x|\.(?:skip|todo|fixme|failing|fails)\b"),
-        group_skip=re.compile(r"[ \t]*(?:xdescribe|(?:describe|suite|context|test\.describe)\.(?:skip|fixme))[ \t]*\("),
-        only=re.compile(r"[ \t]*(?:(?:it|test|describe|suite|context|test\.describe)\.only|fit|fdescribe)[ \t]*\("),
+        group_skip=re.compile(r"[ \t]*(?:xdescribe|(?:describe|suite|context|test\.describe)\.(?:skip|fixme))" + _CALLED),
+        only=re.compile(r"[ \t]*(?:(?:it|test|describe|suite|context)(?:\.\w{1,20}){0,2}\.only|fit|fdescribe)" + _CALLED),
     ),
     "go": _Rules(
         start=re.compile(r"func\s+(?:\([^)]*\)\s*)?(?P<name>(?:Test|Fuzz|Example)\w*)\s*\("),
@@ -372,6 +392,15 @@ def _group_end(masked: str, start: int, lang: str, limit: int | None = None) -> 
     return limit
 
 
+def _closes_at(line: str, depth: int) -> int:
+    """The index just after the bracket that brings `depth` open ones down to none."""
+    for match in re.finditer(r"[()\[\]{}]", line):
+        depth += 1 if match.group() in "([{" else -1
+        if depth <= 0:
+            return match.end()
+    return len(line)
+
+
 def _lexed(text: str, lang: str, is_test_file: bool) -> FileFacts:
     if not is_test_file and lang != "rs" and not _MAY_SILENCE.search(text):
         return FileFacts()  # nothing in it could be reported, so do not spend the hook's time on it
@@ -386,15 +415,23 @@ def _lexed(text: str, lang: str, is_test_file: bool) -> FileFacts:
     for line in masked.split("\n"):
         here, position = position, position + len(line) + 1
         line = line[:MAX_LINE]
+        offset = 0
         if open_brackets > 0:  # the rest of an annotation written over several lines
-            attributes = [*attributes[1 - _MAX_ATTRIBUTES :], line]
-            open_brackets += sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
-            continue
+            change = sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+            offset = _closes_at(line, open_brackets)
+            attributes = [*attributes[1 - _MAX_ATTRIBUTES :], line[:offset]]
+            if offset == len(line):  # still open, or nothing after it
+                open_brackets = max(0, open_brackets + change)
+                continue
+            open_brackets = 0  # what it annotates may follow on this line
         if rules.only is not None and rules.only.match(line):
             facts.only += 1
-        if rules.group_skip is not None and here >= group_end and rules.group_skip.match(line):
-            group_end = _group_end(masked, here, lang)
-        offset = 0
+        if rules.group_skip is not None and here >= group_end and (group := rules.group_skip.match(line)):
+            start = here
+            called = group.group().removesuffix("(").rstrip()
+            if called.endswith(".each") and text[here + len(called)] != "`":  # .each(table)(name, body)
+                start = _group_end(masked, here, lang) + 1
+            group_end = _group_end(masked, start, lang)
         if lang not in ("js", "rb"):  # annotations may share the line with what they annotate
             while (found := _ATTRIBUTE.match(line, offset)) and found.end() > offset:
                 attributes = [*attributes[1 - _MAX_ATTRIBUTES :], found.group()]
@@ -461,10 +498,12 @@ def _lexed(text: str, lang: str, is_test_file: bool) -> FileFacts:
 
 _ALLOWED = re.compile(r"^[ \t]*(?:-[ \t]*)?(?:continue-on-error|allow_failure):[ \t]*true\b|\|\|[ \t]*(?:true|:|exit 0)[ \t]*(?:$|[\"')])", re.M)
 _MINIMUM = re.compile(r"(?:--cov-fail-under|--fail-under|\bfail_under)[ \t]{0,20}[= \t][ \t]{0,20}(\d{1,3}(?:\.\d{1,3})?)")
+# What a project or a step is called is no command, whatever it says.
+_PROSE = re.compile(r"[ \t]*(?:-[ \t]*)?[\"']?(?:name|description|summary|title)[\"']?[ \t]*[:=]", re.I)
 
 
 def _config(text: str) -> FileFacts:
-    kept = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(("#", ";")))
+    kept = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(("#", ";")) and not _PROSE.match(line))
     minimums = []
     for line in kept.split("\n"):
         for match in _MINIMUM.finditer(line[:MAX_LINE]):
@@ -567,14 +606,16 @@ def compare(
     before: Mapping[str, bytes],
     after: Mapping[str, bytes],
     is_test: Callable[[str], bool],
-    elsewhere: Callable[[list[str]], set[str]] | None = None,
+    elsewhere: Callable[[list[str]], set[str] | None] | None = None,
     out_of_time: Callable[[], bool] = lambda: False,
     settled: bool = True,
+    gaps: list[str] | None = None,
 ) -> tuple[list[Weakening], list[str]]:
     """(what got weaker, paths that could not be read) between two versions of the changed files.
 
     `before` and `after` map a path to its content; a path in only one of them was added or deleted. `elsewhere` gets the
-    names of tests that look removed and returns those still found in the repository's code. Once `out_of_time()` is true the
+    names of tests that look removed and returns those still found in the repository's code, or None when it cannot tell
+    (then none is called removed). `gaps` receives a sentence for each reason a removed test may have been missed. Once `out_of_time()` is true the
     files that are left count as unreadable. `settled=False` (more edits are coming) leaves out
     removed tests and dropped assertions, since a test being moved looks deleted halfway, and the work for them."""
     unreadable: list[str] = []
@@ -604,6 +645,8 @@ def compare(
     tries = _MAX_BODY_PAIRS
     missing: dict[str, list[TestCase]] = {}
     moved: dict[str, list[tuple[TestCase, TestCase]]] = {}  # new path -> (before, after)
+    renamed: dict[str, list[tuple[TestCase, TestCase]]] = {}  # in the same file, with nothing new in them
+    gaps = [] if gaps is None else gaps
     # An unread file that may hold tests (Rust keeps them in any file) may hold the moved one.
     may_hide = any(is_test(path) or path.endswith(".rs") for path in unreadable)
     for path, facts in old.items():
@@ -623,10 +666,17 @@ def compare(
                     missing.setdefault(path, []).append(case)
             if place is not None:
                 moved.setdefault(place[0], []).append((case, place[1]))
+                if place[0] == path and not _lines(place[1].body) - _lines(case.body):  # else rewritten, not renamed
+                    renamed.setdefault(path, []).append((case, place[1]))
+    if tries <= 0:
+        gaps.append("too many tests changed at once, so some removed tests may not be listed")
     if may_hide:
         missing = {}
     titles = sorted({case.title for cases in missing.values() for case in cases})
     still_there = elsewhere(titles) if titles and elsewhere is not None else set()
+    if still_there is None:
+        gaps.append("git did not answer, so removed tests were not checked")
+        still_there = set(titles)
     for path in old:
         first, second = old[path], new[path]
         gone = [case.name for case in missing.get(path, ()) if case.title not in still_there]
@@ -645,10 +695,11 @@ def compare(
         total_after = sum(c.asserts for c in second.tests.values())
         if settled and total_after < total_before:
             fewer = [
-                (was, now) for was, now in both
+                (was, now) for was, now in [*both, *renamed.get(path, ())]
                 if now.asserts < was.asserts and now.spread <= was.spread and not now.skipped
             ]  # fmt: skip
             if fewer:
+                fewer = list({now.name: (was, now) for was, now in reversed(fewer)}.values())[::-1]  # each test once
                 shown = [f"{now.name} ({was.asserts} to {now.asserts})" for was, now in fewer]
                 noun = "test has" if len(fewer) == 1 else "tests have"
                 found.append(
@@ -691,11 +742,13 @@ def check_change(
     skipped = [] if len(paths) <= MAX_FILES else [f"{len(paths) - MAX_FILES} changed files not checked for weakened tests"]
     paths = paths[:MAX_FILES]
     new_files = set(change.untracked)
-    before = cat_file_batch(
-        repo, [f"{change.base_commit}:{p}" for p in paths if p not in new_files], timeout=budget.timeout(5.0)
-    )
-    if before is None:
+    wanted = [f"{change.base_commit}:{p}" for p in paths if p not in new_files]
+    sizes = object_sizes(repo, wanted, timeout=budget.timeout(5.0))
+    small = [name for name in wanted if sizes and sizes.get(name, 0) <= MAX_FILE_BYTES]
+    before = None if sizes is None else cat_file_batch(repo, small, timeout=budget.timeout(5.0))
+    if sizes is None or before is None:
         return [], ["weakened-test check: git did not answer"]
+    before.update({name: b"\0" for name, size in sizes.items() if size > MAX_FILE_BYTES})  # too large to read
     after: dict[str, bytes] = {}
     for path in paths:
         if path in change.deleted:
@@ -714,9 +767,10 @@ def check_change(
     from aletheore.tests_for import collected_test_rule
 
     is_test = collected_test_rule(repo)
+    gaps: list[str] = []
     found, unreadable = compare(
         {name.split(":", 1)[1]: content for name, content in before.items()}, after, is_test,
-        lambda names: find_names(repo, names, budget=budget), budget.spent, settled,
+        lambda names: find_names(repo, names, budget=budget), budget.spent, settled, gaps,
     )  # fmt: skip
     if skipped:  # a test may have moved to a file that was not read
         found = [f for f in found if f.kind != "removed"]
@@ -725,6 +779,8 @@ def check_change(
         skipped.append("time budget reached; weakened-test check may be incomplete")
     elif tests_unread:
         skipped.append(f"{len(tests_unread)} test file(s) could not be read, so removed tests were not checked")
+    if not budget.spent():
+        skipped.extend(gaps)
     if others := len(unreadable) - len(tests_unread):
         skipped.append(f"{others} other file(s) could not be read, so silenced checks and settings in them were not checked")
     return found, skipped
@@ -733,12 +789,12 @@ def check_change(
 _CODE_GLOBS = tuple(f"*{suffix}" for suffix in _LANG)
 
 
-def find_names(repo: Path, names: list[str], *, rev: str | None = None, budget: Budget = UNLIMITED) -> set[str]:
-    """Which of `names` are still written in the repository's code (the working tree, or `rev`). When git does not
-    answer, all of them: a test is only called removed when that was checked."""
+def find_names(repo: Path, names: list[str], *, rev: str | None = None, budget: Budget = UNLIMITED) -> set[str] | None:
+    """Which of `names` are still written in the repository's code (the working tree, or `rev`); None when git does not
+    answer or there is no time to ask."""
     names = [n for n in names if n and "\n" not in n]
     if budget.spent():
-        return set(names)
+        return None
     patterns = [part for name in names for part in ("-e", name)]
     where = [rev] if rev else ["--untracked"]
     done = run_git(
@@ -746,5 +802,5 @@ def find_names(repo: Path, names: list[str], *, rev: str | None = None, budget: 
         timeout=budget.timeout(5.0),
     )  # fmt: skip
     if done.returncode not in (0, 1):  # 1: nothing found
-        return set(names)
+        return None
     return set(done.stdout.decode("utf-8", "replace").splitlines())

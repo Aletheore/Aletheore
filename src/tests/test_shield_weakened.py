@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from aletheore.shield import guard, weakened
+from aletheore.shield.changes import compute as _change
 from aletheore.tests_for import _is_test_path
 
 
@@ -411,3 +412,84 @@ def test_pairing_moved_tests_stops_when_the_time_is_up():
     other = weakened.TestCase("B.test_x", 1, True, "test_x", 0, "assert 2")
     assert weakened._same_title(case, [("b.py", other), ("c.py", case)], lambda: True) is None
     assert weakened._same_title(case, [("b.py", other), ("c.py", case)], lambda: False) == ("c.py", case)
+
+
+def test_a_plain_helper_class_holds_no_tests():
+    keep = "\n\ndef test_real():\n    assert real()\n"
+    method = "    def test_x(self):\n        assert first(self)\n"
+    gone = lambda head, rest="": kinds({"tests/test_a.py": f"{head}\n{method}{rest}{keep}"}, {"tests/test_a.py": keep})  # noqa: E731
+    assert gone("class Helper:") == gone("class Helper(object):") == []
+    for head in ("class TestIt:", "class It(unittest.TestCase):", "class It(OurCase):", "class ItMixin:"):
+        assert gone(head) == ["removed"], head
+    assert gone("class Shared:", "\n\nclass Real(Shared, TestCase):\n    pass\n") == ["removed"]
+
+
+def test_a_body_on_the_line_of_the_def_is_compared():
+    one = {"tests/test_a.py": "def test_alpha(): assert first()\n"}
+    assert kinds(one, {"tests/test_a.py": "def test_beta(): assert second()\n"}) == ["removed"]
+    assert kinds(one, {"tests/test_a.py": "def test_beta(): assert first()\n"}) == []
+
+
+@pytest.mark.parametrize("call", ["test.only.each([1, 2])(", "test.only.each`\n  a\n  ${1}\n`(", "test.concurrent.only(", "describe.only.each([1])("])
+def test_only_in_a_chain(call):
+    other = 'test("b", () => {\n  expect(2).toBe(2);\n});\n'
+    after = f'{call}"a", () => {{\n  expect(1).toBe(1);\n}});\n'
+    assert "only" in kinds({"src/a.test.ts": other}, {"src/a.test.ts": other + after})
+
+
+@pytest.mark.parametrize("table", ["([1, 2])", "`a ${1}`"])
+def test_a_skipped_group_with_a_table(table):
+    text = f'describe.each{table}("m", () => {{\n  it("adds", () => {{\n    expect(1).toBe(1);\n  }});\n}});\nit("b", () => {{\n  expect(2).toBe(2);\n}});\n'
+    found, _ = compare({"src/a.test.ts": text}, {"src/a.test.ts": text.replace("describe.each", "describe.skip.each")})
+    assert [(f.kind, f.names) for f in found] == [("skipped", ("adds",))]
+
+
+def test_a_declaration_on_the_line_that_closes_its_annotation():
+    body = " public void Adds()\n  {\n    Assert.Equal(1, 1);\n  }\n}\n"
+    before = {"Tests/ATests.cs": "class ATests {\n  [Fact]" + body}
+    after = {"Tests/ATests.cs": 'class ATests {\n  [Fact(\n    Skip = "later"\n  )]' + body}
+    assert kinds(before, after) == ["skipped"]
+    assert kinds(after, before) == []
+
+
+def test_a_description_is_no_command():
+    text = '[project]\nname = "x"\ndescription = "Explains shells"\n'
+    assert kinds({"pyproject.toml": text}, {"pyproject.toml": text.replace("shells", "|| true")}) == []
+    step = "    - name: Tests\n      run: pytest\n"
+    ci = ".github/workflows/ci.yml"
+    assert kinds({ci: step}, {ci: step.replace("Tests", "Tests || true")}) == []
+    assert kinds({ci: step}, {ci: step.replace("pytest", "pytest || true")}) == ["ci"]
+
+
+def test_reaching_the_pairing_limit_is_said(monkeypatch):
+    monkeypatch.setattr(weakened, "_MAX_BODY_PAIRS", 1)
+    suite = lambda word: "".join(f"def test_{word}_{i}():\n    assert {word}({i})\n\n\n" for i in range(3)).encode()
+    gaps: list[str] = []
+    found, _ = weakened.compare({"tests/test_a.py": suite("old")}, {"tests/test_a.py": suite("new")}, _is_test_path, gaps=gaps)
+    assert found == [] and len(gaps) == 1 and "too many tests" in gaps[0]
+
+
+def test_a_failed_name_lookup_is_said(repo, monkeypatch):
+    (repo / "tests" / "test_a.py").unlink()
+    assert [f.kind for f in weakened.check_change(repo, _change(repo))[0]] == ["removed"]
+    monkeypatch.setattr(weakened, "find_names", lambda *_, **__: None)
+    found, notes = weakened.check_change(repo, _change(repo))
+    assert found == [] and any("git did not answer" in note for note in notes)
+
+
+def test_a_renamed_test_that_lost_an_assertion():
+    before = "def test_total():\n    a = 1\n    b = 2\n    c = total(a, b)\n    assert c == 3\n    assert c > 0\n"
+    after = before.replace("test_total", "test_sum").replace("    assert c > 0\n", "")
+    assert kinds({"tests/test_a.py": before}, {"tests/test_a.py": after}) == ["assertions"]
+    rewritten = after.replace("assert c == 3", "assert c.value == 3")
+    assert kinds({"tests/test_a.py": before}, {"tests/test_a.py": rewritten}) == []
+
+
+def test_a_large_base_file_is_not_loaded(repo, monkeypatch):
+    monkeypatch.setattr(weakened, "MAX_FILE_BYTES", 10)
+    asked = []
+    real = weakened.cat_file_batch
+    monkeypatch.setattr(weakened, "cat_file_batch", lambda r, names, **k: asked.extend(names) or real(r, names, **k))
+    (repo / "tests" / "test_a.py").unlink()
+    found, notes = weakened.check_change(repo, _change(repo))
+    assert asked == [] and found == [] and any("could not be read" in note for note in notes)
