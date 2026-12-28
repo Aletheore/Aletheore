@@ -689,7 +689,13 @@ tracked and untracked files minus ignored files, secret-looking files (such as `
 `.env.sample`, `.env.template` and source code such as `credentials.py` are kept), Shield's own
 folder and files over the size caps. Receipts are Markdown files in `.aletheore/shield/receipts/`.
 
-**What the guard checks.** New dependencies from manifest additions and new imports (PyPI and npm
+**What the guard checks.** Weakened checks: a test removed (its name is nowhere else in the code, and no
+changed file holds much the same test), a test that ran and is now always skipped, `.only`, a test with fewer
+assertions, more comments that silence a type checker, linter or coverage tool, more CI steps allowed to
+fail, and a lower coverage minimum. Python, JavaScript/TypeScript, Go, Rust, Java, Kotlin, C#, Ruby, PHP
+and Swift; no scan is needed. The agent is told about skips, `.only`, silenced checks and CI changes right
+after the edit; removed tests and dropped assertions wait for turn end, commit and `shield check`, because
+a test being moved looks removed halfway. New dependencies from manifest additions and new imports (PyPI and npm
 only; each is checked for existence, age and a near match to a popular package); files that import
 the changed files and candidate tests; changed function signatures, stated per file that imports the
 module; and new secret and import-cycle findings against the session's base evidence. Vulnerability and
@@ -731,6 +737,9 @@ The setup screen prints the active network plan.
   also shows the name does not exist or is recent. The line says whether the registry was not asked or
   the lookup failed.
 - Only PyPI and npm are checked; other ecosystems are reported as not checked.
+- A weakened check is a fact, not an accusation: removing a feature removes its tests. A test replaced by a
+  different one is reported as removed. Conditional skips (`skipif`) are not reported, assertions made in a
+  helper are not counted, and the change is compared with `HEAD`, so what was already committed is not seen.
 - JS/TS imports are read with the tree-sitter TSX parser. A file it cannot parse within 1 s (hostile or
   badly broken text) is listed as not checked. Git-ignored registry configs (`.npmrc`, `pip.conf`, ...)
   are read too, so a private registry is respected even when its config is not committed.

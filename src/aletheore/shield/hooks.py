@@ -418,11 +418,11 @@ def _pre_edit(payload: dict | None) -> Output | None:
     return warning
 
 
-def _guard_report(repo: _Repo, session_id: str, *, budget_s: float, lookups: bool | None):
+def _guard_report(repo: _Repo, session_id: str, *, budget_s: float, lookups: bool | None, settled: bool = True):
     from aletheore.shield import guard, guard_evidence
 
     base = guard_evidence.load_base_evidence(repo.top, session_id) if session_id else None
-    return guard.run_guard(repo.top, budget_s=budget_s, base_evidence=base, lookups=lookups)
+    return guard.run_guard(repo.top, budget_s=budget_s, base_evidence=base, lookups=lookups, settled=settled)
 
 
 def _dedupe(path: Path, key: str, digest: str) -> Said | None:
@@ -443,7 +443,7 @@ def _post_edit(payload: dict | None) -> Output | None:
 
     session_id = _session_id(payload)
     # Registry lookups never run per edit (spec budgets): they belong to turn-end and pre-commit.
-    report = _guard_report(repo, session_id, budget_s=POST_EDIT_BUDGET_S, lookups=False)
+    report = _guard_report(repo, session_id, budget_s=POST_EDIT_BUDGET_S, lookups=False, settled=False)
     findings = render_report(GuardReport(report.findings, ()), max_lines=GUARD_MAX_LINES)
     # The hash covers the findings only: "not checked" reasons vary with timing and evidence age, and a change
     # in them alone is not worth interrupting the agent for.

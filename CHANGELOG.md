@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Shield reports when a change weakens the checks that judge it: tests removed or now always skipped, `.only`, tests with fewer assertions, new comments that silence a type checker, linter or coverage tool, CI steps allowed to fail and a lower coverage minimum. It covers ten languages, needs no scan and calls no model. See `benchmarks/weakened-checks/`.
+
 ## 0.20.2 - 2026-12-28
 
 - Fixed: `tree-sitter-swift` is held below 0.7.5, with which the code graph missed calls to a Swift method named `each`.
