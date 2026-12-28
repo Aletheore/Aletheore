@@ -39,15 +39,23 @@ _NATIVE_ARCHIVE_TOOL = "aletheore_archive_slip"
 _JAVA_MEMBER_PATH = re.compile(
     r"\b(?:File|Path)\s+(?P<path>[A-Za-z_]\w*)\s*=\s*"
     r"(?:new\s+File|Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(\s*"
-    r"(?P<root>[A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s*\.\s*getName\s*\(\s*\)"
+    r"(?P<root>[A-Za-z_]\w*)\s*,\s*(?P<entry>[A-Za-z_]\w*(?:\s*\.\s*getName\s*\(\s*\))?)"
 )
 _JAVA_RESOLVED_MEMBER_PATH = re.compile(
     r"\bPath\s+(?P<path>[A-Za-z_]\w*)\s*=\s*(?P<root>[A-Za-z_]\w*)\s*\.\s*resolve\s*\(\s*"
-    r"[A-Za-z_]\w*\s*\.\s*getName\s*\(\s*\)\s*\)"
+    r"(?P<entry>[A-Za-z_]\w*(?:\s*\.\s*getName\s*\(\s*\))?)\s*\)"
 )
 _JAVA_WRITE_CALL = re.compile(
     r"(?:new\s+FileOutputStream|Files\s*\.\s*(?:copy|newOutputStream|write))\s*\("
     r"(?:[^,;]*,\s*)?(?P<path>[A-Za-z_]\w*)(?:\s*\.\s*toPath\s*\(\s*\))?"
+)
+_JAVA_MEMBER_NAME_ALIAS = re.compile(
+    r"\bString\s+(?P<alias>[A-Za-z_]\w*)\s*=\s*(?P<member>[A-Za-z_]\w*)\s*\.\s*getName\s*\(\s*\)"
+)
+_JAVA_CREATE_FILE_CALL = re.compile(r"\b(?P<path>[A-Za-z_]\w*)\s*\.\s*createNewFile\s*\(")
+_JAVA_FILE_UTILS_COPY = re.compile(
+    r"\b[A-Za-z_][\w.]*FileUtils\s*\.\s*(?:copy|copyFile)\s*\([^;]*,\s*"
+    r"(?P<path>[A-Za-z_]\w*)\b"
 )
 
 
@@ -547,7 +555,7 @@ def _java_contained(body: str, target: str, root: str) -> bool:
     root_canonical = rf"{re.escape(root)}\s*\.\s*getCanonicalPath\s*\(\s*\)"
     check = rf"{target_canonical}\s*\.\s*startsWith\s*\(\s*{root_canonical}\s*\+\s*File\s*\.\s*separator\s*\)"
     positive = re.search(rf"if\s*\(\s*{check}\s*\)\s*\{{(?P<body>[^{{}}]*)\}}", body)
-    if positive and _JAVA_WRITE_CALL.search(positive.group("body")):
+    if positive and any(path == target for path, _match in _java_write_calls(positive.group("body"))):
         return True
     rejecting = re.search(
         rf"if\s*\(\s*!\s*{check}\s*\)\s*"
@@ -555,8 +563,19 @@ def _java_contained(body: str, target: str, root: str) -> bool:
         body,
     )
     return rejecting is not None and any(
-        match.group("path") == target for match in _JAVA_WRITE_CALL.finditer(body, rejecting.end())
+        path == target and match.start() >= rejecting.end()
+        for path, match in _java_write_calls(body)
     )
+
+
+def _java_write_calls(body: str) -> list[tuple[str, re.Match[str]]]:
+    """Return path-bearing Java filesystem writes, including wrapped copies."""
+    matches = [
+        (match.group("path"), match)
+        for pattern in (_JAVA_WRITE_CALL, _JAVA_CREATE_FILE_CALL, _JAVA_FILE_UTILS_COPY)
+        for match in pattern.finditer(body)
+    ]
+    return sorted(matches, key=lambda item: item[1].start())
 
 
 def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
@@ -599,16 +618,28 @@ def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | Non
         body = _js_node_text(body_node, source)
         if member is None and not any(marker in body for marker in ("nextElement", "getNextEntry", "ZipEntry")):
             continue
+        member_names = {member} if member is not None else set()
+        if member is not None:
+            member_names.update(
+                match.group("alias") for match in _JAVA_MEMBER_NAME_ALIAS.finditer(body)
+                if match.group("member") == member
+            )
         assignments = [*_JAVA_MEMBER_PATH.finditer(body), *_JAVA_RESOLVED_MEMBER_PATH.finditer(body)]
         for assignment in assignments:
             target, root = assignment.group("path"), assignment.group("root")
-            if member is not None and not re.search(rf"\b{re.escape(member)}\s*\.\s*getName\s*\(", assignment.group(0)):
+            entry_expression = assignment.group("entry").strip()
+            entry_receiver = re.match(r"([A-Za-z_]\w*)", entry_expression)
+            if member is not None and not (
+                re.search(rf"\b{re.escape(member)}\s*\.\s*getName\s*\(", entry_expression)
+                or (entry_receiver is not None and entry_receiver.group(1) in member_names)
+            ):
                 continue
-            if not any(match.group("path") == target for match in _JAVA_WRITE_CALL.finditer(body)):
+            writes = _java_write_calls(body)
+            if not any(path_name == target for path_name, _match in writes):
                 continue
             if _java_contained(body, target, root):
                 continue
-            write = next((match for match in _JAVA_WRITE_CALL.finditer(body) if match.group("path") == target), None)
+            write = next((match for path_name, match in writes if path_name == target), None)
             if write is None:
                 continue
             line = source[:body_node.start_byte].count(b"\n") + 1 + body[:write.start()].count("\n")

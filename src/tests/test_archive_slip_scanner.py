@@ -160,6 +160,7 @@ def test_native_archive_slip_scanner_matches_existing_four_language_corpus():
         ("go.go", 3),
         ("go.go", 18),
         ("java.java", 3),
+        ("java.java", 20),
         ("javascript.js", 7),
         ("javascript.js", 30),
         ("python.py", 7),

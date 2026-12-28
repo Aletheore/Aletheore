@@ -83,6 +83,26 @@ rules:
       - pattern: new FileOutputStream(...)
       - pattern: Files.copy(..., ...)
       - pattern: Files.write(..., ...)
+      # Some extractors create the destination before copying through a
+      # library/helper API. Track the path-bearing receiver or argument so
+      # entry names passed through `new File(root, entryName)` still reach a
+      # write sink even when the copy is wrapped by FileUtils.
+      - patterns:
+          - pattern: $FILE.createNewFile()
+          - focus-metavariable: $FILE
+      - patterns:
+          - pattern-either:
+              - pattern: $UTIL.forceMkdir($PATH)
+              - pattern: $UTIL.forceMkdirParent($PATH)
+              - pattern: $UTIL.copy(..., $PATH)
+              - pattern: $UTIL.copyFile(..., $PATH)
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern: $HELPER(..., $PATH)
+          - metavariable-regex:
+              metavariable: $HELPER
+              regex: '^(?:transformIntoFile|writeEntry|writeArchiveEntry)$'
+          - focus-metavariable: $PATH
 
   # Zip4j 1.x passes archive metadata into a separate extractor, so the
   # member-name source and filesystem sink are separated by a helper boundary
