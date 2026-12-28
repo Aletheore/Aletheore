@@ -568,10 +568,11 @@ def test_main_unknown_command_still_errors():
     assert result.exit_code != 0
 
 
-def test_mcp_client_configs_cover_the_eight_json_targets():
+def test_mcp_client_configs_cover_all_json_targets():
     assert set(_MCP_CLIENT_CONFIGS.keys()) == {
         "claude-code",
         "cursor",
+        "trae",
         "vscode",
         "kiro",
         "opencode",
@@ -972,6 +973,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert (tmp_path / ".mcp.json").exists()
     assert (tmp_path / ".cursor" / "mcp.json").exists()
+    assert (tmp_path / ".trae" / "mcp.json").exists()
     assert (tmp_path / ".vscode" / "mcp.json").exists()
     assert (tmp_path / ".kiro" / "settings" / "mcp.json").exists()
     assert (tmp_path / "opencode.json").exists()
@@ -1272,6 +1274,54 @@ def test_mcp_install_refuses_a_symlinked_roo_config_file(tmp_path):
     symlink_or_skip(repo / ".roo" / "mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "roo"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
+
+
+def test_mcp_install_writes_trae_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "trae"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".trae" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per Trae's docs
+    # (https://docs.trae.ai/ide/add-mcp-servers).
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_trae_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    trae_dir = install_target / ".trae"
+    trae_dir.mkdir(parents=True)
+    config_path = trae_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "trae"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_trae_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".trae").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".trae" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "trae"])
 
     assert result.exit_code == 1
     assert "escapes the repo" in result.stdout
