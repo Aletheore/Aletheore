@@ -9259,8 +9259,10 @@ The Python unsafe-deserialization rule now recognizes `recv_pyobj()`, which
 uses pickle to reconstruct the received object, including awaited calls and
 indexed receiver expressions. `recv_json()` and raw `recv()` remain quiet
 controls. On the cached affected LMDeploy snapshot for GHSA-2vh9-42vm-xmv2,
-the exact rule replay changed from zero to one finding at
-`engine_conn.py:79`, with no errors or skipped rules. This remains a
+the whole-repository replay changed from five to six findings: the advisory's
+`engine_conn.py:79` `recv_pyobj()` sink is the only added candidate; five
+pre-existing `pickle.loads()` candidates remain unconfirmed in this replay.
+Semgrep scanned 743 targets, with no errors or skipped rules. This remains a
 MEDIUM-confidence dangerous-API finding; the scan alone does not prove that a
 matching socket is reachable from an attacker. The replay and limitations are
 recorded in
