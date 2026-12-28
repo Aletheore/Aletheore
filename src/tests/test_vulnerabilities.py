@@ -387,6 +387,63 @@ def test_parse_go_pins_version_specific_replace_only_applies_to_that_version(tmp
     assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.2.0", "Go")]
 
 
+
+def test_parse_go_pins_comments_do_not_keep_block_open(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\tgolang.org/x/net v0.1.0 // indirect\n"
+        ") // end of requires\n\n"
+        "replace (\n"
+        "\tgolang.org/x/net => golang.org/x/net v0.20.0 // pinned for CVE fix\n"
+        ") // note\n\n"
+        "require github.com/gin-gonic/gin v1.9.0 // later dependency\n"
+    )
+
+    assert _parse_go_pins(repo) == [
+        ("golang.org/x/net", "v0.20.0", "Go"),
+        ("github.com/gin-gonic/gin", "v1.9.0", "Go"),
+    ]
+
+
+def test_parse_go_pins_decodes_quoted_tokens(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        'require "golang.org/x/net" "v0.1.0"\n\n'
+        'replace "golang.org/x/net" => "example.com/fork/net" "v0.20.0"\n'
+    )
+
+    assert _parse_go_pins(repo) == [("example.com/fork/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_replace_spacing_variants(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require(\n"
+        "\tgolang.org/x/net\tv0.1.0\n"
+        "\tgithub.com/gin-gonic/gin v1.9.0\n"
+        ")\n\n"
+        "replace\tgolang.org/x/net=>golang.org/x/net\tv0.20.0\n"
+        "replace(\n"
+        "\tgithub.com/gin-gonic/gin=>../gin\n"
+        ")\n"
+    )
+
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+
 def test_check_vulnerabilities_includes_go_pins(tmp_path):
     from aletheore.vulnerabilities import check_vulnerabilities
 

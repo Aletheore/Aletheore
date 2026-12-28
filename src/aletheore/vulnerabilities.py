@@ -1,3 +1,4 @@
+import ast
 import json
 import math
 import re
@@ -673,6 +674,79 @@ def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _strip_go_mod_comments(text: str) -> str:
+    """Remove // and /* */ comments, leaving quoted strings untouched.
+
+    A comment must not be read as syntax: ``) // note`` still closes a
+    block, and a trailing ``// indirect`` is not a token. A ``//`` inside
+    a quoted path is part of that path, not a comment.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in ('"', "`"):
+            quote = char
+            out.append(char)
+            i += 1
+            while i < len(text):
+                out.append(text[i])
+                if quote == '"' and text[i] == "\\" and i + 1 < len(text):
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if text[i - 1] == quote:
+                    break
+        elif text.startswith("//", i):
+            while i < len(text) and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            segment = text[i:] if end == -1 else text[i:end + 2]
+            out.append("\n" * segment.count("\n"))
+            i = len(text) if end == -1 else end + 2
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
+_GO_MOD_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`|=>|\(|\)|[^\s()]+')
+
+
+def _decode_go_mod_token(token: str) -> str:
+    """Decode a quoted go.mod token; bare tokens pass through unchanged."""
+    if len(token) >= 2 and token[0] == token[-1] == "`":
+        return token[1:-1]
+    if len(token) >= 2 and token[0] == token[-1] == '"':
+        try:
+            # Go and Python string escapes agree for the sequences that
+            # can appear in a module path or version (\\, \", \x.., \u....).
+            decoded = ast.literal_eval(token)
+            return decoded if isinstance(decoded, str) else token[1:-1]
+        except (SyntaxError, ValueError):
+            return token[1:-1]
+    return token
+
+
+def _go_mod_tokens(line: str) -> list[str]:
+    # Tokenising (rather than splitting on literal "replace " / "=>")
+    # makes spacing irrelevant: tabs, "replace(", and "a=>b" all parse.
+    # "=>" attached to a quoted token still splits, since the quoted
+    # alternative is tried first and stops at the closing quote.
+    tokens = []
+    for raw in _GO_MOD_TOKEN_RE.findall(line):
+        # A bare token may still carry an attached arrow, e.g. a=>b.
+        parts = raw.split("=>") if not raw.startswith(('"', "`")) else [raw]
+        for index, part in enumerate(parts):
+            if index:
+                tokens.append("=>")
+            if part:
+                tokens.append(_decode_go_mod_token(part))
+    return tokens
+
+
 def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     go_mod = repo_path / "go.mod"
     if not go_mod.exists():
@@ -684,50 +758,69 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # module; a value of None means the replacement is a local path, which
     # has no published version to check and is left out.
     replaces: dict[tuple[str, str | None], tuple[str, str] | None] = {}
-    in_require_block = False
-    in_replace_block = False
-    for line in go_mod.read_text(encoding="utf-8", errors="ignore").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("require ("):
-            in_require_block = True
-            continue
-        if stripped.startswith("replace ("):
-            in_replace_block = True
-            continue
-        if (in_require_block or in_replace_block) and stripped == ")":
-            in_require_block = False
-            in_replace_block = False
-            continue
-        if in_replace_block:
-            replace_parts = stripped.split()
-        elif stripped.startswith("replace "):
-            replace_parts = stripped[len("replace "):].split()
+    block: str | None = None  # "require", "replace", or None
+
+    def record_replace(parts: list[str]) -> None:
+        if "=>" not in parts:
+            return
+        arrow = parts.index("=>")
+        old, new = parts[:arrow], parts[arrow + 1:]
+        if len(old) not in (1, 2) or not new:
+            return
+        # `replace module v1.2.3 => ...` applies only to that
+        # one version; without a version it applies to all.
+        old_version = old[1] if len(old) == 2 else None
+        if len(new) >= 2 and new[1].startswith("v"):
+            replaces[(old[0], old_version)] = (new[0], new[1])
         else:
-            replace_parts = None
-        if replace_parts is not None:
-            if "=>" in replace_parts:
-                arrow = replace_parts.index("=>")
-                old, new = replace_parts[:arrow], replace_parts[arrow + 1:]
-                if len(old) in (1, 2) and new:
-                    # `replace module v1.2.3 => ...` applies only to that
-                    # one version; without a version it applies to all.
-                    old_version = old[1] if len(old) == 2 else None
-                    if len(new) >= 2 and new[1].startswith("v"):
-                        replaces[(old[0].strip('"'), old_version)] = (
-                            new[0].strip('"'),
-                            new[1],
-                        )
-                    else:
-                        replaces[(old[0].strip('"'), old_version)] = None
-            continue
-        if in_require_block:
-            parts = stripped.split()
-        elif stripped.startswith("require "):
-            parts = stripped[len("require "):].split()
-        else:
-            continue
+            replaces[(old[0], old_version)] = None
+
+    def record_require(parts: list[str]) -> None:
         if len(parts) >= 2 and parts[1].startswith("v"):
             pins.append((parts[0], parts[1], "Go"))
+
+    text = _strip_go_mod_comments(
+        go_mod.read_text(encoding="utf-8", errors="ignore")
+    )
+    for line in text.splitlines():
+        tokens = _go_mod_tokens(line)
+        if not tokens:
+            continue
+        if block is not None:
+            if tokens[0] == ")":
+                block = None
+                continue
+            # An entry may carry the closing paren on the same line.
+            closes = tokens[-1] == ")"
+            entry = tokens[:-1] if closes else tokens
+            if block == "replace":
+                record_replace(entry)
+            else:
+                record_require(entry)
+            if closes:
+                block = None
+            continue
+        if tokens[0] not in ("require", "replace"):
+            continue
+        directive, rest = tokens[0], tokens[1:]
+        if rest[:1] == ["("]:
+            block = directive
+            rest = rest[1:]
+            if not rest:
+                continue
+            closes = rest[-1] == ")"
+            entry = rest[:-1] if closes else rest
+            if entry:
+                if directive == "replace":
+                    record_replace(entry)
+                else:
+                    record_require(entry)
+            if closes:
+                block = None
+        elif directive == "replace":
+            record_replace(rest)
+        else:
+            record_require(rest)
     resolved = []
     for name, version, ecosystem in pins:
         # A version-specific replace wins over a blanket one for the module.
@@ -739,7 +832,6 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if replacement is not None:
             resolved.append((replacement[0], replacement[1], ecosystem))
     return resolved
-
 
 _CRATES_IO_SOURCES = frozenset({
     "registry+https://github.com/rust-lang/crates.io-index",
