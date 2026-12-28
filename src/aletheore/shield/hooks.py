@@ -7,7 +7,9 @@ Events, and what each one does:
   older than 7 days) at most once an hour per session. Prints nothing.
 - `post-edit` (PostToolUse, Edit|MultiEdit|Write): run the guard without registry lookups and, only when it has
   findings whose text differs from the last findings this session was given after an edit, hand them to the
-  agent as `hookSpecificOutput.additionalContext` (the shape the hook-contract spike verified).
+  agent as `hookSpecificOutput.additionalContext` (the shape the hook-contract spike verified). The first edit of
+  a session in a repository with tests also gets one line naming `aletheore baseline`: agents do not look for
+  commands on their own, and otherwise call failures pre-existing unchecked or rebuild the comparison by hand.
 - `turn-end` (Stop): in a session that edited, run the guard with registry lookups and show text that differs
   from the last turn-end text to the user as `systemMessage`. Never `decision: block`; silent when
   `stop_hook_active` is true.
@@ -88,6 +90,9 @@ SETUP_RECORD_NAME = "setup-record.json"  # setup.RECORD_NAME
 # A post-edit guard runs without registry lookups by design, so saying so to the agent on every edit is noise.
 _POST_EDIT_DROPPED_REASON = "registry lookups are off"
 _GIT_PROBE_TIMEOUT_S = 2.0
+BASELINE_HINT = (
+    "To tell test failures this change caused from ones that were there before: aletheore baseline -- <test command>"
+)
 _EDIT_TOOLS = frozenset({"Edit", "MultiEdit", "Write"})
 
 _now = time.time
@@ -433,6 +438,27 @@ def _dedupe(path: Path, key: str, digest: str) -> Said | None:
     return Said(path, key, digest)
 
 
+def _has_tests(repo: _Repo) -> bool:
+    from aletheore.shield.gitutil import run_git
+
+    # Folder and file names only: loading the full test-path rules would cost this hook more than the hint is worth.
+    listed = run_git(
+        repo.top, "ls-files", "-z", "--", ":(icase,glob)**/*test*", ":(icase,glob)**/*test*/**", ":(icase,glob)**/*_spec.rb",
+        ":(glob)**/*.spec.*", timeout=_GIT_PROBE_TIMEOUT_S,
+    )  # fmt: skip
+    return bool(listed.stdout)
+
+
+def _baseline_hint(repo: _Repo, path: Path) -> str:
+    """The pointer to `aletheore baseline`, once per session. Marked as given before it is written: a hint is not
+    worth saying twice."""
+    if _load_state(path).get("baseline_hint"):
+        return ""
+    if not _update_state(path, {"baseline_hint": True}):
+        return ""
+    return BASELINE_HINT if _has_tests(repo) else ""
+
+
 def _post_edit(payload: dict | None) -> Output | None:
     if payload is None:
         return None
@@ -442,16 +468,23 @@ def _post_edit(payload: dict | None) -> Output | None:
     from aletheore.shield.guard import GuardReport, render_report
 
     session_id = _session_id(payload)
+    state_path = _state_path(repo, session_id)
+    hint = _baseline_hint(repo, state_path)
     # Registry lookups never run per edit (spec budgets): they belong to turn-end and pre-commit.
     report = _guard_report(repo, session_id, budget_s=POST_EDIT_BUDGET_S, lookups=False, settled=False)
     findings = render_report(GuardReport(report.findings, ()), max_lines=GUARD_MAX_LINES)
     # The hash covers the findings only: "not checked" reasons vary with timing and evidence age, and a change
     # in them alone is not worth interrupting the agent for.
-    said = _dedupe(_state_path(repo, session_id), "last_edit_sha", _sha(findings) if findings else "")
+    said = _dedupe(state_path, "last_edit_sha", _sha(findings) if findings else "")
     if not findings or said is None:
+        if hint:
+            output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": hint}}
+            return Output(json.dumps(output), "", said)
         return Output(commit=said)
     reasons = tuple(r for r in report.not_checked if not r.startswith(_POST_EDIT_DROPPED_REASON))
     text = render_report(GuardReport(report.findings, reasons), max_lines=GUARD_MAX_LINES)
+    if hint:
+        text += "\n" + hint
     return Output(json.dumps(agent_output("post-edit", text)), "", said)
 
 

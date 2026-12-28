@@ -1134,3 +1134,27 @@ def test_the_hourly_prune_is_claimed_in_a_fresh_state_folder(tmp_path):
     claimed = shield_hooks._claim_prune(folder / "hook-s1.json")
     assert claimed is not None and folder.is_dir()
     assert shield_hooks._claim_prune(folder / "hook-s1.json") is None  # not due again within the hour
+
+
+def test_the_baseline_pointer_is_given_once_per_session_and_only_with_tests(tmp_path):
+    import io
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    def edit(session):
+        out = io.StringIO()
+        payload = {"session_id": session, "cwd": str(repo), "tool_name": "Edit", "tool_input": {"file_path": str(repo / "a.py")}}
+        assert hooks.main(["post-edit"], stdin=io.StringIO(json.dumps(payload)), stdout=out, stderr=io.StringIO()) == 0
+        return out.getvalue()
+
+    assert "aletheore baseline" not in edit("one")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    subprocess.run(["git", "add", "tests"], cwd=repo, check=True, capture_output=True)
+    first = edit("two")
+    assert "aletheore baseline" in json.loads(first)["hookSpecificOutput"]["additionalContext"]
+    assert "aletheore baseline" not in edit("two")
