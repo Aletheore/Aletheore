@@ -76,6 +76,33 @@ def _is_tls_config_literal(node: Node, source: bytes, tls_aliases: set[str]) -> 
     return any(re.search(rf"\b{re.escape(alias)}\s*\.\s*Config\s*\{{", expression) for alias in tls_aliases)
 
 
+def _tls_config_literal_fields(node: Node, source: bytes, tls_aliases: set[str]) -> dict[str, Node]:
+    for candidate in _walk(node):
+        if candidate.type != "composite_literal":
+            continue
+        literal_type = candidate.child_by_field_name("type")
+        if literal_type is None or not any(
+            re.fullmatch(rf"{re.escape(alias)}\s*\.\s*Config", _text(source, literal_type))
+            for alias in tls_aliases
+        ):
+            continue
+        body = candidate.child_by_field_name("body")
+        fields: dict[str, Node] = {}
+        if body is None:
+            return fields
+        for item in body.named_children:
+            if item.type != "keyed_element":
+                continue
+            key = item.child_by_field_name("key")
+            value = item.child_by_field_name("value")
+            if key is not None and value is not None:
+                while value.type == "literal_element" and len(value.named_children) == 1:
+                    value = value.named_children[0]
+                fields[_text(source, key).strip('"`')] = value
+        return fields
+    return {}
+
+
 def _callback_returns_nil(node: Node, source: bytes) -> bool:
     if node.type in {"parenthesized_expression", "expression_list"} and len(node.named_children) == 1:
         return _callback_returns_nil(node.named_children[0], source)
@@ -127,16 +154,52 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
                             client_modes.pop(receiver, None)
                             has_client_ca.discard(receiver)
                             nil_verifier.pop(receiver, None)
+                            fields = _tls_config_literal_fields(right, source, tls_aliases)
+                            if "ClientCAs" in fields and _text(source, fields["ClientCAs"]).strip() != "nil":
+                                has_client_ca.add(receiver)
+                            if "ClientAuth" in fields:
+                                mode = _selector(fields["ClientAuth"], source)
+                                if mode is not None and mode[0] in tls_aliases:
+                                    client_modes[receiver] = (
+                                        mode[1] in _UNVERIFIED_CLIENT_MODES,
+                                        fields["ClientAuth"].start_point.row + 1,
+                                    )
+                            if "VerifyConnection" in fields:
+                                nil_verifier[receiver] = _callback_returns_nil(fields["VerifyConnection"], source)
                     elif receiver in config_receivers:
                         client_modes.pop(receiver, None)
                         has_client_ca.discard(receiver)
                         nil_verifier.pop(receiver, None)
                         if is_config:
                             config_receivers.add(receiver)
+                            fields = _tls_config_literal_fields(right, source, tls_aliases)
+                            if "ClientCAs" in fields and _text(source, fields["ClientCAs"]).strip() != "nil":
+                                has_client_ca.add(receiver)
+                            if "ClientAuth" in fields:
+                                mode = _selector(fields["ClientAuth"], source)
+                                if mode is not None and mode[0] in tls_aliases:
+                                    client_modes[receiver] = (
+                                        mode[1] in _UNVERIFIED_CLIENT_MODES,
+                                        fields["ClientAuth"].start_point.row + 1,
+                                    )
+                            if "VerifyConnection" in fields:
+                                nil_verifier[receiver] = _callback_returns_nil(fields["VerifyConnection"], source)
                         else:
                             config_receivers.discard(receiver)
                     elif is_config:
                         config_receivers.add(receiver)
+                        fields = _tls_config_literal_fields(right, source, tls_aliases)
+                        if "ClientCAs" in fields and _text(source, fields["ClientCAs"]).strip() != "nil":
+                            has_client_ca.add(receiver)
+                        if "ClientAuth" in fields:
+                            mode = _selector(fields["ClientAuth"], source)
+                            if mode is not None and mode[0] in tls_aliases:
+                                client_modes[receiver] = (
+                                    mode[1] in _UNVERIFIED_CLIENT_MODES,
+                                    fields["ClientAuth"].start_point.row + 1,
+                                )
+                        if "VerifyConnection" in fields:
+                            nil_verifier[receiver] = _callback_returns_nil(fields["VerifyConnection"], source)
                     continue
                 target = _selector(left, source)
                 value = _selector(right, source)
