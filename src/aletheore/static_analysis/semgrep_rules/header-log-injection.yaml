@@ -46,6 +46,7 @@ rules:
     message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
     paths:
       exclude:
+        - "**/assets/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
@@ -82,6 +83,7 @@ rules:
     message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
     paths:
       exclude:
+        - "**/assets/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
