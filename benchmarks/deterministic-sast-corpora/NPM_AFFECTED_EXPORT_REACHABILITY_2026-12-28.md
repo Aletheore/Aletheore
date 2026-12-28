@@ -1,7 +1,8 @@
 # npm affected-export reachability (2026-12-28)
 
 The native SCA pass can now consume structured npm advisory export metadata
-when it is present in the affected package's OSV `ecosystem_specific` data.
+when it is present in the exact npm package's OSV `ecosystem_specific` data;
+same-name entries from other ecosystems are ignored.
 It records direct imported calls and compares the imported export with that
 metadata, then uses Aletheore's route and verified CLI call graph to tell
 reachable calls from calls whose path could not be established. Named imports,

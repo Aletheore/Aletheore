@@ -376,6 +376,10 @@ def test_check_vulnerabilities_attaches_exact_npm_affected_symbols(tmp_path, mon
         lambda _advisory_id, _timeout: {
             "affected": [
                 {
+                    "package": {"name": "shell-quote", "ecosystem": "PyPI"},
+                    "ecosystem_specific": {"symbols": ["wrong-ecosystem"]},
+                },
+                {
                     "package": {"name": "another-package", "ecosystem": "npm"},
                     "ecosystem_specific": {"symbols": ["ignored"]},
                 },

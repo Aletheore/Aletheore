@@ -2514,8 +2514,15 @@ def _npm_affected_symbols(detail: dict, package_name: str) -> list[str]:
             continue
         package = entry.get("package")
         name = package.get("name") if isinstance(package, dict) else None
+        ecosystem = package.get("ecosystem") if isinstance(package, dict) else None
         specific = entry.get("ecosystem_specific")
-        if not isinstance(name, str) or name.casefold() != package_name.casefold() or not isinstance(specific, dict):
+        if (
+            not isinstance(name, str)
+            or name.casefold() != package_name.casefold()
+            or not isinstance(ecosystem, str)
+            or ecosystem.casefold() != "npm"
+            or not isinstance(specific, dict)
+        ):
             continue
         values: list[object] = []
         for key in ("symbols", "functions", "affected_symbols", "affected_functions", "exports"):
