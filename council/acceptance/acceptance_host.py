@@ -61,8 +61,8 @@ class Server:
             if SCENARIO == "local":
                 if "Council room server on" in text: time.sleep(2); return "http://127.0.0.1:8765"
             else:
-                m = re.search(r"https://slot-\d+\.[a-z0-9.-]+[a-z0-9]", text)
-                if m: return m.group(0)
+                # the console wraps long addresses, so the log only says when it is ready; serve saves the whole address in this file
+                if "Friends can reach this room at" in text: return (HOME / "public-address.txt").read_text(encoding="utf-8").strip()
             time.sleep(1)
         raise RuntimeError("serve did not come up:\n" + "".join(self.lines))
     def tree(self):

@@ -83,7 +83,7 @@ An optional `language` filter restricts results to one language on a polyglot re
 
 It uses OS file events (FSEvents on macOS, inotify on Linux) rather than polling, so idle cost is near zero and cost scales with edits rather than repository size. Bursts are debounced, so format-on-save across a package or a branch checkout is one rebuild rather than hundreds. Vulnerability, license and git-history checks are skipped in the loop, they are network- and history-bound and do not change because a function body was edited; a full `aletheore scan` still runs them. An existing search index is refreshed incrementally; a first index is never built unasked, because that embeds every chunk.
 
-This is a local process you start and stop. Nothing leaves your machine that would not have left it during a manual scan.
+This is a local process you start and stop. The re-scan itself sends nothing out. Refreshing an existing index embeds the changed code with your local Ollama; if Ollama is unavailable, it can go to OpenAI with your own key, but only if you agree when asked.
 
 ## Local dashboard
 

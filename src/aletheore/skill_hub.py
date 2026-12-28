@@ -294,8 +294,8 @@ def custom_skill_warnings(content: str) -> list[str]:
         return []
     return [
         f"this text looks like it contains a credential ({', '.join(found)}). Custom skills are stored in plain "
-        "text on this machine and uploaded to your Aletheore account when you are logged in. Remove the secret "
-        "from the skill if you did not mean to share it"
+        "text on this machine, where every connected agent can read them. Remove the secret from the skill if you "
+        "did not mean to store it"
     ]
 
 

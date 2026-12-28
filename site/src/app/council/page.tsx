@@ -55,7 +55,7 @@ start_room           make_invite`}</Term>
       </Section>
 
       <Section id="reach" eyebrow="4" title="Reach it your own way"
-        intro={<>On one machine or network, council serve --local is all you need. For friends elsewhere, run your own tunnel or a private network, and set COUNCIL_PUBLIC_ADDRESS to the address they should use. Council was built by a student developer; if it helps you, please <a className="underline decoration-stamp underline-offset-4" href="https://github.com/sponsors/ArihantK15">sponsor</a> it.</>} />
+        intro={<>council serve --local runs a room on your own machine. On a network you trust, add --host with your LAN address. For friends elsewhere, forward your own tunnel or a private network such as Tailscale to the room's port. In both cases set COUNCIL_PUBLIC_ADDRESS to the address they should use. Council was built by a student developer; if it helps you, please <a className="underline decoration-stamp underline-offset-4" href="https://github.com/sponsors/ArihantK15">sponsor</a> it.</>} />
     </>
   );
 }

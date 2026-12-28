@@ -966,6 +966,8 @@ OLLAMA_SERVER_START_TIMEOUT_SECONDS = 30
 
 
 def _default_confirm_ollama_install() -> bool:
+    if not sys.stdin.isatty():
+        return False  # nobody to ask; under MCP, stdin and stdout carry the protocol and must not be touched
     print(
         "Ollama isn't installed. Aletheore can install it now (via the official "
         "installer at https://ollama.com/install.sh) to run local, private "

@@ -1488,8 +1488,12 @@ does not appear in the tool list and cannot be called.
 | `exec` | Starts a language server on this repository (`aletheore_lsp_references`). | **off** |
 
 `external` stays off by default because your repository's evidence leaving your machine should never
-be a surprise. No tool needs it today: the one that did, a managed audit run by Aletheore's hosted
-service, was removed when that service ended.
+be a surprise. Two tools need it, and only in these cases; without it they are not registered:
+
+- `aletheore_answer`, when `--agent` names a provider that asks for consent because it sends code to
+  a remote API (such as `openai`).
+- `aletheore_scan`, when SonarQube is set up (`SONARQUBE_HOST_URL` is set and `sonar-scanner` is
+  installed), because that scan uploads your source to the server you named.
 
 ### Language-server references (`exec`)
 
@@ -1529,8 +1533,11 @@ Override a command with `ALETHEORE_LSP_<LANG>` (for example
   proof of completeness. Windows has not been run.
 
 ```bash
-# Default: everything except language servers.
+# Default: no language servers, and nothing that sends code to a remote service.
 aletheore mcp .
+
+# Also allow answers from a remote provider.
+ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp . --agent openai
 
 # Allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
 ALETHEORE_MCP_ALLOW=write,network,exec aletheore mcp .
@@ -1543,8 +1550,8 @@ An explicit value **replaces** the default rather than adding to it, so `read` r
 read-only. An unrecognized effect name is a startup error rather than a silent no-op. When tools
 are withheld, the server prints one line to stderr naming them and the variable to set.
 
-`aletheore_answer` reaches an LLM provider but is not gated, because it is registered only when
-you pass `aletheore mcp --agent` — that flag is already the consent step.
+`aletheore_answer` is registered only when you pass `aletheore mcp --agent`. A provider that sends code
+to a remote API also needs `external`, as above.
 
 `aletheore_search_codebase` (and the query side of `aletheore_answer`) always embeds through a
 local Ollama instance and can fall back to OpenAI, which is why it might look like it belongs

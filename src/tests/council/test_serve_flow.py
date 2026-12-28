@@ -108,6 +108,10 @@ def test_without_a_registry_nothing_is_contacted_or_asked_even_after_an_earlier_
     monkeypatch.setenv("COUNCIL_PUBLIC_ADDRESS", "https://room.example")
     printed = CliRunner().invoke(cli.app, ["serve"]).output.replace("\n", " ")
     assert "Invitations will carry https://room.example (COUNCIL_PUBLIC_ADDRESS)." in printed
+    monkeypatch.delenv("COUNCIL_PUBLIC_ADDRESS")
+    assert cli._public_address() == "https://room.example"  # invite-link in another shell still finds it
+    CliRunner().invoke(cli.app, ["serve"])
+    assert cli._public_address() == ""  # and a later run without it does not inherit it
 
 
 def test_a_registry_needs_both_its_address_and_its_key(monkeypatch):

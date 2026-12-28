@@ -8,7 +8,7 @@ describe("legacy .html redirects", () => {
     expect(home).toMatchObject({ destination: "/", permanent: true });
     const generic = rules.find((r) => r.source.includes("pricing|developers"));
     expect(generic).toMatchObject({ destination: "/:slug", permanent: true });
-    for (const page of ["pricing", "developers", "benchmarks", "dogfooding", "privacy", "terms", "refund", "security"]) {
+    for (const page of ["pricing", "developers", "benchmarks", "dogfooding", "status", "privacy", "terms", "refund", "security"]) {
       expect(generic!.source).toContain(page);
     }
   });

@@ -1092,3 +1092,10 @@ def test_hallbook_search_json_keeps_the_argument_errors(args, message):
     assert result.exit_code == 1
     assert message in result.output
     assert not result.stdout.lstrip().startswith("[")
+
+
+def test_the_credential_warning_mentions_no_account_upload():
+    from aletheore import skill_hub
+
+    [warning] = skill_hub.custom_skill_warnings("key: AKIA" + "Z7Q2M4X9B1C3D5F6")
+    assert "plain text on this machine" in warning and "account" not in warning

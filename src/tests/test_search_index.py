@@ -2824,3 +2824,13 @@ def test_detect_query_language_keeps_versioned_and_dotted_names(question, langua
     from aletheore.search_index import _detect_query_language
 
     assert _detect_query_language(question) == language
+
+
+def test_the_ollama_install_question_is_never_asked_without_a_terminal(monkeypatch, capsys):
+    """Under MCP, stdin and stdout carry the protocol: printing or reading there would corrupt it."""
+    from aletheore import search_index
+
+    monkeypatch.setattr("sys.stdin", type("Pipe", (), {"isatty": lambda self: False})())
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("read from stdin"))
+    assert search_index._default_confirm_ollama_install() is False
+    assert capsys.readouterr().out == ""

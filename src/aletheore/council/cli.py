@@ -366,6 +366,9 @@ def _start_public_access(local: bool, host: str, port: int, no_wake_lock: bool):
             consent.set(wants)
     public = False
     _public_address_file().unlink(missing_ok=True)  # an address from an earlier run must never be put into a new invitation
+    configured = os.environ.get("COUNCIL_PUBLIC_ADDRESS", "").strip()
+    if configured:  # `council invite-link` usually runs in another shell, without this variable
+        _public_address_file().write_text(configured, encoding="utf-8")
     if wants:
         address = _open_tunnel(port, stops)
         public = bool(address)

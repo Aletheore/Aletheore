@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const PAGES = "pricing|developers|benchmarks|dogfooding|changelog|privacy|terms|refund|security";
+const PAGES = "pricing|developers|benchmarks|dogfooding|status|changelog|privacy|terms|refund|security";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,

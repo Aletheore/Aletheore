@@ -170,6 +170,6 @@ export const depth = {
     { tag: "MCP", title: "Agent context savings", body: "Agents request focused evidence instead of dragging entire repositories into model context." },
     { tag: "Security", title: "Risk resolution", body: "Secrets, vulnerabilities, dependencies, endpoints, and infrastructure findings trace back to source." },
     { tag: "Health", title: "Endpoint checks", body: "aletheore healthcheck runs GET-only checks against mapped API endpoints and saves the result locally." },
-    { tag: "Local", title: "Privacy by default", body: "The CLI scan runs locally. Code leaves your machine only when you choose an AI or embedding provider that runs elsewhere." },
+    { tag: "Local", title: "Privacy by default", body: "The CLI scan runs locally. Code leaves your machine only when you choose an AI or embedding provider, or set up a code analysis server, that runs elsewhere." },
   ],
 };
