@@ -4070,8 +4070,10 @@ def baseline(
 ) -> None:
     from aletheore import baseline as baseline_module
 
-    folder = Path(path_option or ".").resolve()
-    _checked_dir(str(folder))
+    folder = Path(_resolve_path(".", path_option)).resolve()
+    if not folder.is_dir():  # exit 2, not _checked_dir's 1: here 1 means that the change broke a test
+        print(f"error: not a directory: {folder}", file=sys.stderr)
+        raise typer.Exit(code=2)
     try:
         result = baseline_module.run_baseline(
             command, cwd=folder, base=base, confirm=confirm, timeout=timeout, progress=baseline_module.stderr_progress

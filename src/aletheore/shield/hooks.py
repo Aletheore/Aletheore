@@ -93,6 +93,8 @@ _GIT_PROBE_TIMEOUT_S = 2.0
 BASELINE_HINT = (
     "To tell test failures this change caused from ones that were there before: aletheore baseline -- <test command>"
 )
+_HINT_PROBE_S = 0.3
+_HINT_RESERVE_S = 0.5  # of the hook's hard stop, left for writing the answer
 _EDIT_TOOLS = frozenset({"Edit", "MultiEdit", "Write"})
 
 _now = time.time
@@ -438,28 +440,36 @@ def _dedupe(path: Path, key: str, digest: str) -> Said | None:
     return Said(path, key, digest)
 
 
-def _has_tests(repo: _Repo) -> bool:
+def _has_tests(repo: _Repo, timeout: float) -> bool | None:
+    """None when git did not answer in time."""
     from aletheore.shield.gitutil import run_git
 
     # Folder and file names only: loading the full test-path rules would cost this hook more than the hint is worth.
     listed = run_git(
         repo.top, "ls-files", "-z", "--", ":(icase,glob)**/*test*", ":(icase,glob)**/*test*/**", ":(icase,glob)**/*_spec.rb",
-        ":(glob)**/*.spec.*", timeout=_GIT_PROBE_TIMEOUT_S,
+        ":(glob)**/*.spec.*", timeout=timeout,
     )  # fmt: skip
-    return bool(listed.stdout)
+    return bool(listed.stdout) if listed.returncode == 0 else None
 
 
-def _baseline_hint(repo: _Repo, path: Path) -> str:
-    """The pointer to `aletheore baseline`, once per session. Marked as given before it is written: a hint is not
-    worth saying twice."""
-    if _load_state(path).get("baseline_hint"):
-        return ""
-    if not _update_state(path, {"baseline_hint": True}):
-        return ""
-    return BASELINE_HINT if _has_tests(repo) else ""
+def _baseline_hint(repo: _Repo, path: Path, started: float) -> Output | None:
+    """The pointer to `aletheore baseline`, once per session, with its own dedupe record. Only for an edit that has
+    nothing else to say, and only in time the guard left over: it must never cost a finding."""
+    said = _dedupe(path, "baseline_hint", "done")
+    left = POST_EDIT_STOP_S - _HINT_RESERVE_S - (time.monotonic() - started)
+    if said is None or left <= 0:
+        return None
+    has_tests = _has_tests(repo, min(_HINT_PROBE_S, left))
+    if has_tests is None:
+        return None  # the next edit asks again
+    if not has_tests:
+        return Output(commit=said)
+    output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": BASELINE_HINT}}
+    return Output(json.dumps(output), "", said)
 
 
 def _post_edit(payload: dict | None) -> Output | None:
+    started = time.monotonic()
     if payload is None:
         return None
     repo = _edit_repo(payload)
@@ -469,22 +479,20 @@ def _post_edit(payload: dict | None) -> Output | None:
 
     session_id = _session_id(payload)
     state_path = _state_path(repo, session_id)
-    hint = _baseline_hint(repo, state_path)
     # Registry lookups never run per edit (spec budgets): they belong to turn-end and pre-commit.
     report = _guard_report(repo, session_id, budget_s=POST_EDIT_BUDGET_S, lookups=False, settled=False)
     findings = render_report(GuardReport(report.findings, ()), max_lines=GUARD_MAX_LINES)
     # The hash covers the findings only: "not checked" reasons vary with timing and evidence age, and a change
     # in them alone is not worth interrupting the agent for.
     said = _dedupe(state_path, "last_edit_sha", _sha(findings) if findings else "")
-    if not findings or said is None:
-        if hint:
-            output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": hint}}
-            return Output(json.dumps(output), "", said)
+    if not findings and not _load_state(state_path).get("last_edit_sha"):
+        said = None  # nothing was said before either, so there is nothing to record
+    if said is None:
+        return _baseline_hint(repo, state_path, started)
+    if not findings:
         return Output(commit=said)
     reasons = tuple(r for r in report.not_checked if not r.startswith(_POST_EDIT_DROPPED_REASON))
     text = render_report(GuardReport(report.findings, reasons), max_lines=GUARD_MAX_LINES)
-    if hint:
-        text += "\n" + hint
     return Output(json.dumps(agent_output("post-edit", text)), "", said)
 
 

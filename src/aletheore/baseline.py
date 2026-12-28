@@ -12,12 +12,13 @@ worktree by hand to find out. This does the second thing in one step:
 What makes the second run honest, since a base run that quietly used the new code would call every failure old:
 
 - Dependency folders git ignores (`node_modules`, `.venv`, `vendor`, ...) are linked into the worktree. Packages of a
-  JavaScript workspace inside `node_modules` are links into the working tree, so those are pointed at the base instead.
+  JavaScript workspace inside `node_modules` are links into the working tree, so those are pointed at the base instead,
+  and installed packages that depend on them are copied, since Node looks for imports where a package really is.
 - An editable Python install points at the working tree as well. The command's
   own Python is asked which of its import folders do, and the same folders of the base go on PYTHONPATH before them.
 - Arguments and environment variables that name a path inside the working tree are rewritten to the base.
-- When the base run shows no test result at all (a missing dependency, a failed build), the answer is "not known",
-  never "caused by the change".
+- When the base did not run a test (a missing dependency, a failed build, a file that does not import), the answer is
+  "not known", never "caused by the change".
 
 The working tree, the index and the current branch are not touched. Git hooks do not run. Both outputs are kept in
 full under the git dir, because a filtered test run is the usual reason for running it twice. It runs the command it
@@ -58,7 +59,7 @@ class BaselineError(ValueError):
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _FAILED = (
     re.compile(r"^(?:FAILED|ERROR) (\S+\.py(?:::.+?)?)(?= - |$)"),  # pytest summary; a name can hold spaces
-    re.compile(r"^(?:FAIL|ERROR): (\w+ \([\w.<>]+\))"),  # unittest
+    re.compile(r"^(?:FAIL|ERROR): ([\w.]+ \([\w.<>]+\))"),  # unittest
     re.compile(r"^\s*--- FAIL: (\S+)"),  # go test
     re.compile(r"^FAIL\s+(\S+) \[(?:build|setup) failed\]"),  # go test, a package that does not build
     re.compile(r"^test (\S+)(?: - should panic)? \.\.\. FAILED"),  # cargo test
@@ -76,32 +77,95 @@ _FAILED = (
     re.compile(r"^Test Case '-?\[?([^']+?)\]?' failed"),  # swift test (XCTest)
     re.compile(r"^✘ Test (.+?) failed after"),  # swift test (Swift Testing)
 )  # fmt: skip
-# Any line that shows tests ran at all, passing or not.
+# What the runner says before (Cargo, Jest) or after (Go) the names, which tells tests of one name apart.
+_GO_TEST = re.compile(r"^\s*--- FAIL: ")
+_GO_PACKAGE = re.compile(r"^(?:ok|FAIL)\s+(\S+)\s+(?:[\d.]+s|\(cached\))")
+_CARGO_TEST = re.compile(r"^test \S+(?: - should panic)? \.\.\. ")
+_CARGO_BINARY = re.compile(r"^\s*(?:Running .*\(.*?[/\\]([\w-]+?)(?:-[0-9a-f]{16})?(?:\.exe)?\)|Doc-tests (\S+))$")
+_JEST_TEST = re.compile(r"^\s*● .+ › ")
+_JEST_FILE = re.compile(r"^\s*(?:FAIL|PASS)\s+(?:\S+\s+)?(\S+\.[cm]?[jt]sx?)(?:\s+\([\d.]+ m?s\))?$")
+_RSPEC = re.compile(r"^rspec (\S+?)(?::\d+|\[[\d:]+\]) # ")
+_LOADER = re.compile(r"^([\w.]+) \(unittest\.loader\._FailedTest")  # unittest could not import this module
+_CLASS_SETUP = re.compile(r"^setUp(?:Class|Module) \(([\w.]+)\)$")
+# A line that shows at least one test ran, passing or not.
 _RAN = re.compile(
-    r"\b\d+ (?:passed|passing|failed|failing)\b|^Ran \d+ tests?\b|^(?:ok|FAIL)\s+\S+\s+(?:[\d.]+s|\(cached\))|^test result: |^--- (?:PASS|FAIL): "
-    r"|^\d+ examples?, |^OK \(\d+ test|^Tests: \d+|Tests run: \d+|^# pass \d+|^ℹ pass \d+|Executed \d+ tests?|Test run with \d+|^Passed!|^Failed!"
-    r"|^\d+\.\.\d+$|^BUILD SUCCESSFUL",
+    r"\b[1-9]\d* (?:passed|passing|failed|failing)\b|^Ran [1-9]\d* tests?\b|^(?:ok|FAIL)\s+\S+\s+(?:[\d.]+s|\(cached\))(?!.*\[no tests)"
+    r"|^\s*--- (?:PASS|FAIL): |^[1-9]\d* examples?, |^OK \([1-9]\d* test|^Tests: [1-9]|Tests run: [1-9]|^(?:#|ℹ) (?:pass|fail) [1-9]"
+    r"|Executed [1-9]\d* tests?|Test run with [1-9]|^Passed!|^Failed!|^\d+\.\.[1-9]\d*$|^BUILD SUCCESSFUL",
     re.M,
 )
 
 
 def failing_tests(output: str) -> list[str]:
-    """The names of the failing tests a runner printed, in order, each once."""
+    """The names of the failing tests a runner printed, in order, each once. Where the runner names a test without its
+    package or file, that follows in brackets: two packages may each have a TestValue."""
     names: dict[str, None] = {}
+    waiting: list[str] = []  # Go names its package below the tests
+    binary = file = ""
+
+    def package(suffix: str) -> None:
+        # Go prints a parent as failed because of its child; the children say it more exactly.
+        for name in waiting:
+            if not any(other.startswith(name + "/") for other in waiting):
+                names.setdefault(name + suffix)
+        waiting.clear()
+
     for line in _ANSI.sub("", output).splitlines():
         if len(line) > 2000:
             continue
+        if waiting and (found := _GO_PACKAGE.match(line)):
+            package(f" ({found.group(1)})")
+            continue
+        if found := _CARGO_BINARY.match(line):
+            binary = found.group(1) or found.group(2)
+        elif found := _JEST_FILE.match(line):
+            file = found.group(1)
         for pattern in _FAILED:
             match = pattern.match(line)
             if match:
-                names.setdefault(" ".join(match.group(1).split()))
+                name = " ".join(match.group(1).split())
+                if _GO_TEST.match(line):
+                    waiting.append(name)
+                    break
+                if _CARGO_TEST.match(line) and binary:
+                    name += f" ({binary})"
+                elif _JEST_TEST.match(line) and file:
+                    name += f" ({file})"
+                elif found := _RSPEC.match(line):
+                    name += f" ({found.group(1)})"
+                names.setdefault(name)
                 break
-    # Go and Gradle print a parent as failed because of its child; the children say it more exactly.
-    return [n for n in names if not any(other.startswith(n + "/") for other in names)]
+    package("")
+    # Jest names each file with a failing test as failed too.
+    return [n for n in names if not any(_holds(n, other) for other in names if other != n)]
+
+
+def _container(name: str) -> str:
+    """What could not be loaded (a file, module, package or class), when `name` is that and not a test."""
+    if found := _LOADER.match(name) or _CLASS_SETUP.match(name):
+        return found.group(1)
+    return "" if re.search(r"\s|::", name) or not re.search(r"/|\.(?:py|[cm]?[jt]sx?)$", name) else name
+
+
+def _holds(name: str, test: str) -> bool:
+    """Whether `name` is a container that did not load and `test` is in it, so that `test` did not run."""
+    box = _container(name)
+    if not box:
+        return False
+    if test.startswith((box + "::", box + " > ")):
+        return True
+    found = re.search(r" \(([^()]+)\)$", test)
+    where = found.group(1) if found else ""
+    return where == box or ("/" not in box and f".{box}." in f".{where}.")
 
 
 def tests_ran(output: str) -> bool:
-    return bool(_RAN.search(_ANSI.sub("", output)))
+    """Whether the output shows that at least one test ran. unittest counts a module it could not import as one."""
+    text = _ANSI.sub("", output)
+    broken = len(re.findall(r"^ERROR: [\w.]+ \(unittest\.loader\._FailedTest", text, re.M))
+    if broken:
+        text = re.sub(r"^Ran (\d+) tests?\b", lambda m: m.group() if int(m.group(1)) > broken else "", text, flags=re.M)
+    return bool(_RAN.search(text))
 
 
 # --------------------------------------------------------------------------------------------------
@@ -124,6 +188,14 @@ class Run:
     def usable(self) -> bool:
         """Whether this run says anything about single tests."""
         return self.exit_code is not None and (tests_ran(self.output) or bool(self.failing))
+
+    def passes(self, names: list[str]) -> set[str]:
+        """Those of `names`, none of them named as failing, that this run can be said to have passed: it ran tests, and
+        what holds them was loaded."""
+        if self.exit_code is None or not tests_ran(self.output):
+            return set()
+        broken = [n for n in self.failing if _container(n)]
+        return {name for name in names if not any(_holds(b, name) for b in broken)}
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -216,12 +288,79 @@ def _link(source: Path, target: Path) -> None:
     target.symlink_to(source, target_is_directory=source.is_dir())
 
 
-def _link_node_modules(source: Path, target: Path, top: Path, base: Path) -> None:
-    """A folder of links, so that workspace packages (links from here into the working tree) lead to the base."""
+def _packages(modules: Path) -> list[tuple[str, Path]]:
+    """(name, folder) of what is installed in one node_modules folder."""
+    found = []
+    for entry in modules.iterdir():
+        if entry.name.startswith("@") and entry.is_dir() and not entry.is_symlink():
+            found += [(f"{entry.name}/{inner.name}", inner) for inner in entry.iterdir()]
+        elif not entry.name.startswith("."):
+            found.append((entry.name, entry))
+    return found
+
+
+def _needs(package: Path) -> set[str]:
+    """The packages that one, or one installed inside it, says it depends on."""
+    try:
+        data = json.loads((package / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    names: set[str] = set()
+    for key in ("dependencies", "peerDependencies", "optionalDependencies"):
+        if isinstance(data, dict) and isinstance(data.get(key), dict):
+            names.update(data[key])
+    if (package / "node_modules").is_dir():
+        for _, inner in _packages(package / "node_modules"):
+            if not inner.is_symlink():
+                names |= _needs(inner)
+    return names
+
+
+def _own_package(entry: Path, top: Path) -> bool:
+    """A link from node_modules to a package of this repository."""
+    if not entry.is_symlink():
+        return False
+    real = entry.resolve()
+    return real.is_relative_to(top) and "node_modules" not in real.relative_to(top).parts
+
+
+def _bound_packages(folders: list[Path], top: Path) -> tuple[set[str], bool]:
+    """(installed packages that depend, directly or not, on this repository's own packages; whether a store of pnpm or
+    Bun links to those). A link to such a package would lead Node back into the working tree for its imports."""
+    needs: dict[str, set[str]] = {}
+    own: set[str] = set()
+    store = False
+    for folder in folders:
+        for name, entry in _packages(folder):
+            if _own_package(entry, top):
+                own.add(name)
+            elif not entry.is_symlink():
+                needs.setdefault(name, set()).update(_needs(entry))
+        for kind in (".pnpm", ".bun"):
+            if (folder / kind).is_dir():
+                store = store or any(
+                    _own_package(entry, top)
+                    for inner in (folder / kind).glob("*/node_modules") if inner.parent.name != "node_modules"
+                    for _, entry in _packages(inner)
+                )  # fmt: skip
+    reached, grew = set(own), bool(own)
+    while grew:
+        more = {name for name, wanted in needs.items() if name not in reached and wanted & reached}
+        reached |= more
+        grew = bool(more)
+    return reached, store
+
+
+def _link_node_modules(source: Path, target: Path, top: Path, base: Path, bound: set[str], scope: str = "") -> None:
+    """A folder of links, so that workspace packages (links from here into the working tree) lead to the base. Those in
+    `bound` are copied: Node looks for a package's imports from its real place."""
     target.mkdir()
     for entry in source.iterdir():
         if entry.name.startswith("@") and entry.is_dir() and not entry.is_symlink():
-            _link_node_modules(entry, target / entry.name, top, base)
+            _link_node_modules(entry, target / entry.name, top, base, bound, entry.name + "/")
+            continue
+        if bound and not entry.is_symlink() and entry.is_dir() and (scope + entry.name in bound or entry.name == ".bin"):
+            shutil.copytree(entry, target / entry.name, symlinks=True)
             continue
         place = entry
         if entry.is_symlink():
@@ -247,11 +386,14 @@ _RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye"})
 def _interpreter(command: list[str], cwd: Path) -> list[str] | None:
     """The command that starts the Python the test command uses, or None when that cannot be told."""
     name = Path(command[0]).name.lower()
+    # Absolute, since it is started from another folder; not resolved, which would leave the virtual environment.
+    has_folder = "/" in command[0] or os.sep in command[0]
+    program = str(cwd / command[0]) if has_folder else command[0]
     if re.match(r"(?:python|pypy)[\d.]*(?:\.exe)?$", name):
-        return [command[0]]
+        return [program]
     if name.removesuffix(".exe") in _RUNNERS and command[1:2] == ["run"]:
-        return [command[0], "run", "python"]
-    found = str(cwd / command[0]) if "/" in command[0] or os.sep in command[0] else shutil.which(command[0])
+        return [program, "run", "python"]
+    found = program if has_folder else shutil.which(program)
     if found:
         try:
             with open(found, "rb") as handle:
@@ -312,9 +454,10 @@ def _remove_tree(repo: Path, base: Path, links: list[Path]) -> None:
             link.unlink()
         except OSError:
             continue
-    run_git(repo, "worktree", "remove", "--force", str(base), timeout=60)
+    removed = run_git(repo, "worktree", "remove", "--force", str(base), timeout=60).returncode == 0
     shutil.rmtree(base.parent, ignore_errors=True)  # does not follow links
-    run_git(repo, "worktree", "prune", timeout=60)
+    if not removed:  # its registration only; `prune` would also drop those of other worktrees
+        run_git(repo, "worktree", "remove", "--force", str(base), timeout=60)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -334,6 +477,7 @@ class Result:
     new_tests: list[str] = field(default_factory=list)  # fail here, and the base has no such test
     fixed: list[str] = field(default_factory=list)  # failed at the base only
     unsteady: list[str] = field(default_factory=list)  # failed here once, passed when run again
+    undetermined: list[str] = field(default_factory=list)  # fail here, and the base did not run them
     unknown: str = ""  # why there is no answer
     notes: list[str] = field(default_factory=list)
 
@@ -342,7 +486,9 @@ class Result:
         """0: nothing the change broke. 1: it broke something. 3: no answer."""
         if self.unknown:
             return 3
-        return 1 if self.caused or self.new_tests else 0
+        if self.caused or self.new_tests:
+            return 1
+        return 3 if self.undetermined else 0
 
 
 def _leaf(name: str) -> str:
@@ -352,9 +498,14 @@ def _leaf(name: str) -> str:
 
 
 def _in_base(repo: Path, commit: str, name: str) -> bool:
-    file = name.split("::", 1)[0]
-    if file.endswith(".py") and "::" not in name:  # pytest could not collect the file
-        return bool(run_git(repo, "ls-files", "--with-tree", commit, "--", f":(glob)**/{file.rsplit('/', 1)[-1]}").stdout)
+    box = _container(name)
+    module = _LOADER.match(name)
+    if module or re.search(r"\.(?:py|[cm]?[jt]sx?)$", box):  # a file that could not be loaded
+        path = box.replace(".", "/") if module else re.sub(r"^(?:\.\.?/)+", "", box)
+        wanted = (f"/{path}.py", f"/{path}/__init__.py") if module else (f"/{path}",)
+        done = run_git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit, timeout=30)
+        listed = done.stdout.decode("utf-8", "surrogateescape").split("\0")
+        return done.returncode != 0 or any(f"/{file}".endswith(wanted) for file in listed)
     leaf = _leaf(name)
     if not leaf:
         return True
@@ -404,13 +555,20 @@ def run_baseline(
         _git(top, "-c", f"core.hooksPath={os.devnull}", "worktree", "add", "--detach", "--force", str(tree), commit,
              what="the base commit could not be checked out")  # fmt: skip
         linked = _ignored_dirs(top)
+        modules = [top / path for path in linked if path.rsplit("/", 1)[-1] == "node_modules"]
+        bound, store = _bound_packages(modules, top) if modules else (set(), False)
+        if store:
+            result.notes.append(
+                "an installed package imports this repository's own packages through a pnpm or Bun store, which leads to the "
+                "working tree, so a failure that passes through it may be listed as already failing"
+            )
         for path in linked:
             source, target = top / path, tree / path
             if target.exists() or not target.parent.is_dir():
                 continue
             try:
                 if source.name == "node_modules":
-                    _link_node_modules(source, target, top, tree)
+                    _link_node_modules(source, target, top, tree, bound)
                 else:
                     _link(source, target)
                     links.append(target)
@@ -432,8 +590,11 @@ def run_baseline(
         executable = command[0]
         if os.sep not in executable and "/" not in executable:
             executable = shutil.which(executable) or executable
-        elif not (folder / executable).exists():
-            executable = str((cwd / executable).absolute())  # an ignored tool of the working tree
+        else:
+            executable = str(cwd / executable)
+        at_base = _rewrite(os.path.normpath(executable), top, tree, linked) if os.path.isabs(executable) else executable
+        if (tree in Path(at_base).parents) and Path(at_base).exists():
+            executable = at_base  # else a tool outside the repository, or one git ignores
         base_command = [executable, *(_rewrite(a, top, tree, linked) for a in command[1:])]
         base_run = _execute(base_command, folder, base_env, logs / "base.log", timeout)
     finally:
@@ -464,14 +625,18 @@ def run_baseline(
     if fresh and confirm:
         progress("running it here once more")
         again = _execute(command, cwd, env, logs / "again.log", timeout)
-        if again.usable:
-            still = set(again.failing)
-            result.unsteady = [n for n in fresh if n not in still]
-            fresh = [n for n in fresh if n in still]
-        else:
-            result.notes.append("the second run here showed no test result")
+        gone = [n for n in fresh if n not in set(again.failing)]
+        passed = again.passes(gone)
+        result.unsteady = [n for n in gone if n in passed]
+        fresh = [n for n in fresh if n not in passed]
+        if len(passed) < len(gone):
+            result.notes.append("the second run here did not run every failing test, so those it left out are kept")
+    passed = base_run.passes(fresh)
     for name in fresh:
-        (result.caused if _in_base(top, commit, name) else result.new_tests).append(name)
+        if not _in_base(top, commit, name):
+            result.new_tests.append(name)
+        else:
+            (result.caused if name in passed else result.undetermined).append(name)
     return result
 
 
@@ -489,6 +654,7 @@ def to_json(result: Result) -> dict:
     return {
         "command": result.command, "base": {"commit": result.base_commit, "chosen": result.base_label},
         "caused_by_change": result.caused, "failing_new_tests": result.new_tests, "already_failing": result.already,
+        "not_run_at_base": result.undetermined,
         "failing_only_at_base": result.fixed, "unsteady": result.unsteady, "unknown": result.unknown or None,
         "failing_here": result.here.failing, "notes": result.notes,
         "runs": {"here": run(result.here), "base": run(result.base)}, "exit_code": result.exit_code,
@@ -509,6 +675,7 @@ def render(result: Result, limit: int = 30) -> str:
     for title, names in (
         ("Caused by the change (pass at the base, fail here)", result.caused),
         ("Failing tests the base does not have", result.new_tests),
+        ("Not known (fail here, and the base run did not get to them)", result.undetermined),
         ("Failed once, passed when run again", result.unsteady),
         ("Already failing at the base", result.already),
         ("Failing at the base, not here", result.fixed),

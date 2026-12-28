@@ -96,7 +96,8 @@ def test_an_editable_install_does_not_leak_the_new_code_into_the_base(repo, tmp_
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     ask = [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"]
     site = subprocess.run(ask, check=True, capture_output=True, text=True).stdout.strip()
-    here = os.path.dirname(os.path.dirname(pytest.__file__))  # borrow this environment's pytest
+    # Borrow this environment's pytest, whose dependencies may be in another folder than itself.
+    here = "\n".join(p for p in sys.path if os.path.basename(p) in ("site-packages", "dist-packages"))
     editable = str(repo / "src")
     if style == "finder":
         editable = "import __editable___calc_finder"
@@ -171,11 +172,11 @@ def test_workspace_packages_in_node_modules_lead_to_the_base(repo, tmp_path):
 OUTPUTS = [
     ("pytest", "FAILED tests/test_a.py::test_x[a b] - assert 1 == 2\nERROR tests/test_b.py - ImportError\n1 failed", ["tests/test_a.py::test_x[a b]", "tests/test_b.py"]),
     ("unittest", "FAIL: test_x (pkg.test_a.TestA.test_x)\nRan 3 tests in 0.1s", ["test_x (pkg.test_a.TestA.test_x)"]),
-    ("go", "--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/empty (0.00s)\nFAIL\tex.com/a\t0.1s", ["TestA/empty"]),
+    ("go", "--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/empty (0.00s)\nFAIL\tex.com/a\t0.1s", ["TestA/empty (ex.com/a)"]),
     ("cargo", "test tests::adds ... FAILED\ntest result: FAILED. 0 passed; 1 failed", ["tests::adds"]),
     ("jest", "  ● math › adds\n\nTests:       1 failed, 2 passed, 3 total", ["math › adds"]),
     ("vitest", "\x1b[31m FAIL \x1b[39m src/a.test.ts > math > adds\n Tests  1 failed | 2 passed (3)", ["src/a.test.ts > math > adds"]),
-    ("rspec", "rspec ./spec/a_spec.rb:12 # Math adds\n3 examples, 1 failure", ["Math adds"]),
+    ("rspec", "rspec ./spec/a_spec.rb:12 # Math adds\n3 examples, 1 failure", ["Math adds (./spec/a_spec.rb)"]),
     ("phpunit", "1) App\\ATest::testAdds\nTests: 3, Assertions: 3, Failures: 1.", ["App\\ATest::testAdds"]),
     ("gradle", "ATest > adds() FAILED\n3 tests completed, 1 failed", ["ATest > adds()"]),
     ("dotnet", "  Failed Shop.ATests.Adds [12 ms]\nFailed!  - Failed: 1, Passed: 2", ["Shop.ATests.Adds"]),
@@ -198,3 +199,124 @@ def test_the_command_line(repo, monkeypatch):
     data = json.loads(done.stdout[done.stdout.index("{") :])
     assert names(data["already_failing"]) == ["test_sub"] and data["caused_by_change"] == []
     assert CliRunner().invoke(cli.app, ["baseline", "--base", "nope", "--", *PYTEST]).exit_code == 2
+    for path in ("", str(repo / "nowhere")):
+        assert CliRunner().invoke(cli.app, ["baseline", "--path", path, "--", *PYTEST]).exit_code == 2
+
+
+UNITTEST = [sys.executable, "-B", "-m", "unittest", "-q"]
+UNIT = "import unittest\nfrom calc import add\n\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n"
+
+
+def test_tests_of_one_name_in_two_places_are_told_apart():
+    go = "--- FAIL: TestValue (0.00s)\nFAIL\nFAIL\tex.com/a\t0.1s\nok  \tex.com/b\t0.1s\n"
+    assert baseline.failing_tests(go) == ["TestValue (ex.com/a)"]
+    assert baseline.failing_tests(go.replace("ex.com/a", "ex.com/b")) == ["TestValue (ex.com/b)"]
+    cargo = "     Running unittests src/lib.rs (target/debug/deps/shop-0123456789abcdef)\ntest tests::adds ... FAILED\n   Doc-tests shop\ntest tests::adds ... FAILED\n     Running tests/it.rs (target/debug/deps/it-0123456789abcdef)\ntest tests::adds ... FAILED\n"
+    assert baseline.failing_tests(cargo) == ["tests::adds (shop)", "tests::adds (it)"]
+    jest = "PASS src/a.test.ts\nFAIL src/b.test.ts (5.2 s)\n  ● math › adds\n\nFAIL src/c.test.ts\n  ● Test suite failed to run\n"
+    assert baseline.failing_tests(jest) == ["math › adds (src/b.test.ts)", "src/c.test.ts"]
+
+
+@pytest.mark.parametrize("output", ["Ran 0 tests in 0.0s\n\nOK", "ok  \tex.com/a\t0.1s [no tests to run]", "test result: ok. 0 passed; 0 failed", "1..0", "# pass 0\n# fail 0",
+                                    "ERROR: test_a (unittest.loader._FailedTest.test_a)\nRan 1 test in 0.0s"])  # fmt: skip
+def test_a_run_of_no_tests(output):
+    assert not baseline.tests_ran(output)
+
+
+def test_a_base_that_ran_no_test_blames_nobody(repo):
+    hidden = UNIT + "\n\ndef load_tests(*_):\n    return unittest.TestSuite()\n"
+    (repo / "test_calc.py").write_text(hidden, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "hidden")
+    (repo / "test_calc.py").write_text(UNIT.replace("2), 3", "2), 4"), encoding="utf-8")
+    result = baseline.run_baseline(UNITTEST, cwd=repo)
+    assert not result.caused and result.exit_code == 3
+
+
+def test_a_module_the_base_cannot_import_blames_nobody(repo):
+    (repo / "test_calc.py").write_text("import nowhere\n" + UNIT, encoding="utf-8")
+    (repo / "test_other.py").write_text("import unittest\n\n\nclass O(unittest.TestCase):\n    def test_o(self):\n        pass\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "broken import")
+    (repo / "test_calc.py").write_text(UNIT.replace("2), 3", "2), 4"), encoding="utf-8")
+    result = baseline.run_baseline(UNITTEST, cwd=repo)
+    assert not result.caused and len(result.undetermined) == 1 and result.exit_code == 3
+    assert "Not known (fail here" in baseline.render(result)
+
+
+def test_a_confirming_run_that_does_not_import_clears_nothing(repo):
+    (repo / "test_calc.py").write_text(UNIT, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "unit")
+    once = "import os\nif os.path.exists('seen'):\n    raise ImportError('x')\nopen('seen', 'w').close()\n"
+    (repo / "test_calc.py").write_text(once + UNIT.replace("2), 3", "2), 4"), encoding="utf-8")
+    result = baseline.run_baseline(UNITTEST, cwd=repo, confirm=True)
+    assert len(result.caused) == 1 and not result.unsteady and result.exit_code == 1
+
+
+def test_a_staged_new_file_is_still_new(repo):
+    (repo / "tests" / "test_new.py").write_text("import nowhere\n", encoding="utf-8")
+    for stage in (False, True):
+        if stage:
+            git(repo, "add", "-A")
+        result = baseline.run_baseline([*PYTEST, "--continue-on-collection-errors"], cwd=repo)
+        assert names(result.new_tests) == ["tests/test_new.py"] and not result.caused
+
+
+def test_other_worktrees_keep_their_registration(repo, tmp_path):
+    git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / "other"))
+    (tmp_path / "other").rename(tmp_path / "moved")
+    baseline.run_baseline(PYTEST, cwd=repo)
+    listed = git(repo, "worktree", "list", "--porcelain")
+    assert listed.count("worktree ") == 2 and "other" in listed
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs a script by its first line")
+@pytest.mark.parametrize("absolute", [True, False])
+def test_a_tracked_runner_is_the_bases_own(repo, absolute):
+    text = f"#!{sys.executable}\nprint('1 passed')\n"
+    script = repo / "runner"
+    script.write_text(text, encoding="utf-8")
+    script.chmod(0o755)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "runner")
+    script.write_text(text.replace("1 passed", "FAILED tests/test_calc.py::test_add - x") + "raise SystemExit(1)\n", encoding="utf-8")
+    result = baseline.run_baseline([str(script) if absolute else "./runner"], cwd=repo)
+    assert names(result.caused) == ["test_add"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_a_virtual_environment_named_by_a_relative_path(repo):
+    (repo / "src").mkdir()
+    git(repo, "mv", "calc", "src/calc")
+    (repo / "tests" / "test_unit.py").write_text(UNIT, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "src layout")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", ".venv"], cwd=repo, check=True)
+    ask = [".venv/bin/python", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"]
+    site = subprocess.run(ask, cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(site, "x.pth"), "w", encoding="utf-8") as handle:
+        handle.write(f"{repo / 'src'}\n")
+    (repo / "src" / "calc" / "__init__.py").write_text(CODE.replace("a + b", "a * b", 1), encoding="utf-8")
+    result = baseline.run_baseline([".venv/bin/python", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_unit.py", "-q"], cwd=repo)
+    assert len(result.caused) == 1 and not result.already
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_an_installed_package_finds_the_bases_workspace_package(repo):
+    """Node looks for the imports of a package from the package's real folder upwards."""
+    show = "import os, sys\nroot = os.path.dirname(os.path.realpath('node_modules/bridge'))\nv = open(root + '/ui/v.txt').read()\nprint('FAILED t.py::' + v)\nprint('1 failed')\nsys.exit(1)\n"
+    (repo / "show.py").write_text(show, encoding="utf-8")
+    (repo / "packages" / "ui").mkdir(parents=True)
+    (repo / "packages" / "ui" / "v.txt").write_text("old", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "workspace")
+    modules = repo / "node_modules"
+    for name, needs in (("middle", "ui"), ("bridge", "middle"), ("other", "nothing")):
+        (modules / name).mkdir(parents=True)
+        (modules / name / "package.json").write_text(json.dumps({"dependencies": {needs: "*"}}), encoding="utf-8")
+    (modules / "ui").symlink_to("../packages/ui")
+    assert baseline._bound_packages([modules], repo.resolve()) == ({"ui", "middle", "bridge"}, False)
+    (repo / "packages" / "ui" / "v.txt").write_text("new", encoding="utf-8")
+    result = baseline.run_baseline([sys.executable, "show.py"], cwd=repo)
+    assert result.here.failing == ["t.py::new"] and result.base.failing == ["t.py::old"]

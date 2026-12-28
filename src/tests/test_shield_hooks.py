@@ -1158,3 +1158,19 @@ def test_the_baseline_pointer_is_given_once_per_session_and_only_with_tests(tmp_
     first = edit("two")
     assert "aletheore baseline" in json.loads(first)["hookSpecificOutput"]["additionalContext"]
     assert "aletheore baseline" not in edit("two")
+
+
+def test_the_baseline_pointer_never_costs_a_finding(tmp_path, monkeypatch):
+    """It is asked for after the guard, in the time that is left, and has a dedupe record of its own."""
+    repo = hooks._Repo(tmp_path, tmp_path)
+    state = tmp_path / "aletheore-shield" / "hook-s.json"
+    asked = []
+    monkeypatch.setattr(hooks, "_has_tests", lambda _repo, timeout: asked.append(timeout) or True)
+    assert hooks._baseline_hint(repo, state, time.monotonic() - hooks.POST_EDIT_STOP_S) is None and not asked
+    first, second = (hooks._baseline_hint(repo, state, time.monotonic()) for _ in range(2))  # two hooks at once
+    assert max(asked) <= hooks._HINT_PROBE_S
+    out = io.StringIO()
+    hooks._deliver(first, out, out)
+    hooks._deliver(second, out, out)
+    assert out.getvalue().count("aletheore baseline") == 1
+    assert hooks._baseline_hint(repo, state, time.monotonic()) is None
