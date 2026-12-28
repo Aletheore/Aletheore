@@ -30,7 +30,7 @@ import tree_sitter_javascript as javascript
 import tree_sitter_python as python
 import tree_sitter_typescript as typescript
 
-from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, direct_http_imports
+from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, binding_scope, direct_http_imports
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.trace_evidence.routes import matches, parse_template, path_segments
@@ -2686,7 +2686,8 @@ def _python_clients(root, source, external_constants=None):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'urllib3': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients, httpx_client_types = [], {}, set(), set()
     has_direct_import = False
-    aiohttp_clients = set()
+    scoped_clients, scopes = {}, {}
+    annotated_httpx_types = set()
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
     scan = [root]
     while scan:
@@ -2747,6 +2748,12 @@ def _python_clients(root, source, external_constants=None):
                     modules[_text(item, source)] = 'tornado'
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) in CONSTRUCTORS:
             has_direct_import = True
+            if _text(node.child_by_field_name('module_name'), source) == 'httpx':
+                for item in node.named_children[1:]:
+                    original = item.child_by_field_name('name') if item.type == 'aliased_import' else item
+                    alias = item.child_by_field_name('alias') if item.type == 'aliased_import' else None
+                    if original is not None and _text(original, source) in {'AsyncClient', 'Client'}:
+                        annotated_httpx_types.add(_text(alias or original, source))
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'urllib.request':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -2788,6 +2795,8 @@ def _python_clients(root, source, external_constants=None):
                 if target:
                     pending.append((_text(target, source), call))
     direct_imports = direct_http_imports(source) if has_direct_import else {}
+    if root.has_error:
+        httpx_client_types |= annotated_httpx_types
     for name, call in pending:
         func = _text(call.child_by_field_name('function'), source)
         receiver, _, constructor = func.rpartition('.')
@@ -2808,7 +2817,11 @@ def _python_clients(root, source, external_constants=None):
             continue
         args = call.child_by_field_name('arguments')
         base, seen = '', False
-        for item in args.named_children if args else ():
+        values = args.named_children if args else []
+        if (constructor == 'ClientSession' and values
+                and values[0].type not in {'keyword_argument', 'dictionary_splat', 'list_splat'}):
+            base, seen = _resolve_url(values[0], source, {}, constants=external_constants)[0], True
+        for item in values:
             if item.type in {'dictionary_splat', 'list_splat'}:
                 base = None
                 break
@@ -2820,14 +2833,13 @@ def _python_clients(root, source, external_constants=None):
                 base = _resolve_url(item.child_by_field_name('value'), source, {},
                                     constants=external_constants)[0]
         clients[name] = base
-        if constructor == 'ClientSession':
-            aiohttp_clients.add(name)
+        scoped_clients[binding_scope(call, name, scopes), name] = (base, constructor == 'ClientSession')
         if direct_tornado_constructor or modules.get(receiver) == 'tornado':
             tornado_clients.add(name)
     return {**modules, **clients, '__tornado_clients__': tornado_clients,
             '__urllib_request_aliases__': request_aliases, '__urllib_urlopen_aliases__': urlopen_aliases,
             '__urllib_requests__': urllib_requests, '__httpx_client_types__': httpx_client_types,
-            '__direct_http_imports__': direct_imports, '__aiohttp_clients__': aiohttp_clients}
+            '__direct_http_imports__': direct_imports, '__scoped_clients__': scoped_clients, '__scopes__': scopes}
 
 
 def _python_httpx_typed_parameter(node, source, bindings, receiver):
@@ -5690,13 +5702,15 @@ def _python_request_arguments(args, source, verb):
                 return None, None
             keywords[key] = arg.child_by_field_name('value')
         elif arg.type == 'list_splat':
-            return None, None
+            return (None if verb == 'request' else verb.upper()), None
         elif arg.type != 'dictionary_splat':
             positional.append(arg)
     if verb == 'request':
         method_node = positional[0] if positional else keywords.get('method')
         literal = _literal(method_node, source)
         method, url_pos = literal.upper() if literal else None, 1
+        if method not in _METHODS:
+            method = None  # never keep arbitrary text: it can be a URL with a token
     else:
         method, url_pos = verb.upper(), 0
     url = positional[url_pos] if len(positional) > url_pos else keywords.get('url')
@@ -5837,8 +5851,17 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                     client_base = ''
                     alias_inferred = True
                 else:
-                    client_base = bindings[receiver]
-                    python_aiohttp_base = receiver in bindings.get('__aiohttp_clients__', set())
+                    scoped = bindings.get('__scoped_clients__', {})
+                    scope = binding_scope(node, receiver, bindings.get('__scopes__', {}))
+                    if (scope, receiver) in scoped:
+                        client_base, python_aiohttp_base = scoped[scope, receiver]
+                    elif any(known == receiver for _, known in scoped):
+                        # The client of that name belongs to another scope.
+                        if not _python_httpx_typed_parameter(node, source, bindings, receiver):
+                            return None
+                        client_base = ''
+                    else:
+                        client_base = bindings[receiver]
                     alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
                 method, arg_override = _python_request_arguments(args, source, match.group(2))
                 if arg_override is None:

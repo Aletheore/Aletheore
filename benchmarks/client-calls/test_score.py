@@ -47,3 +47,11 @@ class ScoreTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_unresolved_client_base_scores_as_dynamic():
+    rows = [{'repo': 'r', 'file': 'f.py', 'sites': [], 'lookalikes': [], 'out_of_scope': [], 'ambiguous': []}]
+    call = {'file': 'f.py', 'line': 1, 'column': 0, 'method': 'GET', 'path': '/items',
+            'note': 'HTTP client base URL not statically resolved'}
+    result = score(rows, {'r': {'calls': [call], 'coverage': {'unresolved_calls': []}}})
+    assert result['dynamic_predictions'] == 1

@@ -224,3 +224,53 @@ def direct_http_imports(source):
     except (SyntaxError, UnicodeError, RecursionError, ValueError):
         # Keep the tolerant tree-sitter scan running for incomplete source.
         return {}
+
+
+_FUNCTIONS = {'function_definition', 'lambda'}
+_BINDERS = {'assignment': 'left', 'augmented_assignment': 'left', 'for_statement': 'left',
+            'for_in_clause': 'left', 'named_expression': 'name', 'as_pattern': 'alias'}
+
+
+def _names(node):
+    """Bare names a binding target binds; `a.b = x` and `a[b] = x` bind none."""
+    if node is None or node.type in {'attribute', 'subscript'}:
+        return
+    if node.type == 'identifier':
+        yield node.text.decode('utf-8', 'replace')
+    for child in node.named_children:
+        yield from _names(child)
+
+
+def _local_names(function):
+    names, shared = set(), set()
+    stack = [function.child_by_field_name('parameters'), function.child_by_field_name('body')]
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        if node.type in {'parameters', 'lambda_parameters'}:
+            for param in node.named_children:
+                target = param.child_by_field_name('name')
+                if target is None:
+                    target = param.named_children[0] if param.type == 'typed_parameter' else param
+                names.update(_names(target))
+            continue
+        if node.type in {'global_statement', 'nonlocal_statement'}:
+            shared.update(n.text.decode('utf-8', 'replace') for n in node.named_children)
+        if node.type in _BINDERS:
+            names.update(_names(node.child_by_field_name(_BINDERS[node.type])))
+        if node.type not in _FUNCTIONS | {'class_definition'}:
+            stack.extend(node.named_children)
+    return names - shared
+
+
+def binding_scope(node, name, cache):
+    """Start byte of the function whose local `name` is in view at `node`, or -1 for the module."""
+    while node is not None:
+        if node.type in _FUNCTIONS:
+            if node.start_byte not in cache:
+                cache[node.start_byte] = _local_names(node)
+            if name in cache[node.start_byte]:
+                return node.start_byte
+        node = node.parent
+    return -1

@@ -233,3 +233,94 @@ async def run(transport: 'HClient'):
         (3, 'GET', '/items'),
     ]
     assert 'binding, origin' not in result['calls'][0]['note']
+
+
+def paths(result):
+    return sorted((c['line'], c['path']) for c in result['calls'])
+
+
+def test_python_fixed_verb_survives_unpacked_arguments(tmp_path):
+    result = scan(tmp_path, 'import requests\nrequests.get(*args)\n')
+    assert [u['method'] for u in result['coverage']['unresolved_calls']] == ['GET']
+
+
+@pytest.mark.parametrize('rest', ['**kwargs', '*args'])
+def test_python_unsupported_method_text_is_never_stored(tmp_path, rest):
+    result = scan(tmp_path, f"import requests\nrequests.request('https://example.test/private?token=CANARY123', {rest})\n")
+    assert 'canary123' not in str(result).lower()
+
+
+@pytest.mark.parametrize('header,ctor', [('from aiohttp import ClientSession', 'ClientSession'),
+                                         ('import aiohttp', 'aiohttp.ClientSession')])
+def test_python_positional_aiohttp_base_url(tmp_path, header, ctor):
+    result = scan(tmp_path, f"{header}\nasync def f():\n    async with {ctor}('https://example.test/') as s:\n        await s.get('users')\n")
+    assert paths(result) == [(4, '/users')]
+
+
+def test_python_constructed_client_stays_in_its_scope(tmp_path):
+    result = scan(tmp_path, '''from requests import Session
+def real():
+    cache = Session()
+    cache.get('/real')
+def local(cache):
+    cache.get('/not-http', None)
+''')
+    assert paths(result) == [(4, '/real')]
+
+
+def test_python_aiohttp_joining_follows_the_binding_not_the_name(tmp_path):
+    result = scan(tmp_path, '''import aiohttp, httpx
+async def a():
+    transport = aiohttp.ClientSession(base_url='https://example.test/api/')
+    await transport.get('/one')
+async def b():
+    transport = httpx.AsyncClient(base_url='https://example.test/api/')
+    await transport.get('/two')
+''')
+    assert paths(result) == [(4, '/one'), (7, '/api/two')]
+
+
+def test_python_module_and_outer_clients_are_still_seen_from_functions(tmp_path):
+    result = scan(tmp_path, '''import requests
+session = requests.Session()
+def f():
+    session.get('/module')
+def g():
+    global shared
+    shared = requests.Session()
+def h():
+    shared.get('/global')
+def outer():
+    inner_client = requests.Session()
+    def inner():
+        inner_client.get('/closure')
+''')
+    assert paths(result) == [(4, '/module'), (9, '/global'), (13, '/closure')]
+
+
+def test_python_typed_client_survives_a_syntax_error_elsewhere(tmp_path):
+    result = scan(tmp_path, '''from httpx import AsyncClient as Transport
+async def f(transport: Transport):
+    await transport.get(runtime())
+def unfinished(
+''')
+    assert [u['line'] for u in result['coverage']['unresolved_calls']] == [3]
+
+
+@pytest.mark.parametrize('rebind', ['if (client := requests.Session()):\n    client.get({u})',
+                                    'for client in [requests.Session()]:\n    client.get({u})',
+                                    'with requests.Session() as client:\n    client.get({u})'])
+def test_python_rebound_dictionary_name_is_not_a_mapping(tmp_path, rebind):
+    result = scan(tmp_path, 'import requests\nclient = {}\n' + rebind.format(u="'https://example.test/users'") + '\n')
+    assert [c['path'] for c in result['calls']] == ['/users']
+
+
+def test_python_dictionary_in_one_function_does_not_hide_another(tmp_path):
+    result = scan(tmp_path, '''import requests
+def a():
+    client = {}
+    client.get('/key')
+def b(client):
+    client.get('/users')
+''')
+    assert paths(result) == [(6, '/users')]

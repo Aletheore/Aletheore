@@ -32,7 +32,7 @@ def flatten(rows, field):
 
 
 def load_labels(path, manifest):
-    rows = json.loads(path.read_text())
+    rows = json.loads(path.read_text(encoding='utf-8'))
     expected = {(x['repo'], x['revision'], x['role'], x['file']) for x in manifest}
     observed = {(x['repo'], x['revision'], x['role'], x['file']) for x in rows}
     if expected != observed or len(rows) != len(expected) or not all(x['reviewed'] for x in rows):
@@ -75,7 +75,8 @@ def score(rows, evidence):
             if key in ignored or key[:2] not in files:
                 continue
             record = {'method': call.get('method'), 'path': call['path'],
-                              'url_kind': ('dynamic' if 'dynamic URL prefix' in (call.get('note') or '')
+                              'url_kind': ('dynamic' if any(mark in (call.get('note') or '') for mark in
+                                                     ('dynamic URL prefix', 'base URL not statically resolved'))
                                            else 'template' if '{param}' in call['path'] else 'literal')}
             if key not in predicted:
                 predicted[key] = record

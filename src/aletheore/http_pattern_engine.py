@@ -55,6 +55,8 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from tree_sitter import Language, Parser
+
+from aletheore.python_http_bindings import binding_scope
 import tree_sitter_python as _python
 import tree_sitter_javascript as _javascript
 import tree_sitter_typescript as _typescript
@@ -522,17 +524,24 @@ def _collect_constants(root: Any, language: str) -> dict[str, Any]:
     }
 
 
-def _python_literal_mappings(root: Any) -> frozenset[str]:
-    """Unambiguous literal dictionaries, not merely mapping-like names."""
-    assignments: dict[str, list[bool]] = {}
+def _python_literal_mappings(root: Any, scopes: dict) -> frozenset[tuple[int, str]]:
+    """(scope, name) pairs only ever bound to a literal dictionary."""
+    bound: dict[tuple[int, str], list[bool]] = {}
     for node in _walk(root):
-        if node.type != "assignment":
+        field = {"assignment": "left", "for_statement": "left", "for_in_clause": "left",
+                 "named_expression": "name", "as_pattern": "alias"}.get(node.type)
+        if field is None:
             continue
-        target, value = node.child_by_field_name("left"), node.child_by_field_name("right")
-        if target is not None and target.type == "identifier":
-            assignments.setdefault(_text(target), []).append(
-                value is not None and value.type in {"dictionary", "dictionary_comprehension"})
-    return frozenset(name for name, values in assignments.items() if values == [True])
+        target = node.child_by_field_name(field)
+        if target is not None and target.type == "as_pattern_target" and target.named_children:
+            target = target.named_children[0]
+        if target is None or target.type != "identifier":
+            continue
+        value = node.child_by_field_name("right") if node.type == "assignment" else None
+        name = _text(target)
+        bound.setdefault((binding_scope(node, name, scopes), name), []).append(
+            value is not None and value.type in {"dictionary", "dictionary_comprehension"})
+    return frozenset(key for key, values in bound.items() if all(values))
 
 
 _CLIENT_CLASSES = {"AsyncClient", "Client", "Session", "ClientSession", "PoolManager", "HTTPConnection", "HTTPSConnection"}
@@ -707,7 +716,8 @@ class _FileExtractor:
         self.http_imports = bool(imports & _HTTP_CLIENT_MODULES) and language == "python"
         #: Receiver tokens bound in this file to an HTTP library client (see run()).
         self.http_clients: frozenset[str] = frozenset()
-        self.python_mappings: frozenset[str] = frozenset()
+        self.python_mappings: frozenset[tuple[int, str]] = frozenset()
+        self.python_scopes: dict = {}
         self.resolver = _Resolver({})
         self.symbol: str | None = None  # enclosing symbol of the call being visited
         self.parent: Any = None  # parent node of the call being visited
@@ -935,7 +945,9 @@ class _FileExtractor:
                 rendered = _render(parts)
                 client = self._http_client(receiver, name)
                 if self._dict_get(name, token, positional, keywords) or (
-                    self.language == "python" and name == "get" and receiver in self.python_mappings and not typed
+                    self.language == "python" and name == "get"
+                    and (binding_scope(call, receiver, self.python_scopes), receiver) in self.python_mappings
+                    and not typed
                 ):
                     pass  # A mapping key may be shaped like a URL.
                 elif _path_shaped(parts):
@@ -1090,7 +1102,7 @@ class _FileExtractor:
         self.resolver = _Resolver(_collect_constants(root, self.language))
         self.http_clients = _collect_http_clients(root, self.http_imports)
         if self.language == "python":
-            self.python_mappings = _python_literal_mappings(root)
+            self.python_mappings = _python_literal_mappings(root, self.python_scopes)
         call_type = "call" if self.language == "python" else "call_expression"
         for node, parent, symbol in walk_with_symbols(root):
             # A call inside a parse error is not a reliable reading of anything.
