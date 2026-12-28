@@ -45,7 +45,7 @@ dependencies = [
     "tree-sitter-php>=0.24,<0.26",
     "tree-sitter-c>=0.24,<0.25",
     "tree-sitter-cpp>=0.23,<0.24",
-    "tree-sitter-c-sharp>=0.23,<0.25",
+    "tree-sitter-c-sharp>=0.23,<0.26",
     # Below 0.7.5: with 0.7.5 a call to a method named `each` gets no call edge.
     "tree-sitter-swift>=0.7,<0.7.5",
     "anthropic>=0.40,<3.0",
