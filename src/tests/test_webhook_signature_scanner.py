@@ -57,7 +57,7 @@ def test_flags_webhook_handler_without_signature_verification(tmp_path):
     ]
 
 
-def test_express_route_level_signature_middleware_suppresses_only_the_mapped_handler(tmp_path):
+def test_express_route_signature_middleware_is_reported_as_unverified_evidence(tmp_path):
     path = "routes.js"
     (tmp_path / path).write_text(
         "router.post('/webhooks/stripe', verifyStripeSignature, stripeHandler);\n"
@@ -74,8 +74,12 @@ def test_express_route_level_signature_middleware_suppresses_only_the_mapped_han
     ])
 
     assert [(finding["line"], finding["rule_id"]) for finding in result["findings"]] == [
+        (1, "webhook-handler-signature-check-missing"),
         (2, "webhook-handler-signature-check-missing"),
     ]
+    assert result["findings"][0]["signature_middleware_candidate"] == "verifyStripeSignature"
+    assert "implementation is unverified" in result["findings"][0]["message"]
+    assert "signature_middleware_candidate" not in result["findings"][1]
     assert result["tools_skipped"] == []
 
 

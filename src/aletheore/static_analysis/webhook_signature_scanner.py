@@ -139,17 +139,20 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: webhook handler could not be isolated for signature review")
             continue
         verification = _VERIFICATION.get(language)
-        if (
-            _SIGNATURE_INPUT.search(body)
-            and verification
-            and verification.search(body)
-        ) or (
-            text is not None
-            and _route_registration_has_signature_middleware(
+        if _SIGNATURE_INPUT.search(body) and verification and verification.search(body):
+            continue
+        middleware_candidate = (
+            _route_registration_has_signature_middleware(
                 _code_only(text, language), text, endpoint.get("line"), handler
             )
-        ):
-            continue
+            if text is not None else None
+        )
+        message = (
+            f"Mapped webhook route {str(endpoint.get('method') or 'ANY').upper()} {path} has no "
+            "recognizable in-handler signature validation; review shared middleware or provider verification."
+        )
+        if middleware_candidate:
+            message += f" Route-level callback {middleware_candidate!r} looks like a signature verifier; its implementation is unverified."
         findings.append({
             "tool": "webhook_signature_hints",
             "rule_id": "webhook-handler-signature-check-missing",
@@ -157,11 +160,9 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
             "type": "security",
             "path": file_name,
             "line": endpoint.get("line", 1),
-            "message": (
-                f"Mapped webhook route {str(endpoint.get('method') or 'ANY').upper()} {path} has no "
-                "recognizable in-handler signature validation; check shared middleware or provider verification."
-            ),
+            "message": message,
             "hint": True,
+            **({"signature_middleware_candidate": middleware_candidate} if middleware_candidate else {}),
         })
         if len(findings) >= 500:
             skipped.append("webhook signature hints reached their 500-finding cap")
@@ -173,28 +174,28 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
 
 def _route_registration_has_signature_middleware(
     masked_source: str, source_text: str, line: object, handler: object
-) -> bool:
+) -> str | None:
     """Recognize clearly named signature middleware on the mapped route itself.
 
     The callback name is only evidence that a route-level verifier may exist;
     ordinary handler names and generic webhook callbacks are not enough.
     """
     if not isinstance(line, int) or line < 1:
-        return False
+        return None
     offset = 0
     for _ in range(line - 1):
         newline = masked_source.find("\n", offset)
         if newline < 0:
-            return False
+            return None
         offset = newline + 1
     line_end = masked_source.find("\n", offset)
     line_end = len(masked_source) if line_end < 0 else line_end
     line_text = masked_source[offset:line_end]
     if not re.search(r"\.\s*(?:get|post|put|patch|delete|del|all|route)\s*\(", line_text, re.I):
-        return False
+        return None
     opening = masked_source.find("(", offset, line_end)
     if opening < 0:
-        return False
+        return None
 
     starts = [opening + 1]
     ends: list[int] = []
@@ -208,7 +209,7 @@ def _route_registration_has_signature_middleware(
         elif char in closing:
             opener = closing[char]
             if depths[opener] == 0:
-                return False
+                return None
             depths[opener] -= 1
             if char == ")" and depths["("] == 0:
                 ends.append(index)
@@ -217,7 +218,7 @@ def _route_registration_has_signature_middleware(
             ends.append(index)
             starts.append(index + 1)
     if not ends or len(starts) < 3:
-        return False
+        return None
     spans = list(zip(starts, ends, strict=False))
     handler_name = re.split(r"[.:#]", handler.strip())[-1] if isinstance(handler, str) else ""
     for start, end in spans[1:]:  # First argument is the route path/options.
@@ -225,9 +226,10 @@ def _route_registration_has_signature_middleware(
         identifiers = re.findall(r"[A-Za-z_$][A-Za-z0-9_$]*", raw_argument)
         if handler_name and raw_argument in {handler, handler_name}:
             continue
-        if any(_SIGNATURE_MIDDLEWARE_NAME.fullmatch(name) for name in identifiers):
-            return True
-    return False
+        candidate = next((name for name in identifiers if _SIGNATURE_MIDDLEWARE_NAME.fullmatch(name)), None)
+        if candidate:
+            return candidate
+    return None
 
 
 def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:

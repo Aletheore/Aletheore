@@ -9224,9 +9224,10 @@ evidence.
 
 ### Express route-level webhook signature middleware (2026-12-28)
 
-The native webhook check now recognizes an explicitly named signature
+The native webhook check now records an explicitly named signature
 verification callback attached to the mapped Express route, such as
-`verifyStripeSignature`. It excludes the mapped handler itself and does not
-treat generic webhook callbacks as signature verification. The signal remains
-name-based evidence, so shared/global middleware and helper behavior are not
-proved. The webhook/route-auth/IDOR scanner suite passed (**35 tests**).
+`verifyStripeSignature`, as unverified evidence. It excludes the mapped
+handler itself and does not treat generic webhook callbacks as signature
+verification. The finding remains visible because the callback name does not
+prove its implementation. Shared/global middleware is not modeled. The
+webhook/route-auth/IDOR scanner suite passed (**35 tests**).
