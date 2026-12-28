@@ -146,7 +146,10 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
                 if receiver not in config_receivers:
                     continue
                 if field == "ClientCAs":
-                    has_client_ca.add(receiver)
+                    if _text(source, right).strip() == "nil":
+                        has_client_ca.discard(receiver)
+                    else:
+                        has_client_ca.add(receiver)
                 elif field == "ClientAuth":
                     insecure = value is not None and value[0] in tls_aliases and value[1] in _UNVERIFIED_CLIENT_MODES
                     client_modes[receiver] = (insecure, assignment.start_point.row + 1)
