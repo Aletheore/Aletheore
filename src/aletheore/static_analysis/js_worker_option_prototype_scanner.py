@@ -87,9 +87,10 @@ def _parameter_names(method: Node, source: bytes) -> list[str]:
     return names
 
 
-def _has_worker_options_forwarder(root: Node, source: bytes, worker_names: set[str]) -> bool:
+def _worker_forwarder_classes(root: Node, source: bytes, worker_names: set[str]) -> set[str]:
+    classes: set[str] = set()
     if not worker_names:
-        return False
+        return classes
     for class_node in _walk(root):
         if class_node.type not in {"class_declaration", "class"}:
             continue
@@ -107,8 +108,86 @@ def _has_worker_options_forwarder(root: Node, source: bytes, worker_names: set[s
                 if constructor is None or _member_chain(constructor, source) not in worker_names or len(args) < 2:
                     continue
                 if args[1].type == "identifier" and _text(source, args[1]) in params:
-                    return True
-    return False
+                    class_name = class_node.child_by_field_name("name")
+                    if class_name is not None:
+                        classes.add(_text(source, class_name))
+    return classes
+
+
+def _resolve_module_path(importer: str, module: str, available: set[str]) -> str | None:
+    if not module.startswith("."):
+        return None
+    base = Path(importer).parent / module
+    base = Path(str(base))
+    candidates = [base.as_posix()]
+    if not base.suffix:
+        candidates.extend(
+            base.with_suffix(extension).as_posix()
+            for extension in (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
+        )
+        candidates.extend(
+            (base / f"index{extension}").as_posix()
+            for extension in (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
+        )
+    return next((candidate for candidate in candidates if candidate in available), None)
+
+
+def _imported_worker_bindings(root: Node, source: bytes, importer: str, implementations: set[str]) -> set[str]:
+    bindings: set[str] = set()
+    for statement in _walk(root):
+        if statement.type != "import_statement":
+            continue
+        module_node = statement.child_by_field_name("source")
+        if module_node is None:
+            continue
+        module = _text(source, module_node).strip("'\"`")
+        target = _resolve_module_path(importer, module, implementations)
+        if target is None:
+            continue
+        clause = next((child for child in statement.named_children if child.type == "import_clause"), None)
+        if clause is None:
+            continue
+        for item in clause.named_children:
+            if item.type == "identifier":
+                bindings.add(_text(source, item))
+            elif item.type == "namespace_import":
+                names = [child for child in item.named_children if child.type == "identifier"]
+                if names:
+                    bindings.add(_text(source, names[-1]))
+            elif item.type == "named_imports":
+                for specifier in item.named_children:
+                    if specifier.type != "import_specifier":
+                        continue
+                    pieces = _text(source, specifier).replace("type ", "").split(" as ", 1)
+                    bindings.add(pieces[-1].strip())
+    return bindings
+
+
+def _new_worker_instances(method: Node, source: bytes, worker_bindings: set[str]) -> set[str]:
+    instances: set[str] = set()
+    for node in _walk(method):
+        if node.type == "variable_declarator":
+            target = node.child_by_field_name("name")
+            value = node.child_by_field_name("value")
+        elif node.type == "assignment_expression":
+            target = node.child_by_field_name("left")
+            value = node.child_by_field_name("right")
+        else:
+            continue
+        if target is None or value is None:
+            continue
+        receiver = _member_chain(target, source)
+        constructed = any(
+            child.type == "new_expression"
+            and child.child_by_field_name("constructor") is not None
+            and _member_chain(child.child_by_field_name("constructor"), source) in worker_bindings
+            for child in _walk(value)
+        )
+        if constructed:
+            instances.add(receiver)
+        else:
+            instances.discard(receiver)
+    return instances
 
 
 def _class_options_assignments(class_node: Node, source: bytes) -> list[tuple[str, int]]:
@@ -136,14 +215,20 @@ def _class_options_assignments(class_node: Node, source: bytes) -> list[tuple[st
     return results
 
 
-def _forwards_sensitive_option(class_node: Node, source: bytes, receiver: str) -> set[str]:
+def _forwards_sensitive_option(class_node: Node, source: bytes, receiver: str, worker_bindings: set[str]) -> set[str]:
     fields: set[str] = set()
     for method in _class_methods(class_node):
+        worker_instances = _new_worker_instances(method, source, worker_bindings)
+        if not worker_instances:
+            continue
         for node in _walk(method):
             if node.type != "call_expression":
                 continue
             callee = node.child_by_field_name("function")
             if callee is None or not _member_chain(callee, source).endswith(".initialize"):
+                continue
+            worker_receiver = _member_chain(callee, source).removesuffix(".initialize")
+            if worker_receiver not in worker_instances:
                 continue
             for arg in _args(node):
                 if arg.type != "object":
@@ -163,7 +248,6 @@ def check_worker_option_prototype_gadgets(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     sources: dict[str, tuple[Path, bytes, Node]] = {}
     skipped: list[str] = []
-    worker_forwarder = False
     paths = [path for path in _iter_source_files(repo) if path.suffix.lower() in _EXTENSIONS]
     for path in paths:
         source = read_bytes_or_none(path)
@@ -178,20 +262,28 @@ def check_worker_option_prototype_gadgets(repo_path: Path) -> dict:
         if tree.root_node.has_error:
             skipped.append(f"{path.relative_to(repo).as_posix()}: JavaScript or TypeScript source did not parse cleanly")
             continue
-        if _has_worker_options_forwarder(
-            tree.root_node, source, _imported_workers(tree.root_node, source)
-        ):
-            worker_forwarder = True
         sources[path.relative_to(repo).as_posix()] = (path, source, tree.root_node)
+
+    worker_classes_by_file: dict[str, set[str]] = {}
+    for relative, (_path, source, root) in sources.items():
+        classes = _worker_forwarder_classes(root, source, _imported_workers(root, source))
+        if classes:
+            worker_classes_by_file[relative] = classes
+    worker_implementations = set(worker_classes_by_file)
 
     findings: list[dict] = []
     for relative, (path, source, root) in sources.items():
+        worker_bindings = worker_classes_by_file.get(relative, set()) | _imported_worker_bindings(
+            root, source, relative, worker_implementations
+        )
+        if not worker_bindings:
+            continue
         for class_node in _walk(root):
             if class_node.type not in {"class_declaration", "class"}:
                 continue
             for receiver, line in _class_options_assignments(class_node, source):
-                fields = _forwards_sensitive_option(class_node, source, receiver)
-                if fields and worker_forwarder:
+                fields = _forwards_sensitive_option(class_node, source, receiver, worker_bindings)
+                if fields:
                     findings.append({
                         "tool": "aletheore_worker_option_prototype",
                         "rule_id": "javascript-worker-option-prototype-gadget",
