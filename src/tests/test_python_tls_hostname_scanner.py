@@ -121,6 +121,31 @@ def test_reassignment_to_raw_hostname_invalidates_idna_normalization_fact(tmp_pa
     assert findings == []
 
 
+def test_conditional_idna_assignment_does_not_prove_resolver_normalizes_every_path(tmp_path):
+    _write(
+        tmp_path / "resolver.py",
+        "import idna\n"
+        "def getaddrinfo(host, use_idna):\n"
+        "    resolved = host\n"
+        "    if use_idna:\n"
+        "        resolved = idna.encode(host, uts46=True)\n"
+        "    return backend.getaddrinfo(resolved)\n"
+        "def connect(remote_host, use_idna):\n"
+        "    getaddrinfo(remote_host, use_idna)\n"
+        "    return TLSStream.wrap(None, hostname=remote_host)\n",
+    )
+    _write(
+        tmp_path / "tls.py",
+        "class TLSStream:\n"
+        "    def wrap(self, stream, hostname):\n"
+        "        return self.context.wrap_bio(stream, server_hostname=hostname)\n",
+    )
+    findings, skipped = _analyze_project(tmp_path)
+
+    assert skipped == []
+    assert len(findings) == 1
+
+
 def test_registered_and_repository_scanner_reports_same_project_candidate(tmp_path):
     assert ("python_tls_hostname_consistency", check_python_tls_hostname_consistency) in _SCANNERS
     _write(
