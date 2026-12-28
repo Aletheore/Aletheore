@@ -85,11 +85,25 @@ def _function_params(function: _Function) -> list[str]:
     return [item.arg for item in [*args.posonlyargs, *args.args, *args.kwonlyargs]]
 
 
+def _nested_under_control(node: ast.AST, function: _Function, parents: dict[ast.AST, ast.AST]) -> bool:
+    current = parents.get(node)
+    while current is not None and current is not function.node:
+        if isinstance(current, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.Match)):
+            return True
+        current = parents.get(current)
+    return False
+
+
 def _resolves_idna2008(function: _Function) -> bool:
     parameters = set(_function_params(function))
     aliases = _local_aliases(function)
     encoded_names: set[str] = set()
     nodes = list(_scope_nodes(function.node))
+    parents = {
+        child: parent
+        for parent in ast.walk(function.node)
+        for child in ast.iter_child_nodes(parent)
+    }
     for node in nodes:
         if not isinstance(node, (ast.Assign, ast.AnnAssign)):
             continue
@@ -106,7 +120,9 @@ def _resolves_idna2008(function: _Function) -> bool:
         encoded_alias = value is not None and bool(_canonical_names(value, aliases) & encoded_names)
         if encoded_for_parameter or encoded_alias:
             encoded_names.update(target_names)
-        else:
+        elif not _nested_under_control(node, function, parents) and not (
+            value is not None and any(isinstance(item, ast.IfExp) for item in ast.walk(value))
+        ):
             encoded_names.difference_update(target_names)
     for node in nodes:
         if not isinstance(node, ast.Call) or not _call_name(node.func).endswith("getaddrinfo"):
