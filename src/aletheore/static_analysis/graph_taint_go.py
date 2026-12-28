@@ -204,7 +204,24 @@ def _go_fiber_context_source(node, source: bytes) -> bool:
         return False
     field = function.child_by_field_name("field")
     receiver = function.child_by_field_name("operand")
-    if field is None or _text(source, field) not in {"Get", "BodyRaw", "Body"} or receiver is None:
+    if field is None or receiver is None:
+        return False
+    method = _text(source, field)
+    if method == "BodyStream":
+        request = receiver
+        request_function = request.child_by_field_name("function") if request.type == "call_expression" else None
+        request_field = request_function.child_by_field_name("field") if request_function is not None else None
+        if (
+            request_function is None
+            or request_function.type != "selector_expression"
+            or request_field is None
+            or _text(source, request_field) != "Request"
+        ):
+            return False
+        receiver = request_function.child_by_field_name("operand")
+    elif method not in {"Get", "BodyRaw", "Body"}:
+        return False
+    if receiver is None:
         return False
     receiver_name = _text(source, receiver)
     ancestor = node.parent
@@ -238,6 +255,15 @@ def _go_request_source_lines(
 ) -> set[int]:
     if node.type == "call_expression" and _go_is_source(node, function.source):
         return {node.start_point[0] + 1}
+    if node.type == "call_expression" and _go_call_name(node, function.source) in {
+        "NewMultipartParser", "NewReader",
+    }:
+        # The first argument is the multipart payload reader; the following
+        # boundary/size arguments configure parsing but do not supply field
+        # values. Keeping those separate gives the finding the right source.
+        arguments = _go_arguments(node)
+        if arguments:
+            return _go_request_source_lines(arguments[0], function, before_byte, tainted, seen)
     if node.type == "identifier":
         name = _text(function.source, node)
         if name not in tainted or name in seen:
@@ -738,7 +764,93 @@ def _go_is_html_sanitized(node, source: bytes) -> bool:
 def _go_flows(fx, node, source: bytes, names: set[str]) -> bool:
     if fx is None:
         return _go_is_source(node, source) or _contains_identifier_base(node, source, names)
-    return fx.flows(node, names)
+    # A source nested inside an ordinary wrapper still taints the wrapper's
+    # value (for example bytes.NewReader(ctx.BodyRaw())). Flow.effects handles
+    # modeled calls and aliases; retain direct source evidence across
+    # unresolved wrappers whose summaries cannot describe the return value.
+    return fx.flows(node, names) or any(
+        child.type == "call_expression" and _go_is_source(child, source)
+        for child in _walk(node)
+    )
+
+
+def _go_parse_returns_receiver_derived_fields(function: _Function) -> bool:
+    """Recognize a Parse method that returns a Fields map filled from its receiver."""
+    receiver = _go_receiver_name(function)
+    if not receiver or function.name.rsplit(".", 1)[-1].casefold() != "parse":
+        return False
+
+    def receiver_call(node, seen: frozenset[str] = frozenset()) -> bool:
+        if node.type == "call_expression":
+            _name, call_receiver = _go_call_parts(node, function.source)
+            if call_receiver is not None and _go_base(call_receiver, function.source) == receiver:
+                return True
+        if node.type == "identifier":
+            name = _text(function.source, node)
+            if name in seen:
+                return False
+            prior = [
+                assignment for assignment in function.assignments
+                if assignment.start_byte < node.start_byte
+                and (left := assignment.child_by_field_name("left")) is not None
+                and any(
+                    target.type == "identifier" and _text(function.source, target) == name
+                    for target in (left.named_children if left.type == "expression_list" else [left])
+                )
+            ]
+            if prior:
+                right = prior[-1].child_by_field_name("right")
+                if right is not None:
+                    return receiver_call(right, seen | {name})
+        return any(receiver_call(child, seen) for child in node.named_children)
+
+    returned_maps: set[str] = set()
+    for returned in _go_return_expressions(function) or ():
+        while returned.type == "expression_list" and returned.named_children:
+            returned = returned.named_children[0]
+        fields = _go_object_fields(returned, function.source)
+        field_value = fields.get("Fields") if fields else None
+        if field_value is not None and field_value.type == "identifier":
+            returned_maps.add(_text(function.source, field_value))
+    if not returned_maps:
+        return False
+
+    for assignment in function.assignments:
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or right is None:
+            continue
+        left_values = list(left.named_children) if left.type == "expression_list" else [left]
+        right_values = list(right.named_children) if right.type == "expression_list" else [right]
+        if len(left_values) != 1 or len(right_values) != 1:
+            continue
+        left, right = left_values[0], right_values[0]
+        if left.type != "index_expression":
+            continue
+        if _go_base(left, function.source) not in returned_maps:
+            continue
+        if receiver_call(right):
+            return True
+    return False
+
+
+def _go_parse_result_fields_flow(fx, call, source: bytes, names: set[str]) -> bool:
+    """Carry receiver taint through a proven Parse-to-Fields map summary."""
+    if fx is None or call.type != "call_expression" or _go_call_name(call, source).casefold() != "parse":
+        return False
+    receiver = _go_call_parts(call, source)[1]
+    if receiver is None:
+        return False
+    receiver_path = _go_path(receiver, source)
+    receiver_tainted = fx.flows(receiver, names) or _contains_identifier_base(receiver, source, names)
+    if receiver_path is not None:
+        receiver_tainted = receiver_tainted or any(
+            name == receiver_path or name.startswith(receiver_path + ".") or receiver_path.startswith(name + ".")
+            for name in names
+        )
+    if not receiver_tainted:
+        return False
+    entry = fx.entries().get((call.start_byte, call.end_byte))
+    return entry is not None and _go_parse_returns_receiver_derived_fields(entry.target)
 
 
 def _go_compound(assignment, source: bytes) -> bool:
@@ -813,6 +925,8 @@ def _go_tainted_names_at(function: _Function, seeds: set[str], before_byte: int 
                 continue
             if _go_is_sanitized(value, function.source):
                 names.discard(name)
+            elif _go_parse_result_fields_flow(fx, value, function.source, names):
+                names.add(name)
             elif _go_flows(fx, value, function.source, names):
                 names.add(name)
             else:
