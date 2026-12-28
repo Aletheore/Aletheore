@@ -23,18 +23,21 @@ _lock = threading.Lock()
 
 
 def _frames(holder: dict) -> dict | None:
-    frames = (holder.get("stacktrace") or {}).get("frames")
-    if not frames:
+    stacktrace = holder.get("stacktrace")
+    frames = stacktrace.get("frames") if isinstance(stacktrace, dict) else None
+    if not isinstance(frames, (list, tuple)) or not frames:
         return None
     kept = []
     for frame in frames:
+        if not isinstance(frame, dict):
+            continue
         small = {key: frame[key] for key in _KEEP_FRAME if key in frame}
         # Normally relative to the import path; a script's own path is absolute and would show where it is kept. ntpath splits on
         # both kinds of separator.
         name = str(frame.get("filename") or "")
         small["filename"] = ntpath.basename(name) if name.startswith(("/", "\\")) or name[1:2] == ":" else name
         kept.append(small)
-    return {"frames": kept}
+    return {"frames": kept} if kept else None
 
 
 def _values(section: object) -> list[dict]:
@@ -48,7 +51,8 @@ def scrub(event: dict, _hint: dict) -> dict:
     small: dict = {key: event[key] for key in _KEEP if key in event}
     # Sentry looks up a city from the address a report arrives from unless the report names one, so name one with no location.
     small["user"] = {"ip_address": "127.0.0.1"}
-    contexts = event.get("contexts") or {}
+    contexts = event.get("contexts")
+    contexts = contexts if isinstance(contexts, dict) else {}
     small["contexts"] = {name: {k: v for k, v in contexts[name].items() if k in ("name", "version")}
                          for name in ("os", "runtime") if isinstance(contexts.get(name), dict)}
     errors = []

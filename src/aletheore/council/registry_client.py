@@ -37,7 +37,8 @@ class RegistryClient:
                 resp = self.http.request(method, path, headers=self._signed(method, path))
         if resp.status_code >= 400:
             try:
-                detail = resp.json().get("detail", "")
+                payload = resp.json()
+                detail = payload.get("detail", "") if isinstance(payload, dict) else ""
             except ValueError:
                 detail = ""
             raise ConnectionError(detail or f"the registry answered {resp.status_code}")

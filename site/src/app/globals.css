@@ -312,7 +312,7 @@ body {
   .companion-character { height: 60px; }
   .companion-character .aletheore-mascot { transform: scale(.58); transform-origin: top center; }
   .companion-ground { margin-bottom: 4px; }
-  .companion-label { padding: 3px 5px; font-size: 9px; white-space: nowrap; }
+  .companion-label { align-self: flex-end; padding: 3px 5px; font-size: 9px; white-space: nowrap; }
   .companion-bubble { right: 4px; width: min(280px, calc(100vw - 32px)); }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -32,6 +32,8 @@ CONVENTIONAL_REPORT_PATHS = (
     "coverage/coverage.xml",
     "coverage.json",
     "coverage/coverage.json",
+    "coverage.out",
+    "cover.out",
 )
 
 
@@ -39,17 +41,29 @@ class CoverageReportError(ValueError):
     """A coverage report is malformed, unsupported, or exceeds configured limits."""
 
 
+def _has_go_coverprofile_header(report_path: Path) -> bool:
+    """Return whether the file starts with Go's ``mode:`` coverprofile line."""
+    try:
+        with report_path.open("rb") as stream:
+            return stream.readline(64).startswith(b"mode:")
+    except OSError:
+        return False
+
+
 def infer_coverage_format(report_path: str | Path) -> str:
-    """Infer a supported report format from its conventional filename suffix."""
-    suffix = Path(report_path).suffix.lower()
+    """Infer a supported report format from its suffix or Go coverprofile header."""
+    path = Path(report_path)
+    suffix = path.suffix.lower()
     if suffix in (".info", ".lcov"):
         return "lcov"
     if suffix == ".xml":
         return "cobertura"
     if suffix == ".json":
         return "coverage.py-json"
+    if _has_go_coverprofile_header(path):
+        return "go-coverprofile"
     raise CoverageReportError(
-        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, or .json"
+        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, .json, or a Go coverprofile"
     )
 
 
@@ -59,7 +73,8 @@ def discover_coverage_reports(repo_root: str | Path) -> list[tuple[Path, str]]:
     reports = []
     for relative_path in CONVENTIONAL_REPORT_PATHS:
         candidate = root / relative_path
-        if candidate.is_file():
+        # Many tools write .out files; only Go's coverprofile is a coverage report.
+        if candidate.is_file() and (candidate.suffix != ".out" or _has_go_coverprofile_header(candidate)):
             reports.append((candidate, infer_coverage_format(candidate)))
     return reports
 
@@ -1138,6 +1153,7 @@ def parse_go_coverprofile(
     raw_covered = raw_total = 0
     mode: str | None = None
     file_line_status: dict[str, dict[int, bool]] = {}
+    collected = 0
 
     try:
         with path.open("r", encoding="utf-8") as stream:
@@ -1158,7 +1174,7 @@ def parse_go_coverprofile(
                     continue
                 match = re.match(
                     r"^(?P<source_path>.+):(?P<start>\d+)\.(?P<start_col>\d+),"
-                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<count>\d+)",
+                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<statements>\d+)\s+(?P<count>\d+)\s*$",
                     line,
                 )
                 if not match:
@@ -1177,10 +1193,27 @@ def parse_go_coverprofile(
                     source_path = source_path[len(module_path) + 1:]
                 covered = count > 0
                 line_status = file_line_status.setdefault(source_path, {})
+                # A range is expanded line by line, so the limit is checked before an oversized one is.
+                span = end_line - start_line + 1
+                if span > max_locations - collected + len(line_status):
+                    raise CoverageReportError(
+                        f"coverage report exceeds the {max_locations} line/branch location limit"
+                    )
+                # Repeating a range adds no location but costs as much, so the expanded total is bounded too.
+                if raw_total + span > 10 * max_locations:
+                    raise CoverageReportError(
+                        f"Go coverprofile expands to more than {10 * max_locations} lines"
+                    )
+                before = len(line_status)
                 for ln in range(start_line, end_line + 1):
                     line_status[ln] = line_status.get(ln, False) or covered
                     raw_total += 1
                     raw_covered += covered
+                collected += len(line_status) - before
+                if collected > max_locations:
+                    raise CoverageReportError(
+                        f"coverage report exceeds the {max_locations} line/branch location limit"
+                    )
     except CoverageReportError:
         raise
     except UnicodeDecodeError as exc:

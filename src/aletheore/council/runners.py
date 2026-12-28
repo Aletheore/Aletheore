@@ -294,8 +294,11 @@ class CodexRunner:
         if any(e.get("type") in ("turn.failed", "error") for e in events):
             return RunResult(False, _error_from_events(events) or "codex reported an error", code, events)
         messages = [
-            e["item"]["text"] for e in events
-            if e.get("type") == "item.completed" and e.get("item", {}).get("type") == "agent_message"
+            item["text"] for e in events
+            if e.get("type") == "item.completed"
+            and isinstance((item := e.get("item")), dict)
+            and item.get("type") == "agent_message"
+            and isinstance(item.get("text"), str)
         ]
         if not messages:
             return RunResult(False, "agent produced no final message", code, events)

@@ -278,18 +278,43 @@ def _categorize_spdx_expression(text: str) -> str | None:
     return None if tokens else category
 
 
+# Functional Source License (e.g. FSL-1.1-MIT, FSL-1.1-ALv2, FSL-1.1-Apache-2.0)
+# is source-available with a non-compete period before converting to its future
+# open-source license, so the trailing "-MIT" / "-Apache-2.0" must not classify
+# it as permissive.
+_NON_OSS_MARKERS = ("functional source license",)
+# Only the full identifier: a bare "FSL-1.1" can be a project's name in a copyright line.
+_NON_OSS_ID_RE = re.compile(r"\bfsl-\d+\.\d+-(?:mit|alv2|apache-2\.0)\b")
+
+
+# A semicolon, a line break or a sentence end: a license's terms, not a short choice such as "MIT OR FSL".
+_PROSE_RE = re.compile(r"[;\n]|\.\s")
+
+
+def _names_non_oss_license(text: str) -> bool:
+    lowered = text.lower()
+    return bool(_NON_OSS_ID_RE.search(lowered)) or any(
+        _contains_marker(lowered, marker, versions=False) for marker in _NON_OSS_MARKERS
+    )
+
+
 def categorize_license(license_text: str | None, versions: bool = True) -> str:
     if not license_text:
         return "unknown"
     category = _categorize_spdx_expression(license_text)
     if category is not None:
         return category
+    # The terms of an FSL text use the word "or" and name the future license after it, so prose is not split.
+    if _PROSE_RE.search(license_text) and _names_non_oss_license(license_text):
+        return "unknown"
     # Not a well-formed expression ("GPL v3 or MIT License", a license file's text): read it by its words.
     alternatives = _SPDX_OR_SPLIT_RE.split(license_text)
     if len(alternatives) > 1:
         results = [categorize_license(alt, versions) for alt in alternatives]
         return min(results, key=lambda category: _PERMISSIVENESS_RANK[category])
     text = license_text.lower()
+    if _names_non_oss_license(text):
+        return "unknown"
     if any(_contains_marker(text, marker, versions) for marker in _AGPL_MARKERS):
         return "copyleft-strong"
     if any(_contains_marker(text, marker, versions) for marker in _LGPL_MARKERS):
@@ -514,7 +539,8 @@ def detect_repo_license(repo_path: Path) -> dict:
                 continue
             text = candidate.read_text(encoding="utf-8", errors="ignore")
             category = _categorize_license_file_text(text)
-            if category == "unknown":
+            # An FSL file is read, not passed over: the MIT file beside it is only the license it turns into later.
+            if category == "unknown" and not _names_non_oss_license(text[:2000]):
                 continue
             if filename == "LICENSE-MIT":
                 # The Rust dual-license pair means "either license", the

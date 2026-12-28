@@ -37,8 +37,8 @@ raises it when a caller chain is longer."""
 # repositories (#1625, benchmarks/tests-for/RESULTS.md).
 _TEST_PATH = re.compile(
     # The file's own name.
-    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest
-    r"|_tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift)$"  # foo_test.py, foo_test.go, foo_tests.py
+    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb|c|cc|cpp|cxx)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest; C/C++ test_foo.cpp
+    r"|_(?:unit)?tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift|c|cc|cpp|cxx)$"  # foo_test.py, foo_test.go, foo_tests.py; GoogleTest foo_test.cc, foo_unittest.cc
     r"|_spec\.(?:rb|exs?|dart|js|ts|py)$"  # rspec, Dart; a source extension, so openapi_spec.json is not a test
     r"|\.(?:test|spec)\.[A-Za-z0-9]+$"  # Jest, Vitest, Mocha: foo.test.ts, foo.spec.mjs
     r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
@@ -212,11 +212,17 @@ _CLASS_NAMED_TESTS = {".cs": "cs", ".php": "php", ".swift": "swift", ".scala": "
 _JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 
 
+_C_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
+
+
 def _matches_naming_convention(target: str, path: str) -> bool:
     target_path, test_path = PurePosixPath(target), PurePosixPath(path)
     stem = target_path.stem
     without_ext = _EXT.sub("", test_path.name)
-    if without_ext in (f"test_{stem}", f"{stem}_test", f"{stem}_tests", f"{stem}_spec", f"{stem}.test", f"{stem}.spec"):
+    # C and C++ tests sit beside their sources; a shared stem across that line (foo.py, foo_test.cc) says nothing.
+    if (target_path.suffix in _C_SUFFIXES) != (test_path.suffix in _C_SUFFIXES):
+        return False
+    if without_ext in (f"test_{stem}", f"{stem}_test", f"{stem}_tests", f"{stem}_unittest", f"{stem}_unittests", f"{stem}_spec", f"{stem}.test", f"{stem}.spec"):
         return True
     if without_ext == stem and "__tests__" in test_path.parts and {target_path.suffix, test_path.suffix} <= _JS_SUFFIXES:  # Jest: src/__tests__/foo.ts tests src/foo.ts
         return True

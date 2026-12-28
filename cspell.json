@@ -20,6 +20,9 @@
     "docs/**/*.md"
   ],
   "words": [
+    "coverprofile",
+    "coverprofiles",
+    "Huma",
     "Alamofire",
     "Serilog",
     "callees",

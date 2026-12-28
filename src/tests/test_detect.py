@@ -176,6 +176,32 @@ def test_detect_frameworks_reads_package_json(tmp_path):
     assert "react" in names
 
 
+def test_detect_frameworks_names_each_javascript_framework(tmp_path):
+    packages = {
+        "svelte": "svelte",
+        "@angular/core": "angular",
+        "nuxt": "nuxt",
+        "@nestjs/core": "nestjs",
+        "fastify": "fastify",
+        "hono": "hono",
+        "koa": "koa",
+        "astro": "astro",
+        "solid-js": "solidjs",
+    }
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": dict.fromkeys(packages, "1.0.0")}))
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": name, "evidence": f"package.json:{package}@1.0.0"} for package, name in packages.items()
+    ]
+
+
+def test_detect_frameworks_ignores_packages_that_only_contain_a_framework_name(tmp_path):
+    lookalikes = ["fastify-plugin", "koa-router", "svelte-check", "@angular/cli", "@nestjs/common", "astro-icon"]
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": dict.fromkeys(lookalikes, "1.0.0")}))
+
+    assert detect_frameworks(tmp_path) == []
+
+
 def test_match_dependency_markers_matches_pip_and_npm():
     from aletheore.scanner.detect import _match_dependency_markers
 

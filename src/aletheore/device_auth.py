@@ -271,7 +271,8 @@ def resolve_installation(
     if not installations:
         raise DeviceFlowError(
             "no paid Aletheore installations found for your GitHub account - "
-            "install or upgrade the app first at https://github.com/apps/aletheore"
+            "the hosted plans are closed to new customers; "
+            "if you already have one, email support@aletheore.com"
         )
 
     inferred_org = infer_org_from_cwd_git_remote(run_fn)

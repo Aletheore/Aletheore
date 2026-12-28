@@ -1,6 +1,6 @@
 {
   "source": "aletheore package build_server() and cli.QUERY_KIND_GROUPS",
-  "version": "0.19.1",
+  "version": "0.20.2",
   "default": [
     "aletheore_add_custom_skill",
     "aletheore_ask",
@@ -10,8 +10,10 @@
     "aletheore_change_impact",
     "aletheore_changes",
     "aletheore_cluster",
+    "aletheore_column_use",
     "aletheore_database",
     "aletheore_dead_code",
+    "aletheore_decisions",
     "aletheore_endpoints",
     "aletheore_environment_variables",
     "aletheore_error_handling",
@@ -81,6 +83,7 @@
       "http-clients",
       "observed",
       "database",
+      "column-use",
       "infrastructure",
       "environment-variables",
       "error-handling"
@@ -89,7 +92,8 @@
       "branch",
       "ownership",
       "hotspots",
-      "changes"
+      "changes",
+      "decisions"
     ],
     "Evidence": [
       "coverage",
@@ -150,6 +154,11 @@
       "description": "The architecture cluster containing this module."
     },
     {
+      "name": "aletheore_column_use",
+      "group": "Runtime",
+      "description": "Code that uses a database column (Django, SQLAlchemy, Rails, Laravel)."
+    },
+    {
       "name": "aletheore_database",
       "group": "Runtime",
       "description": "Detected database usage: ORMs, connection strings, migrations."
@@ -158,6 +167,11 @@
       "name": "aletheore_dead_code",
       "group": "Structure",
       "description": "Candidates for unreferenced functions/classes and unused dependencies; verify runtime usage."
+    },
+    {
+      "name": "aletheore_decisions",
+      "group": "History",
+      "description": "Why target (repo-relative file) is built this way: ADRs, commit reasons, WHY/NOTE/DECISION comments, each with evidence."
     },
     {
       "name": "aletheore_endpoints",

@@ -1,6 +1,6 @@
 [project]
 name = "aletheore"
-version = "0.19.1"
+version = "0.20.2"
 description = "Local code intelligence for coding agents: trace dependencies and change impact with a CLI and MCP server."
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -46,7 +46,8 @@ dependencies = [
     "tree-sitter-c>=0.24,<0.25",
     "tree-sitter-cpp>=0.23,<0.24",
     "tree-sitter-c-sharp>=0.23,<0.25",
-    "tree-sitter-swift>=0.7,<0.8",
+    # Below 0.7.5: with 0.7.5 a call to a method named `each` gets no call edge.
+    "tree-sitter-swift>=0.7,<0.7.5",
     "anthropic>=0.40,<3.0",
     "certifi>=2024.0.0",
     "defusedxml>=0.7,<1.0",

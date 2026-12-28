@@ -6,6 +6,32 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
+
+## 0.20.2 - 2026-12-28
+
+- Fixed: `tree-sitter-swift` is held below 0.7.5, with which the code graph missed calls to a Swift method named `each`.
+- Fixed: Council reports or ignores malformed config, registry, inbox, outbox and resume data (such as `null`, a non-object, or `true` where a number belongs) instead of crashing or reading it as a value.
+- Fixed: Council checks the size of bundles, blobs, attachments and clipboard images before reading them into memory.
+- Fixed: Council closes lock files and releases wake locks when taking or releasing a lock fails.
+- Fixed: a shallow-history count or commit time that git returns unreadable no longer stops the decisions reader.
+- Fixed: the code graph ignores `true` or `false` given as a line number, and the graph diff accepts a module with no imports list.
+- Fixed: a report rewritten quickly is noticed, and a failed Windows junction check no longer raises.
+
+## 0.20.1 - 2026-12-27
+
+- Added: `coverage-diff` and `scan` read Go coverprofiles (`go test -coverprofile`), and find `coverage.out` or `cover.out` at the repository root. The reader takes the execution count from each record; it took the statement count, so code that never ran could read as covered.
+- Added: framework detection names Svelte, Angular, Nuxt, NestJS, Fastify, Hono, Koa, Astro and SolidJS.
+- Fixed: `tests-for` recognizes C and C++ test files such as `foo_test.cc`, `foo_unittest.cc` and `test_foo.cpp`.
+- Fixed: the Functional Source License (`FSL-1.1-MIT` and the like) is reported as unknown, not as the permissive license it turns into later.
+- Fixed: `healthcheck` drops an Express parameter's pattern and modifier from the probed URL, so `/users/:id(\d+)` is probed as `/users/1` and no longer reported unhealthy.
+- Added: `aletheore mcp-install` now also writes a Factory Droid target (`.factory/mcp.json`), selectable with `--target factory`.
+- Removed: `aletheore scan` and `aletheore audit` no longer end with an invitation to install the GitHub App. The hosted app is closed to new installs and new plans, and its PR reviews end on 15 January 2027. The CLI, MCP server and GitHub Action are not affected.
+
+## 0.20.0 - 2026-12-27
+
+- Added: endpoint evidence includes Go Huma and Java Servlet routes.
+- Fixed: licenses written with an attached version, such as `GPLv3`, `MPLv2` or `Apache2`, are recognized.
+- Fixed: a large set of smaller bugs, mostly crashes or wrong results on unusual input, in scanner report parsing, route and API contract extraction, trace and coverage reading, call edges, the MCP server, the site scripts and Council. Council also gained fixes for a path traversal, snapshot decompression limits and storage quota races.
 - Fixed: the MCP `aletheore_search` tool's `path_glob` reads `**` as any number of folders. `src/**/*.py` searched only files exactly one folder below `src`, without saying the rest was left out. `{a,b}`, a folder name and paths with brackets such as `app/[id]/*` work too.
 - Fixed: file and folder arguments written as `./src/app.py` or as an absolute path work in every query. `query secrets` and `query ownership` answered that there was nothing, and blast radius, symbol path and import cycle answers were wrong.
 - Fixed: `aletheore locate` and `usages` find code in files not yet added to git, and no longer lose their results when git is set to `color.ui=always`.
@@ -32,7 +58,6 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: Packagist packages get their license for every version. Only the newest version, or one where the license changed, had it, and versions tagged with a `v` (`v6.4.0`) were never found.
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under `#ifdef` now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
 - Fixed: a private key stored on one line, as in a Google service-account JSON file or an `.env` file, is reported. It was marked as a placeholder and left out of the dashboard, map and scan diffs.
-- Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under a preprocessor condition now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
 - Fixed: NuGet packages with many versions, such as Serilog, get their license. The registry splits their version list into pages, which were not read.
 - Fixed: more C++ calls get an edge: through namespace aliases and `using a::b;`, on type aliases, `make_shared`/`make_unique` results, casts, vector elements and lambda parameters, and written `(name)(x)` ([#1530](https://github.com/Aletheore/Aletheore/issues/1530)).
 - Fixed: license expressions with parentheses and `AND` are read as SPDX defines them. `(MIT OR Apache-2.0) AND GPL-3.0-only` was reported as permissive and is strong copyleft.

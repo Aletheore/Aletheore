@@ -68,9 +68,11 @@ def build_broker_server(url: str, token: str) -> MCPServer:
             raise ToolError("the Council broker for this run is not reachable (the run may be over)") from exc
         if resp.status_code >= 400:
             try:
-                detail = resp.json().get("detail", "")
+                payload = resp.json()
             except ValueError:
                 detail = ""
+            else:
+                detail = str(payload.get("detail", "")) if isinstance(payload, dict) and payload.get("detail") else ""
             raise ToolError(detail or f"the broker refused the request ({resp.status_code})")
         return resp.json()
 

@@ -234,8 +234,8 @@ class RemoteRoomStore:
             if line.strip():
                 try:
                     yield event_from_json(_json.loads(line))
-                except (ValueError, RecursionError):  # a hostile or damaged archive line: a plain connection error, not a crash
-                    raise ConnectionError("the server sent an archive line that is not valid JSON") from None
+                except (ValueError, RecursionError, KeyError, TypeError, AttributeError):  # a hostile or damaged archive line: a plain connection error, not a crash
+                    raise ConnectionError("the server sent an archive line that is not a valid event") from None
 
     def last_seq(self, room_id: str) -> int:
         return self._request("GET", f"/v1/rooms/{room_id}/last_seq").json()["last_seq"]

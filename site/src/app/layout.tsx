@@ -6,6 +6,7 @@ import { Header } from "@/components/site/header";
 import { Motion } from "@/components/site/motion";
 import "./globals.css";
 import "./redesign.css";
+import "./labs.css";
 import { companionEnabled } from "@/lib/companion/enabled";
 import { siteMetadata } from "@/lib/site-metadata";
 
