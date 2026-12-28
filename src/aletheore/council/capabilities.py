@@ -38,6 +38,13 @@ def inspect_user_agents() -> list[AgentCapability]:
         adapters = load_user_adapters()
     except AdapterError as exc:
         return [AgentCapability("agents.json", False, "unavailable", [str(exc)])]
-    return [AgentCapability(k, shutil.which(a.binary) is not None, "worker" if shutil.which(a.binary) else "unavailable",
-                            ["described in agents.json; not verified by Council"] if shutil.which(a.binary) else ["not installed or not on PATH"])
-            for k, a in adapters.items()]
+    caps = []
+    for k, a in adapters.items():
+        found = shutil.which(a.binary) is not None
+        caps.append(AgentCapability(
+            k,
+            found,
+            "worker" if found else "unavailable",
+            ["described in agents.json; not verified by Council"] if found else ["not installed or not on PATH"],
+        ))
+    return caps
