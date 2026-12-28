@@ -17,4 +17,10 @@ rules:
           - pattern: fetch($URL)
           - pattern: fetch($URL, ...)
           - pattern: axios.$METHOD($URL)
+          - patterns:
+              - pattern: axios.$METHOD($URL, $OPTIONS)
+              - pattern-not: 'axios.$METHOD($URL, {..., timeout: $TIMEOUT, ...})'
+          - patterns:
+              - pattern: axios.$METHOD($URL, $DATA, $OPTIONS)
+              - pattern-not: 'axios.$METHOD($URL, $DATA, {..., timeout: $TIMEOUT, ...})'
       - pattern-not: 'fetch($URL, {..., signal: AbortSignal.timeout(...), ...})'

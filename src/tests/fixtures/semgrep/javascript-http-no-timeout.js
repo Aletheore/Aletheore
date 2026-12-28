@@ -21,3 +21,15 @@ async function axiosUnbounded(url) {
 async function bounded(url) {
   return axios.get(url, { timeout: 5000 }); // ok: javascript-http-no-timeout
 }
+
+async function axiosOptionsWithoutTimeout(url) {
+  return axios.get(url, { headers: { Accept: "application/json" } }); // ruleid: javascript-http-no-timeout
+}
+
+async function axiosPostWithoutTimeout(url, body) {
+  return axios.post(url, body, { headers: { Accept: "application/json" } }); // ruleid: javascript-http-no-timeout
+}
+
+async function boundedAxiosPost(url, body) {
+  return axios.post(url, body, { timeout: 5000 }); // ok: javascript-http-no-timeout
+}
