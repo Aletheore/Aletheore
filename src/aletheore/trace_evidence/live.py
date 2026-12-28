@@ -25,8 +25,8 @@ def run(
 ) -> dict | None:
     """Serve until `stop` is set (Ctrl-C in the CLI). Writes the store every `flush_seconds` when new spans arrived and once
     more on the way out. Returns the last stored document, or None when nothing was received."""
-    if flush_seconds <= 0:
-        raise ValueError("flush_seconds must be greater than zero")
+    if isinstance(flush_seconds, bool) or not (0 < flush_seconds < float("inf")):
+        raise ValueError("flush_seconds must be a finite number greater than zero")
     stop = stop or threading.Event()
     buffer = Buffer(max_spans) if max_spans else Buffer()
     server = make_server(host, port, buffer)
