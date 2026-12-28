@@ -95,6 +95,25 @@ def test_clearing_client_ca_pool_removes_stale_security_fact(tmp_path):
     assert findings == []
 
 
+def test_tls_config_literals_track_client_auth_ca_pool_and_verifier(tmp_path):
+    path = _write_go(
+        tmp_path,
+        'package sample\n'
+        'import ("crypto/tls"; "crypto/x509"; "errors")\n'
+        'func setup(pool *x509.CertPool) {\n'
+        ' unsafe := &tls.Config{ClientCAs: pool, ClientAuth: tls.RequestClientCert, VerifyConnection: func(cs tls.ConnectionState) error { return nil }}\n'
+        ' verified := &tls.Config{ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert, VerifyConnection: func(cs tls.ConnectionState) error { return nil }}\n'
+        ' noPool := &tls.Config{ClientCAs: nil, ClientAuth: tls.RequestClientCert, VerifyConnection: func(cs tls.ConnectionState) error { return nil }}\n'
+        '}\n',
+    )
+
+    findings, reason = _analyze(path, "server.go")
+
+    assert reason is None
+    assert len(findings) == 1
+    assert findings[0]["line"] == 4
+
+
 def test_registered_and_repository_scanner_detects_cached_style_case(tmp_path):
     assert ("go_tls_client_auth", check_go_tls_client_auth) in _SCANNERS
     source = (
