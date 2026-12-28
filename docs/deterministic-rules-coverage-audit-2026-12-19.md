@@ -9293,3 +9293,10 @@ Replayed the cached Miren Runtime GHSA-8fh7-7q4q-cq52 snapshot (`a5f06de1c623adb
 - Added a native Python AST check that links a project-local `idna.encode(..., uts46=True)` resolver call to the same hostname reaching a TLS wrapper's raw `server_hostname` argument. A TLS wrapper that normalizes through `idna2008_resolve` before `wrap_bio` stays quiet.
 - Replayed the cached affected AnyIO snapshot for GHSA-82r6-8w77-94w6: one LOW/INFO CWE-297 candidate at `src/anyio/_core/_sockets.py:262`, linked to the UTS46 resolver at line 653; zero skipped files. The complete scanner took 0.85 seconds on Aletheore's full checkout and returned zero findings and zero skips.
 - The focused native TLS, Go TLS/XML, and orchestrator suites passed **87 tests**; Ruff, Python compilation, and `git diff --check` passed. This candidate does not prove a non-ASCII input, attacker control, or DNS redirection. Full boundaries: `benchmarks/deterministic-sast-corpora/SEC_BENCH_ANYIO_GHSA_82R6_8W77_94W6_2026-12-28.md`.
+
+
+### Tinypool worker-option prototype-pollution gadget
+
+- Added a native JavaScript/TypeScript check for spread-built option objects that retain `Object.prototype` and forward `execArgv` or `env` through worker initialization into a Node `Worker` wrapper. A `Object.create(null)` options bag and unrelated `workerData` stay quiet.
+- Cached Tinypool GHSA-5gmw-xhrv-c9v3 replay found one LOW/INFO CWE-1321 candidate at `src/index.ts:658`, with `execArgv` and `env` as evidence and no skipped files. The existing Semgrep prototype-pollution rule returned zero findings, errors, or skips on the vulnerable source files.
+- The native TLS, Go TLS/XML, worker-option, and orchestrator suites passed **90 tests**. Ruff, Python compilation, and `git diff --check` passed. A full Aletheore scan took about 0.94 seconds with zero findings and zero skips. This candidate does not prove an `Object.prototype` polluter or attacker influence. Evidence: `benchmarks/deterministic-sast-corpora/SEC_BENCH_TINYPOOL_GHSA_5GMW_XHRV_C9V3_2026-12-28.md`.
