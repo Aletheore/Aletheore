@@ -9300,3 +9300,10 @@ Replayed the cached Miren Runtime GHSA-8fh7-7q4q-cq52 snapshot (`a5f06de1c623adb
 - Added a native JavaScript/TypeScript check for spread-built option objects that retain `Object.prototype` and forward `execArgv` or `env` through worker initialization into a Node `Worker` wrapper. A `Object.create(null)` options bag and unrelated `workerData` stay quiet.
 - Cached Tinypool GHSA-5gmw-xhrv-c9v3 replay found one LOW/INFO CWE-1321 candidate at `src/index.ts:658`, with `execArgv` and `env` as evidence and no skipped files. The existing Semgrep prototype-pollution rule returned zero findings, errors, or skips on the vulnerable source files.
 - The native TLS, Go TLS/XML, worker-option, and orchestrator suites passed **90 tests**. Ruff, Python compilation, and `git diff --check` passed. A full Aletheore scan took about 0.94 seconds with zero findings and zero skips. This candidate does not prove an `Object.prototype` polluter or attacker influence. Evidence: `benchmarks/deterministic-sast-corpora/SEC_BENCH_TINYPOOL_GHSA_5GMW_XHRV_C9V3_2026-12-28.md`.
+
+
+### Cached vm2 advisory and npm route reachability (2026-12-28)
+
+- The sec-bench cache contains `vm2` 3.11.7 at commit `c8c232530b860cfecf6f94bc8d0d0890aa381460`, within the advisory's affected range. Semgrep's prototype-pollution rule returned zero results, errors, or skips on the two cached sandbox setup files; this advisory is a dependency-version issue, not an application-level merge pattern.
+- A deterministic consumer harness using the documented `VM` constructor from a mapped Express route produced `package_call_reachable` for the npm advisory, while retaining the advisory record. Because no structured affected-export metadata is provided, the scanner does not claim `VM.run` is a verified vulnerable symbol.
+- The harness integration test passed. This is package-reachability regression evidence, not exploit reproduction or held-out precision evidence. Details: `benchmarks/deterministic-sast-corpora/SEC_BENCH_VM2_GHSA_3VGF_8M4Q_Q4QR_2026-12-28.md`.
