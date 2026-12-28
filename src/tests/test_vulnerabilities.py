@@ -477,6 +477,28 @@ def test_parse_go_pins_canonicalises_versions_for_replace_matching(tmp_path):
     ]
 
 
+def test_parse_go_pins_huge_version_component(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # A component longer than Python's int digit limit (4300) is valid
+    # for Go and must not raise ValueError during canonicalisation.
+    huge = "1" * 5000
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        f"require example.com/dep v0.0.{huge}\n\n"
+        f"replace example.com/dep v0.0.{huge} => example.com/dep v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/dep", "v0.20.0", "Go")]
+
+    # Leading zeroes still canonicalise away without int().
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\nrequire example.com/dep v01.02\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/dep", "v1.2.0", "Go")]
+
+
 def test_check_vulnerabilities_includes_go_pins(tmp_path):
     from aletheore.vulnerabilities import check_vulnerabilities
 

@@ -769,8 +769,16 @@ def _canonical_go_version(version: str) -> str:
         return version
     major, minor, patch, prerelease, build = match.groups()
     suffix = "+incompatible" if build == "+incompatible" else ""
+
+    def component(value: str | None) -> str:
+        # Keep components as strings: int() would raise ValueError on a
+        # component longer than Python's int digit limit (4300 digits),
+        # even though Go accepts it. Stripping leading zeroes gives the
+        # same canonical form int() did.
+        return (value or "0").lstrip("0") or "0"
+
     return (
-        f"v{int(major)}.{int(minor or 0)}.{int(patch or 0)}"
+        f"v{component(major)}.{component(minor)}.{component(patch)}"
         f"{prerelease or ''}{suffix}"
     )
 
