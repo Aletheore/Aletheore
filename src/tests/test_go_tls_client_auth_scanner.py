@@ -75,6 +75,26 @@ def test_replacing_config_receiver_clears_prior_security_facts(tmp_path):
     assert findings == []
 
 
+def test_clearing_client_ca_pool_removes_stale_security_fact(tmp_path):
+    path = _write_go(
+        tmp_path,
+        'package sample\n'
+        'import ("crypto/tls"; "crypto/x509")\n'
+        'func setup() {\n'
+        ' cfg := &tls.Config{}\n'
+        ' cfg.ClientCAs = x509.NewCertPool()\n'
+        ' cfg.ClientAuth = tls.RequestClientCert\n'
+        ' cfg.VerifyConnection = func(cs tls.ConnectionState) error { return nil }\n'
+        ' cfg.ClientCAs = nil\n'
+        '}\n',
+    )
+
+    findings, reason = _analyze(path, "server.go")
+
+    assert reason is None
+    assert findings == []
+
+
 def test_registered_and_repository_scanner_detects_cached_style_case(tmp_path):
     assert ("go_tls_client_auth", check_go_tls_client_auth) in _SCANNERS
     source = (
