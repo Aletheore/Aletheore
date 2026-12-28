@@ -120,7 +120,15 @@ def _resolve_module_path(importer: str, module: str, available: set[str]) -> str
     base = Path(importer).parent / module
     base = Path(str(base))
     candidates = [base.as_posix()]
-    if not base.suffix:
+    if base.suffix:
+        fallbacks = {
+            ".js": (".ts", ".tsx"),
+            ".jsx": (".tsx",),
+            ".mjs": (".mts", ".ts"),
+            ".cjs": (".cts", ".ts"),
+        }.get(base.suffix, ())
+        candidates.extend(base.with_suffix(extension).as_posix() for extension in fallbacks)
+    else:
         candidates.extend(
             base.with_suffix(extension).as_posix()
             for extension in (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
