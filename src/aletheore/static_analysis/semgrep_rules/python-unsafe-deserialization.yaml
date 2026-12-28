@@ -17,5 +17,8 @@ rules:
       - pattern: pickle.loads(...)
       - pattern: dill.load(...)
       - pattern: dill.loads(...)
+      # PyZMQ's recv_pyobj() unpickles the received message before returning.
+      # Keep the receiver unrestricted so indexed socket aliases are covered.
+      - pattern: $SOCKET.recv_pyobj(...)
       - pattern: yaml.load(..., Loader=yaml.Loader, ...)
       - pattern: yaml.load(..., Loader=yaml.UnsafeLoader, ...)
