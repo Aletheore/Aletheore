@@ -76,6 +76,54 @@ class ThreadPool {
     assert result["findings"] == []
 
 
+def test_unconditional_null_prototype_reset_clears_earlier_spread_options(tmp_path):
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "pool.ts",
+        """
+import ThreadWorker from './runtime/thread-worker'
+class ThreadPool {
+  constructor(options: object) {
+    this.options = { ...defaults, ...options }
+    this.options = Object.assign(Object.create(null), this.options)
+  }
+  addWorker() {
+    const worker = new ThreadWorker()
+    worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_conditional_null_prototype_reset_does_not_clear_unsafe_alternative(tmp_path):
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "pool.ts",
+        """
+import ThreadWorker from './runtime/thread-worker'
+class ThreadPool {
+  constructor(options: object, safe: boolean) {
+    this.options = { ...defaults, ...options }
+    if (safe) this.options = Object.assign(Object.create(null), this.options)
+  }
+  addWorker() {
+    const worker = new ThreadWorker()
+    worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert len(result["findings"]) == 1
+
+
 def test_registered_scanner_and_safe_ordinary_worker_configuration(tmp_path):
     assert ("worker_option_prototype", check_worker_option_prototype_gadgets) in _SCANNERS
     _worker_wrapper(tmp_path)
