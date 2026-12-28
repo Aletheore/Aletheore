@@ -161,11 +161,25 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(self._connection_class, req)
 
 
-# <int:id>, {id}, Express's :id and wildcards (*, **, *name), matched in one pass from the left so that no style
-# rewrites text belonging to another (a "<" inside an Express param's regex, say).
-_PATH_PARAM_PATTERN = re.compile(
-    r"<[^>]+>|\{[^}]+\}|(?P<colon>:[A-Za-z_][A-Za-z0-9_]*)|\*+(?:[A-Za-z_][A-Za-z0-9_]*)?"
+# <int:id>, {id} and Express's :id, matched in one pass from the left so that no style rewrites text belonging to
+# another (a "<" inside an Express param's regex, say).
+_PATH_PARAM_PATTERN = re.compile(r"<[^>]+>|\{[^}]+\}|(?P<colon>:[A-Za-z_][A-Za-z0-9_]*)")
+_WILDCARD_PATH_PARAM_PATTERN = re.compile(
+    _PATH_PARAM_PATTERN.pattern + r"|\*+(?:[A-Za-z_][A-Za-z0-9_]*)?"
 )
+# Extractor labels whose route syntax uses unbraced asterisk wildcards. Koa and
+# Hono routes currently carry the "express" label. Brace/angle catch-alls are
+# already handled above; Flask and missing/unknown labels keep literal stars.
+_ASTERISK_WILDCARD_FRAMEWORKS = {
+    "express", "fastify", "nestjs", "sails", "moleculer", "routing-controllers",
+    "gin", "echo", "fiber", "chi", "httprouter", "beego", "martini", "macaron", "goji",
+    "rails", "sinatra", "pyramid",
+    "spring_boot", "spring_functional", "javalin", "spark", "vertx", "jooby", "servlet", "ktor",
+    "axum", "loco", "tide", "poem", "iron",
+    "flight", "fatfree", "cakephp",
+    "vapor", "kemal", "mojolicious", "dancer", "kelp",
+    "compojure", "reitit", "pedestal", "lapis", "lor", "dream",
+}
 MAX_BODY_BYTES_FOR_SHAPE = 65_536
 
 
@@ -197,17 +211,20 @@ def _skip_balanced_group(path: str, start: int) -> int:
     return len(path)
 
 
-def _substitute_path_params(path: str) -> tuple[str, bool]:
+def _substitute_path_params(path: str, *, substitute_wildcards: bool = False) -> tuple[str, bool]:
     """``path`` with a placeholder for each parameter, and whether there was one.
 
     An Express param can carry a regex and a modifier, as in /users/:id(\\d+)? or /files/:path*. Both describe the
     parameter, so they go with it: left in, the probed path does not match the route and a healthy endpoint is
     reported as unhealthy.
+
+    Standalone asterisks are replaced only when the caller knows they are wildcard syntax.
     """
+    pattern = _WILDCARD_PATH_PARAM_PATTERN if substitute_wildcards else _PATH_PARAM_PATTERN
     pieces: list[str] = []
     cursor = 0
     # Searched from the cursor each time, not with finditer: a match inside a skipped regex group would reach past it.
-    while match := _PATH_PARAM_PATTERN.search(path, cursor):
+    while match := pattern.search(path, cursor):
         pieces += [path[cursor:match.start()], "1"]
         cursor = match.end()
         if match.group("colon"):
@@ -258,7 +275,10 @@ def _check_endpoint(endpoint: dict, base_url: str, opener, timeout: float) -> di
     # for these rather than risking a misleading shape-change alert.
     reachability_only = method not in ("GET", "ANY")
 
-    resolved_path, had_params = _substitute_path_params(endpoint["path"])
+    resolved_path, had_params = _substitute_path_params(
+        endpoint["path"],
+        substitute_wildcards=endpoint.get("framework") in _ASTERISK_WILDCARD_FRAMEWORKS,
+    )
     # Percent-encode so spaces and non-ASCII reach the wire legally; "%" is
     # kept safe so an already-encoded %20 is not encoded twice.
     encoded_path = quote(resolved_path.lstrip("/"), safe="/%?&=:@!$'()*+,;~")

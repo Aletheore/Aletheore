@@ -147,6 +147,122 @@ def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path):
     )
 
 
+@pytest.mark.parametrize("framework,path", [
+    ("express", "/users/:id/files/*path"),
+    ("fastify", "/files/*"),
+    ("nestjs", "/files/*"),
+    ("sails", "/files/*"),
+    ("moleculer", "/files/*"),
+    ("routing-controllers", "/files/*"),
+    ("gin", "/files/*path"),
+    ("echo", "/files/*"),
+    ("fiber", "/files/*"),
+    ("chi", "/files/*"),
+    ("httprouter", "/files/*path"),
+    ("beego", "/files/*"),
+    ("martini", "/files/**"),
+    ("macaron", "/files/*"),
+    ("goji", "/files/*"),
+    ("rails", "/files/*path"),
+    ("sinatra", "/files/*"),
+    ("pyramid", "/files/*path"),
+    ("spring_boot", "/files/**"),
+    ("spring_functional", "/files/**"),
+    ("javalin", "/files/*"),
+    ("spark", "/files/*"),
+    ("vertx", "/files/*"),
+    ("jooby", "/files/*path"),
+    ("servlet", "/files/*"),
+    ("ktor", "/files/*"),
+    ("axum", "/files/*path"),
+    ("loco", "/files/*path"),
+    ("tide", "/files/*path"),
+    ("poem", "/files/*path"),
+    ("iron", "/files/*"),
+    ("flight", "/files/*"),
+    ("fatfree", "/files/*"),
+    ("cakephp", "/files/*"),
+    ("vapor", "/files/**"),
+    ("kemal", "/files/*path"),
+    ("mojolicious", "/files/*path"),
+    ("dancer", "/files/**"),
+    ("kelp", "/files/*path"),
+    ("compojure", "/files/*"),
+    ("reitit", "/files/*path"),
+    ("pedestal", "/files/*path"),
+    ("lapis", "/files/*"),
+    ("lor", "/files/*"),
+    ("dream", "/files/**"),
+])
+def test_run_healthcheck_substitutes_supported_framework_wildcards(framework, path):
+    endpoint = {"method": "GET", "path": path, "framework": framework}
+    expected = "/users/1/files/1" if framework == "express" else "/files/1"
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", return_value=_mock_response(200)
+    ) as mock_urlopen:
+        result = run_healthcheck([endpoint], "http://localhost:5000")
+
+    assert mock_urlopen.call_args[0][0].full_url == "http://localhost:5000" + expected
+    entry = result["results"][0]
+    assert entry["path"] == path
+    assert entry["healthy"] is True
+    assert entry["note"] == "path contains parameters, tested with placeholder value(s)"
+
+
+@pytest.mark.parametrize("metadata", [
+    {"framework": "flask"},
+    {"framework": "flask_or_fastapi"},
+    {"framework": "fastapi"},
+    {"framework": "quart"},
+    {"framework": "starlette"},
+    {"framework": "aiohttp"},
+    {},
+    {"framework": None},
+    {"framework": ""},
+    {"framework": "unknown"},
+])
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*archive", "/files/*archive", False),
+    ("/files/**", "/files/**", False),
+    ("/users/<int:id>/files/*archive", "/users/1/files/*archive", True),
+    ("/files/*archive/users/<int:id>", "/files/*archive/users/1", True),
+])
+def test_run_healthcheck_preserves_literal_asterisks(metadata, path, expected, had_params):
+    endpoint = {"method": "GET", "path": path, **metadata}
+    expected_url = "http://localhost:5000" + expected
+
+    def serve_literal_route(request, **kwargs):
+        if request.full_url != expected_url:
+            raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+        return _mock_response(200)
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=serve_literal_route
+    ) as mock_urlopen:
+        result = run_healthcheck([endpoint], "http://localhost:5000")
+
+    assert mock_urlopen.call_args[0][0].full_url == expected_url
+    entry = result["results"][0]
+    assert entry["path"] == path
+    assert entry["status_code"] == 200
+    assert entry["healthy"] is True
+    assert entry["note"] == (
+        "path contains parameters, tested with placeholder value(s)" if had_params else None
+    )
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("/users/<int:id>/files/*archive", "/users/1/files/*archive"),
+    ("/users/{id}/files/*archive", "/users/1/files/*archive"),
+    (r"/users/:id(\d+)?/files/*archive", "/users/1/files/*archive"),
+    ("/users/:id*/files/*archive", "/users/1/files/*archive"),
+    ("/files/*archive/users/{id}", "/files/*archive/users/1"),
+])
+def test_substitute_path_params_preserves_literal_asterisks_by_default(path, expected):
+    assert _substitute_path_params(path) == (expected, True)
+
+
 def test_substitute_path_params_drops_express_regex_suffixes():
     cases = [
         ("/users/:id", "/users/1"),
@@ -160,7 +276,7 @@ def test_substitute_path_params_drops_express_regex_suffixes():
         ("/health", "/health"),
     ]
     for path, expected in cases:
-        assert _substitute_path_params(path)[0] == expected, path
+        assert _substitute_path_params(path, substitute_wildcards=True)[0] == expected, path
 
 
 def test_substitute_path_params_reports_whether_a_parameter_was_replaced():
