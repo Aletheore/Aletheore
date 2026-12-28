@@ -17,3 +17,10 @@ tests**), the Semgrep scanner suite passed (**86 tests**), Ruff passed, and
 `git diff --check` passed. These targeted measurements establish the fix for
 the two observed rule/file pairs; they are not a whole-catalog throughput or
 held-out precision claim.
+
+The current full generic catalog (109 rules) completed against the cached
+Versity repository in 39.26 seconds with 53 findings and zero Semgrep errors
+across 264 selected files. An explicit scan of the two large JavaScript assets
+with all 109 generic rules completed in 5.67 seconds, reported 18 findings,
+and had zero errors. Explicit asset targets ensure this replay includes the
+minified files even if repository ignore rules would otherwise omit them.
