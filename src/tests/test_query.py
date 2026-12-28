@@ -686,6 +686,7 @@ def test_query_functions_registry_has_all_kinds_with_correct_requires_target():
         "coverage": True,
         "endpoints": False,
         "http-clients": False,
+        "client-calls": False,
         "cluster": True,
         "layer-violations": False,
         "dead-code": False,

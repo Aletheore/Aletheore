@@ -394,7 +394,7 @@ def test_a_moved_test_is_not_mixed_up_with_another_of_its_name():
 
 
 def test_many_moved_tests_of_one_name_are_paired_quickly():
-    """Each pair compared by character took a third of a second here, past any deadline."""
+    """Comparing such pairs by character, with no deadline, kept the post-edit hook from saying anything."""
     import time
 
     def suite(word, count=60):
