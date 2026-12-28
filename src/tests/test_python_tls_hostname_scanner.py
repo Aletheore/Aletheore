@@ -74,6 +74,29 @@ class TLSStream:
     assert findings == []
 
 
+def test_traces_raw_hostname_alias_into_tls_wrapper(tmp_path):
+    _write(
+        tmp_path / "resolver.py",
+        "import idna\n"
+        "def getaddrinfo(host):\n"
+        "    return backend.getaddrinfo(idna.encode(host, uts46=True))\n"
+        "def connect(remote_host):\n"
+        "    getaddrinfo(remote_host)\n"
+        "    return TLSStream.wrap(None, hostname=remote_host)\n",
+    )
+    _write(
+        tmp_path / "tls.py",
+        "class TLSStream:\n"
+        "    def wrap(self, stream, hostname):\n"
+        "        raw = hostname\n"
+        "        return self.context.wrap_bio(stream, server_hostname=raw)\n",
+    )
+    findings, skipped = _analyze_project(tmp_path)
+
+    assert skipped == []
+    assert len(findings) == 1
+
+
 def test_unrelated_fixed_idna_normalization_does_not_prove_request_hostname_normalized(tmp_path):
     _write(
         tmp_path / "resolver.py",
