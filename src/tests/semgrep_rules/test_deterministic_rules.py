@@ -88,6 +88,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "java-jackson-polymorphic-deserialization",
     "csharp-jsonnet-unsafe-typenamehandling",
     "csharp-tls-verification-disabled",
+    "rust-tls-hostname-boolean-inversion-hint",
     "swift-tls-verification-disabled",
     "java-tls-verification-disabled",
     "java-trust-all-x509-manager",
@@ -1137,6 +1138,7 @@ CASES = [
     ("javascript-tls-verification-disabled", "typescript-tls-verification-disabled.ts"),
     ("go-tls-verification-disabled", "go-tls-verification-disabled.go"),
     ("rust-tls-verification-disabled", "rust-tls-verification-disabled.rs"),
+    ("rust-tls-hostname-boolean-inversion-hint", "rust-tls-hostname-inversion.rs"),
     ("ruby-tls-verification-disabled", "ruby-tls-verification-disabled.rb"),
     ("php-tls-verification-disabled", "php-tls-verification-disabled.php"),
     ("java-tls-verification-disabled", "java-tls-verification-disabled.java"),
@@ -2155,7 +2157,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 518
+    assert len(rules) == 519
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
