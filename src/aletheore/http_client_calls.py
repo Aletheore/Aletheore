@@ -30,7 +30,7 @@ import tree_sitter_javascript as javascript
 import tree_sitter_python as python
 import tree_sitter_typescript as typescript
 
-from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, binding_scope, direct_http_imports
+from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, binding_scope, direct_http_imports, unparsed_http_verbs
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.trace_evidence.routes import matches, parse_template, path_segments
@@ -2803,6 +2803,8 @@ def _python_clients(root, source, external_constants=None):
     direct_imports = direct_http_imports(source) if has_direct_import else {}
     if root.has_error:
         httpx_client_types |= annotated_httpx_types
+        if has_direct_import and not direct_imports:
+            direct_imports = unparsed_http_verbs(root)  # the file did not parse: go by the import line
     for name, call in pending:
         func = _text(call.child_by_field_name('function'), source)
         receiver, _, constructor = func.rpartition('.')
