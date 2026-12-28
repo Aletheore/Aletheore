@@ -39,10 +39,9 @@ _NAMES_SHOWN = 4
 _SAME_BODY = 0.6
 _SAME_NAME = 0.8  # test_version_is_0_24_0 became test_version_is_0_25_0
 _SAME_TEXT = 0.5
-_BODY_LINES = 60
 _BODY_CHARS = 400
 _NAME_CHARS = 120
-_MAX_BODY_PAIRS = 50_000  # nearly all are settled by counting shared lines; the time budget ends it sooner
+_MAX_BODY_PAIRS = 50_000  # the time budget ends it sooner
 
 _LANG = {
     ".py": "py", ".pyi": "py",
@@ -223,7 +222,7 @@ def _python(text: str, is_test_file: bool) -> FileFacts:
                 source = "\n".join(text_lines[node.lineno : node.end_lineno])
                 name = prefix + node.name
                 facts.tests[name] = TestCase(name, asserts, skipped or own, node.name, spread, source)
-            else:  # a test may be defined under if/else, try/except/finally or with
+            elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):  # a test may be defined under if/else, try/except/finally or with
                 for suite in ("body", "orelse", "finalbody"):
                     visit(getattr(node, suite, None) or [], prefix, skipped)
                 for handler in getattr(node, "handlers", None) or []:
@@ -388,6 +387,7 @@ def _lexed(text: str, lang: str, is_test_file: bool) -> FileFacts:
         here, position = position, position + len(line) + 1
         line = line[:MAX_LINE]
         if open_brackets > 0:  # the rest of an annotation written over several lines
+            attributes = [*attributes[1 - _MAX_ATTRIBUTES :], line]
             open_brackets += sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
             continue
         if rules.only is not None and rules.only.match(line):
@@ -517,28 +517,37 @@ def _names(items: list[str]) -> str:
 
 
 @functools.lru_cache(maxsize=4096)
-def _first_lines(body: str) -> tuple[list[str], Counter]:
-    lines = [line.strip() for line in body[: _BODY_LINES * 200].splitlines() if line.strip()][:_BODY_LINES]
-    return lines, Counter(lines)
+def _lines(body: str) -> Counter:
+    return Counter(line.strip() for line in body.splitlines() if line.strip())
 
 
 def _much_the_same(gone: TestCase, candidate: TestCase) -> bool:
-    """A renamed test: at least 60% of its lines, or a near-identical name and half of its text. Only the start of a
-    long test is compared, because the time this takes grows with the square of the length."""
+    """A renamed test: 60% of the lines of both are shared, in any order, or its name is near-identical and so is half
+    of its text. Counting lines takes time in proportion to the length, whatever the text; only the check of a
+    near-identical name compares characters, and it reads just the start."""
     import difflib
 
-    def alike(old, new, least: float) -> bool:
+    def alike(old: str, new: str, least: float) -> bool:
         matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
         return matcher.real_quick_ratio() >= least and matcher.quick_ratio() >= least and matcher.ratio() >= least
 
-    old, old_counts = _first_lines(gone.body)
-    new, new_counts = _first_lines(candidate.body)
-    shared = sum(min(n, new_counts[line]) for line, n in old_counts.items() if line in new_counts)
-    if 2 * shared >= _SAME_BODY * (len(old) + len(new)) and alike(old, new, _SAME_BODY):  # the sum bounds the ratio
+    old, new = _lines(gone.body), _lines(candidate.body)
+    shared = sum(min(count, new[line]) for line, count in old.items() if line in new)
+    if 2 * shared >= _SAME_BODY * (old.total() + new.total()):
         return True
     if not alike(gone.title[:_NAME_CHARS], candidate.title[:_NAME_CHARS], _SAME_NAME):
         return False
-    return alike("\n".join(old)[:_BODY_CHARS], "\n".join(new)[:_BODY_CHARS], _SAME_TEXT)
+    return alike(gone.body.strip()[:_BODY_CHARS], candidate.body.strip()[:_BODY_CHARS], _SAME_TEXT)
+
+
+def _same_title(gone: TestCase, candidates: list[tuple[str, TestCase]]) -> tuple[str, TestCase] | None:
+    """Where a test went, among the new tests of its name: the one in the same class, else the one with much the same
+    body. When neither tells, one that still runs, so that a skip is not reported for the wrong test."""
+    for matches in (lambda c: c.name == gone.name, lambda c: _much_the_same(gone, c), lambda c: not c.skipped):
+        fitting = [entry for entry in candidates if matches(entry[1])]
+        if fitting:
+            return min(fitting, key=lambda entry: (not _much_the_same(gone, entry[1]), entry[1].skipped))
+    return candidates[0] if candidates else None
 
 
 def compare(
@@ -575,9 +584,9 @@ def compare(
     found: list[Weakening] = []
     known = {(path, name) for path, facts in old.items() for name in facts.tests}
     came = [(path, case) for path, facts in new.items() for name, case in facts.tests.items() if (path, name) not in known]
-    by_title: dict[str, tuple[str, TestCase]] = {}
+    by_title: dict[str, list[tuple[str, TestCase]]] = {}
     for path, case in came:
-        by_title.setdefault(case.title, (path, case))
+        by_title.setdefault(case.title, []).append((path, case))
     present = {case.title for facts in new.values() for case in facts.tests.values()}
     tries = _MAX_BODY_PAIRS
     missing: dict[str, list[TestCase]] = {}
@@ -588,7 +597,7 @@ def compare(
         for name, case in facts.tests.items():
             if case.skipped or name in new[path].tests:
                 continue
-            place = by_title.get(case.title)
+            place = _same_title(case, by_title.get(case.title, []))
             if place is None and case.title not in present and settled:
                 for candidate in came:
                     if tries <= 0 or out_of_time():

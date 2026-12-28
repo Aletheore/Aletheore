@@ -8,30 +8,54 @@ finding so a sample can be read by hand. Reads git only: no checkout, no network
 
 import argparse
 import collections
+import contextlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from aletheore.shield import weakened  # noqa: E402
 from aletheore.shield.gitutil import cat_file_batch  # noqa: E402
-from aletheore.tests_for import _is_test_path  # noqa: E402
+from aletheore.mocha_spec import _CONFIG_FILES, DEFAULT_SPEC_PATH  # noqa: E402
+from aletheore.tests_for import collected_test_rule  # noqa: E402
 
 os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 
+def git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=True)
+    return done.stdout.decode("utf-8", "surrogateescape")
+
+
 def commits(repo: Path, count: int):
-    log = subprocess.run(
-        ["git", "-C", str(repo), "log", "--no-merges", "--no-renames", "--name-status", "-z", f"-{count}", "--format=%x01%H%x02%f%x02"],
-        capture_output=True, check=True,
-    ).stdout.decode("utf-8", "replace")  # fmt: skip
-    for chunk in log.split("\x01")[1:]:
-        sha, subject, rest = chunk.split("\x02", 2)
-        fields = [f.strip("\n") for f in rest.split("\0") if f.strip("\n")]
-        yield sha, subject, list(zip(fields[::2], fields[1::2]))
+    """(sha, subject, [(status, path)]). Two kinds of git call, each with nothing but NUL-separated fields, because a
+    path or a subject may hold any other character."""
+    fields = git(repo, "log", "--no-merges", "-z", f"-{count}", "--format=%H%x00%P%x00%s").split("\0")
+    for sha, parent, subject in zip(fields[::3], fields[1::3], fields[2::3]):
+        if parent:  # not the first commit
+            changes = git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-status", parent, sha).split("\0")
+            yield sha, subject, list(zip(changes[::2], changes[1::2]))
+
+
+@contextlib.contextmanager
+def test_rule(repo: Path, sha: str, paths: list[str]):
+    """The guard's rule for what is a test, read from the commit's own configuration instead of the checkout's."""
+    folders = {""}
+    for path in paths:
+        if match := DEFAULT_SPEC_PATH.match(path):
+            parts = (match["package"] or "").split("/")
+            folders.update("/".join(parts[:n]) + "/" for n in range(1, len(parts) + 1) if parts[0])
+    names = [folder + name for folder in sorted(folders) for name in ("package.json", *_CONFIG_FILES)]
+    with tempfile.TemporaryDirectory() as folder:
+        for name, content in (cat_file_batch(repo, [f"{sha}:{n}" for n in names], timeout=60) or {}).items():
+            target = Path(folder, name.split(":", 1)[1])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        yield collected_test_rule(Path(folder))
 
 
 def main() -> None:
@@ -43,7 +67,7 @@ def main() -> None:
     out = args.out.open("w") if args.out else None
     print(f"{'repo':22}{'commits':>8}{'checked':>8}{'flagged':>8}  kinds")
     for repo in args.repos:
-        total = checked = flagged = 0
+        total = checked = flagged = unavailable = 0
         kinds: collections.Counter = collections.Counter()
         slowest = 0.0
         for sha, subject, changes in commits(repo, args.commits):
@@ -51,24 +75,28 @@ def main() -> None:
             paths = [(s, p) for s, p in changes if weakened.relevant(p)]
             if not paths or len(paths) > 200:
                 continue
-            old = cat_file_batch(repo, [f"{sha}~1:{p}" for s, p in paths if s != "A"], timeout=60)
-            new = cat_file_batch(repo, [f"{sha}:{p}" for s, p in paths if s != "D"], timeout=60)
-            if old is None or new is None:
+            want_old = [f"{sha}~1:{p}" for s, p in paths if s != "A"]
+            want_new = [f"{sha}:{p}" for s, p in paths if s != "D"]
+            old = cat_file_batch(repo, want_old, timeout=60)
+            new = cat_file_batch(repo, want_new, timeout=60)
+            if old is None or new is None or set(old) != set(want_old) or set(new) != set(want_new):
+                unavailable += 1  # a missing object would read as a removed or added file
                 continue
             checked += 1
-            started = time.perf_counter()
-            found, unread = weakened.compare(
-                {k.split(":", 1)[1]: v for k, v in old.items()}, {k.split(":", 1)[1]: v for k, v in new.items()}, _is_test_path,
-                lambda names: weakened.find_names(repo, names, rev=sha),
-            )
-            slowest = max(slowest, time.perf_counter() - started)
+            with test_rule(repo, sha, [p for _, p in paths]) as is_test:
+                started = time.perf_counter()
+                found, unread = weakened.compare(
+                    {k.split(":", 1)[1]: v for k, v in old.items()}, {k.split(":", 1)[1]: v for k, v in new.items()}, is_test,
+                    lambda names: weakened.find_names(repo, names, rev=sha),
+                )  # fmt: skip
+                slowest = max(slowest, time.perf_counter() - started)
             flagged += any(f.kind != "silenced" for f in found)
             kinds.update({f.kind for f in found})
             kinds.update(["(unreadable)"] if unread else [])
             if out:
                 for f in found:
                     out.write(json.dumps({"repo": str(repo), "sha": sha, "subject": subject, "kind": f.kind, "message": f.message, "where": f.where}) + "\n")
-        print(f"{repo.name:22}{total:8}{checked:8}{flagged:8}  {dict(kinds)} slowest {slowest:.2f}s")
+        print(f"{repo.name:22}{total:8}{checked:8}{flagged:8}  {dict(kinds)} slowest {slowest:.2f}s" + (f", {unavailable} not readable" if unavailable else ""))
 
 
 if __name__ == "__main__":
