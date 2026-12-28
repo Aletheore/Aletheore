@@ -52,7 +52,7 @@ _PATTERNS = {
     "javascript": [
         ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
         ("subscript_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
-        ("call_expression", rf'''Deno\s*\.\s*env\s*\.\s*get\s*\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
+        ("call_expression", rf'''Deno\s*\.\s*env\s*\.\s*get\s*\(\s*(?="{_ENV}"|'{_ENV}')['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "go": [
         ("call_expression", rf'''os\.(?:Getenv|LookupEnv)\(\s*"({_ENV})"\s*\)''', "environment"),
@@ -107,7 +107,7 @@ _TARGET_FIELDS = {"pair_pattern": "value", "assignment_pattern": "left"}
 
 
 def _is_write(node):
-    parent = node.parent
+    origin, parent = node, node.parent
     while parent is not None:
         field = _TARGET_FIELDS.get(parent.type)
         if field:
@@ -122,8 +122,10 @@ def _is_write(node):
     if parent.type in {"update_expression", "delete_statement"}:
         return True
     if parent.type == "unary_expression":
+        # delete removes a property; a call inside its operand still runs.
         operator = parent.child_by_field_name("operator")
-        return bool(operator and operator.type == "delete")
+        return bool(operator and operator.type == "delete"
+                    and origin.type in {"member_expression", "subscript_expression"})
     if parent.type in {"assignment", "assignment_expression", "augmented_assignment", "augmented_assignment_expression",
                        "for_in_statement"}:
         left = parent.child_by_field_name("left")

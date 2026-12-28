@@ -258,3 +258,19 @@ def test_deleted_wrapped_and_destructured_targets_are_not_reads(tmp_path):
     assert "secret" not in str(result)
     assert not result["read_coverage"]["skipped_files"]
 
+
+def test_mixed_quotes_are_not_a_name_and_a_deleted_call_is_still_a_read(tmp_path):
+    (tmp_path / "app.ts").write_text(
+        'function run() {\n'
+        ' Deno.env.get("PREFIX\',suffix" + key);\n'
+        " Deno.env.get('PREFIX\",suffix' + key);\n"
+        ' delete Deno.env.get("DELETED_CALL");\n'
+        ' delete (Deno.env.get("DELETED_WRAPPED_CALL"));\n'
+        ' delete client.variation("deleted-flag", user, false);\n'
+        ' delete (Bun.env.GONE);\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"], r["kind"]) for r in result["reads"]] == [
+        (4, "DELETED_CALL", "environment"), (5, "DELETED_WRAPPED_CALL", "environment"), (6, "deleted-flag", "flag")]
+    assert not result["read_coverage"]["skipped_files"]
