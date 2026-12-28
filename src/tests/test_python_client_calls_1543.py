@@ -386,6 +386,29 @@ class A:
     assert paths(result) == [(5, '/inside/a'), (7, '/module/b')]
 
 
+def test_python_class_bases_do_not_see_the_class_body(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(type(client.get('/base'))):
+    client = httpx.Client(base_url='https://example.test/inside')
+class B(metaclass=type(client.get('/meta'))):
+    client = httpx.Client(base_url='https://example.test/inside')
+class Outer:
+    client = httpx.Client(base_url='https://example.test/outer')
+    class Inner(type(client.get('/nested'))):
+        client = httpx.Client(base_url='https://example.test/inside')
+    def method(self):
+        class Local(type(client.get('/local'))):
+            client = httpx.Client(base_url='https://example.test/inside')
+''')
+    assert paths(result) == [
+        (3, '/module/base'),
+        (5, '/module/meta'),
+        (9, '/outer/nested'),
+        (12, '/module/local'),
+    ]
+
+
 def test_python_method_default_value_sees_the_class_client(tmp_path):
     result = scan(tmp_path, '''import httpx
 class A:

@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Python HTTP client extraction resolves a class's base classes and keywords (such as `metaclass=`) in the enclosing scope, not the class body, so a client defined in the body no longer changes the path of a call in the class header (#2453).
 - Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
 
 ## 0.20.2 - 2026-12-28
