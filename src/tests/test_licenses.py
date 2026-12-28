@@ -260,6 +260,147 @@ def test_detect_repo_license_prefers_project_over_poetry_in_pyproject_toml(tmp_p
     assert result == {"category": "permissive", "detected_from": "pyproject.toml: Apache-2.0"}
 
 
+def test_detect_repo_license_from_pyproject_toml_classifiers(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = ["License :: OSI Approved :: MIT License"]\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: MIT License",
+    }
+
+
+def test_detect_repo_license_explicit_license_wins_over_pyproject_classifiers(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = "GPL-3.0-only"\n'
+        'classifiers = ["License :: OSI Approved :: MIT License"]\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "copyleft-strong", "detected_from": "pyproject.toml: GPL-3.0-only"}
+
+
+def test_detect_repo_license_explicit_license_table_and_poetry_win_over_classifiers(tmp_path):
+    repo_table = tmp_path / "repo_table"
+    repo_table.mkdir()
+    (repo_table / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = { text = "GPL-3.0-only" }\n'
+        'classifiers = ["License :: OSI Approved :: MIT License"]\n'
+    )
+
+    assert detect_repo_license(repo_table) == {
+        "category": "copyleft-strong",
+        "detected_from": "pyproject.toml: GPL-3.0-only",
+    }
+
+    repo_poetry = tmp_path / "repo_poetry"
+    repo_poetry.mkdir()
+    (repo_poetry / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = ["License :: OSI Approved :: MIT License"]\n'
+        '[tool.poetry]\nname = "x"\nlicense = "GPL-3.0-only"\n'
+    )
+
+    assert detect_repo_license(repo_poetry) == {
+        "category": "copyleft-strong",
+        "detected_from": "pyproject.toml: GPL-3.0-only",
+    }
+
+
+def test_detect_repo_license_pyproject_classifiers_skips_generic_and_non_license_entries(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = [\n'
+        '    "Programming Language :: Python :: 3",\n'
+        '    "License :: OSI Approved",\n'
+        '    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",\n'
+        ']\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "copyleft-strong",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    }
+
+
+def test_detect_repo_license_pyproject_dual_license_classifiers_uses_most_permissive(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = [\n'
+        '    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",\n'
+        '    "License :: OSI Approved :: MIT License",\n'
+        ']\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: MIT License",
+    }
+
+
+def test_detect_repo_license_from_poetry_classifiers(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "x"\n'
+        'classifiers = ["License :: OSI Approved :: Apache Software License"]\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: Apache Software License",
+    }
+
+
+def test_detect_repo_license_generic_classifier_only_falls_back_to_license_file(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = ["License :: OSI Approved"]\n'
+    )
+    (repo / "LICENSE").write_text("MIT License\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "LICENSE text match"}
+
+
+def test_detect_repo_license_handles_malformed_pyproject_classifiers(tmp_path):
+    repo_non_list = tmp_path / "repo_non_list"
+    repo_non_list.mkdir()
+    (repo_non_list / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = "License :: OSI Approved :: MIT License"\n'
+    )
+
+    assert detect_repo_license(repo_non_list) == {"category": "unknown", "detected_from": None}
+
+    repo_mixed = tmp_path / "repo_mixed"
+    repo_mixed.mkdir()
+    (repo_mixed / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = [123, "License :: OSI Approved :: MIT License"]\n'
+    )
+
+    assert detect_repo_license(repo_mixed) == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: MIT License",
+    }
+
+
 def test_detect_repo_license_from_setup_cfg_license(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

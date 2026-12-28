@@ -1802,6 +1802,11 @@ def _opencode_entry(repo_path: Path) -> dict:
 _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     "claude-code": (".mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=True)),
     "cursor": (".cursor/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Trae's own docs (https://docs.trae.ai/ide/add-mcp-servers):
+    # project-level MCP config lives at .trae/mcp.json under "mcpServers",
+    # with stdio entries shaped {"command", "args"} (no "type" field) -
+    # same shape as Cursor's entry.
+    "trae": (".trae/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
     "vscode": (".vscode/mcp.json", "servers", lambda p: _stdio_entry(p, include_type=True)),
     "kiro": (".kiro/settings/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
     "opencode": ("opencode.json", "mcp", _opencode_entry),

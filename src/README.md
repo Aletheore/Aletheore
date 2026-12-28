@@ -267,6 +267,11 @@ aletheore scan . --check-bearer                # include the sensitive-data flow
 aletheore scan . --check-joern                 # include the Go asymmetric-cache-trust query
 ```
 
+`--exact-index <path>` (repeatable) reads exact call edges from a prebuilt index file instead of
+Aletheore's own call analysis for the files that index covers; every other file keeps Aletheore's
+own edges. Use it when you already generated an index file outside the scan — the same list can
+be set as `exact_edges.index` in `.aletheore.json` (see [Configuration](#configuration)).
+
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
 field falling back to its OSI classifiers; npm's `license` field) and categorizes it as
 `permissive`, `copyleft-weak` (LGPL, MPL, EPL), `copyleft-strong` (GPL, AGPL), or `unknown` —
@@ -484,6 +489,14 @@ than one), and saves a managed-audit API token locally. Replaces any previously 
 ### `aletheore logout`
 
 Clears the locally saved managed-audit token. Safe to run even if not currently logged in.
+Pass `--all-devices` to also revoke every Hallbook personal token on the server instead of only
+this machine's (if revocation fails, the local token is kept so you can retry; if no personal
+token is saved, any managed-audit login is left alone). Use it after losing a device or when you
+want to sign out of every session at once.
+One exception: if the server rejects the saved token itself (HTTP 401), it is removed from this
+machine and nothing is revoked for other devices; log in again and re-run with `--all-devices`.
+If that token came from `ALETHEORE_PERSONAL_TOKEN`, unset or replace the variable first, since it
+takes precedence over the saved token.
 
 ### `aletheore status`
 
@@ -1340,7 +1353,10 @@ Shows which commits last touched a symbol's current source lines, issue or PR re
 
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. With `--listen`, `--flush-seconds <seconds>`
+(default `10.0`, must be greater than zero) sets how often newly arrived spans are saved to disk.
+Lower it when you want `aletheore query observed` to see live traffic sooner, or raise it to
+reduce disk writes during busy captures. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
 widen it and says so. It is a development tool, not a collector: no TLS, no retries, and the span buffer is capped at 250,000 spans (further
 requests get a 429 and the count of refused spans is printed), so for long captures write files with a collector's file exporter and ingest those.
 
@@ -1655,12 +1671,12 @@ recurring cost:
 
 Writes the MCP server registration into your coding tool's own config, so it launches
 `aletheore mcp` for you automatically instead of you running it by hand. By default writes for
-every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), VS Code
-(`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
-(`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`),
-Qwen Code (`.qwen/settings.json`), JetBrains Junie (`.junie/mcp/mcp.json`), Kilo Code
-(`.kilo/kilo.json`, or `kilo.json` if one already exists), Factory Droid (`.factory/mcp.json`),
-and OpenAI Codex CLI (`.codex/config.toml`).
+every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), Trae
+(`.trae/mcp.json`), VS Code (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode
+(`opencode.json`), Antigravity (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI
+(`.gemini/settings.json`), Qwen Code (`.qwen/settings.json`), JetBrains Junie
+(`.junie/mcp/mcp.json`), Kilo Code (`.kilo/kilo.json`, or `kilo.json` if one already exists),
+Factory Droid (`.factory/mcp.json`), and OpenAI Codex CLI (`.codex/config.toml`).
 Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
 created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into
@@ -1696,6 +1712,10 @@ MCP tools available for the repo.
 ```bash
 aletheore dashboard . --port 8420
 ```
+
+With `--export <file>`, `--no-source` omits file source text from the generated HTML snapshot
+while keeping the architecture map, findings, and endpoints. Use it when sharing the exported
+map with people who should not receive the repository's source code.
 
 **Exit codes.** `dashboard` runs until you stop it. It exits 1 when it cannot start: the path does not
 exist or is not a directory, `--port` is outside 1-65535 or already in use, or there is no scan and
