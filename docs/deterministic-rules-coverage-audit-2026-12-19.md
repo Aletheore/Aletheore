@@ -9279,3 +9279,10 @@ archive-slip scanner suite passed (**22 tests**). This static finding does
 not prove that a downstream consumer extracts the resulting archive
 unsafely. Full scope and limitations:
 `benchmarks/deterministic-sast-corpora/SEC_BENCH_GRADLE_SHADOW_GHSA_2026-12-28.md`.
+
+
+## Native Go TLS client-certificate verification
+
+A native tree-sitter Go check now reports a same-function TLS config when it installs a client CA pool, selects `RequestClientCert` or `RequireAnyClientCert`, and sets `VerifyConnection` to a callback that returns `nil`. It resolves import aliases for `crypto/tls` and runs through the per-file native cache. The candidate remains LOW/INFO because the scanner does not establish route reachability or authentication impact.
+
+Replayed the cached Miren Runtime GHSA-8fh7-7q4q-cq52 snapshot (`a5f06de1c623adb1a13a49640e3c4f7c425e82dc`): one candidate at `pkg/rpc/state.go:401`, where `LocalOnlyAuthenticator` accepts the first peer certificate as an identity; zero skipped files. Three focused tests passed, including verified, selective, missing-CA, and incomplete controls. Evidence and bounded limitations: `benchmarks/deterministic-sast-corpora/SEC_BENCH_MIREN_GHSA_8FH7_7Q4Q_CQ52_2026-12-28.md`.
