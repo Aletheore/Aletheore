@@ -2349,7 +2349,13 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings, java_raw_html_printer_findings
 
     payload["results"].extend(java_graph_xss_findings(scan_fixtures))
-    payload["results"].extend(java_raw_html_printer_findings(scan_fixtures))
+    payload["results"].extend(
+        {
+            **item,
+            "path": str(scan_fixtures / item["path"]),
+        }
+        for item in java_raw_html_printer_findings(scan_fixtures)
+    )
     from aletheore.static_analysis.jwt_expiry_scanner import check_jwt_expiry_comments
 
     payload["results"].extend(

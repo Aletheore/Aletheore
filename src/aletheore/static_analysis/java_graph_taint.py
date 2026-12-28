@@ -9,6 +9,7 @@ from tree_sitter import Language, Node, Parser
 
 from aletheore.call_edges import build_call_graph
 from aletheore.scanner.graph import _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 from .java_constant_branch import (
     _assignment_pairs,
     _ancestors,
@@ -645,20 +646,23 @@ def java_raw_html_printer_findings(repo_path: Path) -> list[dict]:
     calls an explicitly modeled HTML or wiki-macro sanitizer.
     """
     root = Path(repo_path).resolve()
-    parser = Parser(Language(tree_sitter_java.language()))
-    findings: dict[tuple[str, int], dict] = {}
+    parser_language = Language(tree_sitter_java.language())
+    jobs: list[tuple[Path, str]] = []
     for candidate in _iter_source_files(root):
         path = Path(candidate)
         if path.suffix != ".java":
             continue
+        jobs.append((path, path.relative_to(root).as_posix()))
+
+    def analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         try:
             source = path.read_bytes()
-            tree = parser.parse(source)
-        except (OSError, ValueError):
-            continue
+            tree = Parser(parser_language).parse(source)
+        except (OSError, ValueError, RecursionError) as error:
+            return [], f"Java source could not be parsed ({type(error).__name__})"
         if tree.root_node.has_error:
-            continue
-        relative = path.relative_to(root).as_posix()
+            return [], "Java syntax errors prevent raw HTML printer analysis"
+        findings: list[dict] = []
         for method in _walk(tree.root_node):
             if method.type != "method_declaration" or _identifier(method.child_by_field_name("name")) != "printRaw":
                 continue
@@ -722,9 +726,9 @@ def java_raw_html_printer_findings(repo_path: Path) -> list[dict]:
                 if sanitizer in _JAVA_RAW_RENDERING_SANITIZERS and not conditional_assignment:
                     continue
                 line = call.start_point.row + 1
-                findings[(relative, line)] = {
+                findings.append({
                     "check_id": "java-raw-html-printer-parameter",
-                    "path": str(path),
+                    "path": relative,
                     "start": {"line": line, "col": call.start_point.column + 1},
                     "end": {"line": line, "col": call.end_point.column + 1},
                     "extra": {
@@ -742,5 +746,15 @@ def java_raw_html_printer_findings(repo_path: Path) -> list[dict]:
                             "references": ["https://github.com/xwiki/xwiki-rendering/security/advisories/GHSA-26vp-8gxg-v4pg"],
                         },
                     },
-                }
-    return list(findings.values())
+                })
+        return findings, None
+
+    result = cached_findings(
+        root,
+        kind="static_java_raw_html_printer",
+        module_file=__file__,
+        jobs=jobs,
+        analyze=analyze,
+        failure_label="Java raw HTML printer",
+    )
+    return result["findings"]

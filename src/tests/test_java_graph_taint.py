@@ -61,6 +61,51 @@ def test_java_raw_html_printer_flags_public_unmodified_parameter_forward(tmp_pat
     assert all(item["extra"]["metadata"]["confidence"] == "MEDIUM" for item in findings)
 
 
+def test_java_raw_html_printer_reuses_unchanged_file_cache_and_invalidates_edits(tmp_path, monkeypatch):
+    from aletheore.static_analysis import java_graph_taint
+
+    (tmp_path / ".aletheore").mkdir()
+    source = tmp_path / "XHTMLWikiPrinter.java"
+    source.write_text(
+        "class XHTMLWikiPrinter extends XMLWikiPrinter {\n"
+        "  public void printRaw(String raw) { super.printRaw(raw); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    real_parser = java_graph_taint.Parser
+    parse_count = 0
+
+    class CountingParser:
+        def __init__(self, language):
+            self.parser = real_parser(language)
+
+        def parse(self, contents):
+            nonlocal parse_count
+            parse_count += 1
+            return self.parser.parse(contents)
+
+    monkeypatch.setattr(java_graph_taint, "Parser", CountingParser)
+
+    first = java_graph_taint.java_raw_html_printer_findings(tmp_path)
+    assert len(first) == 1
+    assert first[0]["path"] == "XHTMLWikiPrinter.java"
+    assert parse_count == 1
+
+    second = java_graph_taint.java_raw_html_printer_findings(tmp_path)
+    assert len(second) == 1
+    assert parse_count == 1
+
+    source.write_text(
+        "class XHTMLWikiPrinter extends XMLWikiPrinter {\n"
+        "  public void printRaw(String raw) { raw = escapeMacroClosingSyntax(raw); super.printRaw(raw); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    third = java_graph_taint.java_raw_html_printer_findings(tmp_path)
+    assert third == []
+    assert parse_count == 2
+
+
 def _repo(tmp_path, helper_body: str) -> None:
     (tmp_path / "RequestValue.java").write_text(
         "package sample;\n"
