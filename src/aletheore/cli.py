@@ -851,6 +851,9 @@ def _sca_reachability_summary(evidence: dict) -> str | None:
             ("unknown", "unknown"),
         ),
         "npm": (
+            ("vulnerable_symbol_reachable", "route-reachable affected exports"),
+            ("vulnerable_symbol_call_unresolved", "affected export calls with unresolved reachability"),
+            ("no_static_vulnerable_symbol_call", "no listed affected export call found"),
             ("package_call_reachable", "route-reachable package calls"),
             ("package_call_unresolved", "package calls with unresolved route reachability"),
             ("no_static_package_call", "no direct package call found"),
@@ -3589,7 +3592,7 @@ def audit(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go/RustSec affected-symbol and PyPI affected-import reachability plus npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
+        ".aletheore.json's disabled_checks); Go/RustSec affected-symbol, PyPI affected-import, and structured npm affected-export reachability plus npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,
@@ -3699,7 +3702,7 @@ def scan(
         None,
         "--check-vulnerabilities/--no-check-vulnerabilities",
         help="Dependency-vulnerability check (on by default, or set by "
-        ".aletheore.json's disabled_checks); Go/RustSec affected-symbol and PyPI affected-import reachability plus npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
+        ".aletheore.json's disabled_checks); Go/RustSec affected-symbol, PyPI affected-import, and structured npm affected-export reachability plus npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability are added when supported; other ecosystems show unknown reachability",
     ),
     scan_git_history: Optional[bool] = typer.Option(
         None,

@@ -20,6 +20,8 @@ and graph mapping provide enough evidence.
 
 Regression coverage includes positive and negative symbol matches, aliases,
 namespace calls, CommonJS and dynamic imports, a route-reachable cross-file
-call, and an unmapped route control. Validation: `test_sca_reachability.py`
-(162 passed), `test_vulnerabilities.py` (229 passed), and Ruff on the changed
-implementation and test files.
+call, and an unmapped route control. The evidence pipeline retains the
+affected-export result, and the scan CLI help and summary expose the new
+statuses. Focused validation passed: SCA reachability (162 tests), vulnerability
+parsing (229 tests), CLI gap coverage (39 tests), the affected-export evidence
+integration (1 test), Ruff, Python compilation, and `git diff --check`.

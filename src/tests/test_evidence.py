@@ -253,6 +253,47 @@ def test_scan_repository_enriches_npm_sca_with_internal_route_graph(tmp_path):
     assert stored["reachability"]["calls"] == [{"path": "app.js", "line": 2}]
 
 
+def test_scan_repository_enriches_npm_sca_with_affected_export_reachability(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "app.js").write_text(
+        'import { quote as shellQuote } from "shell-quote";\n'
+        "function handler(req, res) { return shellQuote(req.body); }\n",
+        encoding="utf-8",
+    )
+    finding = {
+        "ecosystem": "npm",
+        "package": "shell-quote",
+        "installed_version": "1.10.0",
+        "advisory_id": "GHSA-test",
+        "npm_affected_symbols": ["quote"],
+    }
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.evidence.map_api_endpoints") as mock_endpoints,
+    ):
+        mock_check.return_value = {"checked": True, "reason": None, "findings": [finding]}
+        mock_endpoints.return_value = {
+            "checked": True,
+            "reason": None,
+            "endpoints": [{"file": "app.js", "handler": "handler", "path": "/quote"}],
+        }
+        evidence = scan_repository(
+            repo,
+            check_licenses=False,
+            scan_git_history=False,
+            map_schema=False,
+            check_static_analysis=False,
+            analyze_architecture=False,
+            check_hotspots=False,
+        )
+
+    stored = evidence["security"]["dependency_vulnerabilities"]["findings"][0]
+    assert stored["reachability"]["status"] == "vulnerable_symbol_reachable"
+    assert stored["reachability"]["calls"] == [
+        {"path": "app.js", "line": 2, "symbol": "quote"}
+    ]
+
+
 def test_scan_repository_enriches_cargo_sca_with_internal_route_graph(tmp_path):
     repo = make_repo(tmp_path)
     (repo / "Cargo.toml").write_text(

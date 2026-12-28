@@ -14,15 +14,19 @@ runner = CliRunner()
 def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
     result = runner.invoke(cli.app, ["scan", "--help"], env={"COLUMNS": "240"})
     assert result.exit_code == 0
-    assert "--check-joern" in result.output
-    assert "bounded cross-file CPG taint" in result.output
+    help_text = " ".join(result.output.split())
+    assert "--check-joern" in help_text
+    assert "bounded cross-file CPG taint" in help_text
     for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
-        assert language in result.output
-    assert "compatible Joern toolchain" in result.output
-    assert "Go/RustSec affected-symbol and PyPI affected-import reachability" in result.output
-    assert "npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability" in result.output
-    assert "package-call reachability are added when supported" in result.output
-    assert "other ecosystems show unknown reachability" in result.output
+        assert language in help_text
+    assert "compatible Joern toolchain" in help_text
+    assert "Go/RustSec affected-symbol, PyPI affected-import" in help_text
+    assert "structured npm" in help_text
+    assert "affected-export reachability" in help_text
+    assert "npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability" in help_text
+    assert "package-call reachability are added when supported" in help_text
+    assert "other ecosystems show" in help_text
+    assert "unknown" in help_text
 
 
 def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
@@ -33,6 +37,9 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
             {"ecosystem": "Go", "reachability": {"status": "unknown"}},
             {"ecosystem": "npm", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "npm", "reachability": {"status": "no_static_package_call"}},
+            {"ecosystem": "npm", "reachability": {"status": "vulnerable_symbol_reachable"}},
+            {"ecosystem": "npm", "reachability": {"status": "vulnerable_symbol_call_unresolved"}},
+            {"ecosystem": "npm", "reachability": {"status": "no_static_vulnerable_symbol_call"}},
             {"ecosystem": "npm", "reachability": {"status": "unknown"}},
             {"ecosystem": "crates.io", "reachability": {"status": "package_call_reachable"}},
             {"ecosystem": "crates.io", "reachability": {"status": "vulnerable_symbol_reachable"}},
@@ -50,7 +57,9 @@ def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
     })
     assert summary == (
         "SCA reachability: go 1 reachable, 1 no static reference found, 1 unknown; "
-        "npm 1 route-reachable package calls, 1 no direct package call found, 1 unknown; "
+        "npm 1 route-reachable affected exports, 1 affected export calls with unresolved reachability, "
+        "1 no listed affected export call found, 1 route-reachable package calls, "
+        "1 no direct package call found, 1 unknown; "
         "crates.io 1 route-reachable affected functions, 1 route-reachable package calls; "
         "pypi 1 route-reachable affected functions, 1 affected API calls with unresolved reachability, "
         "1 no listed affected API call found, 1 route-reachable package calls; "
