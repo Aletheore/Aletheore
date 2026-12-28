@@ -206,3 +206,26 @@ class ThreadPool {
     result = check_worker_option_prototype_gadgets(tmp_path)
 
     assert len(result["findings"]) == 1
+
+
+def test_typescript_js_import_extension_resolves_to_source_module(tmp_path):
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "pool.ts",
+        """
+import ThreadWorker from './runtime/thread-worker.js'
+class ThreadPool {
+  constructor(options: object) {
+    this.options = { ...defaults, ...options }
+  }
+  addWorker() {
+    const worker = new ThreadWorker()
+    worker.initialize({ execArgv: this.options.execArgv })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert len(result["findings"]) == 1
