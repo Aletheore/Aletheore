@@ -302,6 +302,91 @@ def test_parse_go_pins_empty_when_no_go_mod(tmp_path):
     assert _parse_go_pins(repo) == []
 
 
+def test_parse_go_pins_follows_replace_directive(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net => golang.org/x/net v0.20.0\n"
+    )
+
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_replace_by_different_module(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net => example.com/fork/net v0.20.0\n"
+    )
+
+    assert _parse_go_pins(repo) == [("example.com/fork/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_replace_by_local_path_is_left_out(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\tgolang.org/x/net v0.1.0\n"
+        "\tgithub.com/gin-gonic/gin v1.9.0\n"
+        ")\n\n"
+        "replace golang.org/x/net => ../net\n"
+    )
+
+    assert _parse_go_pins(repo) == [("github.com/gin-gonic/gin", "v1.9.0", "Go")]
+
+
+def test_parse_go_pins_replace_block_form(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\tgolang.org/x/net v0.1.0\n"
+        "\tgithub.com/gin-gonic/gin v1.9.0\n"
+        ")\n\n"
+        "replace (\n"
+        "\tgolang.org/x/net => golang.org/x/net v0.20.0\n"
+        "\tgithub.com/gin-gonic/gin => ../gin\n"
+        ")\n"
+    )
+
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_version_specific_replace_only_applies_to_that_version(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net v0.1.0 => golang.org/x/net v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.2.0\n\n"
+        "replace golang.org/x/net v0.1.0 => golang.org/x/net v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.2.0", "Go")]
+
+
 def test_check_vulnerabilities_includes_go_pins(tmp_path):
     from aletheore.vulnerabilities import check_vulnerabilities
 

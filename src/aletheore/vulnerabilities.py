@@ -678,14 +678,47 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if not go_mod.exists():
         return []
     pins = []
+    # A replace changes the version that is actually built, so the required
+    # version is not the one to check. Keyed by (module, version), where a
+    # version of None means the replace applies to every version of that
+    # module; a value of None means the replacement is a local path, which
+    # has no published version to check and is left out.
+    replaces: dict[tuple[str, str | None], tuple[str, str] | None] = {}
     in_require_block = False
+    in_replace_block = False
     for line in go_mod.read_text(encoding="utf-8", errors="ignore").splitlines():
         stripped = line.strip()
         if stripped.startswith("require ("):
             in_require_block = True
             continue
-        if in_require_block and stripped == ")":
+        if stripped.startswith("replace ("):
+            in_replace_block = True
+            continue
+        if (in_require_block or in_replace_block) and stripped == ")":
             in_require_block = False
+            in_replace_block = False
+            continue
+        if in_replace_block:
+            replace_parts = stripped.split()
+        elif stripped.startswith("replace "):
+            replace_parts = stripped[len("replace "):].split()
+        else:
+            replace_parts = None
+        if replace_parts is not None:
+            if "=>" in replace_parts:
+                arrow = replace_parts.index("=>")
+                old, new = replace_parts[:arrow], replace_parts[arrow + 1:]
+                if len(old) in (1, 2) and new:
+                    # `replace module v1.2.3 => ...` applies only to that
+                    # one version; without a version it applies to all.
+                    old_version = old[1] if len(old) == 2 else None
+                    if len(new) >= 2 and new[1].startswith("v"):
+                        replaces[(old[0].strip('"'), old_version)] = (
+                            new[0].strip('"'),
+                            new[1],
+                        )
+                    else:
+                        replaces[(old[0].strip('"'), old_version)] = None
             continue
         if in_require_block:
             parts = stripped.split()
@@ -695,7 +728,17 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             continue
         if len(parts) >= 2 and parts[1].startswith("v"):
             pins.append((parts[0], parts[1], "Go"))
-    return pins
+    resolved = []
+    for name, version, ecosystem in pins:
+        # A version-specific replace wins over a blanket one for the module.
+        key = (name, version) if (name, version) in replaces else (name, None)
+        if key not in replaces:
+            resolved.append((name, version, ecosystem))
+            continue
+        replacement = replaces[key]
+        if replacement is not None:
+            resolved.append((replacement[0], replacement[1], ecosystem))
+    return resolved
 
 
 _CRATES_IO_SOURCES = frozenset({
