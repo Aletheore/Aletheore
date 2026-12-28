@@ -21,6 +21,17 @@ during object reconstruction, before a later type check could protect it.
 - Marked fixture replay: both `recv_pyobj()` forms found; `recv_json()` and
   `recv()` controls stayed quiet
 
+## Whole-repository replay
+
+The exact rule was also run over the entire cached repository in strict mode.
+Semgrep considered 1,568 tracked files, scanned 743 Python targets, and
+excluded 166 files through `.semgrepignore`. The updated rule reported six
+findings with zero errors and zero skipped rules; the baseline rule reported
+five. The only added hit is the advisory's `recv_pyobj()` sink at
+`engine_conn.py:79`. The other five are existing direct `pickle.loads()`
+candidates and remain unconfirmed in this advisory replay. These totals are
+candidate counts, not a repository-wide precision score.
+
 The rule now includes the PyZMQ `recv_pyobj()` method as an unsafe
 deserialization API. This is a MEDIUM-confidence, WARNING-level dangerous-API
 finding. It does not claim every matching socket is externally reachable or
