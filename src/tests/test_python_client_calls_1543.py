@@ -438,3 +438,25 @@ class A:
         (10, '/module/second'),
         (11, '/module/cond'),
     ]
+
+
+def test_python_class_base_uses_the_enclosing_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(type(client.get('/base'))):
+    client = httpx.Client(base_url='https://example.test/inside')
+''')
+    assert paths(result) == [(3, '/module/base')]
+
+
+def test_python_class_header_and_nested_class_bases_use_enclosing_scope(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(metaclass=client.get('/meta')):
+    client = httpx.Client(base_url='https://example.test/inside')
+class Outer:
+    client = httpx.Client(base_url='https://example.test/outer')
+    class Inner(client.get('/nested')):
+        client = httpx.Client(base_url='https://example.test/inner')
+''')
+    assert paths(result) == [(3, '/module/meta'), (7, '/outer/nested')]

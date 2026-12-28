@@ -271,7 +271,7 @@ def binding_scope(node, name, cache):
     child = grandchild = None
     while node is not None:
         # A class namespace is visible to its own body, never to its methods.
-        if node.type == 'class_definition' and not in_function:
+        if node.type == 'class_definition' and not in_function and child == node.child_by_field_name('body'):
             if node.start_byte not in cache:
                 cache[node.start_byte] = _local_names(node)
             if name in cache[node.start_byte]:
