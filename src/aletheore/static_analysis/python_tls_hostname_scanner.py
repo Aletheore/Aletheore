@@ -86,25 +86,40 @@ def _function_params(function: _Function) -> list[str]:
 
 
 def _resolves_idna2008(function: _Function) -> bool:
+    parameters = set(_function_params(function))
+    aliases = _local_aliases(function)
     encoded_names: set[str] = set()
     nodes = list(_scope_nodes(function.node))
     for node in nodes:
         if not isinstance(node, (ast.Assign, ast.AnnAssign)):
             continue
         value = node.value
-        if value is None or not any(isinstance(child, ast.Call) and _idna2008_encode(child) for child in ast.walk(value)):
+        if value is None:
+            continue
+        encoded_for_parameter = any(
+            isinstance(child, ast.Call)
+            and _idna2008_encode(child)
+            and child.args
+            and bool(_canonical_names(child.args[0], aliases) & parameters)
+            for child in ast.walk(value)
+        )
+        encoded_alias = bool(_canonical_names(value, aliases) & encoded_names)
+        if not encoded_for_parameter and not encoded_alias:
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         encoded_names.update(target.id for target in targets if isinstance(target, ast.Name))
-    return any(
-        isinstance(node, ast.Call)
-        and _call_name(node.func).endswith("getaddrinfo")
-        and (
-            any(isinstance(child, ast.Call) and _idna2008_encode(child) for child in ast.walk(node))
-            or any(isinstance(child, ast.Name) and child.id in encoded_names for arg in [*node.args, *[kw.value for kw in node.keywords]] for child in ast.walk(arg))
-        )
-        for node in nodes
-    )
+    for node in nodes:
+        if not isinstance(node, ast.Call) or not _call_name(node.func).endswith("getaddrinfo"):
+            continue
+        hostname = node.args[0] if node.args else _kw(node, "host")
+        if hostname is None:
+            continue
+        if isinstance(hostname, ast.Call) and _idna2008_encode(hostname):
+            if hostname.args and _canonical_names(hostname.args[0], aliases) & parameters:
+                return True
+        if isinstance(hostname, ast.Name) and hostname.id in encoded_names:
+            return True
+    return False
 
 
 def _idna_encode_line(function: _Function) -> int:
