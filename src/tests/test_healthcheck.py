@@ -119,6 +119,34 @@ def test_run_healthcheck_substitutes_path_params_and_notes_it():
     )
 
 
+@pytest.mark.parametrize("path", ["/files/*", "/files/**", "/files/*path"])
+def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path):
+    endpoints = [
+        {
+            "method": "GET",
+            "path": path,
+            "framework": "express",
+            "file": "routes.js",
+            "line": 1,
+            "handler": "files",
+            "unresolved": False,
+        }
+    ]
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open",
+        side_effect=urllib.error.HTTPError("url", 404, "not found", {}, None),
+    ) as mock_urlopen:
+        result = run_healthcheck(endpoints, "http://localhost:5000")
+
+    called_url = mock_urlopen.call_args[0][0].full_url
+    assert called_url == "http://localhost:5000/files/1"
+    assert result["results"][0]["status_code"] == 404
+    assert result["results"][0]["note"] == (
+        "path contains parameters, tested with placeholder value(s)"
+    )
+
+
 def test_substitute_path_params_drops_express_regex_suffixes():
     cases = [
         ("/users/:id", "/users/1"),
@@ -128,6 +156,7 @@ def test_substitute_path_params_drops_express_regex_suffixes():
         (r"/users/:id(\(\d+\))", "/users/1"),
         ("/users/<int:id>", "/users/1"),
         ("/users/{id}", "/users/1"),
+        ("/users/:id/files/*path", "/users/1/files/1"),
         ("/health", "/health"),
     ]
     for path, expected in cases:
