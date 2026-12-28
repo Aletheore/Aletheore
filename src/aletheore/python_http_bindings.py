@@ -244,9 +244,12 @@ def _names(node):
 
 def _local_names(function):
     names, shared = set(), set()
-    stack = [function.child_by_field_name('parameters'), function.child_by_field_name('body')]
+    stack = [(function.child_by_field_name('parameters'), False),
+             (function.child_by_field_name('body'), False)]
+    if function.type == 'module':
+        stack = [(function, False)]
     while stack:
-        node = stack.pop()
+        node, in_comp = stack.pop()
         if node is None:
             continue
         if node.type in {'parameters', 'lambda_parameters'}:
@@ -258,11 +261,89 @@ def _local_names(function):
             continue
         if node.type in {'global_statement', 'nonlocal_statement'}:
             shared.update(n.text.decode('utf-8', 'replace') for n in node.named_children)
-        if node.type in _BINDERS:
+        if node.type == 'named_expression':
+            names.update(_names(node.child_by_field_name('name')))
+        elif not in_comp and node.type in _BINDERS:
             names.update(_names(node.child_by_field_name(_BINDERS[node.type])))
         if node.type not in _FUNCTIONS | {'class_definition'}:
-            stack.extend(node.named_children)
+            child_comp = in_comp or node.type in _COMPREHENSIONS
+            stack.extend((child, child_comp) for child in node.named_children)
     return names - shared
+
+
+def _scope_imports(scope):
+    """Map imported bare names directly in `scope` to a set of (library, name) or None."""
+    bindings = defaultdict(set)
+    start = scope if scope.type == 'module' else scope.child_by_field_name('body')
+    stack = [start]
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        if node.type == 'import_statement':
+            for item in node.named_children:
+                if item.type == 'aliased_import':
+                    alias = item.child_by_field_name('alias')
+                    original = item.child_by_field_name('name')
+                    target = alias if alias is not None else original
+                    if target is not None:
+                        text = target.text.decode('utf-8', 'replace')
+                        bindings[text if alias is not None else text.split('.')[0]].add(None)
+                elif item.type == 'dotted_name':
+                    bindings[item.text.decode('utf-8', 'replace').split('.')[0]].add(None)
+            continue
+        if node.type == 'import_from_statement':
+            module_node = node.child_by_field_name('module_name')
+            library = module_node.text.decode('utf-8', 'replace') if module_node is not None else None
+            for item in node.named_children:
+                if item == module_node:
+                    continue
+                if item.type == 'aliased_import':
+                    original = item.child_by_field_name('name')
+                    alias = item.child_by_field_name('alias')
+                elif item.type == 'dotted_name':
+                    original, alias = item, None
+                else:
+                    continue
+                if original is None:
+                    continue
+                orig_name = original.text.decode('utf-8', 'replace')
+                bound = alias.text.decode('utf-8', 'replace') if alias is not None else orig_name
+                supported = library in CONSTRUCTORS and orig_name in CONSTRUCTORS[library]
+                bindings[bound].add((library, orig_name) if supported else None)
+            continue
+        if node.type not in _FUNCTIONS | {'class_definition'}:
+            stack.extend(node.named_children)
+    return bindings
+
+
+def fallback_constructor(node, name, cache, import_cache):
+    """Resolve a directly imported HTTP constructor in enclosing scopes when parsing failed."""
+    in_function = False
+    child = grandchild = None
+    while node is not None:
+        is_class = node.type == 'class_definition' and not in_function
+        is_func = node.type in _FUNCTIONS and child == node.child_by_field_name('body')
+        is_module = node.type == 'module'
+        if is_class or is_func or is_module:
+            if node.start_byte not in cache:
+                cache[node.start_byte] = _local_names(node)
+            if name in cache[node.start_byte]:
+                return None
+            if node.start_byte not in import_cache:
+                import_cache[node.start_byte] = _scope_imports(node)
+            candidates = import_cache[node.start_byte].get(name)
+            if candidates:
+                return next(iter(candidates)) if len(candidates) == 1 else None
+            if is_class or is_func:
+                in_function = True
+        if node.type in _COMPREHENSIONS:
+            first = next((c for c in node.named_children if c.type == 'for_in_clause'), None)
+            if not (child == first and grandchild == first.child_by_field_name('right')):
+                in_function = True
+        grandchild, child = child, node
+        node = node.parent
+    return None
 
 
 def binding_scope(node, name, cache):

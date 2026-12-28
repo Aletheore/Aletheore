@@ -348,9 +348,22 @@ def g():
 def h():
     c = C(base_url='https://example.test/api/')
     return c.get('/real')
+def i():
+    ignored = [C for C in []]
+    c = C(base_url='https://example.test/api/')
+    return c.get('/comp-ok')
+def outer(C):
+    def inner():
+        from httpx import Client as C
+        c = C(base_url='https://example.test/api/')
+        return c.get('/inner-import')
+def j():
+    from other import Client as C
+    c = C()
+    return c.get('/other-import', None)
 def unfinished(
 ''')
-    assert paths(result) == [(11, '/api/real')]
+    assert paths(result) == [(11, '/api/real'), (15, '/api/comp-ok'), (20, '/api/inner-import')]
 
 
 def test_python_comments_are_not_positional_arguments(tmp_path):
