@@ -783,6 +783,20 @@ def _canonical_go_version(version: str) -> str:
     )
 
 
+def _is_go_directory_path(path: str) -> bool:
+    """Whether a replace target is a local directory rather than a module.
+
+    Go treats a replacement as a filesystem path when it begins with
+    ``./``, ``../``, or ``/`` (or is a Windows drive path); anything
+    else is a module path, whose version may be a revision query.
+    """
+    return (
+        path in (".", "..")
+        or path.startswith(("./", "../", "/", "\\"))
+        or (len(path) >= 2 and path[1] == ":" and path[0].isalpha())
+    )
+
+
 def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     go_mod = repo_path / "go.mod"
     if not go_mod.exists():
@@ -791,8 +805,12 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # A replace changes the version that is actually built, so the required
     # version is not the one to check. Keyed by (module, version), where a
     # version of None means the replace applies to every version of that
-    # module; a value of None means the replacement is a local path, which
-    # has no published version to check and is left out.
+    # module; a value of None means the replacement is a local directory,
+    # which has no published version to check and is left out. A remote
+    # replacement whose version cannot be determined statically (a branch
+    # or commit revision such as "master") is kept as an unpinned "*"
+    # pin instead, so it is queried without a version rather than
+    # silently dropped and reported clean.
     replaces: dict[tuple[str, str | None], tuple[str, str] | None] = {}
     block: str | None = None  # "require", "replace", or None
 
@@ -808,13 +826,23 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         # selector and the replacement are canonicalised, so `v0.1`
         # as a selector matches a `v0.1.0` requirement.
         old_version = _canonical_go_version(old[1]) if len(old) == 2 else None
-        if len(new) >= 2 and new[1].startswith("v"):
+        if len(new) >= 2 and _GO_VERSION_RE.match(new[1]):
             replaces[(old[0], old_version)] = (
                 new[0],
                 _canonical_go_version(new[1]),
             )
-        else:
+        elif len(new) == 1 and _is_go_directory_path(new[0]):
+            # Only a directory replacement (no version) is left out: it
+            # is local code with no published version to check.
             replaces[(old[0], old_version)] = None
+        else:
+            # A remote revision Go resolves at build time (a branch such
+            # as "master", a commit, or any other non-version query) is
+            # not a local replacement. Its effective version cannot be
+            # determined from go.mod alone, so retain it unpinned ("*"
+            # queries OSV without a version) instead of omitting it and
+            # returning a clean scan for code that was never checked.
+            replaces[(old[0], old_version)] = (new[0], "*")
 
     def record_require(parts: list[str]) -> None:
         if len(parts) >= 2 and parts[1].startswith("v"):

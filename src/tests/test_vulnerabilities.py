@@ -347,6 +347,45 @@ def test_parse_go_pins_replace_by_local_path_is_left_out(tmp_path):
     assert _parse_go_pins(repo) == [("github.com/gin-gonic/gin", "v1.9.0", "Go")]
 
 
+def test_parse_go_pins_remote_revision_replace_is_unpinned_not_dropped(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Go resolves a branch revision at build time; it is not a local
+    # directory replacement. Dropping it would report a clean scan for
+    # a dependency that was never checked, so it is kept unpinned ("*"
+    # queries OSV without a version).
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require example.com/dep v0.1.0\n\n"
+        "replace example.com/dep => example.com/dep master\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/dep", "*", "Go")]
+
+    # Same for a commit revision and for a fork replaced by branch.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require example.com/dep v0.1.0\n\n"
+        "replace example.com/dep => example.com/fork/dep 0123456789abcdef\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/fork/dep", "*", "Go")]
+
+    # Directory replacements in their other spellings are still left out.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/a v0.1.0\n"
+        "\texample.com/b v0.1.0\n"
+        "\texample.com/c v0.1.0\n"
+        ")\n\n"
+        "replace example.com/a => ./a\n"
+        "replace example.com/b => /opt/b\n"
+        "replace example.com/c => ../c\n"
+    )
+    assert _parse_go_pins(repo) == []
+
+
 def test_parse_go_pins_replace_block_form(tmp_path):
     from aletheore.vulnerabilities import _parse_go_pins
 
