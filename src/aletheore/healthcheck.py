@@ -161,9 +161,11 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(self._connection_class, req)
 
 
-# <int:id>, {id} and Express's :id, matched in one pass from the left so that no style rewrites text belonging to
-# another (a "<" inside an Express param's regex, say).
-_PATH_PARAM_PATTERN = re.compile(r"<[^>]+>|\{[^}]+\}|(?P<colon>:[A-Za-z_][A-Za-z0-9_]*)")
+# <int:id>, {id}, Express's :id and wildcards (*, **, *name), matched in one pass from the left so that no style
+# rewrites text belonging to another (a "<" inside an Express param's regex, say).
+_PATH_PARAM_PATTERN = re.compile(
+    r"<[^>]+>|\{[^}]+\}|(?P<colon>:[A-Za-z_][A-Za-z0-9_]*)|\*+(?:[A-Za-z_][A-Za-z0-9_]*)?"
+)
 MAX_BODY_BYTES_FOR_SHAPE = 65_536
 
 
