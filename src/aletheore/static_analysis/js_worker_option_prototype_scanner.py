@@ -190,8 +190,39 @@ def _new_worker_instances(method: Node, source: bytes, worker_bindings: set[str]
     return instances
 
 
+def _is_null_prototype(node: Node, source: bytes) -> bool:
+    if node.type == "call_expression":
+        callee = node.child_by_field_name("function")
+        args = _args(node)
+        name = _member_chain(callee, source)
+        if name == "Object.create" and args and _text(source, args[0]).strip() == "null":
+            return True
+        if name == "Object.assign" and args and _is_null_prototype(args[0], source):
+            return True
+    if node.type == "object":
+        return any(
+            pair.type == "pair"
+            and _text(source, pair.child_by_field_name("key")).strip("'\"`") == "__proto__"
+            and _text(source, pair.child_by_field_name("value")).strip() == "null"
+            for pair in node.named_children
+        )
+    return False
+
+
+def _inside_conditional(node: Node) -> bool:
+    current = node.parent
+    while current is not None:
+        if current.type in {
+            "if_statement", "switch_statement", "ternary_expression", "try_statement",
+            "for_statement", "for_in_statement", "while_statement", "do_statement",
+        }:
+            return True
+        current = current.parent
+    return False
+
+
 def _class_options_assignments(class_node: Node, source: bytes) -> list[tuple[str, int]]:
-    results: list[tuple[str, int]] = []
+    unsafe: tuple[str, int] | None = None
     for method in _class_methods(class_node):
         if _method_name(method, source) != "constructor":
             continue
@@ -200,19 +231,17 @@ def _class_options_assignments(class_node: Node, source: bytes) -> list[tuple[st
                 continue
             left = node.child_by_field_name("left")
             right = node.child_by_field_name("right")
-            if _member_chain(left, source) != "this.options" or right is None or right.type != "object":
+            if _member_chain(left, source) != "this.options" or right is None:
                 continue
-            if not any(child.type == "spread_element" for child in right.named_children):
+            if _is_null_prototype(right, source):
+                if not _inside_conditional(node):
+                    unsafe = None
                 continue
-            null_proto = any(
-                pair.type == "pair"
-                and _text(source, pair.child_by_field_name("key")).strip("'\"`") == "__proto__"
-                and _text(source, pair.child_by_field_name("value")).strip() == "null"
-                for pair in right.named_children
-            )
-            if not null_proto:
-                results.append(("this.options", node.start_point.row + 1))
-    return results
+            if right.type == "object" and any(child.type == "spread_element" for child in right.named_children):
+                unsafe = ("this.options", node.start_point.row + 1)
+            elif not _inside_conditional(node):
+                unsafe = None
+    return [unsafe] if unsafe is not None else []
 
 
 def _forwards_sensitive_option(class_node: Node, source: bytes, receiver: str, worker_bindings: set[str]) -> set[str]:
