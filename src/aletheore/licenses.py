@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 
 import certifi
 
-from aletheore.safe_io import dict_or_empty
+from aletheore.safe_io import dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 from aletheore.vulnerabilities import (
     _pin_info_fields,
@@ -340,6 +340,23 @@ def _categorize_license_file_text(text: str) -> str:
     return categorize_license(text[:2000], versions=False)
 
 
+def _license_from_classifiers(classifiers: object) -> tuple[str, str] | None:
+    """Return (category, classifier) for the most permissive recognized License :: classifier."""
+    best: tuple[str, str] | None = None
+    for entry in list_or_empty(classifiers):
+        if not isinstance(entry, str):
+            continue
+        cleaned = entry.strip()
+        if not cleaned.startswith("License ::"):
+            continue
+        category = categorize_license(cleaned.rsplit("::", 1)[-1].strip())
+        if category == "unknown":
+            continue
+        if best is None or _PERMISSIVENESS_RANK[category] < _PERMISSIVENESS_RANK[best[0]]:
+            best = (category, cleaned)
+    return best
+
+
 def detect_repo_license(repo_path: Path) -> dict:
     pyproject = repo_path / "pyproject.toml"
     if pyproject.exists():
@@ -347,7 +364,8 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
         except tomllib.TOMLDecodeError:
             data = {}
-        license_field = dict_or_empty(data.get("project")).get("license")
+        project = dict_or_empty(data.get("project"))
+        license_field = project.get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -358,13 +376,22 @@ def detect_repo_license(repo_path: Path) -> dict:
                 "category": categorize_license(license_field["text"]),
                 "detected_from": f"pyproject.toml: {license_field['text']}",
             }
-        poetry_license = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry")).get("license")
+        poetry = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry"))
+        poetry_license = poetry.get("license")
         if isinstance(poetry_license, str) and poetry_license.strip():
             value = poetry_license.strip()
             return {
                 "category": categorize_license(value),
                 "detected_from": f"pyproject.toml: {value}",
             }
+        for classifiers in (project.get("classifiers"), poetry.get("classifiers")):
+            classifier_match = _license_from_classifiers(classifiers)
+            if classifier_match is not None:
+                category, classifier = classifier_match
+                return {
+                    "category": category,
+                    "detected_from": f"pyproject.toml: {classifier}",
+                }
 
     setup_cfg = repo_path / "setup.cfg"
     if setup_cfg.exists():
