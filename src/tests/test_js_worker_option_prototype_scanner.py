@@ -1,0 +1,94 @@
+from pathlib import Path
+
+from aletheore.static_analysis import _SCANNERS
+from aletheore.static_analysis.js_worker_option_prototype_scanner import check_worker_option_prototype_gadgets
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _worker_wrapper(root: Path) -> None:
+    _write(
+        root / "runtime" / "thread-worker.ts",
+        """
+import { Worker as NodeWorker } from 'node:worker_threads'
+class ThreadWorker {
+  initialize(options: WorkerOptions) {
+    this.thread = new NodeWorker('worker.js', options)
+  }
+}
+""",
+    )
+
+
+def test_detects_spread_options_forwarded_to_worker_startup(tmp_path):
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "pool.ts",
+        """
+class ThreadPool {
+  constructor(options: object) {
+    this.options = { ...defaults, ...options }
+  }
+  addWorker() {
+    worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert result["checked"] is True
+    assert len(result["findings"]) == 1
+    finding = result["findings"][0]
+    assert finding["path"] == "pool.ts"
+    assert finding["evidence"]["forwarded_options"] == ["env", "execArgv"]
+    assert finding["cwe"] == ["CWE-1321"]
+
+
+def test_null_prototype_and_non_worker_option_controls_stay_quiet(tmp_path):
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "pool.ts",
+        """
+class ThreadPool {
+  constructor(options: object) {
+    this.options = Object.assign(Object.create(null), defaults, options)
+    this.other = { ...defaults, ...options }
+  }
+  addWorker() {
+    worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
+    writeFile(this.other.execArgv)
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_registered_scanner_and_safe_ordinary_worker_configuration(tmp_path):
+    assert ("worker_option_prototype", check_worker_option_prototype_gadgets) in _SCANNERS
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "pool.ts",
+        """
+class ThreadPool {
+  constructor(options: object) {
+    this.options = { ...defaults, ...options }
+  }
+  addWorker() {
+    worker.initialize({ workerData: this.options.workerData })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert result["findings"] == []
