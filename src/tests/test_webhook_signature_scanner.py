@@ -57,6 +57,28 @@ def test_flags_webhook_handler_without_signature_verification(tmp_path):
     ]
 
 
+def test_express_route_level_signature_middleware_suppresses_only_the_mapped_handler(tmp_path):
+    path = "routes.js"
+    (tmp_path / path).write_text(
+        "router.post('/webhooks/stripe', verifyStripeSignature, stripeHandler);\n"
+        "router.post('/webhooks/generic', genericWebhook, genericHandler);\n"
+        "function stripeHandler(req, res) { res.sendStatus(204); }\n"
+        "function genericHandler(req, res) { res.sendStatus(204); }\n"
+    )
+
+    result = check_webhook_signatures(tmp_path, [
+        {"method": "POST", "path": "/webhooks/stripe", "file": path,
+         "line": 1, "handler": "stripeHandler"},
+        {"method": "POST", "path": "/webhooks/generic", "file": path,
+         "line": 2, "handler": "genericHandler"},
+    ])
+
+    assert [(finding["line"], finding["rule_id"]) for finding in result["findings"]] == [
+        (2, "webhook-handler-signature-check-missing"),
+    ]
+    assert result["tools_skipped"] == []
+
+
 def test_reports_unisolatable_webhook_handler_as_partial_coverage(tmp_path):
     (tmp_path / "routes.py").write_text('app.post("/webhooks/x", inline_handler)\n')
 

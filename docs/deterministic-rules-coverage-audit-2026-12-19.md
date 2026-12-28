@@ -9220,3 +9220,13 @@ of the cached XWiki repository matched its recorded CWE-95 location at line
 security-type findings remained unmatched; the benchmark does not prove they
 are false positives, and this single tuning repository is not precision
 evidence.
+
+
+### Express route-level webhook signature middleware (2026-12-28)
+
+The native webhook check now recognizes an explicitly named signature
+verification callback attached to the mapped Express route, such as
+`verifyStripeSignature`. It excludes the mapped handler itself and does not
+treat generic webhook callbacks as signature verification. The signal remains
+name-based evidence, so shared/global middleware and helper behavior are not
+proved. The webhook/route-auth/IDOR scanner suite passed (**35 tests**).

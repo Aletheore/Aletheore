@@ -16,6 +16,11 @@ _SIGNATURE_INPUT = re.compile(
     r"signature|x[-_]hub[-_]signature|stripe[-_]signature|webhook[-_]secret|signing[-_]secret",
     re.IGNORECASE,
 )
+_SIGNATURE_MIDDLEWARE_NAME = re.compile(
+    r"(?:verify|validate|check|authenticate|hmac)\w*(?:signature|webhook|stripe)|"
+    r"(?:signature|webhook|stripe)\w*(?:verify|validate|check|hmac)",
+    re.IGNORECASE,
+)
 _VERIFICATION = {
     "python": re.compile(r"hmac\.compare_digest|construct_event|verify_signature|validate_signature", re.I),
     "javascript": re.compile(r"timingSafeEqual|constructEvent|verifySignature|validateSignature", re.I),
@@ -134,7 +139,16 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: webhook handler could not be isolated for signature review")
             continue
         verification = _VERIFICATION.get(language)
-        if _SIGNATURE_INPUT.search(body) and verification and verification.search(body):
+        if (
+            _SIGNATURE_INPUT.search(body)
+            and verification
+            and verification.search(body)
+        ) or (
+            text is not None
+            and _route_registration_has_signature_middleware(
+                _code_only(text, language), text, endpoint.get("line"), handler
+            )
+        ):
             continue
         findings.append({
             "tool": "webhook_signature_hints",
@@ -155,6 +169,65 @@ def check_webhook_signatures(repo_path: Path, endpoints: list[dict]) -> dict:
     if len(endpoints) > 500:
         skipped.append("webhook signature review was capped at 500 mapped routes")
     return {"checked": True, "findings": findings, "tools_skipped": skipped[:100]}
+
+
+def _route_registration_has_signature_middleware(
+    masked_source: str, source_text: str, line: object, handler: object
+) -> bool:
+    """Recognize clearly named signature middleware on the mapped route itself.
+
+    The callback name is only evidence that a route-level verifier may exist;
+    ordinary handler names and generic webhook callbacks are not enough.
+    """
+    if not isinstance(line, int) or line < 1:
+        return False
+    offset = 0
+    for _ in range(line - 1):
+        newline = masked_source.find("\n", offset)
+        if newline < 0:
+            return False
+        offset = newline + 1
+    line_end = masked_source.find("\n", offset)
+    line_end = len(masked_source) if line_end < 0 else line_end
+    line_text = masked_source[offset:line_end]
+    if not re.search(r"\.\s*(?:get|post|put|patch|delete|del|all|route)\s*\(", line_text, re.I):
+        return False
+    opening = masked_source.find("(", offset, line_end)
+    if opening < 0:
+        return False
+
+    starts = [opening + 1]
+    ends: list[int] = []
+    depths = {"(": 1, "[": 0, "{": 0}
+    closing = {")": "(", "]": "[", "}": "{",
+    }
+    for index in range(opening + 1, len(masked_source)):
+        char = masked_source[index]
+        if char in depths:
+            depths[char] += 1
+        elif char in closing:
+            opener = closing[char]
+            if depths[opener] == 0:
+                return False
+            depths[opener] -= 1
+            if char == ")" and depths["("] == 0:
+                ends.append(index)
+                break
+        elif char == "," and depths["("] == 1 and depths["["] == 0 and depths["{"] == 0:
+            ends.append(index)
+            starts.append(index + 1)
+    if not ends or len(starts) < 3:
+        return False
+    spans = list(zip(starts, ends, strict=False))
+    handler_name = re.split(r"[.:#]", handler.strip())[-1] if isinstance(handler, str) else ""
+    for start, end in spans[1:]:  # First argument is the route path/options.
+        raw_argument = source_text[start:end].strip()
+        identifiers = re.findall(r"[A-Za-z_$][A-Za-z0-9_$]*", raw_argument)
+        if handler_name and raw_argument in {handler, handler_name}:
+            continue
+        if any(_SIGNATURE_MIDDLEWARE_NAME.fullmatch(name) for name in identifiers):
+            return True
+    return False
 
 
 def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
