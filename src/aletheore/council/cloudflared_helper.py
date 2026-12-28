@@ -119,7 +119,7 @@ def ensure_cloudflared(home: Path, ask: Callable[[str], bool | None], say: Calla
     found = find_cloudflared(home, which, system)
     if found:
         return found
-    say("The tunnel program (cloudflared) is not installed on this machine, and the free tunnel needs it.")
+    say("The tunnel program (cloudflared) is not installed on this machine, and the tunnel needs it.")
     answer = ask(f"Download the official cloudflared into {Path(home) / 'bin'}? It is checked against its published checksum before it is used.")
     if answer:
         try:

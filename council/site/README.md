@@ -1,12 +1,11 @@
 # aletheorecouncil.com
 
 A static site: one scroll-driven page (`index.html`, eight pinned scenes, GSAP ScrollTrigger from cdnjs, Geist and IBM Plex Mono from Google
-Fonts), a privacy page, a terms page, and one function, `api/slots.js`, that reads the free-tunnel count from
-`https://registry.aletheorecouncil.com/v1/status`. If the count cannot be read the page says so; it never shows an invented number.
+Fonts), a privacy page and a terms page. Council runs on the host's machine and needs no server of ours.
 
 ```
-node check.mjs              # checks on the copy, links, layout rules and the counter route (exits 1 on any failure)
-node preview.mjs            # http://127.0.0.1:4180/ with the live counter route
+node check.mjs              # checks on the copy, links, layout rules (exits 1 on any failure)
+node preview.mjs            # http://127.0.0.1:4180/
 node preview.mjs --lan      # also on your local network, to open on a real phone (stop it when done)
 ```
 
@@ -30,5 +29,4 @@ Deploy it as its own Vercel project with this folder as the root. `vercel.json` 
 ## Before launch
 
 - Have a lawyer read `privacy.html` and `terms.html`. They state facts and plain terms; they are not legal advice.
-- A host's device id and public keys stay in the registry until someone asks for removal. Decide whether to add automatic deletion, then update the privacy page.
 - The page loads Google Fonts and cdnjs, and the privacy page says so. Self-hosting both would remove that disclosure.

@@ -41,7 +41,7 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Carries registry.aletheorecouncil.com to the registry over an outbound connection, so no port is opened on the machine.
+  # Carries the registry's public hostname to the registry over an outbound connection, so no port is opened on the machine.
   tunnel:
     image: cloudflare/cloudflared:2026.10.7
     restart: unless-stopped

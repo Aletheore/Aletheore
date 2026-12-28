@@ -150,7 +150,7 @@ class Registry:
         host, now = public.device_id, self.clock()
         with closing(self._db()) as c:
             if self._banned(c, host):
-                return Claim("banned", message="this host has been blocked from the free tunnels")
+                return Claim("banned", message="this host has been blocked from this tunnel registry")
             mine = c.execute("SELECT name, tunnel_id FROM slots WHERE holder=?", (host,)).fetchone()
             if mine is None:
                 head = c.execute("SELECT host FROM queue ORDER BY queued_at, rowid LIMIT 1").fetchone()

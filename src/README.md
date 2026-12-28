@@ -15,8 +15,7 @@ comments, the MCP server, the dashboard) is built on top of that same evidence a
 anything it can't cite back to a specific field in it.
 
 This is the real, working CLI package — the same code that runs in CI (a real test suite,
-1,600+ tests across this package and the hosted service) and in production behind the hosted
-GitHub App, which is maintained separately. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
+1,600+ tests) and on your machine. Aletheore runs no hosted service. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
 
 ## Quickstart
 
@@ -341,8 +340,8 @@ out-of-memory history walk apart from an ordinary failure).
 
 Builds a local LanceDB vector index over the repository's code chunks from an existing scan.
 This is explicit and never runs as a side effect of `scan`. Embeddings use local Ollama's
-OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (the same model Aletheore's
-hosted tier uses, served locally via its official int8 GGUF quantization).
+OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (served locally via its
+official int8 GGUF quantization).
 
 If Ollama is unreachable and `OPENAI_API_KEY` is configured (same lookup `audit` already uses -
 environment variable first, then a saved credential), Aletheore asks for explicit confirmation
@@ -453,55 +452,24 @@ aletheore audit . --agent ollama
 
 **Exit codes.** `audit` exits 0 when the report was written, and also 0 when you decline the
 consent prompt for a remote API provider (nothing was sent, but nothing went wrong). It exits 1
-when the path does not exist or is not a directory, the scan phase failed, no usable agent or
-managed-audit token was available, or the report could not be written; declining a broad-folder
+when the path does not exist or is not a directory, the scan phase failed, no usable agent was
+available, or the report could not be written; declining a broad-folder
 prompt on a terminal is also 1. It exits 2 for a bad invocation: an unknown `--agent`, a
 non-interactive broad folder without `--yes`, or a positional PATH and `--path` naming different
 folders, plus the scan phase's own exit-2 cases (an invalid path, or a git analysis that ran out
 of resources) carried through unchanged.
 
-#### `--managed`: BYOK vs. Aletheore's own key
-
-Everything above is **BYOK** (bring your own key) - `audit` uses whichever provider/CLI *you*
-already have configured, and the reasoning cost is yours. `aletheore audit . --managed` is the
-alternative: it runs the identical report against Aletheore's own hosted reasoning service
-instead, using a token tied to a paid GitHub App installation rather than any of your own
-provider credentials.
-
-```bash
-aletheore login             # GitHub device-flow auth, saves a managed-audit token
-aletheore audit . --managed
-aletheore status             # confirm login state and installed version
-aletheore logout             # clear the saved token
-```
-
-`--managed` reads the token from `ALETHEORE_API_TOKEN` first, then the credential
-`aletheore login` saved to `~/.config/aletheore/credentials.json` (`--token` overrides both,
-and only has any effect together with `--managed`). `--agent` is BYOK-only and has no effect
-with `--managed`, since there's no local/API provider selection to make.
-
-### `aletheore login`
-
-Authenticates with GitHub via device flow (prints a one-time code and a URL to enter it at),
-resolves which of your paid GitHub App installations to attach to (prompting if you have more
-than one), and saves a managed-audit API token locally. Replaces any previously saved token.
+`audit` is **BYOK** (bring your own key): it uses whichever provider or agent CLI you already have
+configured, and the reasoning cost is yours.
 
 ### `aletheore logout`
 
-Clears the locally saved managed-audit token. Safe to run even if not currently logged in.
-Pass `--all-devices` to also revoke every Hallbook personal token on the server instead of only
-this machine's (if revocation fails, the local token is kept so you can retry; if no personal
-token is saved, any managed-audit login is left alone). Use it after losing a device or when you
-want to sign out of every session at once.
-One exception: if the server rejects the saved token itself (HTTP 401), it is removed from this
-machine and nothing is revoked for other devices; log in again and re-run with `--all-devices`.
-If that token came from `ALETHEORE_PERSONAL_TOKEN`, unset or replace the variable first, since it
-takes precedence over the saved token.
+Removes tokens that Aletheore 0.20.2 or earlier saved on this machine for the hosted service, which
+has ended. It contacts nothing, and is safe to run when there is nothing to remove.
 
 ### `aletheore status`
 
-Prints the installed version, whether a newer one is available on PyPI, and - if a
-managed-audit token is saved - who it's logged in as and which plan that installation is on.
+Prints the installed version, and whether a newer one is available on PyPI.
 
 ### `aletheore doctor`
 
@@ -1443,10 +1411,6 @@ when started with `--agent`:
   persists the result under `.aletheore/healthchecks/`.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
-- `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full
-  managed audit report via Aletheore's hosted service, resolving the token the same way
-  `aletheore login` does: an explicit `token` argument, then `ALETHEORE_API_TOKEN`, then the
-  credential saved by `aletheore login`.
 - Optional: `aletheore_answer(question, k=5)` — available only when the MCP server is started
   with `--agent`, answers from the semantic index using the selected provider.
 
@@ -1523,11 +1487,13 @@ does not appear in the tool list and cannot be called.
 | `external` | Transmits this repository's evidence to a third-party service. | **off** |
 | `exec` | Starts a language server on this repository (`aletheore_lsp_references`). | **off** |
 
-`external` is the class that matters most to keep off by default. Scanning and indexing are what the tool is *for*, and
-their effects stay on this machine; the genuinely surprising action is your repository's evidence
-leaving it. That could previously happen with no consent step at all, because
-`aletheore_managed_audit` silently resolves a token from the OS keychain — anyone who had once run
-`aletheore login` had an agent that could upload without being asked.
+`external` stays off by default because your repository's evidence leaving your machine should never
+be a surprise. Two tools need it, and only in these cases; without it they are not registered:
+
+- `aletheore_answer`, when `--agent` names a provider that asks for consent because it sends code to
+  a remote API (such as `openai`).
+- `aletheore_scan`, when SonarQube is set up (`SONARQUBE_HOST_URL` is set and `sonar-scanner` is
+  installed), because that scan uploads your source to the server you named.
 
 ### Language-server references (`exec`)
 
@@ -1567,13 +1533,13 @@ Override a command with `ALETHEORE_LSP_<LANG>` (for example
   proof of completeness. Windows has not been run.
 
 ```bash
-# Default: everything except evidence upload.
+# Default: no language servers, and nothing that sends code to a remote service.
 aletheore mcp .
 
-# Allow the managed-audit tool to upload evidence.
-ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp .
+# Also allow answers from a remote provider.
+ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp . --agent openai
 
-# Also allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
+# Allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
 ALETHEORE_MCP_ALLOW=write,network,exec aletheore mcp .
 
 # Read-only server: evidence queries only, no scans, writes, or network.
@@ -1584,8 +1550,8 @@ An explicit value **replaces** the default rather than adding to it, so `read` r
 read-only. An unrecognized effect name is a startup error rather than a silent no-op. When tools
 are withheld, the server prints one line to stderr naming them and the variable to set.
 
-`aletheore_answer` reaches an LLM provider but is not gated, because it is registered only when
-you pass `aletheore mcp --agent` — that flag is already the consent step.
+`aletheore_answer` is registered only when you pass `aletheore mcp --agent`. A provider that sends code
+to a remote API also needs `external`, as above.
 
 `aletheore_search_codebase` (and the query side of `aletheore_answer`) always embeds through a
 local Ollama instance and can fall back to OpenAI, which is why it might look like it belongs
@@ -1594,13 +1560,7 @@ outright when stdin isn't a TTY, and an MCP server is always spawned with piped 
 this tool reaches Ollama on localhost or fails — it cannot send code to OpenAI. If Ollama isn't
 running, expect an "embedding provider unavailable" error rather than a silent upload.
 
-`aletheore_index` embeds the same way by default, but it has a second path `aletheore_search_codebase`
-doesn't: when `external` is permitted, it prefers Aletheore's own hosted embedding endpoint over
-the local instance, uploading this repository's code chunks there instead of embedding on your
-machine. With `external` withheld (the default posture), `aletheore_index` never reaches that
-hosted endpoint either — it falls through to the local Ollama/OpenAI-fallback path above, for the
-same reason `aletheore_managed_audit` doesn't upload evidence without being asked. Set
-`ALETHEORE_MCP_ALLOW=write,network,external` to opt in.
+`aletheore_index` embeds the same way.
 
 `aletheore mcp --profile nav` starts a smaller server with only `aletheore_locate`,
 `aletheore_symbol_source` and `aletheore_search`: about a tenth of the tool-definition text of the

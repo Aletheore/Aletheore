@@ -21,7 +21,7 @@ it("the site says open source, never source-available, while the license is AGPL
   expect(siteFile("src/components/scenes/hero.tsx")).toContain("<span>Open-source CLI</span>");
   expect(siteFile("src/content/home.ts")).toContain("Open-source CLI (AGPL-3.0) and local-first.");
   expect(siteFile("public/llms.txt")).toContain("open source under AGPL-3.0");
-  expect(legal.terms.html).toContain("open source, local-first CLI under the");
+  expect(legal.terms.html).toContain("open source, local-first repository audit tool");
   expect(legal.terms.html).toContain("GNU Affero General Public License v3.0");
 });
 
