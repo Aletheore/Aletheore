@@ -222,6 +222,52 @@ def test_csharp_verbatim_method_name_matches_the_name_in_the_trace():
     assert (moved["symbol"], moved["line"], moved["confidence"]) == ("@Run", 1, "inferred")
 
 
+def test_csharp_unicode_escaped_method_name_matches_the_name_in_the_trace(tmp_path):
+    from aletheore.scanner.graph import build_module_graph
+
+    for spelling in (r"\u0052un", r"\U00000052un", r"R\u200Dun"):
+        (tmp_path / "Service.cs").write_text(f"class Service {{\n    void {spelling}() {{}}\n}}\n")
+        modules, _, _ = build_module_graph(tmp_path)
+        evidence = {"repository": {"modules": modules}}
+
+        [result] = resolve_frames(evidence, [_frame("/b/Service.cs", 2, "App.Service.Run")])
+
+        assert (result["confidence"], result["symbol"], result["suggestion"]) == ("exact", spelling, None)
+
+
+def test_csharp_escaped_accessor_like_and_non_ascii_method_names(tmp_path):
+    from aletheore.scanner.graph import build_module_graph
+
+    (tmp_path / "Service.cs").write_text(
+        "class Service {\n    void Other() {}\n    void \\u00C9cho() {}\n    void \\u0067et_value() {}\n    void Run\\u093E() {}\n    void Run\\u037A() {}\n}\n"
+    )
+    modules, _, _ = build_module_graph(tmp_path)
+    evidence = {"repository": {"modules": modules}}
+
+    [moved, accessor_like, combining, letter] = resolve_frames(evidence, [
+        _frame("/b/Service.cs", 2, "App.Service.\u00c9cho"), _frame("/b/Service.cs", 4, "App.Service.get_value"),
+        _frame("/b/Service.cs", 2, "App.Service.Run\u093e"), _frame("/b/Service.cs", 2, "App.Service.Run\u037a"),
+    ])
+
+    assert (moved["symbol"], moved["line"], moved["confidence"]) == (r"\u00C9cho", 3, "inferred")
+    assert (accessor_like["symbol"], accessor_like["confidence"], accessor_like["suggestion"]) == (r"\u0067et_value", "exact", None)
+    assert (combining["symbol"], combining["line"], combining["confidence"]) == (r"Run\u093E", 5, "inferred")
+    assert (letter["symbol"], letter["line"], letter["confidence"]) == (r"Run\u037A", 6, "inferred")
+
+
+def test_csharp_accessor_with_a_combining_mark_is_not_relocated_to_a_method_of_that_name(tmp_path):
+    from aletheore.scanner.graph import build_module_graph
+
+    (tmp_path / "Service.cs").write_text(
+        "class A {\n    int Run\\u093E { get { return 1; } }\n}\nclass B {\n    void get_Run\\u093E() {}\n}\n"
+    )
+    modules, _, _ = build_module_graph(tmp_path)
+
+    [result] = resolve_frames({"repository": {"modules": modules}}, [_frame("/b/Service.cs", 2, "A.get_Run\u093e")])
+
+    assert (result["line"], result["suggestion"]) == (2, None)
+
+
 def test_node_function_named_like_a_csharp_lambda_is_not_relocated():
     module = {"path": "app.js", "symbols": {"classes": [], "functions": [
         {"name": "Other", "start_line": 1, "end_line": 5}, {"name": "Run", "start_line": 10, "end_line": 12},

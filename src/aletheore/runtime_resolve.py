@@ -8,6 +8,7 @@ caller names). Each downgrades the answer and says why; none ever raises confide
 
 import re
 import subprocess  # nosec B404 - runs git with a literal argument list, never a shell
+import unicodedata
 from pathlib import Path
 
 from aletheore.code_locator import _files_changed_since_scan, _innermost, _symbols_of
@@ -24,7 +25,7 @@ _STRICT_NAME_EXTENSIONS = (".py", ".java", ".kt", ".scala", ".go", ".php", ".cs"
 _RELOCATE_NAME_EXTENSIONS = (".rb", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
 _TRUSTED_NAME_EXTENSIONS = _STRICT_NAME_EXTENSIONS + _RELOCATE_NAME_EXTENSIONS
 # Names the C# compiler makes for constructors, finalizers, accessors and operators: not in the source.
-_CSHARP_COMPILER_NAME = re.compile(r"c?ctor|Finalize|(?:get|set|add|remove|op)_\w+")
+_CSHARP_COMPILER_NAME = re.compile(r"c?ctor|Finalize|(?:get|set|add|remove|op)_[^\s.()<>|`\[\]]+")
 # A C# lambda carries the name of the method that holds it, `<App.IJob.Run>` for an explicit interface method
 _CSHARP_LAMBDA = re.compile(r"<(?:[\w.]*\.)?(\w+)>b__\w+$")
 # A lambda or local function: the member that holds it (`.ctor` too), then a local function's own name
@@ -69,8 +70,26 @@ def _is_compiler_name(frame: dict, name: str) -> bool:
 
 
 def _source_name(symbol_name: str, frame: dict) -> str:
-    """A symbol's name as the runtime prints it: C#'s `@Run` escapes a keyword-like name and is `Run` in a trace."""
-    return symbol_name.removeprefix("@") if (frame.get("file") or "").lower().endswith(".cs") else symbol_name
+    """A symbol's name as the runtime prints it, without C# identifier escapes."""
+    if not (frame.get("file") or "").lower().endswith(".cs"):
+        return symbol_name
+
+    def decode_escape(match: re.Match[str]) -> str:
+        code_point = int(match[0][2:], 16)
+        if code_point > 0x10FFFF or 0xD800 <= code_point <= 0xDFFF:
+            return match[0]
+        return chr(code_point)
+
+    name = re.sub(r"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})", decode_escape, symbol_name.removeprefix("@"))
+    return "".join(c for c in name if unicodedata.category(c) != "Cf")  # C# drops formatting characters
+
+
+def _is_csharp_identifier(name: str) -> bool:
+    """The character categories of the C# specification; Python's `\\w` and `str.isidentifier` differ from them."""
+    letters = ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl")
+    return bool(name) and (name[0] == "_" or unicodedata.category(name[0]) in letters) and all(
+        unicodedata.category(c) in (*letters, "Mn", "Mc", "Nd", "Pc") for c in name
+    )
 
 
 def _csharp_moved_from(frame: dict, symbol_name: str) -> str | None:
@@ -112,7 +131,8 @@ def _checked_name(frame: dict) -> str | None:
         return None  # lambdas, inner and anonymous classes, Ruby blocks
     raw = re.sub(r"\[[^\]]*\]", "", raw).replace("async ", "").replace("()", "").strip()
     name = re.split(r"::|->|\.|#|:", raw)[-1].strip("() *")
-    if not re.fullmatch(r"[A-Za-z_][\w]*", name) or _is_compiler_name(frame, name):
+    valid = _is_csharp_identifier if frame["file"].lower().endswith(".cs") else re.compile(r"[A-Za-z_][\w]*").fullmatch
+    if not valid(name) or _is_compiler_name(frame, name):
         return None
     if _ANONYMOUS.match(name) and not frame["file"].lower().endswith(".cs"):  # .NET prints `<Run>b__0` for a lambda
         return None
@@ -267,7 +287,7 @@ class _Resolver:
                     suggestion=f"the trace names {name}, but {now_in} and {name} {'is declared more than once' if same_name else 'is not in this file'}: the code changed since the trace",
                 )
 
-        moved_from = _csharp_moved_from(frame, symbol.name) if symbol and name is None else None
+        moved_from = _csharp_moved_from(frame, _source_name(symbol.name, frame)) if symbol and name is None else None
         if moved_from:
             return normalize_resolution(
                 kind="symbol", file=path, line=line, confidence="weak",
