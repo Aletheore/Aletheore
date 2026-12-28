@@ -359,6 +359,63 @@ class Extract {
     assert finding["line"] == 14
 
 
+
+def test_java_archive_callback_alias_to_wrapped_copy_is_reported(tmp_path):
+    (tmp_path / "Extract.java").write_text('''
+import java.io.File;
+import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import org.apache.commons.io.FileUtils;
+
+class Extract {
+    private final File destination = new File("out");
+
+    public void process(InputStream in, ZipEntry zipEntry) throws Exception {
+        String entryName = zipEntry.getName();
+        File file = new File(destination, entryName);
+        FileUtils.forceMkdir(file.getParentFile());
+        file.createNewFile();
+        FileUtils.copy(in, file);
+    }
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "java-archive-member-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+    assert finding["line"] == 14
+
+
+def test_java_archive_callback_canonical_containment_guard_is_quiet(tmp_path):
+    (tmp_path / "Extract.java").write_text('''
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import org.apache.commons.io.FileUtils;
+
+class Extract {
+    private final File destination = new File("out");
+
+    public void process(InputStream in, ZipEntry zipEntry) throws Exception {
+        String entryName = zipEntry.getName();
+        File root = destination.getCanonicalFile();
+        File file = new File(root, entryName).getCanonicalFile();
+        if (!file.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator)) {
+            throw new SecurityException();
+        }
+        try (FileOutputStream out = new FileOutputStream(file)) {}
+    }
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
+
+
 def test_java_canonical_rejection_guard_keeps_archive_write_quiet(tmp_path):
     (tmp_path / "Extract.java").write_text('''
 import java.io.File;
