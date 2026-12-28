@@ -36,3 +36,17 @@ def test_recent_activity_names_files_as_the_scan_does(tmp_path):
         subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
     assert _recent_activity(tmp_path) == {"pkg/café.py": 1, "other.py": 1}
     assert _recent_activity(tmp_path / "pkg") == {"café.py": 1}  # relative to the folder being scanned
+
+
+def test_symbols_rejects_bool_lines_and_parse_blame_guards_committer_time():
+    from aletheore.symbol_intent import _parse_blame, _symbols
+
+    modules = [{"path": "a.py", "symbols": {"functions": [
+        {"name": "bad", "start_line": True, "end_line": 2},
+        {"name": "good", "start_line": 3, "end_line": 5},
+    ]}}]
+    assert [s["symbol"] for s in _symbols(modules)] == ["good"]
+
+    blame = f"{'a' * 40} 1 1 1\ncommitter-time not-a-number\nsummary test\n\tline\n"
+    parsed = _parse_blame(blame)
+    assert parsed[1]["committer_time"] == 0
