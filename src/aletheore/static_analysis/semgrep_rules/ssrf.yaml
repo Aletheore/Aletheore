@@ -57,6 +57,7 @@ rules:
         # Browser assets make outbound requests from the user agent; they
         # cannot cause server-side request forgery and can trigger expensive
         # taint fixpoints on large generated or bundled files.
+        - "**/assets/**"
         - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"
