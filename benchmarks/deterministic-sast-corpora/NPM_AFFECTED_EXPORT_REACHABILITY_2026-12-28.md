@@ -25,3 +25,20 @@ affected-export result, and the scan CLI help and summary expose the new
 statuses. Focused validation passed: SCA reachability (162 tests), vulnerability
 parsing (229 tests), CLI gap coverage (39 tests), the affected-export evidence
 integration (1 test), Ruff, Python compilation, and `git diff --check`.
+
+## Cached shell-quote advisory replay
+
+The sec-bench cache contains `ljharb/shell-quote` at commit
+`36f23944db50dd3f0df4da9c7cba0bb63df05f64`; its `package.json` pins version
+`1.10.0`, which is inside the affected range for
+[GHSA-pqg4-j6r4-53mv](https://github.com/advisories/GHSA-pqg4-j6r4-53mv).
+The advisory's structured npm metadata names the `quote` export.
+
+Added an integration regression that feeds this exact package/version and
+advisory ID through Aletheore's vulnerability metadata attachment, maps an
+Express route, and resolves the imported export with the native JavaScript
+call graph. A route calling `quote` is reported as
+`vulnerable_symbol_reachable`; a route calling only `parse` remains
+`no_static_vulnerable_symbol_call`. Both cases passed. This verifies advisory
+to route/export evidence, not exploitability or the vulnerable token
+conditions described by the advisory.
