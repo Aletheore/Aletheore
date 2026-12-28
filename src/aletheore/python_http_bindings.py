@@ -267,6 +267,7 @@ def _local_names(function):
 def binding_scope(node, name, cache):
     """Start byte of the function or class body whose `name` is in view at `node`, else -1."""
     in_function = False
+    child = None
     while node is not None:
         # A class namespace is visible to its own body, never to its methods.
         if node.type == 'class_definition' and not in_function:
@@ -275,11 +276,12 @@ def binding_scope(node, name, cache):
             if name in cache[node.start_byte]:
                 return node.start_byte
             in_function = True
-        if node.type in _FUNCTIONS:
+        if node.type in _FUNCTIONS and child == node.child_by_field_name('body'):
             in_function = True
             if node.start_byte not in cache:
                 cache[node.start_byte] = _local_names(node)
             if name in cache[node.start_byte]:
                 return node.start_byte
+        child = node
         node = node.parent
     return -1

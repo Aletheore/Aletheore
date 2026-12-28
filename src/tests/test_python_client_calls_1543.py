@@ -384,3 +384,32 @@ class A:
         return client.get('/b')
 ''')
     assert paths(result) == [(5, '/inside/a'), (7, '/module/b')]
+
+
+def test_python_method_default_value_sees_the_class_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+class A:
+    client = httpx.Client(base_url='https://example.test/inside')
+    def method(self, value=client.get('/a')):
+        return value
+''')
+    assert paths(result) == [(4, '/inside/a')]
+
+
+def test_python_method_default_edge_cases_follow_python_scope(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A:
+    client = httpx.Client(base_url='https://example.test/inside')
+    def method(self, *, kw: object = client.get('/kw'),
+               fn=lambda x=client.get('/lam-default'): client.get('/lam-body'),
+               client=client.get('/shadow')):
+        return client.get('/body')
+''')
+    assert paths(result) == [
+        (5, '/inside/kw'),
+        (6, '/inside/lam-default'),
+        (6, '/module/lam-body'),
+        (7, '/inside/shadow'),
+        (8, '/body'),
+    ]
