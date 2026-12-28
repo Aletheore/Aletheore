@@ -295,6 +295,28 @@ def test_since_selects_the_tests_for_every_changed_file(tmp_path: Path):
     assert "direct-import" in data["tests"][0]["signals"]
 
 
+def test_since_selects_the_test_covering_a_production_kotlin_spec(tmp_path: Path):
+    from aletheore.tests_for import tests_for_since_data
+
+    (tmp_path / "src/main/kotlin").mkdir(parents=True)
+    (tmp_path / "src/test/kotlin").mkdir(parents=True)
+    (tmp_path / "src/main/kotlin/ChainSpec.kt").write_text("class ChainSpec\n")
+    (tmp_path / "src/test/kotlin/FooSpec.kt").write_text("class FooSpec\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    (tmp_path / "src/main/kotlin/ChainSpec.kt").write_text("class ChainSpec {\n}\n")
+
+    graph = {
+        "src/main/kotlin/ChainSpec.kt": ["src/test/kotlin/FooSpec.kt"],
+        "src/test/kotlin/FooSpec.kt": [],
+    }
+    data = tests_for_since_data(_ev(graph), tmp_path, "HEAD")
+    assert data["files"] == ["src/main/kotlin/ChainSpec.kt"]
+    assert [t["path"] for t in data["tests"]] == ["src/test/kotlin/FooSpec.kt"]
+    assert data["tests"][0]["signals"] == ["direct-import"]
+
+
 def test_since_reports_a_source_file_the_scan_does_not_know(tmp_path: Path):
     from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
@@ -594,6 +616,7 @@ def test_a_test_file_the_runner_collects_is_recognised(path: str):
     "src/Foo/Bar.cs",
     "src/main/java/Audit.java",
     "src/main/java/EXIT.java",
+    "src/main/kotlin/ChainSpec.kt",
     "docs/openapi_spec.json",  # a _spec/_test suffix on data, not code, is not a test
     "fixtures/foo_test.json",
     "fixtures/foo_tests.yaml",

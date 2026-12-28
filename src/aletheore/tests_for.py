@@ -44,7 +44,7 @@ _TEST_PATH = re.compile(
     r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
     r"|(?:^|/)[A-Za-z0-9_.\-]*TestCase\.java$"  # JUnit's FooTestCase.java
     r"|(?:^|/)[A-Za-z0-9_.\-]*[a-z0-9]IT\.java$"  # Maven Failsafe's FooIT.java; the short IT suffix needs a lower-case letter or digit before it
-    r"|(?:^|/)[A-Za-z0-9_.\-]*Spec\.kt$"  # Kotlin Kotest/Spek's FooSpec.kt
+    r"|^(?!.*(?:^|/)src/main/)(?:.*/)?[A-Za-z0-9_.\-]*Spec\.kt$"  # Kotlin Kotest/Spek's FooSpec.kt, outside production src/main/
     r"|(?:^|/)Test[A-Z][^/]*\.(?:java|kt|kts)$"  # Maven Surefire's **/Test*.java
     # The directory that IS the test project, where the file name alone does not say it.
     r"|(?:^|/)[\w.\-]*Tests?/"  # .NET and Xcode test projects: AutoMapper.UnitTests/, IntegrationTests/
