@@ -174,7 +174,7 @@ get('/local')
     assert result['calls'] == []
     assert result['coverage']['unresolved_calls'] == []
 
-@pytest.mark.parametrize('body', [
+SHADOWING_FORMS = [
     "for get in handlers:\n    get('/a')",
     "f = lambda get: get('/a')",
     "with thing() as get:\n    get('/a')",
@@ -193,7 +193,10 @@ get('/local')
     "get, other = handlers\nget('/a')",
     "[(get := handler) for handler in handlers]\nget('/a')",
     "def f():\n    global get\n    get = callback\nget('/a')",
-])
+]
+
+
+@pytest.mark.parametrize('body', SHADOWING_FORMS)
 def test_shadowing_forms_do_not_create_direct_http_calls(tmp_path, body):
     result = scan(tmp_path, "from requests import get\n" + body + "\n")
     assert result['calls'] == []
@@ -384,3 +387,42 @@ class A:
         return client.get('/b')
 ''')
     assert paths(result) == [(5, '/inside/a'), (7, '/module/b')]
+
+
+def test_python_direct_verb_survives_a_syntax_error_elsewhere(tmp_path):
+    result = scan(tmp_path, '''from requests import get
+from httpx import post as send
+from aiohttp import request
+get('https://example.test/a')
+def f(cache):
+    cache.get('/key', default=send)
+    lookup(get=1)
+    return send('/b')
+async def g():
+    await request('PUT', '/c')
+def unfinished(
+''')
+    assert {(c['line'], c['method'], c['path']) for c in result['calls']} == {
+        (4, 'GET', '/a'), (10, 'PUT', '/c'),
+    }
+
+
+@pytest.mark.parametrize('body', SHADOWING_FORMS + [
+    "from somewhere import get\nget('/a')",
+    "from somewhere import *\nget('/a')",
+    "import somewhere as get\nget('/a')",
+    "def get(url):\n    pass\nget('/a')",
+    "class get:\n    pass\nget('/a')",
+    "def f(get):\n    pass\nget('/a')",
+])
+def test_python_rebound_verb_is_ignored_when_the_file_does_not_parse(tmp_path, body):
+    result = scan(tmp_path, "from requests import get\n" + body + "\ndef unfinished(\n")
+    assert result['calls'] == []
+    assert result['coverage']['unresolved_calls'] == []
+
+
+@pytest.mark.parametrize('header', ['from somewhere import get', 'from .requests import get',
+                                    'from aiohttp import get', 'from requests import Session as get'])
+def test_python_other_imports_are_not_verbs_when_the_file_does_not_parse(tmp_path, header):
+    result = scan(tmp_path, header + "\nget('/a')\ndef unfinished(\n")
+    assert result['calls'] == []

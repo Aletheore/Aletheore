@@ -226,6 +226,45 @@ def direct_http_imports(source):
         return {}
 
 
+def unparsed_http_verbs(root):
+    """Verb imports to trust in a tree-sitter tree of source `ast` could not parse.
+
+    There is no scope to resolve here, so a name counts only when one import
+    binds it and every other mention of it in the file is a call to it.
+    """
+    bound, mentions, calls = defaultdict(list), defaultdict(int), defaultdict(list)
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.named_children)
+        if node.type == 'wildcard_import':
+            return {}
+        if node.type == 'import_from_statement':
+            module = node.child_by_field_name('module_name')
+            library = module.text.decode('utf-8', 'replace') if module is not None else None
+            for item in node.children_by_field_name('name'):
+                aliased = item.type == 'aliased_import'
+                original, alias = (item.child_by_field_name('name'), item.child_by_field_name('alias')) if aliased else (item, item)
+                if original is None or alias is None or library not in CONSTRUCTORS:
+                    continue
+                verb = original.text.decode('utf-8', 'replace')
+                if verb in (VERBS if library != 'aiohttp' else {'request'}):
+                    bound[alias.text.decode('utf-8', 'replace')].append((library, verb))
+        if node.type != 'identifier' or node.parent is None:
+            continue
+        parent = node.parent
+        # `cache.get` and `f(get=1)` mention the word, not the imported name.
+        if ((parent.type == 'attribute' and parent.child_by_field_name('attribute') == node) or
+                (parent.type == 'keyword_argument' and parent.child_by_field_name('name') == node)):
+            continue
+        name = node.text.decode('utf-8', 'replace')
+        mentions[name] += 1
+        if parent.type == 'call' and parent.child_by_field_name('function') == node:
+            calls[name].append(node)
+    return {tuple(node.start_point): values[0] for name, values in bound.items()
+            if len(values) == 1 and mentions[name] == 1 + len(calls[name]) for node in calls[name]}
+
+
 _FUNCTIONS = {'function_definition', 'lambda'}
 _BINDERS = {'assignment': 'left', 'augmented_assignment': 'left', 'for_statement': 'left',
             'for_in_clause': 'left', 'named_expression': 'name', 'as_pattern': 'alias'}
