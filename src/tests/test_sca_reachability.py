@@ -1293,6 +1293,39 @@ def test_npm_constructor_shadowing_does_not_create_package_reachability(tmp_path
     assert result["findings"][0]["reachability"]["status"] == "unknown"
 
 
+def test_npm_literal_dynamic_import_call_uses_route_reachability(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'export async function handler() { const mod = await import("@scope/vuln"); return mod.parse(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "handler.js", "handler": "handler", "path": "/parse"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "handler.js", "line": 1}]
+
+
+def test_npm_dynamic_import_reassignment_keeps_package_reachability_unknown(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'export async function handler() { let mod = await import("@scope/vuln"); '
+        'mod = other; return mod.parse(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "handler.js", "handler": "handler", "path": "/parse"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
 def test_npm_package_call_follows_internal_cross_file_edge(tmp_path):
     (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
     (tmp_path / "helper.js").write_text(
@@ -1378,7 +1411,7 @@ def test_npm_import_binding_shadowed_by_handler_parameter_is_not_counted(tmp_pat
 
 
 @pytest.mark.parametrize("source", [
-    'export async function handler() { const mod = await import("@scope/vuln"); return mod.parse(); }\n',
+    'export async function handler(req) { const mod = await import("@scope/vuln"); return mod[req.method](); }\n',
     'const vuln = require("@scope/vuln");\nexport function handler(req) { return vuln[req.method](); }\n',
     'import "@scope/vuln";\nexport function handler() {}\n',
 ])

@@ -285,6 +285,34 @@ def _js_imported_packages(
                 work.extend(item.named_children)
             return False
 
+        function_dynamic_bindings: dict[tuple[int, str], tuple[str, int] | None] = {}
+        for item in _walk_nodes(tree.root_node):
+            if item.type != "variable_declarator":
+                continue
+            name = item.child_by_field_name("name")
+            value = item.child_by_field_name("value")
+            if name is None or name.type != "identifier" or value is None or value.type != "await_expression":
+                continue
+            imported = next((child for child in value.named_children if child.type == "call_expression"), None)
+            if imported is None:
+                continue
+            function_node = imported.child_by_field_name("function")
+            arguments = imported.child_by_field_name("arguments")
+            if (
+                function_node is None or _text(source, function_node) != "import"
+                or arguments is None or not arguments.named_children
+            ):
+                continue
+            package = package_for_specifier(arguments.named_children[0])
+            context = enclosing_function(item)
+            if package is None or context is None:
+                continue
+            key = (context[1].start_byte, _text(source, name))
+            if key in function_dynamic_bindings:
+                function_dynamic_bindings[key] = None
+            else:
+                function_dynamic_bindings[key] = (package, name.start_byte)
+
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
@@ -301,7 +329,48 @@ def _js_imported_packages(
                         local = local.split(".", 1)[0].strip("() ")
                     package = bindings.get(local)
                     context = enclosing_function(node)
-                    if package and context and not shadowed_in_function(local, context[1]):
+                    dynamic_binding = (
+                        function_dynamic_bindings.get((context[1].start_byte, local))
+                        if context is not None else None
+                    )
+                    if dynamic_binding is not None:
+                        package, declaration_start = dynamic_binding
+                        # The declaration that establishes this binding is
+                        # expected; another same-named local or parameter makes
+                        # the package identity ambiguous.
+                        params = context[1].child_by_field_name("parameters")
+                        if params is not None and any(
+                            part.type == "identifier" and _text(source, part) == local
+                            for part in _walk_nodes(params)
+                        ):
+                            package = None
+                        else:
+                            for other in _walk_nodes(context[1]):
+                                if other.type == "variable_declarator":
+                                    other_name = other.child_by_field_name("name")
+                                    same_name_declaration = (
+                                        other_name is not None and other_name.type == "identifier"
+                                        and _text(source, other_name) == local
+                                        and other_name.start_byte != declaration_start
+                                    )
+                                elif other.type in {
+                                    "assignment_expression", "assignment", "assignment_statement",
+                                    "augmented_assignment", "operator_assignment",
+                                }:
+                                    left = other.child_by_field_name("left") or other.child_by_field_name("target")
+                                    same_name_declaration = (
+                                        left is not None and left.type == "identifier"
+                                        and _text(source, left) == local
+                                    )
+                                else:
+                                    same_name_declaration = False
+                                if same_name_declaration:
+                                    package = None
+                                    break
+                    dynamic_binding_valid = dynamic_binding is not None and package is not None
+                    if package and context and (
+                        dynamic_binding_valid or not shadowed_in_function(local, context[1])
+                    ):
                         calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
                     elif package and context is None and relative in cli_paths:
                         # A direct package call at module scope in a manifest-declared
@@ -3031,13 +3100,13 @@ def annotate_sca_reachability(
                 if reached_calls:
                     finding["reachability"] = {
                         "status": "package_call_reachable",
-                        "basis": "a direct call through an npm package import or require is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
+                        "basis": "a direct call or constructor through an npm package import, require, or literal dynamic import is on an Aletheore route-reachable call path; this does not identify an advisory-vulnerable symbol",
                         "calls": [{"path": call["file"], "line": call["line"]} for call in reached_calls[:10]],
                     }
                 else:
                     finding["reachability"] = {
                         "status": "package_call_unresolved",
-                        "basis": "a direct call through an npm package import or require was found, but no route-reachable graph path was resolved",
+                        "basis": "a direct call or constructor through an npm package import, require, or literal dynamic import was found, but no route-reachable graph path was resolved",
                         "calls": [{"path": call["file"], "line": call["line"]} for call in matches[:10]],
                     }
             elif matches:

@@ -9241,3 +9241,13 @@ recorded as package-call reachability candidates only; the result does not
 claim the constructor is the advisory-vulnerable symbol. A shadowing handler
 parameter remains unresolved. SCA reachability and advisory suites passed
 (**376 tests**); Ruff and `git diff --check` passed.
+
+
+### Literal dynamic npm imports in native SCA reachability (2026-12-28)
+
+The native JavaScript/TypeScript SCA pass now resolves a function-local
+`await import("package")` binding when a direct imported-package call or
+constructor follows in the same function. Computed dispatch and reassigned
+bindings remain unknown. The result is package-call reachability evidence and
+does not identify an advisory-vulnerable symbol. SCA reachability and advisory
+suites passed (**378 tests**); Ruff and `git diff --check` passed.
