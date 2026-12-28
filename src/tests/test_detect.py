@@ -202,6 +202,39 @@ def test_detect_frameworks_ignores_packages_that_only_contain_a_framework_name(t
     assert detect_frameworks(tmp_path) == []
 
 
+def test_detect_frameworks_names_each_python_framework(tmp_path):
+    frameworks = [
+        "starlette", "sanic", "tornado", "litestar", "aiohttp",
+        "quart", "bottle", "pyramid", "streamlit",
+    ]
+    (tmp_path / "requirements.txt").write_text("".join(f"{name}==1.0\n" for name in frameworks))
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": name, "evidence": f"requirements.txt:{name}==1.0"} for name in frameworks
+    ]
+
+
+def test_detect_frameworks_normalizes_python_names_with_extras_and_constraints(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "Starlette[full]>=0.37\n"
+        "AIOHTTP==3.9\n"
+        "sanic~=23.12\n"
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "starlette", "evidence": "requirements.txt:Starlette[full]>=0.37"},
+        {"name": "aiohttp", "evidence": "requirements.txt:AIOHTTP==3.9"},
+        {"name": "sanic", "evidence": "requirements.txt:sanic~=23.12"},
+    ]
+
+
+def test_detect_frameworks_ignores_python_plugins_that_only_contain_a_framework_name(tmp_path):
+    lookalikes = ["pytest-aiohttp", "pytest_aiohttp", "aiohttp-cors", "pytest-sanic", "starlette-context"]
+    (tmp_path / "requirements.txt").write_text("".join(f"{name}==1.0\n" for name in lookalikes))
+
+    assert detect_frameworks(tmp_path) == []
+
+
 def test_match_dependency_markers_matches_pip_and_npm():
     from aletheore.scanner.detect import _match_dependency_markers
 
@@ -492,6 +525,28 @@ def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
     assert "fastapi" in names
     entry = next(f for f in frameworks if f["name"] == "fastapi")
     assert entry["evidence"] == "pyproject.toml:fastapi>=0.110.0,<0.136.3"
+
+
+def test_detect_frameworks_reads_pep621_dependency_for_new_framework(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["Litestar>=2.0"]\n'
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "litestar", "evidence": "pyproject.toml:Litestar>=2.0"}
+    ]
+
+
+def test_detect_frameworks_reads_poetry_dependency_for_new_framework(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.poetry.dependencies]\n'
+        'python = "^3.11"\n'
+        'streamlit = "^1.30.0"\n'
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "streamlit", "evidence": "pyproject.toml:streamlit ^1.30.0"}
+    ]
 
 
 def test_detect_ai_usage_reads_pyproject_poetry_dependencies(tmp_path):
