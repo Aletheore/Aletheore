@@ -58,6 +58,151 @@ func copyArchive(dst io.Writer, gzipReader io.Reader) error {
     assert finding["line"] == 7
 
 
+def test_go_zip_member_open_flows_to_copy_even_with_short_local_names(tmp_path):
+    (tmp_path / "unpack.go").write_text('''
+package unpack
+
+import (
+    "archive/zip"
+    "io"
+)
+
+func unpackArchive(zr *zip.Reader, dst io.Writer) error {
+    for _, f := range zr.File {
+        rc, err := f.Open()
+        if err != nil { return err }
+        _, err = io.Copy(dst, rc)
+        return err
+    }
+    return nil
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "go-unbounded-archive-decompression"
+    assert finding["line"] == 13
+
+
+def test_go_zip_member_copy_through_limit_reader_is_quiet(tmp_path):
+    (tmp_path / "unpack.go").write_text('''
+package unpack
+
+import (
+    "archive/zip"
+    "io"
+)
+
+func unpackArchive(zr *zip.Reader, dst io.Writer, maxBytes int64) error {
+    for _, f := range zr.File {
+        rc, err := f.Open()
+        if err != nil { return err }
+        _, err = io.Copy(dst, io.LimitReader(rc, maxBytes))
+        limited, err := f.Open()
+        if err != nil { return err }
+        bounded := io.LimitReader(limited, maxBytes)
+        _, err = io.Copy(dst, bounded)
+        return err
+    }
+    return nil
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_go_unrelated_short_reader_copy_is_quiet(tmp_path):
+    (tmp_path / "copy.go").write_text('''
+package unpack
+
+import "io"
+
+func copyUserFile(src io.Reader, dst io.Writer) error {
+    _, err := io.Copy(dst, src)
+    return err
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_go_tar_reader_copy_with_short_names_is_reported(tmp_path):
+    (tmp_path / "extract.go").write_text('''
+package unpack
+
+import (
+    "archive/tar"
+    "io"
+)
+
+func extract(reader io.Reader, dst io.Writer) error {
+    tr := tar.NewReader(reader)
+    hdr, err := tr.Next()
+    if err != nil { return err }
+    _ = hdr
+    _, err = io.Copy(dst, tr)
+    return err
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "go-unbounded-archive-decompression"
+    assert finding["line"] == 14
+
+
+def test_go_tar_writer_of_uncompressed_files_stays_quiet(tmp_path):
+    (tmp_path / "compress.go").write_text('''
+package pack
+
+import (
+    "archive/tar"
+    "io"
+    "os"
+)
+
+func writeArchive(tw *tar.Writer, path string, uncompressedBytes int64) error {
+    f, err := os.Open(path)
+    if err != nil { return err }
+    _, err = io.Copy(tw, &countingReader{r: f, counter: uncompressedBytes})
+    return err
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_go_archive_reader_alias_stays_traceable_to_copy(tmp_path):
+    (tmp_path / "extract.go").write_text('''
+package unpack
+
+import (
+    "archive/tar"
+    "io"
+)
+
+func extract(reader io.Reader, dst io.Writer) error {
+    tr := tar.NewReader(reader)
+    archiveReader := tr
+    _, err := io.Copy(dst, archiveReader)
+    return err
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["line"] == 12
+
+
 def test_java_bounded_copy_control_is_quiet(tmp_path):
     (tmp_path / "Unpack.java").write_text('''
 import java.io.InputStream;
