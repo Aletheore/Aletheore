@@ -291,7 +291,7 @@ def _js_imported_packages(
                 continue
             name = item.child_by_field_name("name")
             value = item.child_by_field_name("value")
-            if name is None or name.type != "identifier" or value is None or value.type != "await_expression":
+            if name is None or value is None or value.type != "await_expression":
                 continue
             imported = next((child for child in value.named_children if child.type == "call_expression"), None)
             if imported is None:
@@ -307,11 +307,24 @@ def _js_imported_packages(
             context = enclosing_function(item)
             if package is None or context is None:
                 continue
-            key = (context[1].start_byte, _text(source, name))
-            if key in function_dynamic_bindings:
-                function_dynamic_bindings[key] = None
-            else:
-                function_dynamic_bindings[key] = (package, name.start_byte)
+            local_names: list[Node] = []
+            if name.type == "identifier":
+                local_names.append(name)
+            elif name.type == "object_pattern":
+                for property_node in name.named_children:
+                    if property_node.type == "shorthand_property_identifier_pattern":
+                        local_names.append(property_node)
+                    elif property_node.type == "pair_pattern":
+                        local = property_node.child_by_field_name("value")
+                        if local is not None and local.type == "identifier":
+                            local_names.append(local)
+            for local_node in local_names:
+                local = _text(source, local_node)
+                key = (context[1].start_byte, local)
+                if key in function_dynamic_bindings:
+                    function_dynamic_bindings[key] = None
+                else:
+                    function_dynamic_bindings[key] = (package, local_node.start_byte)
 
         stack = [tree.root_node]
         while stack:

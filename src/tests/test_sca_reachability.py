@@ -1293,9 +1293,14 @@ def test_npm_constructor_shadowing_does_not_create_package_reachability(tmp_path
     assert result["findings"][0]["reachability"]["status"] == "unknown"
 
 
-def test_npm_literal_dynamic_import_call_uses_route_reachability(tmp_path):
+@pytest.mark.parametrize(("binding", "call"), [
+    ('const mod = await import("@scope/vuln");', "mod.parse()"),
+    ('const { parse } = await import("@scope/vuln");', "parse()"),
+    ('const { parse: parseVuln } = await import("@scope/vuln");', "parseVuln()"),
+])
+def test_npm_literal_dynamic_import_call_uses_route_reachability(tmp_path, binding, call):
     (tmp_path / "handler.js").write_text(
-        'export async function handler() { const mod = await import("@scope/vuln"); return mod.parse(); }\n',
+        f"export async function handler() {{ {binding} return {call}; }}\n",
         encoding="utf-8",
     )
     result = {"findings": [_npm_finding()]}
