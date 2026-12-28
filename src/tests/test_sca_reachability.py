@@ -1449,6 +1449,67 @@ def test_cached_vm2_advisory_reaches_documented_vm_api_from_mapped_route(tmp_pat
     assert finding["advisory_id"] == "GHSA-3vgf-8m4q-q4qr"
 
 
+@pytest.mark.parametrize(
+    ("export_call", "expected_status"),
+    [
+        ("quote(req.body.tokens)", "vulnerable_symbol_reachable"),
+        ("parse(req.body.command)", "no_static_vulnerable_symbol_call"),
+    ],
+)
+def test_cached_shell_quote_ghsa_flows_from_advisory_metadata_to_route_export(
+    tmp_path, monkeypatch, export_call, expected_status,
+):
+    """Join a real cached affected version, OSV export metadata, and route reachability."""
+    import aletheore.vulnerabilities as vulnerabilities
+
+    (tmp_path / "package.json").write_text(
+        '{"dependencies":{"shell-quote":"1.10.0"}}', encoding="utf-8"
+    )
+    (tmp_path / "server.js").write_text(
+        'const express = require("express");\n'
+        'const { quote, parse } = require("shell-quote");\n'
+        'const app = express();\n'
+        f'function handler(req, res) {{ return res.json({export_call}); }}\n'
+        'app.post("/quote", handler);\n'
+        'module.exports = app;\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        vulnerabilities,
+        "_query_batch",
+        lambda _pins, _timeout: [{"vulns": [{"id": "GHSA-pqg4-j6r4-53mv"}]}],
+    )
+    monkeypatch.setattr(
+        vulnerabilities,
+        "_fetch_vuln_detail",
+        lambda _advisory_id, _timeout: {
+            "summary": "shell-quote quote() command injection",
+            "affected": [{
+                "package": {"name": "shell-quote", "ecosystem": "npm"},
+                "ecosystem_specific": {"symbols": ["quote"]},
+            }],
+        },
+    )
+
+    result = vulnerabilities.check_vulnerabilities(
+        tmp_path, cache_path=tmp_path / "vulnerability-cache.json",
+    )
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    graph = build_call_graph(tmp_path, ["javascript"])
+
+    annotate_sca_reachability(result, tmp_path, graph, endpoints)
+
+    finding, = result["findings"]
+    assert finding["advisory_id"] == "GHSA-pqg4-j6r4-53mv"
+    assert finding["installed_version"] == "1.10.0"
+    assert finding["npm_affected_symbols"] == ["quote"]
+    assert finding["reachability"]["status"] == expected_status
+    if expected_status == "vulnerable_symbol_reachable":
+        assert finding["reachability"]["calls"] == [
+            {"path": "server.js", "line": 4, "symbol": "quote"}
+        ]
+
+
 @pytest.mark.parametrize(("binding", "call"), [
     ('const mod = await import("@scope/vuln");', "mod.parse()"),
     ('const { parse } = await import("@scope/vuln");', "parse()"),
