@@ -10,7 +10,7 @@ repositories. It reads git only: nothing is checked out, no project code runs an
 The last 600 non-merge commits of 11 repositories (this one, Orca, zod, axios, Gson, AutoMapper, Gin, Serde, Slim,
 Guzzle, Django). 5,069 commits touched a file the check reads.
 
-- 199 commits (3.9%) got a finding other than a silenced check: mostly removed tests, then dropped assertions.
+- 201 commits (4.0%) got a finding other than a silenced check: mostly removed tests, then dropped assertions.
 - One commit was reported for skipping a test that ran: Gson `a2b1c3c88` adds `@Ignore` to an existing test. The first
   version missed it, because the annotation spans several lines. A text search for added skip markers, read by eye (at
   most 45 lines for the first three repositories together and 12 for each other one), showed no other: the rest were

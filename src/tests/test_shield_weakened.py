@@ -360,3 +360,34 @@ def test_many_tests_removed_while_many_are_added_are_still_reported():
 
     found, _ = compare({"tests/test_a.py": suite("alpha", 60)}, {"tests/test_b.py": suite("omega", 60)})
     assert [(f.kind, len(f.names)) for f in found] == [("removed", 60)]
+
+
+def test_a_test_named_function_inside_a_helper_is_not_collected():
+    real = "def test_real():\n    assert 1\n"
+    helper = "\n\ndef helper():\n    def test_not_collected():\n        assert 1\n"
+    assert kinds({"tests/test_a.py": real + helper}, {"tests/test_a.py": real}) == []
+
+
+@pytest.mark.parametrize("path, text, old, new", [
+    ("ATests.cs", "class A {\n  [Fact]\n  public void Adds() {\n    Assert.True(true);\n  }\n}\n", "[Fact]", '[Fact(\n    Skip = "later"\n  )]'),
+    ("ATests.swift", "@Test\nfunc adds() {\n    #expect(true)\n}\n", "@Test", '@Test(\n    .disabled("later")\n)'),
+])  # fmt: skip
+def test_a_skip_on_a_later_line_of_an_annotation(path, text, old, new):
+    assert kinds({path: text}, {path: text.replace(old, new)}) == ["skipped"]
+
+
+def test_a_renamed_long_test_with_a_reformatted_start_is_not_removed():
+    head = "".join(f"    v{i} = {i}\n" for i in range(60))
+    tail = "".join(f"    w{i} = {i}\n" for i in range(140)) + "    assert w1 == 1\n"
+    before = "def test_old_behavior():\n" + head + tail
+    after = "def test_fresh_contract():\n" + head.replace(" = ", "=") + tail
+    assert kinds({"tests/test_a.py": before}, {"tests/test_a.py": after}) == []
+
+
+def test_a_moved_test_is_not_mixed_up_with_another_of_its_name():
+    def suite(cls, value, mark=""):
+        return f"class {cls}:\n{mark}    def test_shared(self):\n        assert {value}() == '{value}'\n"
+
+    other = suite("TestB", "beta", "    @pytest.mark.skip\n")
+    assert kinds({"tests/test_a.py": suite("TestA", "alpha")},
+                 {"tests/test_b.py": other, "tests/test_c.py": suite("TestA", "alpha")}) == []  # fmt: skip
