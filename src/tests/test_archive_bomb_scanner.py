@@ -253,3 +253,52 @@ def test_native_archive_bomb_scanner_matches_existing_four_language_corpus():
     assert observed_paths == expected_paths
     assert not any("bounded-control" in finding["path"] for finding in result["findings"])
     assert result["tools_skipped"] == []
+
+
+def test_go_compressed_reader_with_generic_alias_reaches_read_all(tmp_path):
+    (tmp_path / "inflate.go").write_text('''
+package unpack
+
+import (
+    "bytes"
+    "compress/gzip"
+    "io"
+)
+
+func inflate(data []byte) ([]byte, error) {
+    reader, err := gzip.NewReader(bytes.NewReader(data))
+    if err != nil { return nil, err }
+    output, err := io.ReadAll(reader)
+    return output, err
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "go-unbounded-archive-decompression"
+    assert finding["line"] == 13
+
+
+def test_go_compressed_reader_limited_alias_stays_quiet(tmp_path):
+    (tmp_path / "inflate.go").write_text('''
+package unpack
+
+import (
+    "bytes"
+    "compress/gzip"
+    "io"
+)
+
+func inflate(data []byte, maxBytes int64) ([]byte, error) {
+    reader, err := gzip.NewReader(bytes.NewReader(data))
+    if err != nil { return nil, err }
+    limited := io.LimitReader(reader, maxBytes)
+    output, err := io.ReadAll(limited)
+    return output, err
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    assert result["findings"] == []
