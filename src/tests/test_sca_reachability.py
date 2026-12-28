@@ -1410,26 +1410,21 @@ def test_npm_constructor_shadowing_does_not_create_package_reachability(tmp_path
     assert result["findings"][0]["reachability"]["status"] == "unknown"
 
 
-@pytest.mark.parametrize(("binding", "call"), [
-    ('const mod = await import("@scope/vuln");', "mod.parse()"),
-    ('const { parse } = await import("@scope/vuln");', "parse()"),
-    ('const { parse: parseVuln } = await import("@scope/vuln");', "parseVuln()"),
-])
 def test_cached_vm2_advisory_reaches_documented_vm_api_from_mapped_route(tmp_path):
     """Exercise package reachability against a pinned affected package/API shape."""
     (tmp_path / "package.json").write_text(
         '{"dependencies":{"vm2":"3.11.7"}}', encoding="utf-8"
     )
     (tmp_path / "server.js").write_text(
-        'const express = require("express");\\n'
-        'const { VM } = require("vm2");\\n'
-        'const app = express();\\n'
-        'function execute(req, res) {\\n'
-        '  const vm = new VM({ timeout: 1000 });\\n'
-        '  return res.json(vm.run(req.body.code));\\n'
-        '}\\n'
-        'app.post("/execute", execute);\\n'
-        'module.exports = app;\\n',
+        'const express = require("express");\n'
+        'const { VM } = require("vm2");\n'
+        'const app = express();\n'
+        'function execute(req, res) {\n'
+        '  const vm = new VM({ timeout: 1000 });\n'
+        '  return res.json(vm.run(req.body.code));\n'
+        '}\n'
+        'app.post("/execute", execute);\n'
+        'module.exports = app;\n',
         encoding="utf-8",
     )
 
@@ -1454,6 +1449,11 @@ def test_cached_vm2_advisory_reaches_documented_vm_api_from_mapped_route(tmp_pat
     assert finding["advisory_id"] == "GHSA-3vgf-8m4q-q4qr"
 
 
+@pytest.mark.parametrize(("binding", "call"), [
+    ('const mod = await import("@scope/vuln");', "mod.parse()"),
+    ('const { parse } = await import("@scope/vuln");', "parse()"),
+    ('const { parse: parseVuln } = await import("@scope/vuln");', "parseVuln()"),
+])
 def test_npm_literal_dynamic_import_call_uses_route_reachability(tmp_path, binding, call):
     (tmp_path / "handler.js").write_text(
         f"export async function handler() {{ {binding} return {call}; }}\n",
