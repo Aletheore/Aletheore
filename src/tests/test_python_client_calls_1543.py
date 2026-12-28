@@ -336,6 +336,23 @@ def unfinished(
     assert paths(result) == [(4, '/api/two')]
 
 
+def test_python_shadowed_import_alias_ignored_on_syntax_error(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+def f(C):
+    c = C()
+    return c.get('/not-http', None)
+def g():
+    C = dict
+    c = C()
+    return c.get('/also-not-http', None)
+def h():
+    c = C(base_url='https://example.test/api/')
+    return c.get('/real')
+def unfinished(
+''')
+    assert paths(result) == [(11, '/api/real')]
+
+
 def test_python_comments_are_not_positional_arguments(tmp_path):
     result = scan(tmp_path, '''import aiohttp, requests
 from requests import get

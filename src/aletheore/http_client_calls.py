@@ -2814,7 +2814,9 @@ def _python_clients(root, source, external_constants=None):
             receiver, constructor = func, func
         function_node = call.child_by_field_name('function')
         imported = direct_imports.get(tuple(function_node.start_point)) if function_node and function_node.type == 'identifier' else None
-        if imported is None and root.has_error:
+        if (imported is None and root.has_error
+                and function_node and function_node.type == 'identifier'
+                and binding_scope(function_node, func, scopes) == -1):
             imported = imported_constructors.get(func)  # the file did not parse: go by the import line
         direct_constructor = imported is not None and imported[1] in CONSTRUCTORS[imported[0]]
         if direct_constructor:
