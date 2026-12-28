@@ -6,7 +6,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from aletheore import cli, credentials, device_auth
+from aletheore import cli, credentials
 
 runner = CliRunner()
 
@@ -114,17 +114,6 @@ def test_confirm_treats_closed_stdin_as_no(monkeypatch):
     assert cli._confirm("? ") is False
 
 
-def test_managed_audit_network_error_is_clean(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "_scan", lambda *a, **k: (0, {}, tmp_path / "air.json"))
-    monkeypatch.setattr(cli, "infer_repo_full_name_from_cwd_git_remote", lambda cwd: None)
-
-    def boom(*a, **k):
-        raise httpx.ReadTimeout("slow")
-
-    monkeypatch.setattr(cli, "run_managed_audit_request", boom)
-    assert cli._managed_audit(str(tmp_path), "tok", None, None) == 1
-
-
 def test_older_dev_build_is_not_an_update():
     class C:
         def get(self, *a, **k):
@@ -163,22 +152,6 @@ def test_non_dict_credentials_ignored(tmp_path):
     path = tmp_path / "c.json"
     path.write_text("[1]")
     assert credentials.has_api_key("", "p", path) is False
-
-
-@pytest.mark.parametrize(
-    "url,expected",
-    [
-        ("ssh://git@github.com/o/r.git", "o/r"),
-        ("https://user:tok@github.com/o/r.git", "o/r"),
-        ("git@github.com:o/r.git", "o/r"),
-        ("https://gitlab.com/o/r", None),
-    ],
-)
-def test_remote_parsing(url, expected):
-    class R:
-        stdout = url + "\n"
-
-    assert device_auth.infer_repo_full_name_from_cwd_git_remote(lambda *a, **k: R()) == expected
 
 
 def test_watch_skips_ignored_dirs(tmp_path):

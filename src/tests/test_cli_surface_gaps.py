@@ -632,7 +632,7 @@ def test_banner_and_picker_tables_cover_the_new_commands():
     description = dict(cli._COMMAND_SUMMARIES)
     for client in ("Antigravity", "Claude Desktop", "Gemini CLI"):
         assert client in description["mcp-install"]
-    assert "Hallbook" in description["logout"]
+    assert "retired hosted service" in description["logout"]
     assert "locate" in runner.invoke(app, ["query", "--help"], terminal_width=200).output
 
 

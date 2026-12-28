@@ -1743,9 +1743,8 @@ def hook_suggestion(prompt: str, mode: str = "hint", session_id: str | None = No
 #
 # Every change that replaces or removes a custom skill first keeps the old text next to it:
 #   <name>.md.bak-<UTC time>              the version an add replaced
-#   <name>.md.deleted-<UTC time>.bak      the version a remove (or a sync that mirrors a remote delete) deleted
-#   <name>.md.server-<UTC time>.bak       the account's copy, saved before a local-wins push (see skill_hub_sync)
-#   <name>.md.synced-<UTC time>.bak       the local copy, saved before a pull from the account
+#   <name>.md.deleted-<UTC time>.bak      the version a remove deleted
+#   <name>.md.server-... and .synced-...  left by earlier releases, which could sync skills to an account
 # The five newest per skill are kept. The single-file <name>.md.bak that earlier versions wrote is still
 # recognised: it counts as the oldest.
 
@@ -1842,14 +1841,14 @@ def write_backup(name: str, kind: str, text: str) -> Path:
     return path
 
 
-def add_custom_skill_with_sync(name: str, content: str) -> tuple[str, str | None]:
-    """Save a custom skill. Returns (skill id, a one-line note when the account sync did not happen, else None).
+def add_custom_skill(name: str, content: str) -> str:
+    """Save a custom skill on this machine. Returns its skill id.
 
     Raises ValueError (CustomSkillError for the storage and content problems) with a one-line message.
     """
     safe = sanitize_skill_name(name)
     # One line-ending convention on every OS (the file is read back with universal newlines), so the text that is
-    # pushed and hashed is the text that is read later.
+    # saved is the text that is read later.
     if isinstance(content, str):
         content = content.replace("\r\n", "\n")
     validate_custom_skill_content(content)
@@ -1859,7 +1858,7 @@ def add_custom_skill_with_sync(name: str, content: str) -> tuple[str, str | None
                 f"a custom skill named {other!r} already exists and differs from {safe!r} only in capital letters "
                 f"(many systems treat the two as one file). Use {other!r}, or remove it first"
             )
-    # Local-only safety net, separate from skill_hub_sync's pull-merge backup: if a skill already exists under
+    # Safety net: if a skill already exists under
     # this name (a user re-adding it, or an agent calling aletheore_add_custom_skill on a name the user already
     # has), keep its current text as a timestamped backup (five are kept) before replacing it. Skipped when the
     # content is identical, so a repeated add can't push a meaningful backup out with a duplicate.
@@ -1867,50 +1866,7 @@ def add_custom_skill_with_sync(name: str, content: str) -> tuple[str, str | None
     if existing is not None and existing != content:
         write_backup(safe, "bak", existing)
     write_custom_skill_file(safe, content)
-    # Local import: skill_hub_sync imports this module, so a top-level import
-    # here would be circular. The push never raises, so the return value is
-    # unaffected by whether the sync succeeded.
-    from aletheore import skill_hub_sync
-
-    # Re-adding a name the user removed offline: the remove left a pending
-    # server delete behind, and that must not fire at the next login and then
-    # make the sync treat the re-added skill as deleted elsewhere.
-    skill_hub_sync._clear_pending_delete(safe)
-    outcome = skill_hub_sync.push_custom_skill_best_effort(name, content)
-    return f"{_CUSTOM_PREFIX}{name}", skill_hub_sync.push_note(outcome)
-
-
-def add_custom_skill(name: str, content: str) -> str:
-    return add_custom_skill_with_sync(name, content)[0]
-
-
-def remove_custom_skill_with_sync(name: str) -> tuple[bool, str | None]:
-    """Delete a local custom skill. Returns (whether a local file was deleted, a one-line sync note or None)."""
-    safe = sanitize_skill_name(name, existing=True)
-    path = custom_skills_dir() / f"{safe}.md"
-    try:
-        existed = path.is_file()
-    except OSError:
-        existed = False
-    if existed:
-        # Keep a copy: the server delete below cannot be undone from here, and
-        # an agent can call this through MCP.
-        write_backup(safe, "deleted", read_custom_skill_file(safe) or "")
-        try:
-            path.unlink()
-        except OSError as exc:
-            raise CustomSkillError(
-                f"cannot remove {path.name} from {path.parent}: {_reason(exc)}. Check the folder's permissions"
-            ) from None
-    # Local import: skill_hub_sync imports this module, so a top-level import
-    # here would be circular. Called unconditionally, even when nothing was
-    # deleted locally: the server might still hold a stale copy from an
-    # earlier, now-forgotten local delete, and delete_custom_skill_best_effort
-    # itself handles "nothing to do" cheaply and never raises.
-    from aletheore import skill_hub_sync
-
-    outcome = skill_hub_sync.delete_custom_skill_best_effort(name)
-    return existed, skill_hub_sync.delete_note(outcome)
+    return f"{_CUSTOM_PREFIX}{name}"
 
 
 def remove_custom_skill(name: str) -> bool:
@@ -1921,7 +1877,22 @@ def remove_custom_skill(name: str) -> bool:
     an error, so this never raises SkillNotFoundError the way get_skill does.
     Still raises ValueError for an unsafe name, same as add_custom_skill.
     """
-    return remove_custom_skill_with_sync(name)[0]
+    safe = sanitize_skill_name(name, existing=True)
+    path = custom_skills_dir() / f"{safe}.md"
+    try:
+        existed = path.is_file()
+    except OSError:
+        existed = False
+    if existed:
+        # Keep a copy: an agent can call this through MCP.
+        write_backup(safe, "deleted", read_custom_skill_file(safe) or "")
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise CustomSkillError(
+                f"cannot remove {path.name} from {path.parent}: {_reason(exc)}. Check the folder's permissions"
+            ) from None
+    return existed
 
 
 # --- Provenance: the licence, copyright holder and source of a skill, and the catalogue as a whole ---------------

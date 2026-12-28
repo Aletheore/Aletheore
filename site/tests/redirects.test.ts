@@ -8,15 +8,15 @@ describe("legacy .html redirects", () => {
     expect(home).toMatchObject({ destination: "/", permanent: true });
     const generic = rules.find((r) => r.source.includes("pricing|developers"));
     expect(generic).toMatchObject({ destination: "/:slug", permanent: true });
-    for (const page of ["pricing", "developers", "benchmarks", "dogfooding", "status", "privacy", "terms", "refund", "security"]) {
+    for (const page of ["pricing", "developers", "benchmarks", "dogfooding", "privacy", "terms", "refund", "security"]) {
       expect(generic!.source).toContain(page);
     }
   });
 });
 
-it("sends the closed pricing and PR review pages to the changelog, temporarily", async () => {
+it("sends the closed pricing, PR review and status pages to the changelog, temporarily", async () => {
   const rules = await nextConfig.redirects!();
-  expect(rules.find((r) => r.source === "/:page(pricing|pr-reviews)")).toMatchObject({ destination: "/changelog", permanent: false });
+  expect(rules.find((r) => r.source === "/:page(pricing|pr-reviews|status)")).toMatchObject({ destination: "/changelog", permanent: false });
 });
 
 describe("cutover compatibility", () => {

@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const PAGES = "pricing|developers|benchmarks|dogfooding|status|changelog|privacy|terms|refund|security";
+const PAGES = "pricing|developers|benchmarks|dogfooding|changelog|privacy|terms|refund|security";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -36,8 +36,8 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
-      // Closed to new customers; the changelog says why. Temporary, so browsers and search engines do not cache it for good.
-      { source: "/:page(pricing|pr-reviews)", destination: "/changelog", permanent: false },
+      // Pages of the hosted service, which has ended; the changelog says why. Temporary, so browsers and search engines do not cache it for good.
+      { source: "/:page(pricing|pr-reviews|status)", destination: "/changelog", permanent: false },
       // The model's first name was public for a few hours.
       { source: "/models/tethys", destination: "/models/penteli", permanent: true },
       { source: "/index.html", destination: "/", permanent: true },

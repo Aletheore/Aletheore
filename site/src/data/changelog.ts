@@ -31,6 +31,13 @@ export type ChangelogEntry = {
 export const changelogEntries: ChangelogEntry[] = [
   {
     date: "2026-12-28",
+    title: "The hosted Aletheore service is ending, earlier than 15 January 2027",
+    tags: ["feature"],
+    body: "We said pull request reviews would run until 15 January 2027. We are ending them sooner, together with the rest of our hosted service: the GitHub App and its dashboard, managed audits, hosted code embeddings, account sign-in and custom skill sync, the website assistant, the status page, and the free Council tunnels. Aletheore is now only free, open-source software that runs on your own machine. The CLI, the MCP server, the local dashboard, the GitHub Action, Hallbook and Council itself all stay. aletheore index embeds with Ollama on your machine, or with your own OpenAI key if you agree to it. Council rooms still work on one machine or network, and over your own tunnel. Custom skills saved on your machine are not touched. If you used the hosted service and want to know what we hold about you or have it deleted, email support@aletheore.com.",
+    link: { label: "Privacy policy", href: "/privacy" },
+  },
+  {
+    date: "2026-12-28",
     title: "Aletheore 0.20.2: a Swift code graph fix and sturdier handling of bad input",
     tags: ["fix"],
     body: "Aletheore 0.20.2 is on PyPI (pip install --upgrade aletheore). It holds the Swift parser below a new release that made the code graph miss calls to methods named each, and fixes a set of crashes on malformed or oversized files, mostly in Council.",

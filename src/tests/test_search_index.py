@@ -17,7 +17,6 @@ from aletheore.search_index import (
     _is_auxiliary_path,
     _is_test_path,
     _primary_symbol_docstring,
-    HostedEmbeddingUnavailableError,
     EmbeddingProviderUnavailableError,
     IndexNotFoundError,
     MAX_CHUNKS_PER_FILE,
@@ -27,7 +26,6 @@ from aletheore.search_index import (
     _escape_sql_literal,
     _fts_candidates,
     _is_loopback_base_url,
-    _repo_id,
     _reusable_vectors,
     _rrf_fuse,
     _try_auto_install_ollama,
@@ -36,7 +34,6 @@ from aletheore.search_index import (
     build_chunks,
     build_index,
     embed_texts,
-    embed_texts_hosted,
     open_index,
     search_index,
 )
@@ -943,7 +940,7 @@ def test_build_index_leaves_a_queryable_keyword_table_when_embedding_fails(tmp_p
         "aletheore.search_index.embed_texts", side_effect=RuntimeError("provider died")
     ):
         with pytest.raises(RuntimeError):
-            build_index(tmp_path, evidence, allow_hosted=False)
+            build_index(tmp_path, evidence)
 
     from aletheore.search_index import FTS_TABLE_NAME, _index_path
     import lancedb
@@ -972,7 +969,7 @@ def test_successful_build_drops_the_keyword_table_and_normal_search_still_works(
         "aletheore.search_index.embed_texts",
         side_effect=lambda texts: [[0.1, 0.2] for _ in texts],
     ):
-        build_index(tmp_path, evidence, allow_hosted=False)
+        build_index(tmp_path, evidence)
 
     from aletheore.search_index import FTS_TABLE_NAME, _index_path
     import lancedb
@@ -1137,7 +1134,7 @@ def test_open_index_is_safe_under_concurrent_calls(tmp_path):
 
 
 def test_search_index_raises_a_clear_error_on_dimension_mismatch(tmp_path):
-    """An index built with 1536-dim hosted vectors, searched with a 768-dim
+    """An index built with 1536-dim vectors, searched with a 768-dim
     local query vector, must fail with an actionable message - not an
     opaque LanceDB internal error and not silently wrong rankings."""
     from aletheore.search_index import (
@@ -1172,50 +1169,6 @@ def test_search_index_raises_a_clear_error_on_dimension_mismatch(tmp_path):
     with patch("aletheore.search_index.embed_texts", return_value=[[0.0] * 768]):
         with pytest.raises(IndexDimensionMismatchError, match="1536.*768|768.*1536"):
             search_index(repo, "where is foo")
-
-
-def test_search_index_embeds_the_query_hosted_when_a_token_exists(tmp_path):
-    """A hosted-built index searched with a query embedded by the local
-    provider compares two unrelated vector spaces - previously caught only
-    when the two providers' dimensions happened to differ (OpenAI 1536 vs
-    local nomic 768). Two providers sharing a dimension (jina and nomic are
-    both 768) would pass the dimension guard while still returning nonsense
-    rankings, so the query must choose hosted-vs-local the same way the
-    index build does, not default to local unconditionally."""
-    from aletheore.search_index import TABLE_NAME, _index_path
-    import lancedb
-
-    repo = tmp_path
-    index_path = _index_path(repo)
-    index_path.parent.mkdir(parents=True)
-    db = lancedb.connect(str(index_path))
-    db.create_table(
-        TABLE_NAME,
-        data=[
-            {
-                "module_path": "a.py",
-                "symbol_name": "foo",
-                "start_line": 1,
-                "end_line": 2,
-                "language": "python",
-                "imports": [],
-                "text": "def foo(): pass",
-                "chunk_hash": "abc",
-                "vector": [0.1] * 768,
-            }
-        ],
-    )
-
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.2] * 768]})
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts") as local:
-        search_index(repo, "where is foo")
-
-    http.post.assert_called_once()
-    local.assert_not_called()
 
 
 @patch("aletheore.search_index.embed_texts")
@@ -1431,79 +1384,7 @@ def test_embed_in_batches_progress_monotone_and_ends_at_total():
     assert counts == [5, 10, 15, 20]
 
 
-def test_embed_in_batches_hosted_failure_first_batch_falls_back_local(monkeypatch):
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    """If hosted fails on the first batch (before any vectors embedded),
-    fall back to local for the entire remaining set with correct length."""
-    http = MagicMock()
-    http.post.return_value = _hosted_response(402, {"detail": "requires a paid plan"})
-    local_calls: list[list[str]] = []
-
-    def fake_local_embed(texts):
-        local_calls.append(list(texts))
-        return [[0.0] * 768] * len(texts)
-
-    texts = [f"t{i}" for i in range(10)]
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts", side_effect=fake_local_embed):
-        vectors, embedder = _embed_in_batches(texts, batch_size=3, already_consented=True)
-
-    assert len(vectors) == 10
-    assert embedder == f"local:{search_index_module.DEFAULT_EMBEDDING_MODEL}"
-    # All texts embedded exactly once via local path (order may vary due to parallelism).
-    flat_local = [t for batch in local_calls for t in batch]
-    assert sorted(flat_local) == sorted(texts)
-    assert len(flat_local) == len(texts)
-
-
-def test_hosted_first_batch_fallback_reslices_token_limited_remaining_batches(monkeypatch):
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    texts = [f"t{i}" for i in range(10)]
-    local_calls: list[list[str]] = []
-
-    def fake_local_embed(batch):
-        local_calls.append(list(batch))
-        return [[0.0] * 768] * len(batch)
-
-    # Simulate the hosted tokenizer producing a short first span followed by
-    # a large token-bounded span. The local provider only has the count-based
-    # batch contract and must receive batches of at most batch_size.
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), patch(
-        "aletheore.search_index.embed_texts_hosted",
-        side_effect=HostedEmbeddingUnavailableError("hosted unavailable"),
-    ), patch(
-        "aletheore.search_index._hosted_batches", return_value=[(0, 1), (1, 10)]
-    ), patch("aletheore.search_index.embed_texts", side_effect=fake_local_embed):
-        vectors, _ = _embed_in_batches(texts, batch_size=3, already_consented=True)
-
-    assert len(vectors) == len(texts)
-    assert all(len(batch) <= 3 for batch in local_calls)
-    assert [item for batch in local_calls for item in batch] == texts
-
-
-def test_embed_in_batches_hosted_failure_mid_run_raises(monkeypatch):
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    """If hosted fails after at least one batch succeeded, raise the error
-    rather than mixing providers."""
-    http = MagicMock()
-    http.post.side_effect = [
-        _hosted_response(200, {"vectors": [[0.1] * 1536] * 2}),  # First batch succeeds
-        _hosted_response(502, {"detail": "provider down"}),      # Second batch fails
-    ]
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts") as local, \
-         pytest.raises(HostedEmbeddingUnavailableError):
-        _embed_in_batches(["a", "b", "c", "d"], batch_size=2, already_consented=True)
-
-    local.assert_not_called()
-
-
 def test_embed_in_batches_cancels_pending_on_error(monkeypatch):
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
     """If a parallel batch fails, pending futures are cancelled, not waited on."""
     import threading
     import time
@@ -1524,7 +1405,7 @@ def test_embed_in_batches_cancels_pending_on_error(monkeypatch):
 
     with patch("aletheore.search_index.embed_texts", side_effect=fake_embed):
         with pytest.raises(RuntimeError, match="simulated failure"):
-            _embed_in_batches([f"t{i}" for i in range(10)], batch_size=2, already_consented=True)
+            _embed_in_batches([f"t{i}" for i in range(10)], batch_size=2)
 
     # Without cancellation: all 5 batches would run (1 sequential + 4 parallel).
     # With cancellation: at most 4 calls (1 sequential + up to 3 parallel due to
@@ -2423,12 +2304,10 @@ def test_switching_embedding_provider_rebuilds_even_when_nothing_else_changed(tm
 
 
 def test_build_index_does_not_reuse_vectors_from_a_different_embedder_even_when_dimensions_match(tmp_path):
-    """Matching dimension is not proof of a matching vector space: Ollama's
-    nomic-embed-text and the hosted jina-embeddings-v2-base-code both embed
-    to 768 dimensions from unrelated vector spaces. The existing
-    dimension-only reuse guard would happily reuse the local vectors below
-    under a hosted rebuild, since both are 768-dim - this proves the
-    embedder identity itself blocks the reuse, not just the dimension."""
+    """Matching dimension is not proof of a matching vector space. An index
+    built by a release that still had the hosted provider holds 768-dim
+    vectors, as the local model does: the embedder identity itself must block
+    the reuse, or old and new vectors would be mixed in one table."""
     (tmp_path / "a.py").write_text("def f():\n    return 1\n")
     evidence = _evidence_with_module("a.py", [{"name": "f", "start_line": 1, "end_line": 2}])
 
@@ -2438,17 +2317,16 @@ def test_build_index_does_not_reuse_vectors_from_a_different_embedder_even_when_
     rows_before = open_index(tmp_path).to_arrow().to_pylist()
     assert rows_before[0]["vector"] == pytest.approx([0.1] * 768)
 
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.9] * 768]})
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http):
-        # Same content, same chunk_hash, same dimension - only the provider
-        # available underneath it changed.
-        build_index(tmp_path, evidence, already_consented=True)
+    # Same content, same chunk_hash, same dimension: only the recorded embedder differs.
+    with patch(
+        "aletheore.search_index._reusable_vectors",
+        return_value=({row["chunk_hash"]: row["vector"] for row in rows_before}, "hosted:jina-embeddings-v2-base-code"),
+    ), patch("aletheore.search_index.embed_texts", side_effect=lambda t: [[0.9] * 768] * len(t)):
+        build_index(tmp_path, evidence)
 
     rows_after = open_index(tmp_path).to_arrow().to_pylist()
     assert rows_after[0]["vector"] == pytest.approx([0.9] * 768)
-    assert rows_after[0]["embedder"] == "hosted:jina-embeddings-v2-base-code"
+    assert rows_after[0]["embedder"] == f"local:{search_index_module.DEFAULT_EMBEDDING_MODEL}"
 
 
 def test_reusable_vectors_returns_the_embedder_identity_stamped_in_the_index(tmp_path):
@@ -2500,272 +2378,6 @@ def test_search_index_raises_when_query_embedder_differs_from_the_indexs_despite
             IndexDimensionMismatchError, match=f"hosted:jina.*{local_id}|{local_id}.*hosted:jina"
         ):
             search_index(repo, "where is foo")
-
-
-def _hosted_response(status: int, payload: dict | None = None):
-    response = MagicMock()
-    response.status_code = status
-    response.json.return_value = payload or {}
-    response.reason_phrase = "Error"
-    response.text = str(payload)
-    response.headers = {}
-    return response
-
-
-def test_repo_id_is_stable_for_the_same_path(tmp_path):
-    """Same repo, same value every time - it's the key the hosted rate
-    limit buckets requests by, not a random tag."""
-    assert _repo_id(tmp_path) == _repo_id(tmp_path)
-
-
-def test_repo_id_differs_between_repos(tmp_path):
-    other = tmp_path / "other"
-    other.mkdir()
-    assert _repo_id(tmp_path) != _repo_id(other)
-
-
-def test_repo_id_never_contains_the_raw_path(tmp_path):
-    """A bucket key, not a filesystem disclosure - the server should learn
-    nothing about the caller's directory layout from it."""
-    assert str(tmp_path) not in _repo_id(tmp_path)
-    assert tmp_path.name not in _repo_id(tmp_path)
-
-
-def test_embed_texts_hosted_includes_repo_id_when_given():
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.1] * 1536]})
-
-    embed_texts_hosted(["chunk"], "tok", http_client=http, repo_id="abc123")
-
-    assert http.post.call_args.kwargs["json"]["repo_id"] == "abc123"
-
-
-def test_embed_texts_hosted_omits_repo_id_when_not_given():
-    """No repo_id, no key in the body - an older server that doesn't know
-    the field yet should see exactly the request it always saw."""
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.1] * 1536]})
-
-    embed_texts_hosted(["chunk"], "tok", http_client=http)
-
-    assert "repo_id" not in http.post.call_args.kwargs["json"]
-
-
-def test_embed_texts_hosted_retries_after_a_429_and_succeeds():
-    """A 429 here can be app-server's concurrency cap on jina-embed
-    momentarily saturated, not a hard failure - retrying should recover
-    silently rather than falling back to local embeddings or raising."""
-    http = MagicMock()
-    http.post.side_effect = [
-        _hosted_response(429, {"detail": "embedding service at capacity - retry shortly"}),
-        _hosted_response(200, {"vectors": [[0.1] * 1536]}),
-    ]
-
-    with patch("aletheore.search_index.time.sleep") as sleep:
-        vectors = embed_texts_hosted(["chunk"], "tok", http_client=http)
-
-    assert vectors == [[0.1] * 1536]
-    assert http.post.call_count == 2
-    sleep.assert_called_once()
-
-
-def test_embed_texts_hosted_gives_up_after_repeated_429s():
-    http = MagicMock()
-    http.post.return_value = _hosted_response(
-        429, {"detail": "embedding service at capacity - retry shortly"}
-    )
-
-    with patch("aletheore.search_index.time.sleep"):
-        with pytest.raises(HostedEmbeddingUnavailableError):
-            embed_texts_hosted(["chunk"], "tok", http_client=http)
-
-    # The initial attempt plus every retry, no more.
-    assert http.post.call_count == 1 + 3
-
-
-def test_embed_texts_hosted_caps_the_retry_sleep_below_a_large_retry_after():
-    """The hourly per-installation rate limit also returns 429 with a
-    Retry-After in the thousands of seconds - retrying must not actually
-    sleep anywhere near that long before giving up and falling through to
-    the existing terminal behavior."""
-    http = MagicMock()
-    response = _hosted_response(429, {"detail": "too many embedding requests"})
-    response.headers = {"Retry-After": "3600"}
-    http.post.return_value = response
-
-    with patch("aletheore.search_index.time.sleep") as sleep:
-        with pytest.raises(HostedEmbeddingUnavailableError):
-            embed_texts_hosted(["chunk"], "tok", http_client=http)
-
-    assert all(call.args[0] <= 10.0 for call in sleep.call_args_list)
-
-
-def test_embed_in_batches_forwards_repo_id_to_every_hosted_batch():
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.1] * 1536]})
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http):
-        _embed_in_batches(["a", "b"], batch_size=1, repo_id="repo-xyz", already_consented=True)
-
-    assert http.post.call_count == 2
-    assert all(
-        call.kwargs["json"]["repo_id"] == "repo-xyz" for call in http.post.call_args_list
-    )
-
-
-def test_build_index_sends_the_repos_own_repo_id_to_hosted_embeddings(tmp_path):
-    """End-to-end wiring check: build_index computes repo_id from the path
-    it was given and it has to actually reach the wire, not just exist as a
-    parameter nothing calls."""
-    (tmp_path / "app.py").write_text("def greet():\n    return 'hi'\n")
-    evidence = _evidence_with_module(
-        "app.py", [{"name": "greet", "start_line": 1, "end_line": 2}]
-    )
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.1] * 1536]})
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http):
-        build_index(tmp_path, evidence, already_consented=True)
-
-    assert http.post.call_args.kwargs["json"]["repo_id"] == _repo_id(tmp_path)
-
-
-def test_hosted_embeddings_are_preferred_when_a_token_exists():
-    """Someone paying for hosted embeddings should not silently have their
-    code sent to their own OpenAI account instead."""
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.1] * 1536]})
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts") as local:
-        vectors, _ = _embed_in_batches(["chunk"], already_consented=True)
-
-    assert len(vectors[0]) == 1536
-    local.assert_not_called()
-    assert http.post.call_args.kwargs["headers"]["Authorization"] == "Bearer tok"
-
-
-def test_a_402_falls_back_to_local_and_says_why(capsys):
-    """The gate is the server's 402. The CLI reports it rather than
-    pre-judging entitlement locally."""
-    http = MagicMock()
-    http.post.return_value = _hosted_response(402, {"detail": "requires a paid plan"})
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts", side_effect=lambda t: [[0.0] * 768] * len(t)):
-        vectors, _ = _embed_in_batches(["chunk"], already_consented=True)
-
-    # One vector for one input text - not two. The local fallback for the
-    # batch that just failed on hosted used to also get re-queued as
-    # "remaining work", so it was embedded locally a second time.
-    assert len(vectors) == 1
-    assert len(vectors[0]) == 768
-    assert "requires a paid plan" in capsys.readouterr().out
-
-
-def test_hosted_failure_on_the_first_of_several_batches_does_not_duplicate_it():
-    """Real bug: the local fallback for a batch that just failed on hosted
-    rebuilt the remaining-spans list starting from that same batch's own
-    start index instead of its end index, re-queuing a batch that had
-    already been embedded (by the immediate local fallthrough) as if it
-    were still pending. Confirmed: 10 texts, batch_size=5, hosted fails on
-    the first batch -> 15 vectors returned for 10 input texts, with
-    _embed_stale_by_hash's zip(stale_hashes, fresh_vectors) then silently
-    misaligning every hash after the duplicate - a search index built from
-    this run would return plausible-looking but wrong results for an
-    unknown subset of chunks, with nothing in the logs to indicate it
-    happened."""
-    http = MagicMock()
-    http.post.return_value = _hosted_response(402, {"detail": "requires a paid plan"})
-    texts = [f"t{i}" for i in range(10)]
-    local_calls = []
-
-    def fake_local_embed(batch):
-        local_calls.append(list(batch))
-        return [[0.0] * 768] * len(batch)
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts", side_effect=fake_local_embed):
-        vectors, _ = _embed_in_batches(texts, batch_size=5)
-
-    assert len(vectors) == 10
-    # Every input text embedded exactly once, not twice - flattening
-    # local_calls (list of batches) must reproduce the original input with
-    # no repeats.
-    assert [t for batch in local_calls for t in batch] == texts
-
-
-def test_hosted_failure_partway_through_raises_rather_than_mixing_providers():
-    """Switching providers mid-run would put 1536-dimension vectors beside
-    768-dimension ones in one index, which LanceDB rejects outright. A
-    half-built index that errors is recoverable; one built from two models
-    is not."""
-    http = MagicMock()
-    http.post.side_effect = [
-        _hosted_response(200, {"vectors": [[0.1] * 1536]}),
-        _hosted_response(502, {"detail": "provider down"}),
-    ]
-
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts") as local, \
-         pytest.raises(HostedEmbeddingUnavailableError):
-        _embed_in_batches(["a", "b"], batch_size=1, already_consented=True)
-
-    local.assert_not_called()
-
-
-def test_no_token_means_no_hosted_call_at_all():
-    http = MagicMock()
-    with patch("aletheore.search_index.get_api_key", return_value=None), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts", side_effect=lambda t: [[0.0]] * len(t)):
-        _embed_in_batches(["chunk"])
-
-    http.post.assert_not_called()
-
-
-def test_allow_hosted_false_skips_hosted_call_even_with_a_token(capsys):
-    http = MagicMock()
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts", side_effect=lambda t: [[0.0] * 768] * len(t)):
-        vectors, _ = _embed_in_batches(["chunk"], allow_hosted=False)
-
-    http.post.assert_not_called()
-    assert len(vectors[0]) == 768
-    assert "not permitted in this context" in capsys.readouterr().err
-
-
-def test_allow_hosted_true_alone_does_not_bypass_consent_outside_a_real_terminal(monkeypatch):
-    # allow_hosted still defaults to True (preserving the CLI's wiring), but
-    # that alone is no longer sufficient outside a real terminal - see
-    # test_hosted_embedding_confirmation_fails_closed_outside_a_real_terminal_without_other_consent.
-    # already_consented is the only way to get the old always-call-hosted
-    # behavior without a tty.
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    http = MagicMock()
-    http.post.return_value = _hosted_response(200, {"vectors": [[0.1] * 1536]})
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http), \
-         patch("aletheore.search_index.embed_texts") as local:
-        vectors, _ = _embed_in_batches(["chunk"])  # no allow_hosted or already_consented kwarg
-
-    http.post.assert_not_called()
-    local.assert_called_once()
-
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    with patch("aletheore.search_index.get_api_key", return_value="tok"), \
-         patch("aletheore.search_index.httpx.Client", return_value=http):
-        vectors, _ = _embed_in_batches(["chunk"], already_consented=True)
-
-    http.post.assert_called_once()
-    assert len(vectors[0]) == 1536
 
 
 def test_file_header_comment_stops_at_the_first_definition():
@@ -3085,89 +2697,6 @@ def test_detect_query_language_reads_the_plain_in_cpp_and_in_csharp_phrasing():
     assert _detect_query_language("Where is this implemented in C") == "c"
 
 
-_HOSTED_BATCH_TEST_UNIT = (
-    "def handle_request(request, context):\n"
-    "    if not context.authenticated:\n"
-    "        raise PermissionError('missing credentials')\n"
-    "    payload = deserialize(request.body)\n"
-    "    result = process(payload, context.user_id)\n"
-    "    return serialize(result)\n\n"
-)
-
-
-def _real_token_count(text: str) -> int:
-    """Ground truth via the actual bundled tokenizer, not an assumed ratio."""
-    return len(search_index_module._hosted_tokenizer().encode(text).ids)
-
-
-def _repeat_below_token_target(unit: str, target_tokens: int) -> str:
-    """Repeat `unit` as many whole times as fit under target_tokens.
-
-    Floors rather than rounds so the result's real token count never exceeds
-    target_tokens - callers rely on that to reason about sums of copies.
-    """
-    unit_tokens = _real_token_count(unit)
-    reps = max(1, target_tokens // unit_tokens)
-    return unit * reps
-
-
-def test_hosted_batches_bound_a_request_by_tokens_not_just_count():
-    """The hosted embedder's real cost is per token; EMBED_BATCH_SIZE was
-    tuned against Ollama, where it costs per request. A char-count proxy for
-    tokens went through eight recalibrations chasing a chars-per-token ratio
-    that varies 2.564-4.08 across real corpora (see search_index.py's
-    HOSTED_EMBED_MAX_TOKENS comment) - real token counts replace the guess.
-
-    Four chunks each sized (by real tokenizer measurement, not a character
-    literal) to just under half HOSTED_EMBED_MAX_TOKENS, so pairs fit a
-    request but a third would not - well under the EMBED_BATCH_SIZE count
-    cap, so the token bound is what forces the split into two spans of two.
-    """
-    half_cap = search_index_module.HOSTED_EMBED_MAX_TOKENS // 2
-    half_text = _repeat_below_token_target(_HOSTED_BATCH_TEST_UNIT, half_cap)
-    half_tokens = _real_token_count(half_text)
-    # Preconditions the split below relies on - fail loudly here rather than
-    # silently passing on a wrong assumption if tokenizer behavior changes.
-    assert 2 * half_tokens <= search_index_module.HOSTED_EMBED_MAX_TOKENS
-    assert 3 * half_tokens > search_index_module.HOSTED_EMBED_MAX_TOKENS
-
-    texts = [half_text] * 4
-    spans = search_index_module._hosted_batches(texts, search_index_module.EMBED_BATCH_SIZE)
-
-    assert len(spans) == 2, "tokens over the cap must not go out as one request"
-    for start, end in spans:
-        span_tokens = sum(_real_token_count(t) for t in texts[start:end])
-        assert span_tokens <= search_index_module.HOSTED_EMBED_MAX_TOKENS
-
-
-def test_hosted_batches_still_respect_the_count_cap_for_small_texts():
-    """Token-bounding is additional, not a replacement: many tiny chunks are
-    cheap per token but still one request's worth of overhead each."""
-    texts = ["def f(): pass\n"] * 300
-    spans = search_index_module._hosted_batches(texts, search_index_module.EMBED_BATCH_SIZE)
-
-    assert [end - start for start, end in spans] == [200, 100]
-
-
-def test_hosted_batches_never_drop_a_text_larger_than_the_token_cap():
-    """Chunks are truncated upstream, so this only fires on a pathological
-    input - and embedding it slowly beats not embedding it at all, which is
-    what silently skipping it would mean for that file's searchability."""
-    oversized = _repeat_below_token_target(
-        _HOSTED_BATCH_TEST_UNIT, search_index_module.HOSTED_EMBED_MAX_TOKENS * 3
-    )
-    # _repeat_below_token_target floors to stay *under* its target, so bump
-    # it past the real cap explicitly rather than trusting the 3x headroom.
-    oversized *= 2
-    assert _real_token_count(oversized) > search_index_module.HOSTED_EMBED_MAX_TOKENS
-    texts = ["small", oversized, "small"]
-    spans = search_index_module._hosted_batches(texts, search_index_module.EMBED_BATCH_SIZE)
-
-    covered = [i for start, end in spans for i in range(start, end)]
-    assert covered == [0, 1, 2], "every text must appear in exactly one span"
-    assert (1, 2) in spans, "the oversized text goes out on its own"
-
-
 def test_provider_switch_mid_rebuild_does_not_embed_stale_chunks_twice(tmp_path):
     def evidence(body):
         (tmp_path / "a.py").write_text(f"def f():\n    return {body}\n")
@@ -3229,184 +2758,6 @@ def test_provider_switch_with_zero_stale_chunks_does_not_embed_chunks_0_twice(tm
 
     assert len(embedded) == len(set(embedded))
     assert len(embedded) == 2
-
-
-def test_hosted_embedding_says_once_per_run_that_it_uploads_source_chunks(monkeypatch, capsys):
-    # Audit finding 10/12: a saved Aletheore token silently switches indexing to
-    # the hosted embedder, the one CLI path that uploads source code, and a token
-    # set through ALETHEORE_API_TOKEN never passes a prompt that could say so.
-    import aletheore.search_index as search_index_module
-    from aletheore.credentials import HOSTED_EMBEDDINGS_DISCLOSURE
-
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(
-        search_index_module, "embed_texts_hosted", lambda batch, token, repo_id=None: [[0.0] * 768 for _ in batch]
-    )
-
-    search_index_module._embed_in_batches(["def a(): pass", "def b(): pass"], already_consented=True)
-    search_index_module._embed_in_batches(["def c(): pass", "def d(): pass"], already_consented=True)
-    captured = capsys.readouterr()
-
-    assert captured.err.count(HOSTED_EMBEDDINGS_DISCLOSURE) == 1
-    assert HOSTED_EMBEDDINGS_DISCLOSURE not in captured.out
-
-
-def test_a_single_hosted_query_embedding_does_not_print_the_upload_notice(monkeypatch, capsys):
-    import aletheore.search_index as search_index_module
-
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(
-        search_index_module, "embed_texts_hosted", lambda batch, token, repo_id=None: [[0.0] * 768 for _ in batch]
-    )
-
-    search_index_module._embed_in_batches(["how is auth handled?"], is_query=True)
-
-    assert capsys.readouterr().err == ""
-
-
-def test_one_hosted_code_chunk_still_gets_the_upload_notice(monkeypatch, capsys):
-    # The notice used to depend on the batch holding more than one text, so a one-chunk repo, or
-    # the single changed chunk of a watch-mode re-index, uploaded source code with no notice.
-    import aletheore.search_index as search_index_module
-    from aletheore.credentials import HOSTED_EMBEDDINGS_DISCLOSURE
-
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(
-        search_index_module, "embed_texts_hosted", lambda batch, token, repo_id=None: [[0.0] * 768 for _ in batch]
-    )
-
-    search_index_module._embed_in_batches(["def only_chunk(): pass"], already_consented=True)
-
-    assert HOSTED_EMBEDDINGS_DISCLOSURE in capsys.readouterr().err
-
-
-def test_searching_a_hosted_index_does_not_print_the_upload_notice(monkeypatch, tmp_path, capsys):
-    # A search embeds the question, not the repository, so it must stay silent even though it uses
-    # the same hosted embedder: the notice is decided by is_query, not by how many texts there are.
-    import lancedb
-
-    import aletheore.search_index as search_index_module
-    from aletheore.search_index import TABLE_NAME, _index_path
-
-    index_path = _index_path(tmp_path)
-    index_path.parent.mkdir(parents=True)
-    lancedb.connect(str(index_path)).create_table(
-        TABLE_NAME,
-        data=[{
-            "module_path": "a.py", "symbol_name": "foo", "start_line": 1, "end_line": 2,
-            "language": "python", "imports": [], "text": "def foo(): pass",
-            "chunk_hash": "abc", "vector": [0.1] * 768,
-        }],
-    )
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(
-        search_index_module, "embed_texts_hosted", lambda batch, token, repo_id=None: [[0.2] * 768 for _ in batch]
-    )
-
-    search_index_module.search_index(tmp_path, "where is foo")
-
-    assert capsys.readouterr().err == ""
-
-
-def test_hosted_embedding_on_a_real_terminal_blocks_for_confirmation(monkeypatch):
-    # Real gap Strix flagged but declined to file as a finding (a policy
-    # question, not a clear bug): a saved ALETHEORE_API_TOKEN silently
-    # switched 'aletheore index' to uploading source code, with only a
-    # passive one-time notice and no way to say no - unlike the
-    # OpenAI-fallback gate's real [y/N] prompt just above in this file.
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(sys, "stdin", MagicMock(isatty=lambda: True))
-    confirm_fn = MagicMock(return_value=True)
-    hosted = MagicMock(return_value=[[0.0] * 768])
-
-    with patch("aletheore.search_index.embed_texts_hosted", hosted):
-        search_index_module._embed_in_batches(["def a(): pass"], confirm_fn=confirm_fn)
-
-    confirm_fn.assert_called_once()
-    hosted.assert_called_once()
-
-
-def test_declining_the_hosted_embedding_confirmation_falls_back_to_local(monkeypatch):
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(sys, "stdin", MagicMock(isatty=lambda: True))
-    confirm_fn = MagicMock(return_value=False)
-    hosted = MagicMock(return_value=[[0.0] * 768])
-    local = MagicMock(return_value=[[0.1] * 768])
-
-    with patch("aletheore.search_index.embed_texts_hosted", hosted), \
-         patch("aletheore.search_index.embed_texts", local):
-        search_index_module._embed_in_batches(["def a(): pass"], confirm_fn=confirm_fn)
-
-    hosted.assert_not_called()
-    local.assert_called_once()
-
-
-def test_hosted_embedding_confirmation_is_asked_at_most_once_per_process(monkeypatch):
-    # Must hold for every later batch of the same index build (or every
-    # later rebuild of a long-running `aletheore watch` loop), not
-    # re-prompt each time.
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(sys, "stdin", MagicMock(isatty=lambda: True))
-    confirm_fn = MagicMock(return_value=True)
-    hosted = MagicMock(return_value=[[0.0] * 768])
-
-    with patch("aletheore.search_index.embed_texts_hosted", hosted):
-        search_index_module._embed_in_batches(["def a(): pass"], confirm_fn=confirm_fn)
-        search_index_module._embed_in_batches(["def b(): pass"], confirm_fn=confirm_fn)
-
-    confirm_fn.assert_called_once()
-
-
-def test_hosted_embedding_confirmation_fails_closed_outside_a_real_terminal_without_other_consent(monkeypatch):
-    # Flash Review catch: a non-tty stdin used to be treated as proof the
-    # caller's `allow_hosted` reflected consent from elsewhere (MCP, a CI
-    # job), but the plain CLI path (`aletheore index`) defaults
-    # `allow_hosted` to True with no other consent channel at all - a human
-    # running it with piped/redirected stdin got silently auto-approved
-    # with no real opportunity to decline. With no `already_consented`
-    # signal, a non-tty caller must now fail closed (decline, fall back to
-    # the local provider) rather than auto-upload.
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(sys, "stdin", MagicMock(isatty=lambda: False))
-    confirm_fn = MagicMock(return_value=False)
-    hosted = MagicMock(return_value=[[0.0] * 768])
-    local = MagicMock(return_value=[[0.1] * 768])
-
-    with patch("aletheore.search_index.embed_texts_hosted", hosted), \
-         patch("aletheore.search_index.embed_texts", local):
-        search_index_module._embed_in_batches(["def a(): pass"], confirm_fn=confirm_fn)
-
-    confirm_fn.assert_not_called()
-    hosted.assert_not_called()
-    local.assert_called_once()
-
-
-def test_hosted_embedding_confirmation_is_skipped_when_already_consented(monkeypatch):
-    # MCP's own aletheore_index tool call: it is always non-interactive
-    # (stdio protocol, nobody to answer a prompt) but has already obtained
-    # real consent through its own EFFECT_EXTERNAL permission grant, so it
-    # passes already_consented=True instead of relying on tty detection.
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "tok")
-    monkeypatch.setattr(search_index_module, "_hosted_embedding_confirmed", None)
-    monkeypatch.setattr(sys, "stdin", MagicMock(isatty=lambda: False))
-    confirm_fn = MagicMock(return_value=False)
-    hosted = MagicMock(return_value=[[0.0] * 768])
-
-    with patch("aletheore.search_index.embed_texts_hosted", hosted):
-        search_index_module._embed_in_batches(
-            ["def a(): pass"], confirm_fn=confirm_fn, already_consented=True
-        )
-
-    confirm_fn.assert_not_called()
-    hosted.assert_called_once()
 
 
 def _write_vector_table(index_path, count, dim):

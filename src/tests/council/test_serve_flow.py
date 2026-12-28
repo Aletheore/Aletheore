@@ -12,8 +12,14 @@ def test_serve_and_the_server_alias_are_both_commands():
     assert hidden and hidden[0].hidden
 
 
+def _own_registry(monkeypatch):
+    monkeypatch.setenv("COUNCIL_REGISTRY", "https://registry.example")
+    monkeypatch.setenv("COUNCIL_REGISTRY_KEY", "00" * 32)
+
+
 def run_serve(tmp_path, monkeypatch, args, answer=None, tty=False):
     monkeypatch.setenv("COUNCIL_HOME", str(tmp_path))
+    _own_registry(monkeypatch)
     started, opened = [], []
     monkeypatch.setattr(cli, "run_server", lambda *a, **k: started.append((a, k)))
     monkeypatch.setattr(cli, "_open_tunnel", lambda port, stops: opened.append(port) or "https://slot-001.aletheorecouncil.com")
@@ -53,18 +59,9 @@ def test_a_non_local_bind_is_never_tunnelled(tmp_path, monkeypatch):
     assert opened == []
 
 
-def test_no_tunnel_service_configured_says_so_plainly(monkeypatch, tmp_path):
-    monkeypatch.setenv("COUNCIL_HOME", str(tmp_path))
-    monkeypatch.setenv("COUNCIL_REGISTRY", "off")  # switched off: the plain "not open yet" answer
-    monkeypatch.delenv("COUNCIL_REGISTRY_KEY", raising=False)
-    out = []
-    monkeypatch.setattr(cli.console, "print", lambda *a, **k: out.append(str(a[0])))
-    assert cli._open_tunnel(8765, []) == ""
-    assert "not open yet" in out[0] and "--local" in out[0]
-
-
 def test_a_public_room_gets_the_default_file_cap_and_a_local_one_does_not(tmp_path, monkeypatch):
     monkeypatch.setenv("COUNCIL_HOME", str(tmp_path))
+    _own_registry(monkeypatch)
     seen = []
     monkeypatch.setattr(cli, "run_server", lambda db, bd, tokens, ret, host, port, settings=None, host_identity=None: seen.append(settings.file_transfer_cap_mb_per_day))
     monkeypatch.setattr(cli, "_open_tunnel", lambda port, stops: "https://slot-001.aletheorecouncil.com")
@@ -95,7 +92,27 @@ def test_no_tunnel_program_and_no_yes_means_no_slot_is_taken(monkeypatch, tmp_pa
     assert any("not installed" in m for m in out)
 
 
-def test_the_default_registry_is_the_real_one_and_its_key_is_pinned():
-    assert cli.DEFAULT_REGISTRY_URL == "https://registry.aletheorecouncil.com"
-    assert len(bytes.fromhex(cli.DEFAULT_REGISTRY_KEY)) == 32
     # a custom registry URL never inherits the default key: it must bring its own
+
+
+def test_without_a_registry_nothing_is_contacted_or_asked_even_after_an_earlier_yes(tmp_path, monkeypatch):
+    host_runtime.Consent(tmp_path).set(True)  # said yes to the retired free tunnel in an earlier release
+    monkeypatch.setenv("COUNCIL_HOME", str(tmp_path))
+    for name in ("COUNCIL_REGISTRY", "COUNCIL_REGISTRY_KEY", "COUNCIL_PUBLIC_ADDRESS"):
+        monkeypatch.delenv(name, raising=False)
+    started = []
+    monkeypatch.setattr(cli, "run_server", lambda *a, **k: started.append(1))
+    monkeypatch.setattr(cli, "_open_tunnel", lambda *a: (_ for _ in ()).throw(AssertionError("no tunnel")))
+    monkeypatch.setattr(cli, "_ask_consent", lambda: (_ for _ in ()).throw(AssertionError("not asked")))
+    monkeypatch.setattr(host_runtime.WakeLock, "acquire", lambda self: False)
+    result = CliRunner().invoke(cli.app, ["serve"])
+    assert result.exit_code == 0 and started
+    assert "COUNCIL_PUBLIC_ADDRESS" in result.output and "this machine only" in result.output.replace("\n", " ")
+    monkeypatch.setenv("COUNCIL_PUBLIC_ADDRESS", "https://room.example")
+    assert "https://room.example" in CliRunner().invoke(cli.app, ["serve"]).output
+
+
+def test_a_registry_needs_both_its_address_and_its_key(monkeypatch):
+    monkeypatch.setenv("COUNCIL_REGISTRY", "https://registry.example")
+    monkeypatch.delenv("COUNCIL_REGISTRY_KEY", raising=False)
+    assert cli._registry_settings() is None
