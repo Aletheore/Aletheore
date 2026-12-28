@@ -9635,6 +9635,100 @@ def test_go_graph_taint_tracks_fiber_handler_closure_header_to_ldap(
         assert finding["flow_source"] == {"file": "api.go", "line": 4}
 
 
+def test_go_graph_taint_tracks_parsed_fiber_authorization_field_to_ldap(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import ("strings"; "github.com/gofiber/fiber/v2"; "example.test/app/db")\\n'
+        'type AuthData struct { Access string }\\n'
+        'func parseAuthorization(raw string) AuthData { return AuthData{Access: strings.TrimSpace(raw)} }\\n'
+        'func Middleware() fiber.Handler { return func(ctx fiber.Ctx) error { '
+        'authData := parseAuthorization(ctx.Get("Authorization")); '
+        'db.GetUserAccount(authData.Access); return nil } }\\n'
+        'func Register(app *fiber.App) { app.Get("/objects", Middleware()) }\\n',
+        'import ("fmt"; "github.com/go-ldap/ldap/v3")\\n'
+        'func GetUserAccount(access string) { filter := fmt.Sprintf("(&(access=%s))", access); '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "unknown", "path": "/objects", "line": 6, "framework": "fiber"}],
+    )
+
+    assert skipped == []
+    finding, = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    assert finding["rule_id"] == "go-graph-cross-file-ldap-injection"
+    assert finding["path"] == "db/db.go"
+    assert finding["flow_source"] == {"file": "api.go", "line": 5}
+    assert finding["flow_hops"] == [
+        {"file": "api.go", "line": 5, "callee": "GetUserAccount"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filter_expression", "expected"),
+    [
+        ('"(&(access=" + access + "))"', True),
+        ('"(&(access=" + ldap.EscapeFilter(access) + "))"', False),
+    ],
+)
+@pytest.mark.parametrize("body_expression", [
+    "ctx.Request().BodyStream()",
+    "bytes.NewReader(ctx.BodyRaw())",
+])
+def test_go_graph_taint_tracks_fiber_multipart_credential_to_ldap(
+    tmp_path, filter_expression, expected, body_expression,
+):
+    bytes_import = '"bytes"; ' if body_expression.startswith("bytes.") else ""
+    repo = _go_repo(
+        tmp_path,
+        f'import ({bytes_import}"github.com/gofiber/fiber/v2"; "example.test/app/db"; "example.test/app/multipart")\\n'
+        'type Credentials struct { Access string }\\n'
+        'func parseCredentials(value string) Credentials { return Credentials{Access: value} }\\n'
+        'func AuthorizePostObject() fiber.Handler {\\n'
+        'return func(ctx fiber.Ctx) error {\\n'
+        f'bodyRdr := {body_expression}\\n'
+        'parser := multipart.NewParser(bodyRdr)\\n'
+        'result := parser.Parse()\\n'
+        'credentialStr := result.Fields["x-amz-credential"]\\n'
+        'creds := parseCredentials(credentialStr)\\n'
+        'db.GetUserAccount(creds.Access)\\n'
+        'return nil\\n'
+        '}\\n'
+        '}\\n'
+        'func Register(app *fiber.App) { app.Post("/objects", AuthorizePostObject()) }\\n',
+        'import "github.com/go-ldap/ldap/v3"\\n'
+        f'func GetUserAccount(access string) {{ filter := {filter_expression}; '
+        'ldap.NewSearchRequest("dc=example,dc=test", 2, 0, 0, 0, false, filter, nil, nil) }\\n',
+    )
+    (tmp_path / "multipart").mkdir()
+    (tmp_path / "multipart" / "multipart.go").write_text(
+        'package multipart\\n'
+        'import "io"\\n'
+        'type Parser struct { body io.Reader }\\n'
+        'type Result struct { Fields map[string]string }\\n'
+        'func NewParser(body io.Reader) *Parser { return &Parser{body: body} }\\n'
+        'func (p *Parser) readFieldValue() string { raw, _ := io.ReadAll(p.body); return string(raw) }\\n'
+        'func (p *Parser) Parse() Result { fields := make(map[string]string); '
+        'value := p.readFieldValue(); fields["x-amz-credential"] = value; return Result{Fields: fields} }\\n',
+        encoding="utf-8",
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo, build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "unknown", "path": "/objects", "line": 16, "framework": "fiber"}],
+    )
+
+    assert skipped == []
+    ldap_findings = [item for item in findings if item["cwe"] == ["CWE-90"]]
+    assert bool(ldap_findings) is expected
+    if expected:
+        finding, = ldap_findings
+        assert finding["rule_id"] == "go-graph-cross-file-ldap-injection"
+        assert finding["path"] == "db/db.go"
+        assert finding["flow_source"] == {"file": "api.go", "line": 7}
+
+
 def test_go_graph_taint_tracks_fiber_raw_xml_body_to_ldap_dn(tmp_path):
     repo = _go_repo(
         tmp_path,
