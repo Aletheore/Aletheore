@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import tree_sitter_go
@@ -70,6 +71,11 @@ def _assignment_pairs(node: Node) -> list[tuple[Node, Node]]:
     return list(zip(left_values, right_values)) if len(left_values) == len(right_values) else []
 
 
+def _is_tls_config_literal(node: Node, source: bytes, tls_aliases: set[str]) -> bool:
+    expression = _text(source, node)
+    return any(re.search(rf"\b{re.escape(alias)}\s*\.\s*Config\s*\{{", expression) for alias in tls_aliases)
+
+
 def _callback_returns_nil(node: Node, source: bytes) -> bool:
     if node.type in {"parenthesized_expression", "expression_list"} and len(node.named_children) == 1:
         return _callback_returns_nil(node.named_children[0], source)
@@ -101,20 +107,44 @@ def _analyze(path: Path, relative: str) -> tuple[list[dict], str | None]:
         assignments = sorted(
             (
                 node for node in _walk(function)
-                if node.type == "assignment_statement" and _function_ancestor(node) == function
+                if node.type in {"assignment_statement", "short_var_declaration"}
+                and _function_ancestor(node) == function
             ),
             key=lambda node: node.start_byte,
         )
+        config_receivers: set[str] = set()
         client_modes: dict[str, tuple[bool, int]] = {}
         has_client_ca: set[str] = set()
         nil_verifier: dict[str, bool] = {}
         for assignment in assignments:
             for left, right in _assignment_pairs(assignment):
+                if left.type == "identifier":
+                    receiver = _text(source, left)
+                    is_config = _is_tls_config_literal(right, source, tls_aliases)
+                    if assignment.type == "short_var_declaration":
+                        if is_config:
+                            config_receivers.add(receiver)
+                            client_modes.pop(receiver, None)
+                            has_client_ca.discard(receiver)
+                            nil_verifier.pop(receiver, None)
+                    elif receiver in config_receivers:
+                        client_modes.pop(receiver, None)
+                        has_client_ca.discard(receiver)
+                        nil_verifier.pop(receiver, None)
+                        if is_config:
+                            config_receivers.add(receiver)
+                        else:
+                            config_receivers.discard(receiver)
+                    elif is_config:
+                        config_receivers.add(receiver)
+                    continue
                 target = _selector(left, source)
                 value = _selector(right, source)
                 if target is None:
                     continue
                 receiver, field = target
+                if receiver not in config_receivers:
+                    continue
                 if field == "ClientCAs":
                     has_client_ca.add(receiver)
                 elif field == "ClientAuth":
