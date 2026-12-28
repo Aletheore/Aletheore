@@ -57,6 +57,21 @@ _JAVA_FILE_UTILS_COPY = re.compile(
     r"\b[A-Za-z_][\w.]*FileUtils\s*\.\s*(?:copy|copyFile)\s*\([^;]*,\s*"
     r"(?P<path>[A-Za-z_]\w*)\b"
 )
+_KOTLIN_WRITE_TO_ZIP = re.compile(r"\bwriteToZip\s*\(")
+
+
+def _kotlin_function_parts(function, source: bytes):
+    name_node = next(
+        (child for child in reversed(function.named_children) if child.type == "identifier"), None,
+    )
+    parameters = next(
+        (child for child in function.named_children if child.type == "function_value_parameters"), None,
+    )
+    body = next(
+        (child for child in function.named_children if child.type == "function_body"), None,
+    )
+    name = _js_node_text(name_node, source) if name_node is not None else ""
+    return name, parameters, body
 
 
 def _call_name(call: ast.Call) -> str:
@@ -665,6 +680,129 @@ def _analyze_java_file(path: Path, relative: str) -> tuple[list[dict], str | Non
     return findings, None
 
 
+def _analyze_kotlin_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    """Find FileCopyDetails paths forwarded into ZIP entries through local helpers."""
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "file could not be read"
+    if b"FileCopyDetails" not in source or b"putNextEntry" not in source or b"writeToZip" not in source:
+        return [], None
+    language_info = LANGUAGE_BY_EXTENSION.get(".kt")
+    if language_info is None:
+        return [], None
+    parser = Parser()
+    parser.language = language_info[1]
+    try:
+        tree = parser.parse(source)
+    except (RecursionError, ValueError) as exc:
+        return [], f"Kotlin source could not be parsed ({type(exc).__name__})"
+    if tree.root_node.has_error:
+        return [], "Kotlin source did not parse cleanly"
+
+    functions = [node for node in _walk_nodes(tree.root_node) if node.type == "function_declaration"]
+    sinks: list[tuple[str, object]] = []
+    for function in functions:
+        name, parameters, body_node = _kotlin_function_parts(function, source)
+        if not name or parameters is None or body_node is None:
+            continue
+        body = _js_node_text(body_node, source)
+        if name != "writeToZip" or "putNextEntry" not in body or "zipEntry" not in body:
+            continue
+        parameter_match = re.search(r"\b([A-Za-z_]\w*)\s*:\s*String\b", _js_node_text(parameters, source))
+        if parameter_match is None:
+            continue
+        entry_parameter = parameter_match.group(1)
+        if not re.search(rf"\bzipEntry\s*\(\s*{re.escape(entry_parameter)}\b", body):
+            continue
+        put = next(
+            (call for call in _walk_nodes(body_node) if call.type == "call_expression"
+             and "putNextEntry" in _js_node_text(call, source)),
+            None,
+        )
+        if put is not None:
+            sinks.append((entry_parameter, put))
+    if not sinks:
+        return [], None
+
+    findings: list[dict] = []
+    for function in functions:
+        name, parameters, body_node = _kotlin_function_parts(function, source)
+        if not name or parameters is None or body_node is None:
+            continue
+        if name != "visitFile":
+            continue
+        params_text = _js_node_text(parameters, source)
+        source_param = re.search(r"\b([A-Za-z_]\w*)\s*:\s*(?:FileCopyDetails|FileCopyDetailsInternal)\b", params_text)
+        if source_param is None:
+            continue
+        source_name = source_param.group(1)
+        call = next(
+            (node for node in _walk_nodes(body_node) if node.type == "call_expression"
+             and _KOTLIN_WRITE_TO_ZIP.search(_js_node_text(node, source))),
+            None,
+        )
+        if call is None:
+            continue
+        tainted_names: set[str] = set()
+        events = sorted(
+            (node for node in _walk_nodes(body_node) if node.type in {"property_declaration", "assignment"}),
+            key=lambda node: node.start_byte,
+        )
+        for event in events:
+            if event.start_byte >= call.start_byte:
+                break
+            children = event.named_children
+            if event.type == "property_declaration":
+                declaration = next((child for child in children if child.type == "variable_declaration"), None)
+                if declaration is None or len(children) < 2:
+                    continue
+                name_match = re.search(r"\b([A-Za-z_]\w*)\b", _js_node_text(declaration, source))
+                if name_match is None:
+                    continue
+                target_name = name_match.group(1)
+                value_node = children[-1]
+            else:
+                if len(children) < 2 or children[0].type != "identifier":
+                    continue
+                target_name = _js_node_text(children[0], source)
+                value_node = children[-1]
+            value_text = _js_node_text(value_node, source)
+            member_path = bool(re.search(rf"\b{re.escape(source_name)}\s*\.\s*path\b", value_text))
+            aliases_path = any(re.search(rf"\b{re.escape(alias)}\b", value_text) for alias in tainted_names)
+            if member_path or aliases_path:
+                tainted_names.add(target_name)
+            else:
+                tainted_names.discard(target_name)
+        call_text = _js_node_text(call, source)
+        if not re.search(rf"\b{re.escape(source_name)}\s*\.\s*path\b", call_text) and not any(
+            re.search(rf"\b{re.escape(alias)}\b", call_text) for alias in tainted_names - {source_name}
+        ):
+            continue
+        entry_parameter = sinks[0][0]
+        sink = sinks[0][1]
+        line = source[:sink.start_byte].count(b"\n") + 1
+        findings.append({
+            "tool": _NATIVE_ARCHIVE_TOOL,
+            "rule_id": "kotlin-unsafe-archive-member-path",
+            "rule_name": "External archive path is copied into an output ZIP entry",
+            "severity": "info",
+            "type": "vulnerability",
+            "category": "security",
+            "cwe": ["CWE-22"],
+            "confidence": "LOW",
+            "hint": True,
+            "path": relative,
+            "line": line,
+            "message": (
+                "A FileCopyDetails path reaches a ZIP entry writer through a local helper without a recognized "
+                "entry-name validation. Verify the source path cannot contain traversal segments, especially "
+                "when Gradle processes third-party archives."
+            ),
+        })
+        break
+    return findings, None
+
+
 def check_archive_slip(repo_path: Path) -> dict:
     """Flag manual Python ZIP/TAR member writes without a recognized path guard."""
     repo = Path(repo_path).resolve()
@@ -678,11 +816,13 @@ def check_archive_slip(repo_path: Path) -> dict:
             analyzer = _analyze_go_file
         elif path.suffix.lower() == ".java":
             analyzer = _analyze_java_file
+        elif path.suffix.lower() in {".kt", ".kts"}:
+            analyzer = _analyze_kotlin_file
         else:
             return [], None
         return analyzer(path, relative)
 
-    suffixes = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java"}
+    suffixes = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java", ".kt", ".kts"}
     jobs = [(path, path.relative_to(repo).as_posix()) for path in _iter_source_files(repo)
             if path.suffix.lower() in suffixes]
     return cached_findings(

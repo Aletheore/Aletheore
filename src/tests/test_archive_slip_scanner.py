@@ -151,7 +151,7 @@ def test_archive_slip_result_reports_that_it_ran(tmp_path):
     assert result["reason"] is None
 
 
-def test_native_archive_slip_scanner_matches_existing_four_language_corpus():
+def test_native_archive_slip_scanner_matches_fixture_corpus():
     fixture_dir = Path(__file__).parent / "fixtures" / "semgrep" / "archive-path-traversal"
 
     result = check_archive_slip(fixture_dir)
@@ -163,6 +163,7 @@ def test_native_archive_slip_scanner_matches_existing_four_language_corpus():
         ("java.java", 20),
         ("javascript.js", 7),
         ("javascript.js", 30),
+        ("kotlin.kt", 9),
         ("python.py", 7),
         ("python.py", 22),
         ("typescript.ts", 6),
@@ -197,6 +198,27 @@ for (const entry of archive.getEntries()) {
   if (target !== root && target.startsWith(root + path.sep)) {
     fs.writeFileSync(target, entry.data);
   }
+}
+''', encoding="utf-8")
+
+    result = check_archive_slip(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_kotlin_archive_member_path_reassignment_to_fixed_name_is_quiet(tmp_path):
+    (tmp_path / "extract.kt").write_text('''
+class SafeGeneratedArchiveEntry {
+    private fun visitFile(details: FileCopyDetails) {
+        var path = details.path
+        path = "safe.txt"
+        details.writeToZip(path)
+    }
+
+    private fun FileCopyDetails.writeToZip(entryName: String) {
+        val entry = zipEntry(entryName)
+        zipOutStream.putNextEntry(entry)
+    }
 }
 ''', encoding="utf-8")
 
