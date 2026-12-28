@@ -297,7 +297,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.20.2
+      - uses: Aletheore/Aletheore@v0.21.0
         with:
           fail-on-new-secrets: true
 ```
@@ -312,7 +312,7 @@ To use the diff in a later step, give the Action an `id` and read its `diff-json
 
 ```yaml
 steps:
-  - uses: Aletheore/Aletheore@v0.20.2
+  - uses: Aletheore/Aletheore@v0.21.0
     id: evidence
     with:
       fail-on-new-vulnerabilities: true

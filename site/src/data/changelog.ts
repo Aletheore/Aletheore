@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-29",
+    title: "Aletheore 0.21.0: local only, with nothing left that calls our servers",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.21.0 is on PyPI (pip install --upgrade aletheore). It removes the commands that needed our hosted service: aletheore login, managed audits and the aletheore_managed_audit MCP tool, hosted embeddings and custom skill sync. Please upgrade, because those commands stop working in older versions when the service is switched off. An index built with hosted embeddings is rebuilt the next time you run aletheore index. The release also adds Trae to mcp-install, finds more outbound HTTP calls in Python code, reads licenses from pyproject.toml classifiers, and handles more malformed input without crashing.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-28",
     title: "The hosted Aletheore service is ending, earlier than 15 January 2027",
     tags: ["feature"],
