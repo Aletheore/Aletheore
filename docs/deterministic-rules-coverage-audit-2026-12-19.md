@@ -9245,10 +9245,10 @@ parameter remains unresolved. SCA reachability and advisory suites passed
 
 ### Literal dynamic npm imports in native SCA reachability (2026-12-28)
 
-The native JavaScript/TypeScript SCA pass now resolves a function-local
-`await import("package")` binding, including destructured named exports, when a
-direct imported-package call or constructor follows in the same function.
-Computed dispatch and reassigned bindings remain unknown. The result is
-package-call reachability evidence and does not identify an advisory-vulnerable
-symbol. SCA reachability and advisory suites passed (**380 tests**); Ruff and
-`git diff --check` passed.
+The native JavaScript/TypeScript SCA pass now resolves `await import("package")`
+bindings, including destructured named exports, when a direct imported-package
+call or constructor follows in the same function. It also maps top-level
+dynamic imports used by manifest-declared CLI binaries. Computed dispatch and
+reassigned bindings remain unknown. The result is package-call reachability
+evidence and does not identify an advisory-vulnerable symbol. SCA reachability
+and advisory suites passed (**383 tests**); Ruff and `git diff --check` passed.

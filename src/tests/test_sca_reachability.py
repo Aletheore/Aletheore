@@ -202,6 +202,43 @@ def test_npm_top_level_package_call_in_declared_bin_is_cli_reachable(tmp_path):
     assert result["findings"][0]["reachability"]["calls"] == [{"path": "bin/cli.js", "line": 2}]
 
 
+@pytest.mark.parametrize(("binding", "call"), [
+    ('const mod = await import("example-vuln");', "mod.parse()"),
+    ('const { parse: parseInput } = await import("example-vuln");', "parseInput()"),
+])
+def test_npm_top_level_dynamic_import_call_in_declared_bin_is_cli_reachable(tmp_path, binding, call):
+    (tmp_path / "package.json").write_text(
+        '{"type":"module","bin":{"tool":"bin/cli.js"}}', encoding="utf-8"
+    )
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cli.js").write_text(
+        f"{binding}\n{call};\n", encoding="utf-8"
+    )
+    result = {"findings": [_npm_finding("example-vuln")]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "bin/cli.js", "line": 2}]
+
+
+def test_npm_top_level_dynamic_import_reassignment_does_not_prove_cli_reachability(tmp_path):
+    (tmp_path / "package.json").write_text(
+        '{"type":"module","bin":{"tool":"bin/cli.js"}}', encoding="utf-8"
+    )
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cli.js").write_text(
+        'let mod = await import("example-vuln");\nmod = other;\nmod.parse();\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding("example-vuln")]}
+
+    annotate_sca_reachability(result, tmp_path, CallGraph())
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
 @pytest.mark.parametrize(
     ("specifier", "source_specifier", "package_name"),
     [

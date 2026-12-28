@@ -305,8 +305,9 @@ def _js_imported_packages(
                 continue
             package = package_for_specifier(arguments.named_children[0])
             context = enclosing_function(item)
-            if package is None or context is None:
+            if package is None:
                 continue
+            scope_start = context[1].start_byte if context is not None else -1
             local_names: list[Node] = []
             if name.type == "identifier":
                 local_names.append(name)
@@ -320,7 +321,7 @@ def _js_imported_packages(
                             local_names.append(local)
             for local_node in local_names:
                 local = _text(source, local_node)
-                key = (context[1].start_byte, local)
+                key = (scope_start, local)
                 if key in function_dynamic_bindings:
                     function_dynamic_bindings[key] = None
                 else:
@@ -342,44 +343,57 @@ def _js_imported_packages(
                         local = local.split(".", 1)[0].strip("() ")
                     package = bindings.get(local)
                     context = enclosing_function(node)
-                    dynamic_binding = (
-                        function_dynamic_bindings.get((context[1].start_byte, local))
-                        if context is not None else None
-                    )
+                    scope_start = context[1].start_byte if context is not None else -1
+                    dynamic_binding = function_dynamic_bindings.get((scope_start, local))
                     if dynamic_binding is not None:
                         package, declaration_start = dynamic_binding
-                        # The declaration that establishes this binding is
-                        # expected; another same-named local or parameter makes
-                        # the package identity ambiguous.
-                        params = context[1].child_by_field_name("parameters")
-                        if params is not None and any(
-                            part.type == "identifier" and _text(source, part) == local
-                            for part in _walk_nodes(params)
-                        ):
-                            package = None
-                        else:
-                            for other in _walk_nodes(context[1]):
-                                if other.type == "variable_declarator":
-                                    other_name = other.child_by_field_name("name")
-                                    same_name_declaration = (
-                                        other_name is not None and other_name.type == "identifier"
-                                        and _text(source, other_name) == local
-                                        and other_name.start_byte != declaration_start
-                                    )
-                                elif other.type in {
+                        if context is None:
+                            # Top-level bindings are used only for declared CLI
+                            # roots below. Any later reassignment makes their
+                            # package identity uncertain.
+                            if any(
+                                other.type in {
                                     "assignment_expression", "assignment", "assignment_statement",
                                     "augmented_assignment", "operator_assignment",
-                                }:
-                                    left = other.child_by_field_name("left") or other.child_by_field_name("target")
-                                    same_name_declaration = (
-                                        left is not None and left.type == "identifier"
-                                        and _text(source, left) == local
-                                    )
-                                else:
-                                    same_name_declaration = False
-                                if same_name_declaration:
-                                    package = None
-                                    break
+                                }
+                                and (left := (other.child_by_field_name("left") or other.child_by_field_name("target"))) is not None
+                                and left.type == "identifier" and _text(source, left) == local
+                                for other in _walk_nodes(tree.root_node)
+                            ):
+                                package = None
+                        else:
+                            # The declaration that establishes this binding is
+                            # expected; another same-named local or parameter makes
+                            # the package identity ambiguous.
+                            params = context[1].child_by_field_name("parameters")
+                            if params is not None and any(
+                                part.type == "identifier" and _text(source, part) == local
+                                for part in _walk_nodes(params)
+                            ):
+                                package = None
+                            else:
+                                for other in _walk_nodes(context[1]):
+                                    if other.type == "variable_declarator":
+                                        other_name = other.child_by_field_name("name")
+                                        same_name_declaration = (
+                                            other_name is not None and other_name.type == "identifier"
+                                            and _text(source, other_name) == local
+                                            and other_name.start_byte != declaration_start
+                                        )
+                                    elif other.type in {
+                                        "assignment_expression", "assignment", "assignment_statement",
+                                        "augmented_assignment", "operator_assignment",
+                                    }:
+                                        left = other.child_by_field_name("left") or other.child_by_field_name("target")
+                                        same_name_declaration = (
+                                            left is not None and left.type == "identifier"
+                                            and _text(source, left) == local
+                                        )
+                                    else:
+                                        same_name_declaration = False
+                                    if same_name_declaration:
+                                        package = None
+                                        break
                     dynamic_binding_valid = dynamic_binding is not None and package is not None
                     if package and context and (
                         dynamic_binding_valid or not shadowed_in_function(local, context[1])
