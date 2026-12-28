@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from aletheore.call_edges import CallEdge, CallGraph, build_call_graph
+from aletheore.endpoints import map_api_endpoints
 from aletheore.sca_reachability import (
     _go_external_calls,
     _kotlin_imported_packages,
@@ -1414,6 +1415,45 @@ def test_npm_constructor_shadowing_does_not_create_package_reachability(tmp_path
     ('const { parse } = await import("@scope/vuln");', "parse()"),
     ('const { parse: parseVuln } = await import("@scope/vuln");', "parseVuln()"),
 ])
+def test_cached_vm2_advisory_reaches_documented_vm_api_from_mapped_route(tmp_path):
+    """Exercise package reachability against a pinned affected package/API shape."""
+    (tmp_path / "package.json").write_text(
+        '{"dependencies":{"vm2":"3.11.7"}}', encoding="utf-8"
+    )
+    (tmp_path / "server.js").write_text(
+        'const express = require("express");\\n'
+        'const { VM } = require("vm2");\\n'
+        'const app = express();\\n'
+        'function execute(req, res) {\\n'
+        '  const vm = new VM({ timeout: 1000 });\\n'
+        '  return res.json(vm.run(req.body.code));\\n'
+        '}\\n'
+        'app.post("/execute", execute);\\n'
+        'module.exports = app;\\n',
+        encoding="utf-8",
+    )
+
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    graph = build_call_graph(tmp_path, ["javascript"])
+    result = {"findings": [{
+        "ecosystem": "npm",
+        "package": "vm2",
+        "installed_version": "3.11.7",
+        "advisory_id": "GHSA-3vgf-8m4q-q4qr",
+    }]}
+
+    annotate_sca_reachability(result, tmp_path, graph, endpoints)
+
+    finding = result["findings"][0]
+    assert [(item["method"], item["path"], item["handler"]) for item in endpoints] == [
+        ("POST", "/execute", "execute")
+    ]
+    assert finding["reachability"]["status"] == "package_call_reachable"
+    assert finding["reachability"]["calls"] == [{"path": "server.js", "line": 5}]
+    assert finding["installed_version"] == "3.11.7"
+    assert finding["advisory_id"] == "GHSA-3vgf-8m4q-q4qr"
+
+
 def test_npm_literal_dynamic_import_call_uses_route_reachability(tmp_path, binding, call):
     (tmp_path / "handler.js").write_text(
         f"export async function handler() {{ {binding} return {call}; }}\n",
