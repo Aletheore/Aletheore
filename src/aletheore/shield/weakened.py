@@ -21,6 +21,7 @@ read with `ast` and `tokenize`; other languages with a small lexer that blanks s
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import re
 import tokenize
@@ -37,7 +38,11 @@ MAX_FILES = 300
 _NAMES_SHOWN = 4
 _SAME_BODY = 0.6
 _SAME_NAME = 0.8  # test_version_is_0_24_0 became test_version_is_0_25_0
-_MAX_BODY_PAIRS = 400
+_SAME_TEXT = 0.5
+_BODY_LINES = 60
+_BODY_CHARS = 400
+_NAME_CHARS = 120
+_MAX_BODY_PAIRS = 50_000  # nearly all are settled by counting shared lines; the time budget ends it sooner
 
 _LANG = {
     ".py": "py", ".pyi": "py",
@@ -69,7 +74,7 @@ class FileFacts:
     only: int = 0
     silenced: Counter = field(default_factory=Counter)
     allowed_to_fail: int = 0
-    minimums: list[float] = field(default_factory=list)
+    minimums: list[tuple[str, float]] = field(default_factory=list)  # the setting's line without its number, and the number
 
 
 @dataclass(frozen=True)
@@ -162,6 +167,16 @@ def _always_skips(node: ast.AST) -> bool:
     return False
 
 
+def _own_nodes(function: ast.AST):
+    """The nodes of a function, without the bodies of functions and classes defined inside it."""
+    stack = list(ast.iter_child_nodes(function))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            stack.extend(ast.iter_child_nodes(node))
+
+
 def _python(text: str, is_test_file: bool) -> FileFacts:
     facts = FileFacts()
     comments = []
@@ -192,7 +207,7 @@ def _python(text: str, is_test_file: bool) -> FileFacts:
                 visit(node.body, f"{prefix}{node.name}.", here)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
                 asserts = spread = 0
-                for inner in ast.walk(node):
+                for inner in _own_nodes(node):
                     if isinstance(inner, ast.Assert):
                         asserts += 1
                     elif isinstance(inner, ast.Call) and _CHECK_CALL.match(_leaf(inner)):
@@ -208,8 +223,11 @@ def _python(text: str, is_test_file: bool) -> FileFacts:
                 source = "\n".join(text_lines[node.lineno : node.end_lineno])
                 name = prefix + node.name
                 facts.tests[name] = TestCase(name, asserts, skipped or own, node.name, spread, source)
-            elif isinstance(node, (ast.If, ast.Try, ast.With)):
-                visit(node.body, prefix, skipped)
+            else:  # a test may be defined under if/else, try/except/finally or with
+                for suite in ("body", "orelse", "finalbody"):
+                    visit(getattr(node, suite, None) or [], prefix, skipped)
+                for handler in getattr(node, "handlers", None) or []:
+                    visit(handler.body, prefix, skipped)
 
     text_lines = text.split("\n")
     visit(tree.body, "", marks(tree.body))
@@ -263,6 +281,7 @@ class _Rules:
     start: re.Pattern  # the line that opens a test; "name" when the name is code, else it is the string that follows
     asserts: re.Pattern
     marker: re.Pattern | None = None  # an attribute line above `start` must match this for it to be a test
+    marker_or_name: bool = False  # a name starting with "test" does as well as the marker
     skip: re.Pattern | None = None  # in the attribute lines, or in `start`'s "marks" group
     inner_skip: re.Pattern | None = None  # an unconditional skip as a statement of the body
     group_skip: re.Pattern | None = None  # skips every test inside the group it opens
@@ -271,7 +290,11 @@ class _Rules:
 
 MAX_LINE = 1000
 _MAX_ATTRIBUTES = 12  # attribute lines looked at above a test
-_ATTRIBUTE = re.compile(r"[ \t]*(?:@\w|\[|#\[)")
+_GROUP = r"\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\)"  # round brackets, up to three deep
+# One leading annotation: @Test, @Disabled("x"), [Fact(Skip = "x")], #[test]
+_ATTRIBUTE = re.compile(rf"[ \t]*(?:@\w[\w.]*(?:{_GROUP}|(?![\w.(]))|#?!?\[[^\[\]\n]*\])")
+_OPEN_ATTRIBUTE = re.compile(r"[ \t]*(?:@\w|#?\[)")  # one that goes on over the next lines
+_TYPE = re.compile(r"[^\n(={]*\b(?:class|struct|object|record|actor|extension)[ \t]+\w")
 _FUNCTION = r"[^\n(]*?\b(?P<name>\w+)[ \t]*(?:<[^>\n]*>)?[ \t]*\("
 _RULES = {
     "js": _Rules(
@@ -296,7 +319,7 @@ _RULES = {
         skip=re.compile(r"#\[ignore\b"),
     ),
     "jvm": _Rules(
-        start=re.compile(rf"(?!\s*[@}}]){_FUNCTION}|[^\n(]*\bfun[ \t]+[ \t]*\("),
+        start=re.compile(rf"(?!\s*[@}}]){_FUNCTION}"),
         marker=re.compile(r"@(?:Test|ParameterizedTest|RepeatedTest)\b"),
         asserts=re.compile(r"\b(?:assert|verify|expect|should|fail)\w{0,60}[ \t]*[(<{]|\bAssert(?:ions)?\.\w{1,60}\(|\bshould\w{1,60}\b"),
         skip=re.compile(r"@(?:Disabled|Ignore)\b"),
@@ -322,7 +345,9 @@ _RULES = {
         inner_skip=re.compile(r"^(?: {8}|\t\t)(?:\$this->|self::|static::)markTest(?:Skipped|Incomplete)\(", re.M),
     ),
     "swift": _Rules(
-        start=re.compile(r"(?P<marks>[^\n(]*\bfunc\s+(?=test)|[ \t]*@Test\b[^\n]{0,300}?\bfunc\s+)(?P<name>\w+)\s*\("),
+        start=re.compile(r"[^\n(]*\bfunc\s+(?P<name>\w+)\s*[(<]"),
+        marker=re.compile(r"@Test\b"),
+        marker_or_name=True,
         asserts=re.compile(r"\bXCT(?:Assert|Fail|Unwrap)\w{0,60}\(|#(?:expect|require)\b"),
         skip=re.compile(r"\.disabled\("),
         inner_skip=re.compile(r"^(?: {8}|\t\t)throw XCTSkip\(", re.M),
@@ -333,18 +358,19 @@ _TITLE = re.compile(r"[\s(]{0,200}(?P<q>[\"'`])(?P<t>(?:\\.|(?!(?P=q))[^\\]){0,5
 _QUOTED_NAME = re.compile(r"\bfun[ \t]+`([^`\n]+)`")
 
 
-def _group_end(masked: str, start: int, lang: str) -> int:
-    """Where the group opened on the line at `start` closes."""
+def _group_end(masked: str, start: int, lang: str, limit: int | None = None) -> int:
+    """Where the group opened on the line at `start` closes; `limit` (default: the end) when it does not."""
+    limit = len(masked) if limit is None else limit
     if lang == "rb":  # no brackets: at the `end` with the same indentation
         indent = re.match(r"[ \t]*", masked[start : start + MAX_LINE]).group()
-        close = re.compile(rf"^{indent}end\b", re.M).search(masked, start)
-        return close.start() if close else len(masked)
+        close = re.compile(rf"^{indent}end\b", re.M).search(masked, start, limit)
+        return close.start() if close else limit
     depth = 0
-    for match in re.compile(r"[()\[\]{}]").finditer(masked, start):
+    for match in re.compile(r"[()\[\]{}]").finditer(masked, start, limit):
         depth += 1 if match.group() in "([{" else -1
         if depth <= 0:
             return match.start()
-    return len(masked)
+    return limit
 
 
 def _lexed(text: str, lang: str, is_test_file: bool) -> FileFacts:
@@ -357,44 +383,66 @@ def _lexed(text: str, lang: str, is_test_file: bool) -> FileFacts:
     rules = _RULES[lang]
     starts: list[tuple[int, int, str, str, bool]] = []  # line start, end of the match, name, marks, in a skipped group
     attributes: list[str] = []
-    group_end = position = 0
+    open_brackets = group_end = position = 0
     for line in masked.split("\n"):
         here, position = position, position + len(line) + 1
         line = line[:MAX_LINE]
+        if open_brackets > 0:  # the rest of an annotation written over several lines
+            open_brackets += sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+            continue
         if rules.only is not None and rules.only.match(line):
             facts.only += 1
         if rules.group_skip is not None and here >= group_end and rules.group_skip.match(line):
             group_end = _group_end(masked, here, lang)
-        match = rules.start.match(line)
+        offset = 0
+        if lang not in ("js", "rb"):  # annotations may share the line with what they annotate
+            while (found := _ATTRIBUTE.match(line, offset)) and found.end() > offset:
+                attributes = [*attributes[1 - _MAX_ATTRIBUTES :], found.group()]
+                offset = found.end()
+        rest = line[offset:]
+        if not rest.strip():
+            continue
+        if lang not in ("js", "rb") and _OPEN_ATTRIBUTE.match(rest):
+            attributes = [*attributes[1 - _MAX_ATTRIBUTES :], rest]
+            open_brackets = sum(rest.count(c) for c in "([{") - sum(rest.count(c) for c in ")]}")
+            continue
+        # `class ATest(val x: Int) {` would read as a function
+        is_type = lang not in ("js", "rb") and _TYPE.match(rest) is not None
+        match = None if is_type else rules.start.match(rest)
+        marks = "\n".join([*attributes, (match.groupdict().get("marks") or "") if match else ""]).strip("\n")
         if match is None:
-            if _ATTRIBUTE.match(line):
-                attributes = [*attributes[1 - _MAX_ATTRIBUTES :], line]
-            elif line.strip():
-                attributes = []
-            continue
-        groups = match.groupdict()
-        marks = "\n".join([*attributes, groups.get("marks") or ""])
+            brace = masked.find("{", here) if is_type and rules.skip is not None and here >= group_end else -1
+            if brace >= 0 and rules.skip.search(marks):  # @Disabled on a class skips what is in it
+                group_end = _group_end(masked, brace, lang)
         attributes = []
-        if rules.marker is not None and not rules.marker.search(marks):
+        if match is None:
             continue
-        name = groups.get("name")
+        opened = here + offset + match.end()
+        name = match.groupdict().get("name")
+        if lang == "jvm":  # Kotlin's fun `does this`(): blanked with the strings, so `fun` itself was read as the name
+            quoted = _QUOTED_NAME.search(text[here : here + MAX_LINE])
+            name = quoted.group(1) if quoted else name
+        elif not name:
+            quoted = _TITLE.match(text, opened)
+            name = quoted.group("t") if quoted else None
         if not name:
-            if lang == "jvm":  # Kotlin's fun `does this`()
-                quoted = _QUOTED_NAME.search(text[here : here + MAX_LINE])
-                name = quoted.group(1) if quoted else None
-            else:
-                quoted = _TITLE.match(text, here + match.end())
-                name = quoted.group("t") if quoted else None
-        if name:
-            starts.append((here, here + match.end(), name, marks.lstrip("\n"), here < group_end))
+            continue
+        if rules.marker is not None and not rules.marker.search(marks):
+            if not (rules.marker_or_name and name.startswith("test")):
+                continue
+        starts.append((here, opened, name, marks, here < group_end))
     seen: Counter = Counter()
     for index, (here, opened, title, marks, in_skipped_group) in enumerate(starts):
         end = starts[index + 1][0] if index + 1 < len(starts) else len(masked)
         seen[title] += 1
         name = title if seen[title] == 1 else f"{title} ({seen[title]})"
-        if lang not in ("js", "rb"):  # up to the function's own closing brace: helpers below it are not the test
+        # Up to the test's own end: helpers below it are not the test.
+        if lang == "js":
+            end = _group_end(masked, opened - 1, lang, end)
+        else:
             line = masked[here : here + MAX_LINE]
-            closing = masked.find("\n" + line[: len(line) - len(line.lstrip(" \t"))] + "}", opened, end)
+            indent = line[: len(line) - len(line.lstrip(" \t"))]
+            closing = masked.find(f"\n{indent}{'end' if lang == 'rb' else '}'}", opened, end)
             end = closing if closing >= 0 else end
         body = masked[opened:end]
         skipped = (
@@ -417,7 +465,28 @@ _MINIMUM = re.compile(r"(?:--cov-fail-under|--fail-under|\bfail_under)[ \t]{0,20
 
 def _config(text: str) -> FileFacts:
     kept = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(("#", ";")))
-    return FileFacts(allowed_to_fail=len(_ALLOWED.findall(kept)), minimums=[float(n) for n in _MINIMUM.findall(kept)])
+    minimums = []
+    for line in kept.split("\n"):
+        for match in _MINIMUM.finditer(line[:MAX_LINE]):
+            setting = line[: match.start(1)] + "N" + line[match.end(1) : MAX_LINE]
+            minimums.append((" ".join(setting.split()), float(match.group(1))))
+    return FileFacts(allowed_to_fail=len(_ALLOWED.findall(kept)), minimums=minimums)
+
+
+def _lowered(before: list[tuple[str, float]], after: list[tuple[str, float]]) -> list[tuple[float, float]]:
+    """Coverage minimums that went down, matched by the line they are on, not by their order. When the only one of a
+    file is also on a changed line, it is still the same one."""
+    old: dict[str, list[float]] = {}
+    new: dict[str, list[float]] = {}
+    for values, target in ((before, old), (after, new)):
+        for setting, number in values:
+            target.setdefault(setting, []).append(number)
+    if len(before) == len(after) == 1:
+        pairs = [(before[0][1], after[0][1])]
+    else:
+        # The same line in two jobs cannot be told apart, so only a changed set of numbers is compared, lowest first.
+        pairs = [pair for key in old if key in new for pair in zip(sorted(old[key]), sorted(new[key]), strict=False)]
+    return [(was, now) for was, now in pairs if now < was]
 
 
 def read_file(path: str, content: bytes, is_test_file: bool) -> FileFacts | None:
@@ -425,15 +494,14 @@ def read_file(path: str, content: bytes, is_test_file: bool) -> FileFacts | None
     if len(content) > MAX_FILE_BYTES or b"\0" in content[:8192]:
         return None
     text = content.decode("utf-8", "replace").replace("\r\n", "\n").lstrip("﻿")
-    if _CONFIG.search(path):
-        return _config(text)
+    config = _config(text) if _CONFIG.search(path) else FileFacts()
     lang = _LANG.get(PurePosixPath(path).suffix.lower())
     if lang is None:
-        return FileFacts()
-    if lang != "py":
-        return _lexed(text, lang, is_test_file)
+        return config
     try:
-        return _python(text, is_test_file)
+        facts = _python(text, is_test_file) if lang == "py" else _lexed(text, lang, is_test_file)
+        facts.allowed_to_fail, facts.minimums = config.allowed_to_fail, config.minimums  # noxfile.py is both
+        return facts
     except (SyntaxError, ValueError, RecursionError, MemoryError, tokenize.TokenError):
         return None
 
@@ -448,21 +516,29 @@ def _names(items: list[str]) -> str:
     return f"{shown} and {len(items) - _NAMES_SHOWN} more" if len(items) > _NAMES_SHOWN else shown
 
 
-def _much_the_same(gone: TestCase, came: list[TestCase], tries: list[int]) -> bool:
+@functools.lru_cache(maxsize=4096)
+def _first_lines(body: str) -> tuple[list[str], Counter]:
+    lines = [line.strip() for line in body[: _BODY_LINES * 200].splitlines() if line.strip()][:_BODY_LINES]
+    return lines, Counter(lines)
+
+
+def _much_the_same(gone: TestCase, candidate: TestCase) -> bool:
+    """A renamed test: at least 60% of its lines, or a near-identical name and half of its text. Only the start of a
+    long test is compared, because the time this takes grows with the square of the length."""
     import difflib
 
-    old = [line.strip() for line in gone.body.splitlines() if line.strip()]
-    for candidate in came:
-        if tries[0] <= 0:
-            return True  # too many to compare: say nothing rather than call a renamed test removed
-        tries[0] -= 1
-        if difflib.SequenceMatcher(None, gone.title, candidate.title, autojunk=False).ratio() >= _SAME_NAME:
-            return True
-        new = [line.strip() for line in candidate.body.splitlines() if line.strip()]
+    def alike(old, new, least: float) -> bool:
         matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-        if matcher.quick_ratio() >= _SAME_BODY and matcher.ratio() >= _SAME_BODY:
-            return True
-    return False
+        return matcher.real_quick_ratio() >= least and matcher.quick_ratio() >= least and matcher.ratio() >= least
+
+    old, old_counts = _first_lines(gone.body)
+    new, new_counts = _first_lines(candidate.body)
+    shared = sum(min(n, new_counts[line]) for line, n in old_counts.items() if line in new_counts)
+    if 2 * shared >= _SAME_BODY * (len(old) + len(new)) and alike(old, new, _SAME_BODY):  # the sum bounds the ratio
+        return True
+    if not alike(gone.title[:_NAME_CHARS], candidate.title[:_NAME_CHARS], _SAME_NAME):
+        return False
+    return alike("\n".join(old)[:_BODY_CHARS], "\n".join(new)[:_BODY_CHARS], _SAME_TEXT)
 
 
 def compare(
@@ -471,12 +547,14 @@ def compare(
     is_test: Callable[[str], bool],
     elsewhere: Callable[[list[str]], set[str]] | None = None,
     out_of_time: Callable[[], bool] = lambda: False,
+    settled: bool = True,
 ) -> tuple[list[Weakening], list[str]]:
     """(what got weaker, paths that could not be read) between two versions of the changed files.
 
     `before` and `after` map a path to its content; a path in only one of them was added or deleted. `elsewhere` gets the
     names of tests that look removed and returns those still found in the repository's code. Once `out_of_time()` is true the
-    files that are left count as unreadable."""
+    files that are left count as unreadable. `settled=False` (more edits are coming) leaves out
+    removed tests and dropped assertions, since a test being moved looks deleted halfway, and the work for them."""
     unreadable: list[str] = []
     old: dict[str, FileFacts] = {}
     new: dict[str, FileFacts] = {}
@@ -495,17 +573,36 @@ def compare(
         old[path], new[path] = first, second
 
     found: list[Weakening] = []
-    present = {case.title for facts in new.values() for case in facts.tests.values()}
     known = {(path, name) for path, facts in old.items() for name in facts.tests}
-    came = [case for path, facts in new.items() for name, case in facts.tests.items() if (path, name) not in known]
-    tries = [_MAX_BODY_PAIRS]
+    came = [(path, case) for path, facts in new.items() for name, case in facts.tests.items() if (path, name) not in known]
+    by_title: dict[str, tuple[str, TestCase]] = {}
+    for path, case in came:
+        by_title.setdefault(case.title, (path, case))
+    present = {case.title for facts in new.values() for case in facts.tests.values()}
+    tries = _MAX_BODY_PAIRS
     missing: dict[str, list[TestCase]] = {}
-    if not any(is_test(path) for path in unreadable):  # an unread test file may hold the moved test
-        for path, facts in old.items():
-            missing[path] = [
-                case for case in facts.tests.values()
-                if not case.skipped and case.title not in present and not _much_the_same(case, came, tries)
-            ]  # fmt: skip
+    moved: dict[str, list[tuple[TestCase, TestCase]]] = {}  # new path -> (before, after)
+    # An unread file that may hold tests (Rust keeps them in any file) may hold the moved one.
+    may_hide = any(is_test(path) or path.endswith(".rs") for path in unreadable)
+    for path, facts in old.items():
+        for name, case in facts.tests.items():
+            if case.skipped or name in new[path].tests:
+                continue
+            place = by_title.get(case.title)
+            if place is None and case.title not in present and settled:
+                for candidate in came:
+                    if tries <= 0 or out_of_time():
+                        break  # not compared with every new test, so not called removed
+                    tries -= 1
+                    if _much_the_same(case, candidate[1]):
+                        place = candidate
+                        break
+                else:
+                    missing.setdefault(path, []).append(case)
+            if place is not None:
+                moved.setdefault(place[0], []).append((case, place[1]))
+    if may_hide:
+        missing = {}
     titles = sorted({case.title for cases in missing.values() for case in cases})
     still_there = elsewhere(titles) if titles and elsewhere is not None else set()
     for path in old:
@@ -515,7 +612,8 @@ def compare(
             noun = "test" if len(gone) == 1 else "tests"
             found.append(Weakening("removed", f"{len(gone)} {noun} removed: {_names(gone)}.", path, tuple(gone)))
         both = [(case, second.tests[name]) for name, case in first.tests.items() if name in second.tests]
-        skipped = [now.name for was, now in both if now.skipped and not was.skipped]
+        pairs = [*both, *moved.get(path, ())]
+        skipped = list(dict.fromkeys(now.name for was, now in pairs if now.skipped and not was.skipped))
         if skipped:
             noun = "test that ran is" if len(skipped) == 1 else "tests that ran are"
             found.append(Weakening("skipped", f"{len(skipped)} {noun} now skipped: {_names(skipped)}.", path, tuple(skipped)))
@@ -523,7 +621,7 @@ def compare(
             found.append(Weakening("only", "`.only` was added, so the other tests in this file do not run.", path))
         total_before = sum(c.asserts for c in first.tests.values())
         total_after = sum(c.asserts for c in second.tests.values())
-        if total_after < total_before:
+        if settled and total_after < total_before:
             fewer = [
                 (was, now) for was, now in both
                 if now.asserts < was.asserts and now.spread <= was.spread and not now.skipped
@@ -538,10 +636,8 @@ def compare(
         if second.allowed_to_fail > first.allowed_to_fail and path in before:
             more = second.allowed_to_fail - first.allowed_to_fail
             found.append(Weakening("ci", f"{more} more command(s) or step(s) are allowed to fail.", path))
-        if len(first.minimums) == len(second.minimums):
-            for was, now in zip(first.minimums, second.minimums):
-                if now < was:
-                    found.append(Weakening("minimum", f"coverage minimum lowered from {was:g} to {now:g}.", path))
+        for was, now in _lowered(first.minimums, second.minimums):
+            found.append(Weakening("minimum", f"coverage minimum lowered from {was:g} to {now:g}.", path))
     silenced_before: Counter = Counter()
     silenced_after: Counter = Counter()
     for path in old:
@@ -558,7 +654,6 @@ def compare(
 
 
 OUT_OF_TIME = "time budget reached; weakened-test check skipped"
-UNSETTLED = frozenset({"removed", "assertions"})  # in the middle of an edit a moved test looks deleted
 
 
 def check_change(
@@ -586,6 +681,7 @@ def check_change(
         target = repo / path
         try:
             if target.is_symlink() or not target.is_file():
+                after[path] = b"\0"  # not followed, so not read; a test behind it may still run
                 continue
             with target.open("rb") as handle:
                 after[path] = handle.read(MAX_FILE_BYTES + 1)
@@ -593,21 +689,22 @@ def check_change(
             after[path] = b"\0"  # there but unreadable: never "every test in it was removed"
     if budget.spent():
         return [], [OUT_OF_TIME]
-    from aletheore.tests_for import _is_test_path
+    from aletheore.tests_for import collected_test_rule
 
+    is_test = collected_test_rule(repo)
     found, unreadable = compare(
-        {name.split(":", 1)[1]: content for name, content in before.items()}, after, _is_test_path,
-        lambda names: find_names(repo, names, budget=budget), budget.spent,
+        {name.split(":", 1)[1]: content for name, content in before.items()}, after, is_test,
+        lambda names: find_names(repo, names, budget=budget), budget.spent, settled,
     )  # fmt: skip
     if skipped:  # a test may have moved to a file that was not read
         found = [f for f in found if f.kind != "removed"]
-    tests_unread = [p for p in unreadable if _is_test_path(p)]
+    tests_unread = [p for p in unreadable if is_test(p) or p.endswith(".rs")]
     if budget.spent():
         skipped.append("time budget reached; weakened-test check may be incomplete")
     elif tests_unread:
         skipped.append(f"{len(tests_unread)} test file(s) could not be read, so removed tests were not checked")
-    if not settled:
-        found = [f for f in found if f.kind not in UNSETTLED]
+    if others := len(unreadable) - len(tests_unread):
+        skipped.append(f"{others} other file(s) could not be read, so silenced checks and settings in them were not checked")
     return found, skipped
 
 

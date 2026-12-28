@@ -25,7 +25,7 @@ os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 def commits(repo: Path, count: int):
     log = subprocess.run(
-        ["git", "-C", str(repo), "log", "--no-merges", "--no-renames", "--name-status", "-z", f"-{count}", "--format=%x01%H%x02%s%x02"],
+        ["git", "-C", str(repo), "log", "--no-merges", "--no-renames", "--name-status", "-z", f"-{count}", "--format=%x01%H%x02%f%x02"],
         capture_output=True, check=True,
     ).stdout.decode("utf-8", "replace")  # fmt: skip
     for chunk in log.split("\x01")[1:]:

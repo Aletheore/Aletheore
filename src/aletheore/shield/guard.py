@@ -24,7 +24,7 @@ MIN_LOOKUP_S = 0.25  # below this much remaining budget a lookup is not started
 MAX_LOOKUPS = 10
 NEW_PACKAGE_DAYS = 30
 _REGISTRY_LABEL = {"PyPI": "PyPI", "npm": "npm"}
-_CHECK_ORDER = ("weakened", "dependencies", "affected", "signatures", "risks")
+_CHECK_ORDER = ("dependencies", "weakened", "affected", "signatures", "risks")
 _SKIPPED_REASONS_SHOWN = 2
 _clock = time.monotonic
 LINE_CAP = 200
@@ -224,7 +224,7 @@ def run_guard(
                 )
         except Exception as exc:  # noqa: BLE001
             evidence_skipped = [f"evidence check failed ({type(exc).__name__})"]
-        # Last of the local checks in time, first in the report: it must not cost the others their share.
+        # Last of the local checks: it must not cost the others their share of the time.
         weakened_findings: list[Finding] = []
         weakened_skipped: list[str] = []
         try:
@@ -244,7 +244,7 @@ def run_guard(
                 dependency_findings = _dependency_findings(refs, enabled, budget.deadline, opener, dependency_skipped)
             except Exception as exc:  # noqa: BLE001
                 dependency_skipped.append(f"dependency check failed ({type(exc).__name__})")
-        findings.extend(weakened_findings + dependency_findings + list(evidence_findings))
+        findings.extend(dependency_findings + weakened_findings + list(evidence_findings))
         dependency_skipped.extend(weakened_skipped)
         not_checked.extend(dependency_skipped + list(evidence_skipped))
     findings = [
