@@ -521,33 +521,46 @@ def _lines(body: str) -> Counter:
     return Counter(line.strip() for line in body.splitlines() if line.strip())
 
 
+def _share_lines(gone: TestCase, candidate: TestCase) -> bool:
+    """Whether 60% of the lines of both are the same, in any order. Takes time in proportion to the length."""
+    old, new = _lines(gone.body), _lines(candidate.body)
+    shared = sum(min(count, new[line]) for line, count in old.items() if line in new)
+    return 2 * shared >= _SAME_BODY * (old.total() + new.total())
+
+
 def _much_the_same(gone: TestCase, candidate: TestCase) -> bool:
-    """A renamed test: 60% of the lines of both are shared, in any order, or its name is near-identical and so is half
-    of its text. Counting lines takes time in proportion to the length, whatever the text; only the check of a
-    near-identical name compares characters, and it reads just the start."""
+    """A renamed test: most lines are shared, or its name is near-identical and so is half of its text. Only the second
+    check compares characters, and it reads just the start."""
     import difflib
 
     def alike(old: str, new: str, least: float) -> bool:
         matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
         return matcher.real_quick_ratio() >= least and matcher.quick_ratio() >= least and matcher.ratio() >= least
 
-    old, new = _lines(gone.body), _lines(candidate.body)
-    shared = sum(min(count, new[line]) for line, count in old.items() if line in new)
-    if 2 * shared >= _SAME_BODY * (old.total() + new.total()):
+    if _share_lines(gone, candidate):
         return True
     if not alike(gone.title[:_NAME_CHARS], candidate.title[:_NAME_CHARS], _SAME_NAME):
         return False
     return alike(gone.body.strip()[:_BODY_CHARS], candidate.body.strip()[:_BODY_CHARS], _SAME_TEXT)
 
 
-def _same_title(gone: TestCase, candidates: list[tuple[str, TestCase]]) -> tuple[str, TestCase] | None:
-    """Where a test went, among the new tests of its name: the one in the same class, else the one with much the same
-    body. When neither tells, one that still runs, so that a skip is not reported for the wrong test."""
-    for matches in (lambda c: c.name == gone.name, lambda c: _much_the_same(gone, c), lambda c: not c.skipped):
-        fitting = [entry for entry in candidates if matches(entry[1])]
-        if fitting:
-            return min(fitting, key=lambda entry: (not _much_the_same(gone, entry[1]), entry[1].skipped))
-    return candidates[0] if candidates else None
+def _same_title(
+    gone: TestCase, candidates: list[tuple[str, TestCase]], out_of_time: Callable[[], bool]
+) -> tuple[str, TestCase] | None:
+    """Where a test went, among the new tests of its name: the one in the same class, else the one that shares most of
+    its lines. When neither tells, one that still runs, so that a skip is not reported for the wrong test. None when
+    there is no such test, or no time to tell which; the name alone already keeps it from being called removed."""
+    if len(candidates) < 2:
+        return candidates[0] if candidates else None
+    best = None
+    for entry in candidates:
+        if out_of_time():
+            return None
+        case = entry[1]
+        rank = (case.name == gone.name, _share_lines(gone, case), not case.skipped)
+        if best is None or rank > best[0]:
+            best = (rank, entry)
+    return best[1]
 
 
 def compare(
@@ -597,7 +610,7 @@ def compare(
         for name, case in facts.tests.items():
             if case.skipped or name in new[path].tests:
                 continue
-            place = _same_title(case, by_title.get(case.title, []))
+            place = _same_title(case, by_title.get(case.title, []), out_of_time)
             if place is None and case.title not in present and settled:
                 for candidate in came:
                     if tries <= 0 or out_of_time():

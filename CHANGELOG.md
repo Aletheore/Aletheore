@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: Shield reports when a change weakens the checks that judge it: tests removed or now always skipped, `.only`, tests with fewer assertions, new comments that silence a type checker, linter or coverage tool, CI steps allowed to fail and a lower coverage minimum. It covers ten languages, needs no scan and calls no model. See `benchmarks/weakened-checks/`.
+- Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
 
 - Added: `aletheore baseline -- <test command>` says which failing tests a change caused, which already failed and which are new. It runs the command here and on the base commit in a temporary worktree, with dependency folders linked in. It keeps both full outputs, and says when it does not know. Shield tells the agent about it once per session.
 

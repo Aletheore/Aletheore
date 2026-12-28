@@ -50,8 +50,12 @@ def test_rule(repo: Path, sha: str, paths: list[str]):
             parts = (match["package"] or "").split("/")
             folders.update("/".join(parts[:n]) + "/" for n in range(1, len(parts) + 1) if parts[0])
     names = [folder + name for folder in sorted(folders) for name in ("package.json", *_CONFIG_FILES)]
+    found = cat_file_batch(repo, [f"{sha}:{n}" for n in names], timeout=60)
+    if found is None:  # git did not answer: not the same as a commit without these files
+        yield None
+        return
     with tempfile.TemporaryDirectory() as folder:
-        for name, content in (cat_file_batch(repo, [f"{sha}:{n}" for n in names], timeout=60) or {}).items():
+        for name, content in found.items():
             target = Path(folder, name.split(":", 1)[1])
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
@@ -82,8 +86,11 @@ def main() -> None:
             if old is None or new is None or set(old) != set(want_old) or set(new) != set(want_new):
                 unavailable += 1  # a missing object would read as a removed or added file
                 continue
-            checked += 1
             with test_rule(repo, sha, [p for _, p in paths]) as is_test:
+                if is_test is None:
+                    unavailable += 1
+                    continue
+                checked += 1
                 started = time.perf_counter()
                 found, unread = weakened.compare(
                     {k.split(":", 1)[1]: v for k, v in old.items()}, {k.split(":", 1)[1]: v for k, v in new.items()}, is_test,
