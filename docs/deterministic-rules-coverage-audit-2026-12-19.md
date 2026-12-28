@@ -9314,3 +9314,19 @@ Replayed the cached Miren Runtime GHSA-8fh7-7q4q-cq52 snapshot (`a5f06de1c623adb
 - The native Go graph now proves a lexical containment guard that checks the exact filepath.Rel result for both `..` and a parent-relative prefix formed with the imported standard-library strings and os.PathSeparator APIs. The proof is accepted only after EvalSymlinks on the trusted root and candidate, successful error checks, a terminating rejection branch, and no invalidating overwrite before the sink. The existing filepath.IsLocal proof remains supported.
 - Go path-flow regressions cover both Boolean operand orders, standard-library aliases, a shadowed strings name, equality-only rejection, a Unix-only separator literal, missing symlink resolution, and prior overwrite/error controls. The focused Go path test selection passed 31 tests; Ruff and git diff --check passed.
 - The proof remains lexical and bounded. It does not establish filesystem immutability between the check and sink or recognize arbitrary custom containment helpers.
+
+
+### Remove the remaining 1 MB native source-facts cutoff (2026-12-28)
+
+The native function-facts index no longer drops ordinary source files above
+1,000,000 bytes. This closes a gap left after the shared source reader and
+Semgrep target-size limit were made uncapped: large source files now contribute
+their functions and calls to Aletheore's route and call graph. The existing
+minified-file classifier and parser work budgets still apply, and notebooks
+retain their separate structured-document limit.
+
+A regression indexes a source file larger than 1 MB and finds a function and
+call placed after the former cutoff. A second regression exercises a PHP source
+file larger than 1 MB through the embedded-script discovery path. Both focused
+regressions passed. The repository's pytest outer timeout remains disabled in
+`src/pyproject.toml`; test-specific workload checks remain in place.
