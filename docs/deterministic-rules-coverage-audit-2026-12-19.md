@@ -9252,3 +9252,16 @@ dynamic imports used by manifest-declared CLI binaries. Computed dispatch and
 reassigned bindings remain unknown. The result is package-call reachability
 evidence and does not identify an advisory-vulnerable symbol. SCA reachability
 and advisory suites passed (**383 tests**); Ruff and `git diff --check` passed.
+
+### PyZMQ object receive in Python unsafe-deserialization rule (2026-12-28)
+
+The Python unsafe-deserialization rule now recognizes `recv_pyobj()`, which
+uses pickle to reconstruct the received object, including awaited calls and
+indexed receiver expressions. `recv_json()` and raw `recv()` remain quiet
+controls. On the cached affected LMDeploy snapshot for GHSA-2vh9-42vm-xmv2,
+the exact rule replay changed from zero to one finding at
+`engine_conn.py:79`, with no errors or skipped rules. This remains a
+MEDIUM-confidence dangerous-API finding; the scan alone does not prove that a
+matching socket is reachable from an attacker. The replay and limitations are
+recorded in
+`benchmarks/deterministic-sast-corpora/SEC_BENCH_LMDEPLOY_GHSA_2026-12-28.md`.
