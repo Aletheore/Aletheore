@@ -9286,3 +9286,10 @@ unsafely. Full scope and limitations:
 A native tree-sitter Go check now reports a same-function TLS config when it installs a client CA pool, selects `RequestClientCert` or `RequireAnyClientCert`, and sets `VerifyConnection` to a callback that returns `nil`. It resolves import aliases for `crypto/tls` and runs through the per-file native cache. The candidate remains LOW/INFO because the scanner does not establish route reachability or authentication impact.
 
 Replayed the cached Miren Runtime GHSA-8fh7-7q4q-cq52 snapshot (`a5f06de1c623adb1a13a49640e3c4f7c425e82dc`): one candidate at `pkg/rpc/state.go:401`, where `LocalOnlyAuthenticator` accepts the first peer certificate as an identity; zero skipped files. Four focused tests passed, including verified, selective, missing-CA, incomplete, and config-replacement controls. The cached replay still found exactly the expected candidate after receiver reset tracking. Evidence and bounded limitations: `benchmarks/deterministic-sast-corpora/SEC_BENCH_MIREN_GHSA_8FH7_7Q4Q_CQ52_2026-12-28.md`.
+
+
+### AnyIO DNS and TLS IDNA mismatch
+
+- Added a native Python AST check that links a project-local `idna.encode(..., uts46=True)` resolver call to the same hostname reaching a TLS wrapper's raw `server_hostname` argument. A TLS wrapper that normalizes through `idna2008_resolve` before `wrap_bio` stays quiet.
+- Replayed the cached affected AnyIO snapshot for GHSA-82r6-8w77-94w6: one LOW/INFO CWE-297 candidate at `src/anyio/_core/_sockets.py:262`, linked to the UTS46 resolver at line 653; zero skipped files. The complete scanner took 0.85 seconds on Aletheore's full checkout and returned zero findings and zero skips.
+- The focused native TLS, Go TLS/XML, and orchestrator suites passed **87 tests**; Ruff, Python compilation, and `git diff --check` passed. This candidate does not prove a non-ASCII input, attacker control, or DNS redirection. Full boundaries: `benchmarks/deterministic-sast-corpora/SEC_BENCH_ANYIO_GHSA_82R6_8W77_94W6_2026-12-28.md`.
