@@ -195,3 +195,12 @@ def test_is_demoted_path_still_matches_examples_and_docs():
 def test_is_demoted_path_does_not_flag_ordinary_source():
     assert not is_demoted_path("src/AutoMapper/Mapper.cs")
     assert not is_demoted_path("auth/login.py")
+
+
+def test_build_cluster_briefs_handles_null_symbols():
+    evidence = {
+        "repository": {"modules": [{"path": "app.py", "language": "python", "symbols": None}]},
+        "architecture": {"clusters": [{"id": 0, "modules": ["app.py"]}]},
+    }
+    briefs = build_cluster_briefs(evidence)
+    assert briefs[0]["files"][0]["key_symbols"] == []
