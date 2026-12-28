@@ -184,7 +184,7 @@ class Dispatcher:
     def _ts(self, iso: str) -> float:
         try:
             return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, AttributeError, TypeError):
             return 0.0
 
     def _within_limit(self, ask, events) -> bool:
@@ -303,7 +303,7 @@ class Dispatcher:
             return False
         try:
             last = datetime.fromisoformat(mine[-1].created_at.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, AttributeError, TypeError):
             return False
         return self.clock() - last > DEBATE_QUIET_S
 
@@ -365,7 +365,7 @@ def asks_in_window(events, participant: str, now: float, window_s: float = ASK_W
         if e.type is EventType.QUESTION and e.body.get("kind") == "ask" and e.sender_participant == participant:
             try:
                 ts = datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
-            except ValueError:
+            except (ValueError, AttributeError, TypeError):
                 continue
             if 0 <= now - ts < window_s:
                 count += 1
