@@ -212,3 +212,49 @@ def test_deno_and_bun_lookalikes_writes_and_dynamic_names_are_not_reported(tmp_p
     result = detect_env_reads(tmp_path)
     assert result["reads"] == []
     assert not result["read_coverage"]["skipped_files"]
+
+
+def test_reads_split_across_lines_or_spaced_are_reported(tmp_path):
+    (tmp_path / "app.ts").write_text(
+        'function run() {\n'
+        ' const a = Deno.env\n'
+        '   .get("DENO_WRAPPED");\n'
+        ' const b = Deno.env.get ("DENO_SPACED");\n'
+        ' const c = Bun.env\n'
+        '   .BUN_WRAPPED;\n'
+        ' const d = process.env\n'
+        '   .NODE_WRAPPED;\n'
+        ' const e = Bun . env [ "BUN_SPACED" ];\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [
+        (2, "DENO_WRAPPED"), (4, "DENO_SPACED"), (5, "BUN_WRAPPED"), (7, "NODE_WRAPPED"), (9, "BUN_SPACED")]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_deleted_wrapped_and_destructured_targets_are_not_reads(tmp_path):
+    (tmp_path / "app.ts").write_text(
+        'function run() {\n'
+        ' delete Bun.env.GONE;\n'
+        ' delete Bun.env["GONE"];\n'
+        ' delete process.env.GONE;\n'
+        ' (Bun.env.WRITE) = "secret";\n'
+        ' Bun.env.WRITE! = "secret";\n'
+        ' (Bun.env.WRITE as string) = "secret";\n'
+        ' (process.env.WRITE) = "secret";\n'
+        ' [Bun.env.WRITE, ...Bun.env.WRITE] = values;\n'
+        ' ({ x: Bun.env["WRITE"] } = values);\n'
+        ' for (Bun.env.WRITE of values) {}\n'
+        ' [Bun.env.WRITE = Bun.env.FALLBACK] = values;\n'
+        ' ({ [Bun.env.KEY]: x } = values);\n'
+        ' x = (Bun.env.RIGHT);\n'
+        ' y = typeof Bun.env.TYPEOF;\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [
+        (12, "FALLBACK"), (13, "KEY"), (14, "RIGHT"), (15, "TYPEOF")]
+    assert "secret" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
