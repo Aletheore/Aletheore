@@ -24,3 +24,12 @@ across 264 selected files. An explicit scan of the two large JavaScript assets
 with all 109 generic rules completed in 5.67 seconds, reported 18 findings,
 and had zero errors. Explicit asset targets ensure this replay includes the
 minified files even if repository ignore rules would otherwise omit them.
+
+The combined Go and generic catalog (149 rules) completed against the same
+repository in 83.67 seconds with 128 findings. The broad pass initially
+reported three taint fixpoint timeouts (`go-archive-path-traversal`,
+`path-traversal-go-hint`, and `ssrf-go-hint`); the scanner's production
+file-level and isolated rule/file retries recovered all three, leaving zero
+timeout or other error records. The same rules finish quickly on their exact
+target files when run alone, which confirms that the visible errors are
+catalog-contention cases and that the existing retry path resolves them.
