@@ -152,3 +152,16 @@ def test_build_overview_diagram_excludes_ambiguous_cross_cluster_edges():
     evidence["repository"]["modules"][0]["import_confidence"] = {"db/session.py": "ambiguous"}
     diagram = build_overview_diagram(evidence)
     assert "C0 --> C1" not in diagram
+
+
+def test_diagrams_handle_null_modules_and_imports():
+    evidence = {
+        "repository": {
+            "modules": [{"path": "a.py", "imports": None}],
+            "dependency_graph": {"edges": []},
+        },
+        "architecture": {"clusters": [{"id": 0, "modules": None}]},
+    }
+    assert build_overview_diagram(evidence) == 'flowchart TD\n    C0["Cluster 0"]'
+    cluster = {"id": 1, "modules": ["a.py"]}
+    assert build_subsystem_diagram(evidence, cluster) == 'flowchart TD\n    N0["a.py"]'
