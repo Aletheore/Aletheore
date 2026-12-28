@@ -4059,7 +4059,7 @@ def _stdin_is_tty() -> bool:
 @app.command(
     name="runtime-error",
     help=(
-        "resolve a stack trace (Python, Node, Java or Go) to the functions it names in this repo, "
+        "resolve a stack trace (Python, Node, Java, Go or .NET) to the functions it names in this repo, "
         "e.g. pytest 2>&1 | aletheore runtime-error"
     ),
 )

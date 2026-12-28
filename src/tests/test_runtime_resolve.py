@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.runtime_resolve import resolve_frames
 
 
@@ -113,3 +115,106 @@ def test_resolve_runtime_error_none_when_no_frames():
     from aletheore.runtime_resolve import resolve_runtime_error
 
     assert resolve_runtime_error(_evidence(), "no trace here") is None
+
+
+def test_dotnet_method_that_moved_is_found_by_name_and_a_constructor_keeps_its_line():
+    from aletheore.runtime_resolve import resolve_runtime_error
+
+    module = {"path": "src/App/Service.cs", "symbols": {
+        "functions": [{"name": "Service", "start_line": 7, "end_line": 11}, {"name": "Run", "start_line": 20, "end_line": 24}],
+        "classes": [{"name": "Service", "start_line": 3, "end_line": 25}],
+    }}
+    text = (
+        "System.Exception: x\n   at App.Service.Run(String x) in C:\\build\\src\\App\\Service.cs:line 9\n"
+        "   at App.Service..ctor(Int32 n) in C:\\build\\src\\App\\Service.cs:line 8\n"
+    )
+
+    result = resolve_runtime_error({"repository": {"modules": [module]}}, text)
+
+    assert [(e["resolution"]["symbol"], e["resolution"]["line"], e["resolution"]["confidence"]) for e in result["frames"]] == [
+        ("Service", 8, "exact"), ("Run", 20, "inferred"),
+    ]
+
+
+def test_dotnet_method_name_that_disagrees_with_the_line_is_weak_unless_the_compiler_made_it(tmp_path):
+    from aletheore.runtime_resolve import resolve_runtime_error
+
+    source = ["class Service", "{", "    public string Name", "    {", "        get { return _x.Name; }", "    }", "    void Stop()", "    {", "    }", "}"]
+    (tmp_path / "Service.cs").write_text("\n".join(source), encoding="utf-8")
+    module = {"path": "Service.cs", "symbols": {
+        "functions": [{"name": "Stop", "start_line": 7, "end_line": 9}], "classes": [{"name": "Service", "start_line": 1, "end_line": 10}],
+    }}
+    evidence = {"repo_path": str(tmp_path), "repository": {"modules": [module]}}
+    text = (
+        "System.Exception: x\n   at Service.get_Name() in /b/Service.cs:line 5\n   at Service.Gone() in /b/Service.cs:line 8\n"
+        "   at Service.<>c.<Gone>b__0_0() in /b/Service.cs:line 8\n"
+        "   at Service.<>c.<<Gone>b__1_0>d.MoveNext() in /b/Service.cs:line 8\n   at Service.MoveNext() in /b/Service.cs:line 8\n"
+        "   at Service.LambdaHandler() in /b/Service.cs:line 8\n"
+    )
+
+    named_lambda, move_next, in_async_lambda, in_lambda, gone, getter = [e["resolution"] for e in resolve_runtime_error(evidence, text)["frames"]]
+
+    for changed in (gone, in_lambda, in_async_lambda, move_next, named_lambda):
+        assert (changed["confidence"], changed["symbol"]) == ("weak", None)
+    assert (getter["confidence"], getter["line"], getter["suggestion"]) == ("inferred", 5, None)
+
+
+@pytest.mark.parametrize(("function", "line", "expected"), [
+    ("App.Service.get_Value", 21, (None, "weak")),
+    ("App.Service.op_Addition", 21, (None, "weak")),
+    ("App.Service.Finalize", 21, (None, "weak")),
+    ("App.Service..ctor", 21, (None, "weak")),
+    ("App.Service.<Run>g__Local|0_1", 21, (None, "weak")),
+    ("App.Service.<>c.<.ctor>b__0_0", 21, (None, "weak")),
+    ("App.Service.<get_Value>b__1_0", 21, (None, "weak")),
+    ("App.Service.<.ctor>g__Local|0_0", 21, (None, "weak")),
+    ("App.Service.<Run>g__Local|0_0[T]", 21, (None, "weak")),
+    ("App.Service.<App.IJob.Run>b__0_0", 21, (None, "weak")),
+    ("Program.<Main>$", 21, (None, "weak")),
+    ("Program.<<Main>$>g__Local|0_0", 21, (None, "weak")),
+    ("Program.<>c.<<Main>$>b__0_0", 21, (None, "weak")),
+    ("Program.<<Main>$>g__Stop|0_0", 21, (None, "weak")),
+    ("Program.<Main>$", 15, (None, "inferred")),
+    ("App.Service.<App.IJob.Stop>b__0_0", 21, ("Stop", "exact")),
+    ("App.Service..ctor", 8, ("Service", "exact")),
+    ("App.Service`1.<>c__DisplayClass0_0.<.ctor>b__0", 8, ("Service", "exact")),
+    ("App.Outer+Service`1..cctor", 8, ("Service", "exact")),
+    ("App.Service.<Stop>g__Local|0_1", 21, ("Stop", "exact")),
+    ("App.Service.get_Value", 15, (None, "inferred")),
+    ("App.Service.get_total", 31, ("get_total", "exact")),
+])
+def test_dotnet_name_that_is_not_checked_is_never_exact_in_another_function(function, line, expected):
+    module = {"path": "Service.cs", "symbols": {"classes": [{"name": "Service", "start_line": 3, "end_line": 25}], "functions": [
+        {"name": "Service", "start_line": 7, "end_line": 11}, {"name": "Stop", "start_line": 20, "end_line": 24},
+        {"name": "get_total", "start_line": 30, "end_line": 32},
+    ]}}
+
+    [result] = resolve_frames({"repository": {"modules": [module]}}, [_frame("/b/Service.cs", line, function)])
+
+    assert (result["symbol"], result["confidence"], result["line"]) == (*expected, line)
+
+
+def test_dotnet_library_frame_is_resolved_when_the_scanned_repository_is_that_library():
+    module = {"path": "src/Extensions.cs", "symbols": {"classes": [], "functions": [{"name": "AddJobs", "start_line": 3, "end_line": 9}]}}
+    evidence = {"repository": {"modules": [module]}}
+    function = "Microsoft.Extensions.DependencyInjection.Extensions.AddJobs"
+
+    [ours, other] = resolve_frames(evidence, [
+        {**_frame(path, 5, function), "in_app": False} for path in ("/_/src/Extensions.cs", "/_/lib/src/Extensions.cs")
+    ])
+
+    assert (ours["symbol"], ours["confidence"], other["confidence"]) == ("AddJobs", "exact", "unavailable")
+
+    module["path"] = "site-packages/jobs.py"
+    [python] = resolve_frames(evidence, [{**_frame("/_/site-packages/jobs.py", 5, "AddJobs"), "in_app": False}])
+    assert python["confidence"] == "unavailable"
+
+
+def test_node_function_named_like_a_csharp_lambda_is_not_relocated():
+    module = {"path": "app.js", "symbols": {"classes": [], "functions": [
+        {"name": "Other", "start_line": 1, "end_line": 5}, {"name": "Run", "start_line": 10, "end_line": 12},
+    ]}}
+
+    [result] = resolve_frames({"repository": {"modules": [module]}}, [_frame("/srv/app.js", 2, "Service.<Run>b__0_0")])
+
+    assert (result["symbol"], result["line"], result["suggestion"]) == ("Other", 2, None)
