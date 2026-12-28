@@ -94,20 +94,20 @@ def _resolves_idna2008(function: _Function) -> bool:
         if not isinstance(node, (ast.Assign, ast.AnnAssign)):
             continue
         value = node.value
-        if value is None:
-            continue
-        encoded_for_parameter = any(
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        target_names = {target.id for target in targets if isinstance(target, ast.Name)}
+        encoded_for_parameter = value is not None and any(
             isinstance(child, ast.Call)
             and _idna2008_encode(child)
             and child.args
             and bool(_canonical_names(child.args[0], aliases) & parameters)
             for child in ast.walk(value)
         )
-        encoded_alias = bool(_canonical_names(value, aliases) & encoded_names)
-        if not encoded_for_parameter and not encoded_alias:
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        encoded_names.update(target.id for target in targets if isinstance(target, ast.Name))
+        encoded_alias = value is not None and bool(_canonical_names(value, aliases) & encoded_names)
+        if encoded_for_parameter or encoded_alias:
+            encoded_names.update(target_names)
+        else:
+            encoded_names.difference_update(target_names)
     for node in nodes:
         if not isinstance(node, ast.Call) or not _call_name(node.func).endswith("getaddrinfo"):
             continue
