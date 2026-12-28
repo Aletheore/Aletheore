@@ -90,9 +90,10 @@ _UNITTEST_RUN = re.compile(r"^([\w.]+ \([\w.<>]+\))(?: \.\.\. ?(.*))?$")
 _TAP_OPEN = re.compile(r"^( *)# Subtest: (.*)$")
 _TAP_TEST = re.compile(r"^( *)(not ok|ok) \d+(?: - (.*))?$")
 _TAP_PLACE = re.compile(r"^ *location: '(.+?):\d+:\d+'$")
+_NODE_PLACE = re.compile(r"^test at .+:\d+:\d+$")
 _NODE_GROUP = re.compile(r"^( *)▶ (.+)$")
 _NODE_TEST = re.compile(r"^( *)([✔✖﹣]) (.+?) \([\d.]+m?s\)(?: # .*)?$")
-_SKIPS = re.compile(r"\b(\d+) (?:skipped|pending|ignored)\b|\bskipped=(\d+)|\bSkipped: +(\d+)|^(?:#|ℹ) skipped (\d+)", re.I)
+_SKIPS = re.compile(r"\b(\d+) (?:skipped|pending|ignored|deselected)\b|\bskipped=(\d+)|\bSkipped: +(\d+)|^(?:#|ℹ) skipped (\d+)", re.I)
 _UNITTEST_COUNT = re.compile(r"^Ran (\d+) tests?\b")
 # A line that shows at least one test ran, passing or not.
 _RAN = re.compile(
@@ -114,11 +115,15 @@ class Results:
     ran: bool = False  # at least one test ran
     skips: int = 0  # the largest number of skipped tests it states
 
+    def shares_name(self, name: str) -> bool:
+        """Whether a test written like this failing one passed. TAP says where a failure is, but not where a pass is."""
+        return name in self.passed or self.unplaced.get(name) in self.passed
+
     def outcome(self, name: str, written: str) -> str:
         """"passed", "failing", "skipped" or "" for a test of another run."""
         if name in self.failing:
             # Named as both: two tests share the name, and which of them failed cannot be told.
-            return "unclear" if name in self.passed else "failing"
+            return "unclear" if self.shares_name(name) else "failing"
         if name in self.passed or written in self.passed:
             return "unclear" if name in self.skipped or written in self.skipped else "passed"
         return "skipped" if name in self.skipped or written in self.skipped else ""
@@ -134,8 +139,9 @@ class _Reader:
         self.go: list[tuple[str, str]] = []  # Go names its package below the tests
         self.binary = self.file = self.started = ""
         self.groups: list[tuple[int, str]] = []  # (indentation, name) of the open groups of node:test
+        self.broken_groups: set[int] = set()  # indentations of those in which a test failed
         self.tap: str | None = None  # a failing test, until the line that says where it is
-        self.node_done = False
+        self.repeated = False  # the next failure of node:test was printed before, with its group
         self.unittest_ran = self.unittest_broken = 0
 
     def _end_go(self, suffix: str) -> None:
@@ -160,14 +166,21 @@ class _Reader:
 
     def _path(self, indent: int, name: str) -> str:
         while self.groups and self.groups[-1][0] >= indent:
-            self.groups.pop()
+            self.broken_groups.discard(self.groups.pop()[0])
         return " > ".join([*(group for _, group in self.groups), name.strip().replace("\\", "/").removeprefix(self.root)])
+
+    def _fails(self, indent: int, name: str) -> str:
+        """The path of a failing test; "" for a group that fails because of a test in it."""
+        because = indent in self.broken_groups
+        path = self._path(indent, name)
+        self.broken_groups.update(i for i, _ in self.groups)
+        return "" if because else path
 
     def _node(self, line: str) -> bool:
         """TAP, and node:test's own format."""
         if found := _TAP_PLACE.match(line):
             self._end_tap(found.group(1))
-        elif found := _TAP_OPEN.match(line) or (None if self.node_done else _NODE_GROUP.match(line)):
+        elif found := _TAP_OPEN.match(line) or _NODE_GROUP.match(line):
             self._end_tap()
             indent, name = len(found.group(1)), found.group(2)
             self._path(indent, name)
@@ -177,22 +190,22 @@ class _Reader:
             name, _, directive = (found.group(3) or "").partition(" # ")
             if not name:
                 return False
-            path = self._path(len(found.group(1)), name)
+            indent = len(found.group(1))
             if directive.upper().startswith(("TODO", "SKIP")):
-                self.results.skipped.add(path)
+                self.results.skipped.add(self._path(indent, name))
             elif found.group(2) == "ok":
-                self.results.passed.add(path)
+                self.results.passed.add(self._path(indent, name))
             else:
-                self.tap = path
-        elif line == "✖ failing tests:":
-            self.node_done = True  # the same failures again, without their groups
+                self.tap = self._fails(indent, name) or None
+        elif _NODE_PLACE.match(line):
+            self.repeated = True
         elif found := _NODE_TEST.match(line):
-            if not self.node_done:
-                path = self._path(len(found.group(1)), found.group(3))
-                if found.group(2) == "✖":
-                    self.failing.setdefault(path)
-                else:
-                    (self.results.passed if found.group(2) == "✔" else self.results.skipped).add(path)
+            indent, name = len(found.group(1)), found.group(3)
+            if found.group(2) != "✖":
+                (self.results.passed if found.group(2) == "✔" else self.results.skipped).add(self._path(indent, name))
+            elif not self.repeated and (path := self._fails(indent, name)):
+                self.failing.setdefault(path)
+            self.repeated = False
         else:
             return False
         return True
@@ -257,12 +270,10 @@ class _Reader:
         self._end_go("")
         self._end_tap()
         results = self.results
-        written = {results.unplaced.get(name, name) for name in self.failing}
-        # A group of node:test fails with its tests, and Jest names each file with a failing test as failed too.
-        parents = {w[:i] for w in written for i in range(len(w)) if w.startswith(" > ", i)}
+        # Jest names each file with a failing test as failed too.
         boxes = [name for name in self.failing if _container(name)]
         full = {box for box in boxes if any(_holds(box, other) for other in self.failing if other != box)}
-        results.failing = [n for n in self.failing if n not in full and results.unplaced.get(n, n) not in parents]
+        results.failing = [n for n in self.failing if n not in full]
         # unittest counts a module it could not import as a test.
         results.ran = results.ran or bool(results.passed) or self.unittest_ran > self.unittest_broken
         return results
@@ -827,7 +838,7 @@ def run_baseline(
     fresh = []
     for name in failing:
         outcome = base_run.results.outcome(name, name)
-        if outcome == "failing" and name not in here.results.passed:
+        if outcome == "failing" and not here.results.shares_name(name):
             result.already.append(name)
         elif outcome in ("failing", "unclear"):
             result.undetermined.append(name)  # two tests of this name, of which one passes

@@ -451,3 +451,28 @@ def test_a_new_set_of_parameters_is_a_new_test(repo):
     git(repo, "commit", "-qm", "n")
     (repo / "tests" / "test_n.py").write_text(text.replace("[1, 2]", "[1, 2, 3]"), encoding="utf-8")
     assert names(baseline.run_baseline(PYTEST, cwd=repo).new_tests) == ["test_n[3]"]
+
+
+def test_two_node_runs_in_one_output():
+    run = "▶ g{0}\n  ✖ t{0} (1ms)\n✖ g{0} (1ms)\nℹ fail 1\n\n✖ failing tests:\n\ntest at {0}.test.js:1:1\n✖ t{0} (1ms)\n  Error\n"
+    assert baseline.read_output(run.format("a") + run.format("b")).failing == ["ga > ta", "gb > tb"]
+
+
+def test_a_title_that_looks_like_a_group_is_not_one():
+    tap = "# Subtest: suite\nnot ok 1 - suite\n# Subtest: suite > child\nnot ok 2 - suite > child\n1..2\n"
+    assert baseline.read_output(tap).failing == ["suite", "suite > child"]
+    assert baseline.read_output("✖ suite (1ms)\n✖ suite > child (1ms)\n").failing == ["suite", "suite > child"]
+    # Even one named like a group whose test fails.
+    assert baseline.read_output("✖ g (1ms)\n▶ g\n  ✖ t (1ms)\n✖ g (1ms)\n").failing == ["g", "g > t"]
+
+
+def test_one_tap_name_twice_in_a_file_is_not_called_old(repo):
+    bad = "not ok {} - same\n  ---\n  location: '/x/a.test.js:{}:1'\n  ...\n"
+    result = _runner(repo, bad.format(1, 1) + "ok 2 - same\n1..2\n", "ok 1 - same\n" + bad.format(2, 2) + "1..2\n")
+    assert not result.already and len(result.undetermined) == 1 and result.exit_code == 3
+
+
+def test_a_deselected_set_of_parameters_is_not_new(repo):
+    (repo / "tests" / "test_n.py").write_text("def test_n(n):\n    pass\n", encoding="utf-8")
+    result = _runner(repo, "PASSED tests/test_n.py::test_n[1]\n1 passed, 1 deselected", "FAILED tests/test_n.py::test_n[2] - x\n1 failed")
+    assert not result.new_tests and names(result.undetermined) == ["test_n[2]"] and result.exit_code == 3
