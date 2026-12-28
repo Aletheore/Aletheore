@@ -2490,7 +2490,9 @@ def check_vulnerabilities(
             "severity": detail.get("severity", []),
             "manifests": manifests_by_pin.get((name, version, ecosystem), ["."]),
         }
-        if ecosystem.casefold() == "go":
+        if ecosystem.casefold() == "npm":
+            finding["npm_affected_symbols"] = _npm_affected_symbols(detail, name)
+        elif ecosystem.casefold() == "go":
             finding["go_affected_imports"] = _go_affected_imports(detail, name)
         elif ecosystem.casefold() == "pypi":
             finding["pypi_affected_imports"] = _pypi_affected_imports(detail, name)
@@ -2499,6 +2501,35 @@ def check_vulnerabilities(
         findings.append(finding)
 
     return {"checked": True, "reason": None, "findings": findings, **_pin_info_fields(pin_info)}
+
+
+def _npm_affected_symbols(detail: dict, package_name: str) -> list[str]:
+    """Return structured affected npm exports for this exact package only."""
+    output: list[str] = []
+    affected = detail.get("affected", []) if isinstance(detail, dict) else []
+    if not isinstance(affected, list):
+        return output
+    for entry in affected:
+        if not isinstance(entry, dict):
+            continue
+        package = entry.get("package")
+        name = package.get("name") if isinstance(package, dict) else None
+        specific = entry.get("ecosystem_specific")
+        if not isinstance(name, str) or name.casefold() != package_name.casefold() or not isinstance(specific, dict):
+            continue
+        values: list[object] = []
+        for key in ("symbols", "functions", "affected_symbols", "affected_functions", "exports"):
+            items = specific.get(key)
+            if isinstance(items, list):
+                values.extend(items)
+        affects = specific.get("affects")
+        if isinstance(affects, dict):
+            for key in ("symbols", "functions", "exports"):
+                items = affects.get(key)
+                if isinstance(items, list):
+                    values.extend(items)
+        output.extend(value.strip() for value in values if isinstance(value, str) and value.strip())
+    return list(dict.fromkeys(output))
 
 
 def _go_affected_imports(detail: dict, package_name: str) -> list[dict]:

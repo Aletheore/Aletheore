@@ -1288,7 +1288,86 @@ def test_npm_package_call_uses_internal_route_call_graph(tmp_path):
     reachability = result["findings"][0]["reachability"]
     assert reachability["status"] == "package_call_reachable"
     assert reachability["calls"] == [{"path": "handler.ts", "line": 2}]
-    assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
+
+
+@pytest.mark.parametrize(("binding", "call", "expected"), [
+    ('import { quote as shellQuote } from "shell-quote";', "shellQuote()", "vulnerable_symbol_reachable"),
+    ('import * as shellQuote from "shell-quote";', "shellQuote.quote()", "vulnerable_symbol_reachable"),
+    ('const { quote: shellQuote } = require("shell-quote");', "shellQuote()", "vulnerable_symbol_reachable"),
+    ('const { quote: shellQuote } = await import("shell-quote");', "shellQuote()", "vulnerable_symbol_reachable"),
+    ('import { parse as shellQuote } from "shell-quote";', "shellQuote()", "no_static_vulnerable_symbol_call"),
+])
+def test_npm_affected_export_reachability_matches_imported_symbol(tmp_path, binding, call, expected):
+    (tmp_path / "handler.js").write_text(
+        f"{binding}\nexport async function handler() {{ return {call}; }}\n",
+        encoding="utf-8",
+    )
+    finding = _npm_finding("shell-quote")
+    finding["npm_affected_symbols"] = ["quote"]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "handler.js", "handler": "handler", "path": "/quote"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == expected, reachability
+    if expected == "vulnerable_symbol_reachable":
+        assert reachability["calls"] == [{"path": "handler.js", "line": 2, "symbol": "quote"}]
+        assert "structured npm affected export" in reachability["basis"]
+    else:
+        assert reachability["basis"] == "no direct call matching a structured npm affected export was found through the package import"
+
+
+def test_npm_affected_export_requires_route_reachable_cross_file_call(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'import { run } from "./helper.js";\nexport function handler() { run(); }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "helper.js").write_text(
+        'import { quote as shellQuote } from "shell-quote";\n'
+        'export function run() { return shellQuote(); }\n',
+        encoding="utf-8",
+    )
+    graph = CallGraph(edges={CallEdge(
+        caller_file="handler.js", caller="handler", line=2,
+        callee_file="helper.js", callee="run", confidence="exact", callee_line=2,
+    )})
+    finding = _npm_finding("shell-quote")
+    finding["npm_affected_symbols"] = ["quote"]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, graph,
+        [{"file": "handler.js", "handler": "handler", "path": "/quote"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "vulnerable_symbol_reachable"
+    assert reachability["calls"] == [{"path": "helper.js", "line": 2, "symbol": "quote"}]
+
+
+def test_npm_affected_export_in_unreachable_helper_is_not_promoted(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'export function handler() { return "safe"; }\n', encoding="utf-8"
+    )
+    (tmp_path / "helper.js").write_text(
+        'import { quote } from "shell-quote";\nexport function dormant() { return quote(); }\n',
+        encoding="utf-8",
+    )
+    finding = _npm_finding("shell-quote")
+    finding["npm_affected_symbols"] = ["quote"]
+    result = {"findings": [finding]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "handler.js", "handler": "handler", "path": "/quote"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "unknown", reachability
+    assert "No uniquely mapped route handler" in reachability["basis"]
 
 
 @pytest.mark.parametrize(("binding", "constructor"), [

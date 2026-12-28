@@ -1,14 +1,14 @@
 """Attach conservative package/symbol reachability evidence to SCA findings.
 
-Go vulnerability records, RustSec advisories, and PyPI OSV records can name
-affected symbols or imports. For those advisories, this module matches direct
-imported calls and uses Aletheore's own call graph to check whether the caller
-is reachable from a supported CLI entry point or mapped route. For npm,
-Cargo advisories without function metadata, Maven, NuGet, Packagist, RubyGems,
-and SwiftPM, it matches direct imported package calls and supported CLI
-entrypoints against Aletheore's route and call graphs. Package-call
-reachability does not establish use of an advisory-vulnerable symbol.
-Reachability never suppresses the package advisory finding.
+Go, RustSec, PyPI, and structured npm advisory records can name affected
+symbols or imports. For those advisories, this module matches direct imported
+calls and uses Aletheore's own call graph to check whether the caller is
+reachable from a supported CLI entry point or mapped route. For npm and Cargo
+advisories without function metadata, Maven, NuGet, Packagist, RubyGems, and
+SwiftPM, it matches direct imported package calls and supported CLI entrypoints
+against Aletheore's route and call graphs. Package-call reachability does not
+establish use of an advisory-vulnerable symbol. Reachability never suppresses
+the package advisory finding.
 """
 
 from __future__ import annotations
@@ -174,6 +174,8 @@ def _js_imported_packages(
             continue
 
         bindings: dict[str, str] = {}
+        imported_symbols: dict[str, str] = {}
+        recognized_package_loader_calls: set[tuple[int, str]] = set()
         deno_aliases = deno_aliases_for(path)
 
         def resolved_package(specifier: str) -> str | None:
@@ -184,16 +186,20 @@ def _js_imported_packages(
                     return package
             return _npm_package_for_specifier(specifier)
 
-        def add_import(specifier_node: Node | None, locals_by_package: list[str]) -> None:
+        def add_import(specifier_node: Node | None, locals_by_package: list[tuple[str, str | None]]) -> None:
             if specifier_node is None:
                 return
             specifier = _text(source, specifier_node).strip("\\\"'")
             package = resolved_package(specifier)
             if package is None:
                 return
-            for local in locals_by_package:
+            for local, symbol in locals_by_package:
                 if local:
                     bindings[local] = package
+                    if symbol:
+                        imported_symbols[local] = symbol
+                    else:
+                        imported_symbols.pop(local, None)
 
         def package_for_specifier(specifier_node: Node | None) -> str | None:
             if specifier_node is None:
@@ -204,20 +210,23 @@ def _js_imported_packages(
         for top in tree.root_node.named_children:
             if top.type == "import_statement":
                 clause = next((child for child in top.named_children if child.type == "import_clause"), None)
-                locals_by_package: list[str] = []
+                locals_by_package: list[tuple[str, str | None]] = []
                 if clause is not None:
                     for child in clause.named_children:
                         if child.type == "identifier":
-                            locals_by_package.append(_text(source, child))
+                            locals_by_package.append((_text(source, child), None))
                         elif child.type == "namespace_import":
-                            locals_by_package.extend(_text(source, item) for item in child.named_children if item.type == "identifier")
+                            locals_by_package.extend(
+                                (_text(source, item), None) for item in child.named_children if item.type == "identifier"
+                            )
                         elif child.type == "named_imports":
                             for item in child.named_children:
                                 if item.type != "import_specifier":
                                     continue
-                                alias = item.child_by_field_name("alias") or item.child_by_field_name("name")
-                                if alias is not None:
-                                    locals_by_package.append(_text(source, alias))
+                                original = item.child_by_field_name("name")
+                                alias = item.child_by_field_name("alias") or original
+                                if original is not None and alias is not None:
+                                    locals_by_package.append((_text(source, alias), _text(source, original)))
                 source_specifier = top.child_by_field_name("source")
                 add_import(source_specifier, locals_by_package)
                 if not locals_by_package:
@@ -236,17 +245,22 @@ def _js_imported_packages(
                     args = value.child_by_field_name("arguments")
                     if function is None or _text(source, function) != "require" or args is None or not args.named_children:
                         continue
+                    package = package_for_specifier(args.named_children[0])
+                    if package is not None and name.type in {"identifier", "object_pattern"}:
+                        recognized_package_loader_calls.add((value.start_byte, package))
                     if name.type == "identifier":
-                        add_import(args.named_children[0], [_text(source, name)])
+                        add_import(args.named_children[0], [(_text(source, name), None)])
                     elif name.type == "object_pattern":
-                        locals_by_package = []
+                        locals_by_package: list[tuple[str, str | None]] = []
                         for item in name.named_children:
                             if item.type == "shorthand_property_identifier_pattern":
-                                locals_by_package.append(_text(source, item))
+                                symbol = _text(source, item)
+                                locals_by_package.append((symbol, symbol))
                             elif item.type == "pair_pattern":
                                 value_node = item.child_by_field_name("value")
-                                if value_node is not None and value_node.type == "identifier":
-                                    locals_by_package.append(_text(source, value_node))
+                                key_node = item.child_by_field_name("key")
+                                if value_node is not None and value_node.type == "identifier" and key_node is not None:
+                                    locals_by_package.append((_text(source, value_node), _text(source, key_node)))
                         add_import(args.named_children[0], locals_by_package)
 
         def enclosing_function(node: Node) -> tuple[str, Node] | None:
@@ -286,6 +300,7 @@ def _js_imported_packages(
             return False
 
         function_dynamic_bindings: dict[tuple[int, str], tuple[str, int] | None] = {}
+        function_dynamic_symbols: dict[tuple[int, str], str] = {}
         for item in _walk_nodes(tree.root_node):
             if item.type != "variable_declarator":
                 continue
@@ -307,25 +322,32 @@ def _js_imported_packages(
             context = enclosing_function(item)
             if package is None:
                 continue
+            if name.type in {"identifier", "object_pattern"}:
+                recognized_package_loader_calls.add((imported.start_byte, package))
             scope_start = context[1].start_byte if context is not None else -1
-            local_names: list[Node] = []
+            local_names: list[tuple[Node, str | None]] = []
             if name.type == "identifier":
-                local_names.append(name)
+                local_names.append((name, None))
             elif name.type == "object_pattern":
                 for property_node in name.named_children:
                     if property_node.type == "shorthand_property_identifier_pattern":
-                        local_names.append(property_node)
+                        symbol = _text(source, property_node)
+                        local_names.append((property_node, symbol))
                     elif property_node.type == "pair_pattern":
                         local = property_node.child_by_field_name("value")
-                        if local is not None and local.type == "identifier":
-                            local_names.append(local)
-            for local_node in local_names:
+                        exported = property_node.child_by_field_name("key")
+                        if local is not None and local.type == "identifier" and exported is not None:
+                            local_names.append((local, _text(source, exported)))
+            for local_node, symbol in local_names:
                 local = _text(source, local_node)
                 key = (scope_start, local)
                 if key in function_dynamic_bindings:
                     function_dynamic_bindings[key] = None
+                    function_dynamic_symbols.pop(key, None)
                 else:
                     function_dynamic_bindings[key] = (package, local_node.start_byte)
+                    if symbol:
+                        function_dynamic_symbols[key] = symbol
 
         stack = [tree.root_node]
         while stack:
@@ -334,23 +356,32 @@ def _js_imported_packages(
                 function = node.child_by_field_name("function") or node.child_by_field_name("constructor")
                 if function is not None:
                     local = _text(source, function)
+                    imported_member = None
                     args = node.child_by_field_name("arguments")
                     if local in {"import", "require"} and args is not None and args.named_children:
                         unresolved_package = package_for_specifier(args.named_children[0])
-                        if unresolved_package:
+                        if unresolved_package and (node.start_byte, unresolved_package) not in recognized_package_loader_calls:
                             uncertain_packages.add(unresolved_package)
                     if "." in local:
-                        local = local.split(".", 1)[0].strip("() ")
+                        root_local, imported_member = local.split(".", 1)
+                        local = root_local.strip("() ")
                     package = bindings.get(local)
                     context = enclosing_function(node)
                     scope_start = context[1].start_byte if context is not None else -1
                     dynamic_binding = function_dynamic_bindings.get((scope_start, local))
+                    dynamic_binding_scope = scope_start
+                    if dynamic_binding is None and context is not None:
+                        dynamic_binding = function_dynamic_bindings.get((-1, local))
+                        dynamic_binding_scope = -1
+                    imported_symbol = imported_symbols.get(local) or imported_member
                     if dynamic_binding is not None:
                         package, declaration_start = dynamic_binding
-                        if context is None:
+                        imported_symbol = function_dynamic_symbols.get((dynamic_binding_scope, local)) or imported_member
+                        if dynamic_binding_scope == -1:
                             # Top-level bindings are used only for declared CLI
-                            # roots below. Any later reassignment makes their
-                            # package identity uncertain.
+                            # roots below or function calls that close over the
+                            # module binding. Any reassignment makes their package
+                            # identity uncertain.
                             if any(
                                 other.type in {
                                     "assignment_expression", "assignment", "assignment_statement",
@@ -361,7 +392,9 @@ def _js_imported_packages(
                                 for other in _walk_nodes(tree.root_node)
                             ):
                                 package = None
-                        else:
+                            if context is not None and shadowed_in_function(local, context[1]):
+                                package = None
+                        elif context is not None:
                             # The declaration that establishes this binding is
                             # expected; another same-named local or parameter makes
                             # the package identity ambiguous.
@@ -398,15 +431,32 @@ def _js_imported_packages(
                     if package and context and (
                         dynamic_binding_valid or not shadowed_in_function(local, context[1])
                     ):
-                        calls.append({"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package})
+                        call = {"file": relative, "caller": context[0], "line": node.start_point[0] + 1, "package": package}
+                        if imported_symbol:
+                            call["symbol"] = imported_symbol
+                        calls.append(call)
                     elif package and context is None and relative in cli_paths:
                         # A direct package call at module scope in a manifest-declared
                         # executable is an actual CLI root; ordinary module top-level
                         # calls are not promoted merely because their package is used.
                         caller = "<module>"
-                        calls.append({"file": relative, "caller": caller, "line": node.start_point[0] + 1, "package": package})
+                        call = {"file": relative, "caller": caller, "line": node.start_point[0] + 1, "package": package}
+                        if imported_symbol:
+                            call["symbol"] = imported_symbol
+                        calls.append(call)
                         cli_entrypoints.add((relative, caller))
-            elif node.type == "identifier" and _text(source, node) in bindings:
+            elif node.type == "identifier":
+                local_name = _text(source, node)
+                bound_package = bindings.get(local_name)
+                context = enclosing_function(node)
+                scope_start = context[1].start_byte if context is not None else -1
+                dynamic_binding = function_dynamic_bindings.get((scope_start, local_name))
+                if dynamic_binding is None and context is not None:
+                    dynamic_binding = function_dynamic_bindings.get((-1, local_name))
+                if dynamic_binding is not None:
+                    bound_package = dynamic_binding[0]
+                if bound_package is None:
+                    continue
                 current = node.parent
                 declaration = False
                 while current is not None:
@@ -418,8 +468,18 @@ def _js_imported_packages(
                         declaration = name is not None and name.start_byte <= node.start_byte < name.end_byte
                         break
                     current = current.parent
-                if not declaration:
-                    uncertain_packages.add(bindings[_text(source, node)])
+                direct_call = False
+                parent = node.parent
+                if parent is not None and parent.type in {"call_expression", "new_expression"}:
+                    target = parent.child_by_field_name("function") or parent.child_by_field_name("constructor")
+                    direct_call = target is not None and target.id == node.id
+                elif parent is not None and parent.type == "member_expression":
+                    grandparent = parent.parent
+                    if grandparent is not None and grandparent.type in {"call_expression", "new_expression"}:
+                        target = grandparent.child_by_field_name("function") or grandparent.child_by_field_name("constructor")
+                        direct_call = target is not None and target.id == parent.id
+                if not declaration and not direct_call:
+                    uncertain_packages.add(bound_package)
             stack.extend(reversed(node.named_children))
     return calls, skips, uncertain_packages, cli_entrypoints
 
@@ -3122,6 +3182,59 @@ def annotate_sca_reachability(
         if _ecosystem(finding) == "npm":
             package_name = finding.get("package")
             matches = [call for call in npm_calls if call.get("package") == package_name]
+            affected_symbols = finding.get("npm_affected_symbols")
+            if isinstance(affected_symbols, list) and affected_symbols:
+                affected = {value.strip().removesuffix("()") for value in affected_symbols
+                            if isinstance(value, str) and value.strip()}
+                symbol_matches = [
+                    call for call in matches
+                    if isinstance(call.get("symbol"), str)
+                    and any(
+                        call["symbol"] == symbol or call["symbol"].endswith("." + symbol)
+                        for symbol in affected
+                    )
+                ]
+                if symbol_matches and npm_graph_reason is None:
+                    reached_calls = [
+                        call for call in symbol_matches
+                        if (call["file"], call["caller"]) in npm_reachable
+                    ]
+                    if reached_calls:
+                        finding["reachability"] = {
+                            "status": "vulnerable_symbol_reachable",
+                            "basis": "a structured npm affected export is called on an Aletheore route- or verified CLI-entrypoint-reachable path",
+                            "calls": [
+                                {"path": call["file"], "line": call["line"], "symbol": call["symbol"]}
+                                for call in reached_calls[:10]
+                            ],
+                        }
+                    else:
+                        finding["reachability"] = {
+                            "status": "vulnerable_symbol_call_unresolved",
+                            "basis": "a structured npm affected export call was found, but no route or verified CLI-entrypoint graph path was resolved",
+                            "calls": [
+                                {"path": call["file"], "line": call["line"], "symbol": call["symbol"]}
+                                for call in symbol_matches[:10]
+                            ],
+                        }
+                elif matches and any(not isinstance(call.get("symbol"), str) for call in matches):
+                    finding["reachability"] = {
+                        "status": "unknown",
+                        "basis": "npm package use was found but the imported export could not be resolved precisely enough to compare with the advisory's affected symbols",
+                    }
+                elif npm_skips or package_name in npm_uncertain_packages:
+                    finding["reachability"] = {
+                        "status": "unknown",
+                        "basis": "the bounded JavaScript/TypeScript pass skipped files or found indirect npm use, so affected-export absence is inconclusive",
+                    }
+                elif npm_graph_reason is not None:
+                    finding["reachability"] = {"status": "unknown", "basis": npm_graph_reason}
+                else:
+                    finding["reachability"] = {
+                        "status": "no_static_vulnerable_symbol_call",
+                        "basis": "no direct call matching a structured npm affected export was found through the package import",
+                    }
+                continue
             if matches and npm_graph_reason is None:
                 reached_calls = [call for call in matches if (call["file"], call["caller"]) in npm_reachable]
                 if reached_calls:

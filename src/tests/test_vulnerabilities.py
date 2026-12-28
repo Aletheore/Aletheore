@@ -357,6 +357,43 @@ def test_check_vulnerabilities_attaches_pypi_affected_imports(tmp_path, monkeypa
     ]
 
 
+def test_check_vulnerabilities_attaches_exact_npm_affected_symbols(tmp_path, monkeypatch):
+    import aletheore.vulnerabilities as vulnerabilities
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        '{"dependencies":{"shell-quote":"1.10.0"}}', encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        vulnerabilities,
+        "_query_batch",
+        lambda pins, timeout: [{"vulns": [{"id": "GHSA-test"}]}],
+    )
+    monkeypatch.setattr(
+        vulnerabilities,
+        "_fetch_vuln_detail",
+        lambda _advisory_id, _timeout: {
+            "affected": [
+                {
+                    "package": {"name": "another-package", "ecosystem": "npm"},
+                    "ecosystem_specific": {"symbols": ["ignored"]},
+                },
+                {
+                    "package": {"name": "shell-quote", "ecosystem": "npm"},
+                    "ecosystem_specific": {"symbols": ["quote"], "affects": {"functions": ["quote"]}},
+                },
+            ],
+        },
+    )
+
+    result = vulnerabilities.check_vulnerabilities(
+        repo, cache_path=tmp_path / "vulnerability-cache.json"
+    )
+
+    assert result["findings"][0]["npm_affected_symbols"] == ["quote"]
+
+
 def test_parse_cargo_pins_reads_package_tables(tmp_path):
     from aletheore.vulnerabilities import _parse_cargo_pins
 
