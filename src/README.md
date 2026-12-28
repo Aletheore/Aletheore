@@ -493,6 +493,8 @@ Pass `--all-devices` to also revoke every Hallbook personal token on the server 
 this machine's (if revocation fails, the local token is kept so you can retry; if no personal
 token is saved, any managed-audit login is left alone). Use it after losing a device or when you
 want to sign out of every session at once.
+One exception: if the server rejects the saved token itself (HTTP 401), it is removed from this
+machine and nothing is revoked for other devices; log in again and re-run with `--all-devices`.
 
 ### `aletheore status`
 
