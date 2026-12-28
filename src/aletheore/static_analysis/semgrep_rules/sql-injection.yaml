@@ -79,6 +79,7 @@ rules:
       exclude:
         # Browser assets cannot execute server-side database queries and may
         # contain large generated UI code that needlessly stresses taint.
+        - "**/assets/**"
         - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"
