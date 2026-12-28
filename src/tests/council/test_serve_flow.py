@@ -92,9 +92,6 @@ def test_no_tunnel_program_and_no_yes_means_no_slot_is_taken(monkeypatch, tmp_pa
     assert any("not installed" in m for m in out)
 
 
-    # a custom registry URL never inherits the default key: it must bring its own
-
-
 def test_without_a_registry_nothing_is_contacted_or_asked_even_after_an_earlier_yes(tmp_path, monkeypatch):
     host_runtime.Consent(tmp_path).set(True)  # said yes to the retired free tunnel in an earlier release
     monkeypatch.setenv("COUNCIL_HOME", str(tmp_path))
@@ -109,7 +106,8 @@ def test_without_a_registry_nothing_is_contacted_or_asked_even_after_an_earlier_
     assert result.exit_code == 0 and started
     assert "COUNCIL_PUBLIC_ADDRESS" in result.output and "this machine only" in result.output.replace("\n", " ")
     monkeypatch.setenv("COUNCIL_PUBLIC_ADDRESS", "https://room.example")
-    assert "https://room.example" in CliRunner().invoke(cli.app, ["serve"]).output
+    printed = CliRunner().invoke(cli.app, ["serve"]).output.replace("\n", " ")
+    assert "Invitations will carry https://room.example (COUNCIL_PUBLIC_ADDRESS)." in printed
 
 
 def test_a_registry_needs_both_its_address_and_its_key(monkeypatch):
