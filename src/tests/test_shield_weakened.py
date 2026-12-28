@@ -180,7 +180,8 @@ def test_a_test_name_written_in_an_unchanged_file_is_not_called_removed(repo):
 
 HOSTILE = ["=/" * 120_000, "(/[" * 80_000, '"' * 200_000, "'\\" * 100_000, "`" * 99_999, "/*" * 100_000, "it(" * 80_000,
            "it.x" * 60_000, "(" * 200_000, "describe.skip(" * 16_000, "#[test]\n" * 25_000, "@Test\n" * 30_000,
-           "[Fact]\n" * 28_000, " " * 200_000, "\n" * 200_000, "a" * 200_000, "func " * 40_000, "|| " * 60_000]  # fmt: skip
+           "[Fact]\n" * 28_000, " " * 200_000, "\n" * 200_000, "a" * 200_000, "func " * 40_000, "@A(" * 60_000, "@A((a" * 40_000, "@A(((b)" * 30_000, ("@A(" * 300 + "\n") * 200, "@a" * 90_000,
+           "class A\n" * 25_000, "@Disabled\nclass A\n" * 10_000, "@Disabled class A {" * 9_000, ("[a" * 400 + "\n") * 200, "|| " * 60_000]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", ["a.test.ts", "a_test.go", "src/lib.rs", "ATest.java", "ATests.cs", "a_spec.rb", "ATest.php",
@@ -199,3 +200,163 @@ def test_only_the_tests_own_assertions_are_counted():
     go = 'func TestA(t *testing.T) {\n\terr := fmt.Errorf("x")\n\tt.Fatal(err.Error())\n}\n\nfunc helper(t *testing.T) {\n\tassert.Nil(t, nil)\n}\n'
     facts = weakened.read_file("a_test.go", go.encode(), True)
     assert facts.tests["TestA"].asserts == 1
+
+
+# Review findings on the first version, one test each.
+
+
+def test_assertions_of_a_nested_helper_are_not_the_tests():
+    nested = "def test_a():\n    def helper():\n        assert False\n    assert True\n"
+    assert kinds({"tests/test_a.py": nested}, {"tests/test_a.py": "def test_a():\n    assert True\n"}) == []
+
+
+@pytest.mark.parametrize("head", ["if X:\n    pass\nelse:\n", "try:\n    pass\nexcept E:\n", "try:\n    pass\nfinally:\n"])
+def test_tests_defined_in_any_suite_are_seen(head):
+    text = head + "    def test_kept():\n        assert 1\n"
+    assert kinds({"tests/test_a.py": text}, {"tests/test_a.py": "X = 1\n"}) == ["removed"]
+
+
+SAME_LINE = [
+    ("ATest.java", "class ATest {\n  @Test void adds() {\n    assertEquals(1, 1);\n    assertEquals(2, 2);\n  }\n}\n", "@Test void", '@Disabled("x") @Test void'),
+    ("ATests.cs", "class A {\n  [Fact] public void adds()\n  {\n    Assert.Equal(1, 1);\n    Assert.True(true);\n  }\n}\n", "[Fact]", '[Fact(Skip = "x")]'),
+    ("ATests.swift", "@Test\nfunc adds() {\n    #expect(1 == 1)\n    #expect(true)\n}\n", "@Test", '@Test(.disabled("x"))'),
+    ("src/lib.rs", "#[test] fn adds() {\n    assert!(true);\n    assert_eq!(1, 1);\n}\n", "#[test]", "#[test] #[ignore]"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("path, text, old, new", SAME_LINE, ids=[row[0] for row in SAME_LINE])
+def test_annotations_on_the_same_line_or_the_one_above(path, text, old, new):
+    case = weakened.read_file(path, text.encode(), True).tests["adds"]
+    assert (case.asserts, case.skipped) == (2, False)
+    assert kinds({path: text}, {path: text.replace(old, new)}) == ["skipped"]
+
+
+def test_an_annotation_over_several_lines():
+    text = "class A {\n  @ParameterizedTest\n  @CsvSource({\n    \"1, 2\",\n    \"3, 4\"\n  })\n  void adds(int a, int b) {\n    assertTrue(a < b);\n  }\n}\n"
+    assert weakened.read_file("ATest.java", text.encode(), True).tests["adds"].asserts == 1
+
+
+@pytest.mark.parametrize("path, text, mark", [
+    ("ATest.java", "class ATest {\n  @Test\n  void adds() {\n    assertEquals(1, 1);\n  }\n}\n", '@Disabled("x")\n'),
+    ("ATest.kt", "class ATest(val a: Int) {\n  @Test\n  fun adds() {\n    assertEquals(1, 1)\n  }\n}\n", "@Ignore\n"),
+    ("ATests.cs", "class A {\n  [Test]\n  public void adds() {\n    Assert.True(true);\n  }\n}\n", '[Ignore("x")]\n'),
+])  # fmt: skip
+def test_a_skip_on_the_class_skips_its_tests(path, text, mark):
+    assert kinds({path: text}, {path: mark + text}) == ["skipped"]
+    other = text.replace("class A", "class B").replace("adds", "subtracts")
+    found, _ = compare({path: text + other}, {path: mark + text + other})
+    assert found[0].names == ("adds",)  # the class below still runs
+
+
+def test_kotlin_names_in_backticks():
+    one = "class ATest {\n  @Test\n  fun `adds two numbers`() {\n    assertEquals(3, add(1, 2))\n  }\n"
+    two = "  @Test\n  fun `subtracts two numbers`() {\n    val x = 1\n    assertTrue(sub(x, 1) == 0)\n  }\n"
+    found, _ = compare({"ATest.kt": one + two + "}\n"}, {"ATest.kt": one + "}\n"})
+    assert [(f.kind, f.names) for f in found] == [("removed", ("subtracts two numbers",))]
+
+
+@pytest.mark.parametrize("path, test, helper", [
+    ("a.test.ts", 'it("adds", () => {\n  expect(1).toBe(1);\n});\n', "function check() {\n  expect(2).toBe(2);\n}\n"),
+    ("a_spec.rb", 'it "adds" do\n  expect(1).to eq(1)\nend\n', "def check\n  expect(2).to eq(2)\nend\n"),
+])  # fmt: skip
+def test_a_helper_below_a_test_is_not_the_test(path, test, helper):
+    assert weakened.read_file(path, (test + helper).encode(), True).tests["adds"].asserts == 1
+    assert kinds({path: test + helper}, {path: test}) == []
+
+
+def test_a_python_config_file_is_also_python():
+    assert kinds({"noxfile.py": "import nox\n"}, {"noxfile.py": "import nox  # type: ignore\n"}) == ["silenced"]
+
+
+def test_a_different_test_with_a_similar_name_does_not_hide_a_removal():
+    old = "def test_parse_v1():\n    tree = parse('a b c')\n    assert tree.children == ['a', 'b', 'c']\n    assert tree.depth == 1\n"
+    new = "def test_parse_v2():\n    assert True\n"
+    assert kinds({"tests/test_a.py": old}, {"tests/test_a.py": new}) == ["removed"]
+
+
+def test_comparing_long_repetitive_tests_is_quick():
+    import time
+
+    def long(name, line):
+        return f"def {name}():\n" + f"    {line}\n" * 8000
+
+    started = time.monotonic()
+    compare({"tests/test_a.py": long("test_old", "assert True")}, {"tests/test_a.py": long("test_new", "assert True")})
+    compare({"tests/test_a.py": long("test_old", "assert True")}, {"tests/test_a.py": long("test_new", "assert 1 ")})
+    assert time.monotonic() - started < 3
+
+
+def test_no_removal_is_claimed_when_time_ran_out_while_matching():
+    # The two files are read; then the time is up before the first pair of tests is compared.
+    answers = iter([False])
+    found, _ = weakened.compare(
+        {"tests/test_a.py": PY.encode()}, {"tests/test_a.py": b"def test_x():\n    pass\n"}, _is_test_path, None,
+        lambda: next(answers, True),
+    )  # fmt: skip
+    assert "removed" not in [f.kind for f in found]
+
+
+def test_an_unread_rust_file_may_hold_the_moved_test():
+    text = "#[test]\nfn old_name() {\n    assert!(true);\n}\n"
+    found, unread = weakened.compare({"src/old.rs": text.encode()}, {"src/new.rs": b"\0"}, _is_test_path)
+    assert found == [] and unread == ["src/new.rs"]
+
+
+def test_a_test_moved_and_skipped_is_reported_where_it_is_now():
+    skipped = PY.replace("def test_total", "@pytest.mark.skip\ndef test_total")
+    found, _ = compare({"tests/test_a.py": PY}, {"tests/test_b.py": skipped})
+    assert [(f.kind, f.where, f.names) for f in found] == [("skipped", "tests/test_b.py", ("test_total",))]
+
+
+def test_coverage_minimums_are_matched_by_line_not_by_order():
+    path = ".github/workflows/ci.yml"
+    job = "  {name}:\n    steps:\n      - run: pytest {name} --cov-fail-under={n}\n"
+    a, b, c = job.format(name="a", n=90), job.format(name="b", n=70), job.format(name="c", n=80)
+    assert kinds({path: a + b}, {path: b + a}) == []
+    found, _ = compare({path: a + b}, {path: job.format(name="a", n=50) + b + c})
+    assert [f.message for f in found] == ["coverage minimum lowered from 90 to 50."]
+
+
+def _notes(repo):
+    return guard.run_guard(repo, lookups=False, budget_s=30)
+
+
+def test_a_test_file_replaced_by_a_link_is_not_called_removed(repo):
+    path = repo / "tests" / "test_a.py"
+    path.rename(repo / "tests" / "source.txt")
+    try:
+        path.symlink_to("source.txt")
+    except OSError:
+        pytest.skip("symlinks cannot be created here")
+    report = _notes(repo)
+    assert not [f for f in report.findings if f.check == "weakened"]
+    assert any("test file(s) could not be read" in n for n in report.not_checked)
+
+
+def test_an_unreadable_settings_file_is_named_as_not_checked(repo):
+    (repo / "pyproject.toml").write_bytes(b"\0\1")
+    assert any("1 other file(s) could not be read" in n for n in _notes(repo).not_checked)
+
+
+def test_mochas_default_folder_counts_as_tests(repo):
+    text = 'it("adds", () => {\n  expect(1).to.equal(1);\n});\n'
+    (repo / "test").mkdir()
+    (repo / "test" / "math.js").write_text(text, encoding="utf-8")
+    (repo / "package.json").write_text('{"scripts": {"test": "mocha"}}', encoding="utf-8")
+    for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "mocha"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "test" / "math.js").write_text(text.replace("it(", "it.skip("), encoding="utf-8")
+    assert "1 test that ran is now skipped: adds." in [f.message for f in _notes(repo).findings]
+
+
+def test_dependency_findings_stay_first_in_the_report():
+    found = tuple(guard.Finding(check, "warn", check, "") for check in ("weakened", "dependencies"))
+    assert guard.render_report(guard.GuardReport(found, ())).startswith("warn: dependencies")
+
+
+def test_many_tests_removed_while_many_are_added_are_still_reported():
+    def suite(word, count):
+        return "".join(f"def test_{word}_{i}():\n    value = {word}({i})\n    assert value == '{word}{i}'\n\n\n" for i in range(count))
+
+    found, _ = compare({"tests/test_a.py": suite("alpha", 60)}, {"tests/test_b.py": suite("omega", 60)})
+    assert [(f.kind, len(f.names)) for f in found] == [("removed", 60)]
