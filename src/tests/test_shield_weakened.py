@@ -391,3 +391,23 @@ def test_a_moved_test_is_not_mixed_up_with_another_of_its_name():
     other = suite("TestB", "beta", "    @pytest.mark.skip\n")
     assert kinds({"tests/test_a.py": suite("TestA", "alpha")},
                  {"tests/test_b.py": other, "tests/test_c.py": suite("TestA", "alpha")}) == []  # fmt: skip
+
+
+def test_many_moved_tests_of_one_name_are_paired_quickly():
+    """Each pair compared by character took a third of a second here, past any deadline."""
+    import time
+
+    def suite(word, count=60):
+        return "".join(f"class Test{word}{i}:\n    def test_shared(self):\n        value = '{word * 190}'\n        assert value\n\n\n" for i in range(count))
+
+    for settled in (True, False):
+        started = time.monotonic()
+        found, _ = weakened.compare({"tests/test_a.py": suite("ab").encode()}, {"tests/test_b.py": suite("ba").encode()}, _is_test_path, settled=settled)
+        assert found == [] and time.monotonic() - started < 2
+
+
+def test_pairing_moved_tests_stops_when_the_time_is_up():
+    case = weakened.TestCase("A.test_x", 1, False, "test_x", 0, "assert 1")
+    other = weakened.TestCase("B.test_x", 1, True, "test_x", 0, "assert 2")
+    assert weakened._same_title(case, [("b.py", other), ("c.py", case)], lambda: True) is None
+    assert weakened._same_title(case, [("b.py", other), ("c.py", case)], lambda: False) == ("c.py", case)
