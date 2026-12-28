@@ -210,6 +210,17 @@ def test_dotnet_library_frame_is_resolved_when_the_scanned_repository_is_that_li
     assert python["confidence"] == "unavailable"
 
 
+def test_dotnet_repository_root_path_resolves_to_the_file_at_the_root():
+    functions = [{"name": "AddJobs", "start_line": 3, "end_line": 9}]
+    modules = [{"path": path, "symbols": {"classes": [], "functions": functions}} for path in ("src/Extensions.cs", "tools/_/src/Extensions.cs")]
+
+    results = resolve_frames({"repository": {"modules": modules}}, [
+        {**_frame("/_/src/Extensions.cs", 5, "Lib.Extensions.AddJobs"), "in_app": in_app} for in_app in (False, True)
+    ])
+
+    assert [(r["file"], r["confidence"]) for r in results] == [("src/Extensions.cs", "exact")] * 2
+
+
 def test_csharp_verbatim_method_name_matches_the_name_in_the_trace():
     module = {"path": "Service.cs", "symbols": {"classes": [], "functions": [
         {"name": "@Run", "start_line": 1, "end_line": 5}, {"name": "Stop", "start_line": 6, "end_line": 9},

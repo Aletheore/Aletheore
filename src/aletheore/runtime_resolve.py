@@ -221,13 +221,14 @@ class _Resolver:
     def resolve(self, frame: dict) -> dict:
         frame_path = (frame.get("file") or "").replace("\\", "/")
         # a deterministic .NET build prints `/_/` for the repository's root, whoever's repository it is
-        ours = frame_path.startswith("/_/") and frame_path.lower().endswith((".cs", ".fs", ".vb")) and any(m.get("path") == frame_path[3:] for m in self.modules)
-        if not frame.get("in_app", True) and not ours:
+        dotnet_root = frame_path.startswith("/_/") and frame_path.lower().endswith((".cs", ".fs", ".vb"))
+        at_root = [m for m in self.modules if m.get("path") == frame_path[3:]] if dotnet_root else []
+        if not frame.get("in_app", True) and not at_root:
             return _unavailable(frame)
         jvm_path = _jvm_class_path(frame)
         if jvm_path:
             frame_path = jvm_path
-        matches = [m for m in self.modules if _same_file(frame_path, m.get("path") or "")]
+        matches = at_root or [m for m in self.modules if _same_file(frame_path, m.get("path") or "")]
         if not matches:
             return _unavailable(frame)
 
