@@ -50,6 +50,7 @@ from aletheore.static_analysis.trivy_scanner import check_trivy
 from aletheore.static_analysis.unbounded_read_scanner import check_unbounded_python_reads
 from aletheore.static_analysis.unbounded_cache_scanner import check_unbounded_caches
 from aletheore.static_analysis.xml_entity_scanner import check_xml_entity_settings
+from aletheore.static_analysis.go_tls_client_auth_scanner import check_go_tls_client_auth
 from aletheore.static_analysis.vendored_code_scanner import check_vendored_code
 
 
@@ -104,6 +105,7 @@ _SCANNERS = (
     ("unbounded_reads", check_unbounded_python_reads),
     ("unbounded_caches", check_unbounded_caches),
     ("xml_entity_settings", check_xml_entity_settings),
+    ("go_tls_client_auth", check_go_tls_client_auth),
     ("saml_security_settings", check_saml_security_settings),
     ("regex_compile_loops", check_regex_compiled_in_loops),
     ("linear_membership", check_linear_membership),
