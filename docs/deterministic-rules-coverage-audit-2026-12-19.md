@@ -9307,3 +9307,10 @@ Replayed the cached Miren Runtime GHSA-8fh7-7q4q-cq52 snapshot (`a5f06de1c623adb
 - The sec-bench cache contains `vm2` 3.11.7 at commit `c8c232530b860cfecf6f94bc8d0d0890aa381460`, within the advisory's affected range. Semgrep's prototype-pollution rule returned zero results, errors, or skips on the two cached sandbox setup files; this advisory is a dependency-version issue, not an application-level merge pattern.
 - A deterministic consumer harness using the documented `VM` constructor from a mapped Express route produced `package_call_reachable` for the npm advisory, while retaining the advisory record. Because no structured affected-export metadata is provided, the scanner does not claim `VM.run` is a verified vulnerable symbol.
 - The harness integration test passed. This is package-reachability regression evidence, not exploit reproduction or held-out precision evidence. Details: `benchmarks/deterministic-sast-corpora/SEC_BENCH_VM2_GHSA_3VGF_8M4Q_Q4QR_2026-12-28.md`.
+
+
+### Go filepath.Rel parent-prefix proof (2026-12-28)
+
+- The native Go graph now proves a lexical containment guard that checks the exact filepath.Rel result for both `..` and a parent-relative prefix formed with the imported standard-library strings and os.PathSeparator APIs. The proof is accepted only after EvalSymlinks on the trusted root and candidate, successful error checks, a terminating rejection branch, and no invalidating overwrite before the sink. The existing filepath.IsLocal proof remains supported.
+- Go path-flow regressions cover both Boolean operand orders, standard-library aliases, a shadowed strings name, equality-only rejection, a Unix-only separator literal, missing symlink resolution, and prior overwrite/error controls. The focused Go path test selection passed 31 tests; Ruff and git diff --check passed.
+- The proof remains lexical and bounded. It does not establish filesystem immutability between the check and sink or recognize arbitrary custom containment helpers.
