@@ -258,6 +258,9 @@ def _go_archive_reader_copies(root, source: bytes, relative: str) -> list[dict]:
                     continue
                 target_name = _node_text(target, source)
                 value_text = _node_text(value, source)
+                conditional_assignment = _go_is_conditional_event(event, body)
+                was_entry = target_name in entry_names
+                was_reader = target_name in reader_names
                 call = next((item for item in _walk(value) if item.type == "call_expression"), None)
                 call_function = call.child_by_field_name("function") if call is not None else None
                 receiver = call_function.child_by_field_name("operand") if call_function is not None else None
@@ -267,25 +270,33 @@ def _go_archive_reader_copies(root, source: bytes, relative: str) -> list[dict]:
                 opened_zip_entry = method_name == "Open" and receiver_name in entry_names
                 new_decompressor_reader = method_name == "NewReader" and receiver_name in decompressor_aliases
                 entry_names.discard(target_name)
+                reader_names.discard(target_name)
+                new_entry = False
+                new_reader = False
                 if opened_zip_entry or new_decompressor_reader:
-                    reader_names.add(target_name)
+                    new_reader = True
                 elif any(
                     item.type == "identifier" and _node_text(item, source) in entry_names
                     for item in _walk(value)
                 ):
-                    entry_names.add(target_name)
-                elif _GO_LIMITED_READER.search(value_text) and any(
-                    _node_text(item, source) in reader_names
-                    for item in _walk(value) if item.type == "identifier"
-                ):
-                    reader_names.discard(target_name)
-                elif any(
+                    new_entry = True
+                elif not _GO_LIMITED_READER.search(value_text) and any(
                     item.type == "identifier" and _node_text(item, source) in reader_names
                     for item in _walk(value)
                 ):
+                    new_reader = True
+
+                # A branch assignment may not execute. Preserve the old fact
+                # alongside any new fact so one safe branch cannot erase an
+                # unsafe reader that still reaches the copy on another path.
+                if conditional_assignment and was_entry:
+                    entry_names.add(target_name)
+                if new_entry:
+                    entry_names.add(target_name)
+                if conditional_assignment and was_reader:
                     reader_names.add(target_name)
-                else:
-                    reader_names.discard(target_name)
+                if new_reader:
+                    reader_names.add(target_name)
 
         for node in _walk(body):
             if node.type != "call_expression":
@@ -312,6 +323,19 @@ def _go_archive_reader_copies(root, source: bytes, relative: str) -> list[dict]:
                 "io.Copy consumes a reader opened from a ZIP member without an expanded-byte limit; copy through io.LimitReader and enforce a total archive budget.",
             ))
     return findings
+
+
+def _go_is_conditional_event(event, body) -> bool:
+    conditional_nodes = {
+        "expression_switch_statement", "for_statement", "if_statement",
+        "select_statement", "type_switch_statement",
+    }
+    parent = event.parent
+    while parent is not None and parent != body:
+        if parent.type in conditional_nodes:
+            return True
+        parent = parent.parent
+    return False
 
 
 def check_archive_bombs(repo_path: Path) -> dict:
