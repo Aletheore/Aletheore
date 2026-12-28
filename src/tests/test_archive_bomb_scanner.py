@@ -302,3 +302,35 @@ func inflate(data []byte, maxBytes int64) ([]byte, error) {
     result = check_archive_bombs(tmp_path)
 
     assert result["findings"] == []
+
+
+def test_go_conditional_safe_overwrite_does_not_clear_archive_reader_flow(tmp_path):
+    (tmp_path / "unpack.go").write_text('''
+package unpack
+
+import (
+    "archive/zip"
+    "io"
+    "os"
+)
+
+func unpackArchive(zr *zip.Reader, dst io.Writer, useSafe bool, safePath string) error {
+    for _, f := range zr.File {
+        rc, err := f.Open()
+        if err != nil { return err }
+        if useSafe {
+            rc, err = os.Open(safePath)
+            if err != nil { return err }
+        }
+        _, err = io.Copy(dst, rc)
+        return err
+    }
+    return nil
+}
+''', encoding="utf-8")
+
+    result = check_archive_bombs(tmp_path)
+
+    finding, = result["findings"]
+    assert finding["rule_id"] == "go-unbounded-archive-decompression"
+    assert finding["line"] == 18
