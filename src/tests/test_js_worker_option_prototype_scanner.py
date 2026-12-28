@@ -14,7 +14,7 @@ def _worker_wrapper(root: Path) -> None:
         root / "runtime" / "thread-worker.ts",
         """
 import { Worker as NodeWorker } from 'node:worker_threads'
-class ThreadWorker {
+export default class ThreadWorker {
   initialize(options: WorkerOptions) {
     this.thread = new NodeWorker('worker.js', options)
   }
@@ -28,11 +28,13 @@ def test_detects_spread_options_forwarded_to_worker_startup(tmp_path):
     _write(
         tmp_path / "pool.ts",
         """
+import ThreadWorker from './runtime/thread-worker'
 class ThreadPool {
   constructor(options: object) {
     this.options = { ...defaults, ...options }
   }
   addWorker() {
+    const worker = new ThreadWorker()
     worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
   }
 }
@@ -54,12 +56,14 @@ def test_null_prototype_and_non_worker_option_controls_stay_quiet(tmp_path):
     _write(
         tmp_path / "pool.ts",
         """
+import ThreadWorker from './runtime/thread-worker'
 class ThreadPool {
   constructor(options: object) {
     this.options = Object.assign(Object.create(null), defaults, options)
     this.other = { ...defaults, ...options }
   }
   addWorker() {
+    const worker = new ThreadWorker()
     worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
     writeFile(this.other.execArgv)
   }
@@ -78,11 +82,13 @@ def test_registered_scanner_and_safe_ordinary_worker_configuration(tmp_path):
     _write(
         tmp_path / "pool.ts",
         """
+import ThreadWorker from './runtime/thread-worker'
 class ThreadPool {
   constructor(options: object) {
     this.options = { ...defaults, ...options }
   }
   addWorker() {
+    const worker = new ThreadWorker()
     worker.initialize({ workerData: this.options.workerData })
   }
 }
@@ -92,3 +98,63 @@ class ThreadPool {
     result = check_worker_option_prototype_gadgets(tmp_path)
 
     assert result["findings"] == []
+
+
+def test_unrelated_worker_wrapper_does_not_pair_with_unrelated_option_forwarding(tmp_path):
+    _worker_wrapper(tmp_path)
+    _write(
+        tmp_path / "runtime" / "other-worker.ts",
+        """
+import { Worker } from 'node:worker_threads'
+export default class OtherWorker {
+  initialize(options: WorkerOptions) {
+    this.thread = new Worker('other.js', options)
+  }
+}
+""",
+    )
+    _write(
+        tmp_path / "pool.ts",
+        """
+class ThreadPool {
+  constructor(options: object) {
+    this.options = { ...defaults, ...options }
+  }
+  addWorker() {
+    const worker = makeMockWorker()
+    worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert result["findings"] == []
+
+
+def test_same_file_worker_wrapper_is_linked_without_project_wide_pairing(tmp_path):
+    _write(
+        tmp_path / "pool.ts",
+        """
+import { Worker } from 'node:worker_threads'
+class ThreadWorker {
+  initialize(options: WorkerOptions) {
+    this.thread = new Worker('worker.js', options)
+  }
+}
+class ThreadPool {
+  constructor(options: object) {
+    this.options = { ...defaults, ...options }
+  }
+  addWorker() {
+    const worker = new ThreadWorker()
+    worker.initialize({ execArgv: this.options.execArgv, env: this.options.env })
+  }
+}
+""",
+    )
+
+    result = check_worker_option_prototype_gadgets(tmp_path)
+
+    assert len(result["findings"]) == 1
