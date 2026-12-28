@@ -1243,7 +1243,7 @@ def test_fixpoint_timeout_retry_isolates_the_still_timed_out_rule(tmp_path):
     }
     calls = []
 
-    def run_payload(binary, configs, targets, repo_path, timeout):
+    def run_payload(binary, configs, targets, repo_path, timeout, **kwargs):
         calls.append((configs, targets))
         if configs == [str(config)]:
             return {
@@ -1252,6 +1252,7 @@ def test_fixpoint_timeout_retry_isolates_the_still_timed_out_rule(tmp_path):
             }, None
         isolated = yaml.safe_load(Path(configs[0]).read_text(encoding="utf-8"))
         assert [rule["id"] for rule in isolated["rules"]] == ["ssrf-javascript-hint"]
+        assert kwargs == {"rule_timeout_seconds": 60}
         return {"results": [isolated_finding], "errors": [], "paths": {"scanned": [str(source)]}}, None
 
     with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload):
