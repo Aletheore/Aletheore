@@ -9267,3 +9267,15 @@ MEDIUM-confidence dangerous-API finding; the scan alone does not prove that a
 matching socket is reachable from an attacker. The replay and limitations are
 recorded in
 `benchmarks/deterministic-sast-corpora/SEC_BENCH_LMDEPLOY_GHSA_2026-12-28.md`.
+
+### Cached Gradle Shadow ZIP entry path replay (2026-12-28)
+
+Aletheore's native Kotlin archive-path scanner found the vulnerable entry
+writer at `ShadowCopyAction.kt:211` in the cached Gradle Shadow snapshot
+(`9.5.2-SNAPSHOT`, below the advisory's fixed 9.6.0). It reported one
+candidate and zero skipped files. The path comes from `FileCopyDetails.path`
+and reaches `putNextEntry` through the local `writeToZip` helper. The
+archive-slip scanner suite passed (**22 tests**). This static finding does
+not prove that a downstream consumer extracts the resulting archive
+unsafely. Full scope and limitations:
+`benchmarks/deterministic-sast-corpora/SEC_BENCH_GRADLE_SHADOW_GHSA_2026-12-28.md`.
