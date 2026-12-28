@@ -117,7 +117,7 @@ def _resolves_idna2008(function: _Function) -> bool:
             and bool(_canonical_names(child.args[0], aliases) & parameters)
             for child in ast.walk(value)
         )
-        encoded_alias = value is not None and bool(_canonical_names(value, aliases) & encoded_names)
+        encoded_alias = isinstance(value, ast.Name) and value.id in encoded_names
         if encoded_for_parameter or encoded_alias:
             encoded_names.update(target_names)
         elif not _nested_under_control(node, function, parents) and not (
