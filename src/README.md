@@ -495,6 +495,8 @@ token is saved, any managed-audit login is left alone). Use it after losing a de
 want to sign out of every session at once.
 One exception: if the server rejects the saved token itself (HTTP 401), it is removed from this
 machine and nothing is revoked for other devices; log in again and re-run with `--all-devices`.
+If that token came from `ALETHEORE_PERSONAL_TOKEN`, unset or replace the variable first, since it
+takes precedence over the saved token.
 
 ### `aletheore status`
 
