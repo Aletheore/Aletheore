@@ -947,7 +947,6 @@ class _FileExtractor:
                 if self._dict_get(name, token, positional, keywords) or (
                     self.language == "python" and name == "get"
                     and (binding_scope(call, receiver, self.python_scopes), receiver) in self.python_mappings
-                    and not typed
                 ):
                     pass  # A mapping key may be shaped like a URL.
                 elif _path_shaped(parts):

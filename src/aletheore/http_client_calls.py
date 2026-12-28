@@ -2687,7 +2687,7 @@ def _python_clients(root, source, external_constants=None):
     pending, clients, tornado_clients, httpx_client_types = [], {}, set(), set()
     has_direct_import = False
     scoped_clients, scopes = {}, {}
-    annotated_httpx_types = set()
+    annotated_httpx_types, imported_constructors = set(), {}
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
     scan = [root]
     while scan:
@@ -2748,6 +2748,12 @@ def _python_clients(root, source, external_constants=None):
                     modules[_text(item, source)] = 'tornado'
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) in CONSTRUCTORS:
             has_direct_import = True
+            library = _text(node.child_by_field_name('module_name'), source)
+            for item in node.named_children[1:]:
+                original = item.child_by_field_name('name') if item.type == 'aliased_import' else item
+                alias = item.child_by_field_name('alias') if item.type == 'aliased_import' else None
+                if original is not None and _text(original, source) in CONSTRUCTORS[library]:
+                    imported_constructors[_text(alias or original, source)] = (library, _text(original, source))
             if _text(node.child_by_field_name('module_name'), source) == 'httpx':
                 for item in node.named_children[1:]:
                     original = item.child_by_field_name('name') if item.type == 'aliased_import' else item
@@ -2808,6 +2814,8 @@ def _python_clients(root, source, external_constants=None):
             receiver, constructor = func, func
         function_node = call.child_by_field_name('function')
         imported = direct_imports.get(tuple(function_node.start_point)) if function_node and function_node.type == 'identifier' else None
+        if imported is None and root.has_error:
+            imported = imported_constructors.get(func)  # the file did not parse: go by the import line
         direct_constructor = imported is not None and imported[1] in CONSTRUCTORS[imported[0]]
         if direct_constructor:
             constructor = imported[1]
@@ -2817,7 +2825,7 @@ def _python_clients(root, source, external_constants=None):
             continue
         args = call.child_by_field_name('arguments')
         base, seen = '', False
-        values = args.named_children if args else []
+        values = [v for v in args.named_children if v.type != 'comment'] if args else []
         if (constructor == 'ClientSession' and values
                 and values[0].type not in {'keyword_argument', 'dictionary_splat', 'list_splat'}):
             base, seen = _resolve_url(values[0], source, {}, constants=external_constants)[0], True
@@ -5696,6 +5704,8 @@ def _python_urllib_request(node, source, bindings):
 def _python_request_arguments(args, source, verb):
     positional, keywords = [], {}
     for arg in args:
+        if arg.type == 'comment':
+            continue
         if arg.type == 'keyword_argument':
             key = _text(arg.child_by_field_name('name'), source)
             if key in keywords:
@@ -5938,7 +5948,10 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
         if python_aiohttp_base:
             # aiohttp uses RFC 3986 joining, unlike HTTPX which appends even
             # leading-slash paths to its configured base path.
-            raw = urljoin(client_base, raw)
+            try:
+                raw = urljoin(client_base, raw)
+            except ValueError:  # scanned source need not hold a valid URL
+                return {'reason': 'dynamic or unsupported URL', 'method': method, 'client': name}
         else:
             raw = urljoin(client_base.rstrip('/') + '/', raw.lstrip('/')) if language == 'go' else client_base.rstrip('/') + '/' + raw.lstrip('/')
     location = _normalise_url(raw, inferred)

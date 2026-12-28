@@ -324,3 +324,63 @@ def b(client):
     client.get('/users')
 ''')
     assert paths(result) == [(6, '/users')]
+
+
+def test_python_direct_constructor_survives_a_syntax_error_elsewhere(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+c = C(base_url='https://example.test/api/')
+def f():
+    return c.get('/two')
+def unfinished(
+''')
+    assert paths(result) == [(4, '/api/two')]
+
+
+def test_python_comments_are_not_positional_arguments(tmp_path):
+    result = scan(tmp_path, '''import aiohttp, requests
+from requests import get
+s = aiohttp.ClientSession(
+    # options
+    base_url='https://example.test/api/'
+)
+s.get('users')
+get(
+    # where
+    '/a')
+requests.request(
+    # verb
+    'PUT', '/b')
+''')
+    assert paths(result) == [(7, '/api/users'), (8, '/a'), (11, '/b')]
+
+
+def test_python_malformed_base_url_does_not_stop_the_scan(tmp_path):
+    result = scan(tmp_path, '''import aiohttp, requests
+s = aiohttp.ClientSession('https://[')
+s.get('/users')
+requests.get('/ok')
+''')
+    assert (4, '/ok') in paths(result)
+
+
+def test_python_dictionary_read_beside_a_client_of_the_same_name(tmp_path):
+    result = scan(tmp_path, '''import httpx
+def f():
+    client = httpx.Client()
+def g():
+    client = {'/users': 1}
+    return client.get('/users')
+''')
+    assert result['calls'] == []
+
+
+def test_python_class_body_client_does_not_replace_the_module_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A:
+    client = httpx.Client(base_url='https://example.test/inside')
+    first = client.get('/a')
+    def method(self):
+        return client.get('/b')
+''')
+    assert paths(result) == [(5, '/inside/a'), (7, '/module/b')]
