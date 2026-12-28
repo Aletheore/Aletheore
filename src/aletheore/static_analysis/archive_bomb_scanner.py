@@ -14,10 +14,11 @@ from aletheore.static_analysis.native_file_cache import cached_findings
 
 _PY_UNBOUNDED_DECOMPRESSORS = {"decompress", "unpack_archive", "extractall", "extract_all"}
 _DECOMPRESSOR_MODULES = {"gzip", "zlib", "bz2", "shutil"}
-_ARCHIVE_NAME = re.compile(r"(?:zip|archive|gzip|gz|inflater|compressed)", re.IGNORECASE)
+_ARCHIVE_NAME = re.compile(r"(?<!un)(?:zip|archive|gzip|gz|inflater|compressed)", re.IGNORECASE)
 _JS_OUTPUT_LIMIT = re.compile(r"\bmaxOutputLength\s*:")
 _GO_LIMITED_READER = re.compile(r"\b(?:io\s*\.\s*LimitReader|LimitReader)\s*\(")
 _GO_UNBOUNDED_CALLS = {"Copy", "CopyBuffer", "ReadAll"}
+_GO_FUNCTION_TYPES = {"function_declaration", "method_declaration", "func_literal"}
 _JAVA_STREAM_NAMES = re.compile(r"(?:zip|archive|gzip|inflater|compressed)", re.IGNORECASE)
 
 
@@ -85,7 +86,10 @@ def _python_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
                 "python-unbounded-archive-extraction", relative, node.lineno,
                 "shutil.unpack_archive extracts expanded members without a visible per-member or total expanded-byte limit.",
             ))
-    return findings, None
+    unique: dict[tuple[str, str, int], dict] = {}
+    for finding in findings:
+        unique.setdefault((finding["rule_id"], finding["path"], finding["line"]), finding)
+    return list(unique.values()), None
 
 
 def _node_text(node, source: bytes) -> str:
@@ -116,6 +120,8 @@ def _tree_file(path: Path, relative: str, language: str) -> tuple[list[dict], st
     if tree.root_node.has_error:
         return [], f"{language} source did not parse cleanly"
     findings: list[dict] = []
+    if language == "go":
+        findings.extend(_go_archive_reader_copies(tree.root_node, source, relative))
     for node in _walk(tree.root_node):
         if node.type not in {"call_expression", "method_invocation"}:
             continue
@@ -143,7 +149,11 @@ def _tree_file(path: Path, relative: str, language: str) -> tuple[list[dict], st
             function = node.child_by_field_name("function")
             function_text = _node_text(function, source) if function is not None else ""
             name = function_text.rsplit(".", 1)[-1]
-            if name in _GO_UNBOUNDED_CALLS and _ARCHIVE_NAME.search(args) and not _GO_LIMITED_READER.search(args):
+            source_index = 0 if name == "ReadAll" else 1
+            source_text = _node_text(arguments.named_children[source_index], source) if (
+                arguments is not None and len(arguments.named_children) > source_index
+            ) else ""
+            if name in _GO_UNBOUNDED_CALLS and _ARCHIVE_NAME.search(source_text) and not _GO_LIMITED_READER.search(source_text):
                 findings.append(_finding(
                     "go-unbounded-archive-decompression", relative,
                     source[:node.start_byte].count(b"\n") + 1,
@@ -166,7 +176,142 @@ def _tree_file(path: Path, relative: str, language: str) -> tuple[list[dict], st
                     source[:node.start_byte].count(b"\n") + 1,
                     "Archive stream transferTo writes all expanded data without a visible output-size limit.",
                 ))
-    return findings, None
+    unique: dict[tuple[str, str, int], dict] = {}
+    for finding in findings:
+        unique.setdefault((finding["rule_id"], finding["path"], finding["line"]), finding)
+    return list(unique.values()), None
+
+
+def _go_archive_reader_copies(root, source: bytes, relative: str) -> list[dict]:
+    """Follow archive/decompressor readers through local aliases into copy sinks.
+
+    Go's standard ZIP API commonly uses short local names (``f``, ``rc``), so
+    naming heuristics miss real extraction loops. Track ZIP member ``Open``
+    calls, archive/tar readers, and standard compressed-reader constructors
+    only when the relevant standard-library package is imported.
+    """
+    zip_aliases: set[str] = set()
+    decompressor_aliases: set[str] = set()
+    for item in _walk(root):
+        if item.type != "import_spec":
+            continue
+        path_node = next((
+            child for child in item.named_children
+            if child.type in {"interpreted_string_literal", "raw_string_literal"}
+        ), None)
+        if path_node is None:
+            continue
+        import_path = _node_text(path_node, source).strip('"`')
+        if import_path not in {
+            "archive/zip", "archive/tar", "compress/gzip", "compress/zlib",
+            "compress/flate", "compress/bzip2",
+        }:
+            continue
+        alias_node = item.child_by_field_name("name")
+        alias = _node_text(alias_node, source) if alias_node is not None else import_path.rsplit("/", 1)[-1]
+        if import_path == "archive/zip":
+            zip_aliases.add(alias)
+        elif import_path in {"archive/tar", "compress/gzip", "compress/zlib", "compress/flate", "compress/bzip2"}:
+            decompressor_aliases.add(alias)
+    if not zip_aliases and not decompressor_aliases:
+        return []
+
+    findings: list[dict] = []
+    for function in (node for node in _walk(root) if node.type in _GO_FUNCTION_TYPES):
+        body = function.child_by_field_name("body")
+        if body is None:
+            continue
+        entry_names: set[str] = set()
+        reader_names: set[str] = set()
+        events = sorted(
+            (node for node in _walk(body) if node.type in {
+                "range_clause", "short_var_declaration", "assignment_statement",
+            }),
+            key=lambda node: node.start_byte,
+        )
+        for event in events:
+            if event.type == "range_clause":
+                values = event.child_by_field_name("right")
+                left = event.child_by_field_name("left")
+                field = values.child_by_field_name("field") if values is not None else None
+                if field is None or _node_text(field, source) != "File" or left is None:
+                    continue
+                names = left.named_children if left.type == "expression_list" else [left]
+                if names:
+                    entry_names.add(_node_text(names[-1], source))
+                continue
+
+            left = event.child_by_field_name("left")
+            right = event.child_by_field_name("right")
+            if left is None or right is None:
+                continue
+            targets = left.named_children if left.type == "expression_list" else [left]
+            values = right.named_children if right.type == "expression_list" else [right]
+            if len(values) == 1 and len(targets) > 1 and values[0].type == "call_expression":
+                pairs = [(targets[0], values[0])]
+            elif len(targets) == len(values):
+                pairs = list(zip(targets, values))
+            else:
+                continue
+            for target, value in pairs:
+                if target.type != "identifier":
+                    continue
+                target_name = _node_text(target, source)
+                value_text = _node_text(value, source)
+                call = next((item for item in _walk(value) if item.type == "call_expression"), None)
+                call_function = call.child_by_field_name("function") if call is not None else None
+                receiver = call_function.child_by_field_name("operand") if call_function is not None else None
+                method = call_function.child_by_field_name("field") if call_function is not None else None
+                receiver_name = _node_text(receiver, source) if receiver is not None else ""
+                method_name = _node_text(method, source) if method is not None else ""
+                opened_zip_entry = method_name == "Open" and receiver_name in entry_names
+                new_decompressor_reader = method_name == "NewReader" and receiver_name in decompressor_aliases
+                entry_names.discard(target_name)
+                if opened_zip_entry or new_decompressor_reader:
+                    reader_names.add(target_name)
+                elif any(
+                    item.type == "identifier" and _node_text(item, source) in entry_names
+                    for item in _walk(value)
+                ):
+                    entry_names.add(target_name)
+                elif _GO_LIMITED_READER.search(value_text) and any(
+                    _node_text(item, source) in reader_names
+                    for item in _walk(value) if item.type == "identifier"
+                ):
+                    reader_names.discard(target_name)
+                elif any(
+                    item.type == "identifier" and _node_text(item, source) in reader_names
+                    for item in _walk(value)
+                ):
+                    reader_names.add(target_name)
+                else:
+                    reader_names.discard(target_name)
+
+        for node in _walk(body):
+            if node.type != "call_expression":
+                continue
+            function_node = node.child_by_field_name("function")
+            function_text = _node_text(function_node, source) if function_node is not None else ""
+            name = function_text.rsplit(".", 1)[-1]
+            if name not in _GO_UNBOUNDED_CALLS:
+                continue
+            arguments = node.child_by_field_name("arguments")
+            args = arguments.named_children if arguments is not None else []
+            source_index = 0 if name == "ReadAll" else 1
+            if len(args) <= source_index or _GO_LIMITED_READER.search(_node_text(args[source_index], source)):
+                continue
+            consumed = {
+                _node_text(item, source)
+                for item in _walk(args[source_index]) if item.type == "identifier"
+            }
+            if not consumed.intersection(reader_names):
+                continue
+            findings.append(_finding(
+                "go-unbounded-archive-decompression", relative,
+                source[:node.start_byte].count(b"\n") + 1,
+                "io.Copy consumes a reader opened from a ZIP member without an expanded-byte limit; copy through io.LimitReader and enforce a total archive budget.",
+            ))
+    return findings
 
 
 def check_archive_bombs(repo_path: Path) -> dict:
