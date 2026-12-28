@@ -25,5 +25,6 @@ rules:
           - pattern: new Response($DATA, ...)
     paths:
       exclude:
+        - "**/assets/**"
         - "**/static/**"
         - "**/*.umd.js"

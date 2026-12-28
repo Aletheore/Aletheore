@@ -20,6 +20,7 @@ rules:
     message: Untrusted request data reaches a browser HTML parsing sink; render as text or sanitize for the output context.
     paths:
       exclude:
+        - "**/assets/**"
         - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"

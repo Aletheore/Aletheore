@@ -5,6 +5,7 @@ rules:
     severity: WARNING
     paths:
       exclude:
+        - "**/assets/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"

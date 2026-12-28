@@ -15,6 +15,9 @@ rules:
         - https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
       fix: "Avoid nested or overlapping quantifiers in expressions applied to request data; bound input length and use a linear-time regex engine where possible."
     message: Request data is matched against a nested-quantifier regular expression that may take exponential time; simplify the expression or use a linear-time engine.
+    paths:
+      exclude:
+        - "**/assets/**"
     pattern-sinks:
       - patterns:
           - pattern-either:

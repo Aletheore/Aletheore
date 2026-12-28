@@ -14,6 +14,9 @@ rules:
         - https://owasp.org/www-community/attacks/LDAP_Injection
       fix: "Escape LDAP filter assertion values with the library's RFC 4515 helper and keep filter structure server-controlled."
     message: Request data reaches an LDAP search filter; escape assertion values with a tested LDAP library helper.
+    paths:
+      exclude:
+        - "**/assets/**"
     pattern-sinks:
       - patterns:
           - pattern: "$CLIENT.search($BASE, { ..., filter: $FILTER, ... }, ...)"

@@ -5,6 +5,7 @@ rules:
     severity: WARNING
     paths:
       exclude:
+        - "**/assets/**"
         - "**/static/**"
         - "**/*.umd.js"
         - "**/__tests__/**"

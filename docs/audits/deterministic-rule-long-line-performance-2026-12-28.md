@@ -33,3 +33,21 @@ file-level and isolated rule/file retries recovered all three, leaving zero
 timeout or other error records. The same rules finish quickly on their exact
 target files when run alone, which confirms that the visible errors are
 catalog-contention cases and that the existing retry path resolves them.
+
+### Server asset scope and full catalog replay
+
+JavaScript/TypeScript server-request taint rules now skip browser `assets`
+bundles. The rules still report their server-side request-to-sink fixtures;
+asset copies stay quiet. Browser URL input to cross-file DOM XSS and ReDoS
+sinks remains covered by Aletheore's native JavaScript graph, with regressions
+using files under `web/assets/js/`.
+
+The production local-catalog retry now gives an individually isolated timed-out
+rule/file pair a 60-second Semgrep rule budget. A full Semgrep 1.177.0 replay of
+the 518-rule local catalog on the cached Versity repository scanned 264 files
+in 225.45 seconds and returned 371 findings. The broad pass initially reported
+two Go fixpoint timeouts (`ssrf-go-hint` and `sql-injection-go-hint`); the
+production file and isolated-rule retries recovered both, leaving zero scan
+errors. The full deterministic fixture and scanner batch passed (103 tests),
+and Ruff plus `git diff --check` passed. This is development-corpus reliability
+evidence, not a held-out precision or recall claim.

@@ -118,6 +118,7 @@ rules:
           - focus-metavariable: $CODE
     paths:
       exclude:
+        - "**/assets/**"
         - "**/test/**"
         - "**/tests/**"
         - "**/__tests__/**"

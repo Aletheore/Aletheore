@@ -131,6 +131,7 @@ rules:
           - focus-metavariable: $URL
     paths:
       exclude:
+        - "**/assets/**"
         - "**/static/**"
         - "**/*.umd.js"
         - "**/test/**"
