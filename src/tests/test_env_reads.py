@@ -158,3 +158,57 @@ def test_chained_java_getenv_calls_do_not_duplicate_read_sites(tmp_path):
     )
     reads = detect_env_reads(tmp_path)["reads"]
     assert [(r["source"], r["name"], r["symbol"]) for r in reads] == [("App.java", "TOKEN", "run")]
+
+
+def test_deno_and_bun_reads_are_reported_once_with_name_and_line(tmp_path):
+    (tmp_path / "server.ts").write_text(
+        'function run() {\n'
+        ' const a = Deno.env.get("API_URL");\n'
+        ' const b = Bun.env.API_URL;\n'
+        ' const c = Bun.env["BUN_KEY"];\n'
+        " const d = Deno.env.get('DENO_KEY')!.trim().toLowerCase();\n"
+        ' const e = Bun.env.BUN_PORT ?? "secret-default";\n'
+        ' const f = Bun.env.BUN_HOST.trim() || "secret-default";\n'
+        '}\n'
+    )
+    (tmp_path / "worker.js").write_text('const load = () => Deno.env.get("QUEUE") || Bun.env.QUEUE;\n')
+    result = detect_env_reads(tmp_path)
+    assert [(r["source"], r["line"], r["name"], r["kind"], r["symbol"]) for r in result["reads"]] == [
+        ("server.ts", 2, "API_URL", "environment", "run"),
+        ("server.ts", 3, "API_URL", "environment", "run"),
+        ("server.ts", 4, "BUN_KEY", "environment", "run"),
+        ("server.ts", 5, "DENO_KEY", "environment", "run"),
+        ("server.ts", 6, "BUN_PORT", "environment", "run"),
+        ("server.ts", 7, "BUN_HOST", "environment", "run"),
+        ("worker.js", 1, "QUEUE", "environment", "load"),
+        ("worker.js", 1, "QUEUE", "environment", "load"),
+    ]
+    assert "secret" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_deno_and_bun_lookalikes_writes_and_dynamic_names_are_not_reported(tmp_path):
+    (tmp_path / "app.ts").write_text(
+        '// Deno.env.get("COMMENT")\n'
+        'const text = "Deno.env.get(\'STRING\') Bun.env.STRING";\n'
+        'function run() {\n'
+        ' myDeno.env.get("OTHER");\n'
+        ' app.Deno.env.get("OTHER");\n'
+        ' config.env.get("OTHER");\n'
+        ' cache.get("OTHER");\n'
+        ' Deno.environment.get("OTHER");\n'
+        ' this.Bun.env.OTHER;\n'
+        ' myBun.env.OTHER;\n'
+        ' Bun.environment.OTHER;\n'
+        ' Deno.env.get(key);\n'
+        ' Deno.env.get("PREFIX_" + key);\n'
+        ' Bun.env[key];\n'
+        ' Deno.env.set("WRITE", "secret");\n'
+        ' Deno.env.delete("WRITE");\n'
+        ' Bun.env.WRITE = "secret";\n'
+        ' Bun.env["WRITE"] = "secret";\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == []
+    assert not result["read_coverage"]["skipped_files"]

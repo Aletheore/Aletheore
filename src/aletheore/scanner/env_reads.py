@@ -50,8 +50,9 @@ _PATTERNS = {
         ("call", rf'''os\.(?:getenv|environ\.get)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "javascript": [
-        ("member_expression", rf'''process\.env\.({_ENV})$''', "environment"),
-        ("subscript_expression", rf'''process\.env\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
+        ("member_expression", rf'''(?:process|Bun)\.env\.({_ENV})$''', "environment"),
+        ("subscript_expression", rf'''(?:process|Bun)\.env\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
+        ("call_expression", rf'''Deno\.env\.get\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "go": [
         ("call_expression", rf'''os\.(?:Getenv|LookupEnv)\(\s*"({_ENV})"\s*\)''', "environment"),
