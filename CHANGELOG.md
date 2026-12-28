@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
+- Added: the vulnerability check reads `gems.locked`, the name Bundler gives the lock file of a project that uses `gems.rb` in place of `Gemfile`. A folder with both `Gemfile.lock` and `gems.locked` has both read, and a gem pinned the same way in each is listed once.
 
 ## 0.20.2 - 2026-12-28
 
