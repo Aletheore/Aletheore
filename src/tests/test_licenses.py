@@ -1035,6 +1035,36 @@ def test_check_dependency_licenses_reports_a_go_dependency(tmp_path):
     assert result["findings"][0]["category"] == "copyleft-strong"
 
 
+def test_check_dependency_licenses_skips_unpinned_go_replace(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # A replace to a remote revision (master) is an unpinned ("*") pin.
+    # pkg.go.dev does not accept version=*, so it must be skipped
+    # entirely - no lookup, and no spurious "unknown" finding - while
+    # a pinned Go dependency beside it is still checked.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/dep v0.1.0\n"
+        "\tgithub.com/some/gplthing v1.0.0\n"
+        ")\n\n"
+        "replace example.com/dep => example.com/dep master\n"
+    )
+
+    response = _mock_response({"licenses": [{"types": ["GPL-3.0"]}]})
+
+    with patch(
+        "aletheore.licenses.urllib.request.urlopen", return_value=response
+    ) as mock_urlopen:
+        result = check_dependency_licenses(repo)
+
+    assert mock_urlopen.call_count == 1
+    assert "version=*" not in mock_urlopen.call_args[0][0].full_url
+    assert [finding["package"] for finding in result["findings"]] == [
+        "github.com/some/gplthing"
+    ]
+
+
 def test_fetch_crates_license_reads_version_license_field():
     from aletheore.licenses import _fetch_crates_license
 

@@ -749,8 +749,13 @@ def _go_mod_tokens(line: str) -> list[str]:
 
 _GO_VERSION_RE = re.compile(
     r"^v(\d+)(?:\.(\d+))?(?:\.(\d+))?"
-    r"(-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
-    r"(\+[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$"
+    # Prerelease/build identifiers may themselves contain hyphens
+    # (v1.0.0-beta-1, and pseudo-versions such as
+    # v0.0.0-20230101000000-abcdef123456); without them such a version
+    # was not recognised at all and a replace to it fell through to
+    # the unpinned-revision case.
+    r"(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
 
 
@@ -787,12 +792,14 @@ def _is_go_directory_path(path: str) -> bool:
     """Whether a replace target is a local directory rather than a module.
 
     Go treats a replacement as a filesystem path when it begins with
-    ``./``, ``../``, or ``/`` (or is a Windows drive path); anything
-    else is a module path, whose version may be a revision query.
+    ``./``, ``../``, or ``/``; on Windows the backslash spellings
+    (``.\\``, ``..\\``, a drive path such as ``C:\\local``, and UNC
+    ``\\\\server\\share``) are filesystem paths too. Anything else is
+    a module path, whose version may be a revision query.
     """
     return (
         path in (".", "..")
-        or path.startswith(("./", "../", "/", "\\"))
+        or path.startswith(("./", "../", ".\\", "..\\", "/", "\\"))
         or (len(path) >= 2 and path[1] == ":" and path[0].isalpha())
     )
 

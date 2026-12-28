@@ -538,6 +538,54 @@ def test_parse_go_pins_huge_version_component(tmp_path):
     assert _parse_go_pins(repo) == [("example.com/dep", "v1.2.0", "Go")]
 
 
+def test_parse_go_pins_hyphenated_prerelease_versions(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Prerelease identifiers may contain hyphens, and pseudo-versions
+    # always do; neither may fall through to the unpinned ("*") case.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/a v1.0.0-beta-1\n"
+        "\texample.com/b v0.0.0-20230101000000-abcdef123456\n"
+        "\texample.com/c v0.1.0\n"
+        ")\n\n"
+        "replace example.com/c => example.com/c v2.0.0-rc-1\n"
+    )
+    assert _parse_go_pins(repo) == [
+        ("example.com/a", "v1.0.0-beta-1", "Go"),
+        ("example.com/b", "v0.0.0-20230101000000-abcdef123456", "Go"),
+        ("example.com/c", "v2.0.0-rc-1", "Go"),
+    ]
+
+
+def test_parse_go_pins_windows_directory_replaces_are_left_out(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Backslash spellings of local directory replacements are local
+    # code, not remote revisions to keep unpinned.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/a v0.1.0\n"
+        "\texample.com/b v0.1.0\n"
+        "\texample.com/c v0.1.0\n"
+        "\texample.com/d v0.1.0\n"
+        "\texample.com/e v0.1.0\n"
+        ")\n\n"
+        "replace example.com/a => .\\a\n"
+        "replace example.com/b => ..\\b\n"
+        "replace example.com/c => C:\\local\\c\n"
+        "replace example.com/d => \\\\server\\share\\d\n"
+        'replace example.com/e => "C:\\\\local dep"\n'
+    )
+    assert _parse_go_pins(repo) == []
+
+
 def test_check_vulnerabilities_includes_go_pins(tmp_path):
     from aletheore.vulnerabilities import check_vulnerabilities
 

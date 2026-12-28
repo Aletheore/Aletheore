@@ -939,6 +939,16 @@ def check_dependency_licenses(
             "repo_license": {"category": "unknown", "detected_from": None},
             "findings": [],
         }
+    # An unpinned Go pin ("*") comes from a replace to a remote revision
+    # (e.g. `replace example.com/dep => example.com/dep master`) whose
+    # effective version go.mod alone cannot determine. OSV handles "*"
+    # by omitting the version, but pkg.go.dev's version parameter does
+    # not accept it: submitting version=* only ever produced a spurious
+    # "unknown" license finding. Skip those entries here - the module's
+    # license is left unchecked rather than misreported.
+    pins = [
+        pin for pin in pins if not (pin[2] == "Go" and pin[1] == "*")
+    ]
     if not pins:
         return {
             "checked": True, "reason": None, "repo_license": repo_license, "findings": [],
