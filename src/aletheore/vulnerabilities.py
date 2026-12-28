@@ -747,6 +747,34 @@ def _go_mod_tokens(line: str) -> list[str]:
     return tokens
 
 
+_GO_VERSION_RE = re.compile(
+    r"^v(\d+)(?:\.(\d+))?(?:\.(\d+))?"
+    r"(-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
+    r"(\+[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$"
+)
+
+
+def _canonical_go_version(version: str) -> str:
+    """Return the canonical form of a Go module version.
+
+    Go canonicalises short versions (``v1`` and ``v1.2`` become
+    ``v1.0.0`` and ``v1.2.0``), so a requirement and a replace selector
+    spelled differently can still be the same version. Build metadata
+    is dropped, except the meaningful ``+incompatible`` suffix, which
+    is preserved. Anything that is not a recognisable version is
+    returned unchanged.
+    """
+    match = _GO_VERSION_RE.match(version)
+    if match is None:
+        return version
+    major, minor, patch, prerelease, build = match.groups()
+    suffix = "+incompatible" if build == "+incompatible" else ""
+    return (
+        f"v{int(major)}.{int(minor or 0)}.{int(patch or 0)}"
+        f"{prerelease or ''}{suffix}"
+    )
+
+
 def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     go_mod = repo_path / "go.mod"
     if not go_mod.exists():
@@ -768,16 +796,21 @@ def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if len(old) not in (1, 2) or not new:
             return
         # `replace module v1.2.3 => ...` applies only to that
-        # one version; without a version it applies to all.
-        old_version = old[1] if len(old) == 2 else None
+        # one version; without a version it applies to all. Both the
+        # selector and the replacement are canonicalised, so `v0.1`
+        # as a selector matches a `v0.1.0` requirement.
+        old_version = _canonical_go_version(old[1]) if len(old) == 2 else None
         if len(new) >= 2 and new[1].startswith("v"):
-            replaces[(old[0], old_version)] = (new[0], new[1])
+            replaces[(old[0], old_version)] = (
+                new[0],
+                _canonical_go_version(new[1]),
+            )
         else:
             replaces[(old[0], old_version)] = None
 
     def record_require(parts: list[str]) -> None:
         if len(parts) >= 2 and parts[1].startswith("v"):
-            pins.append((parts[0], parts[1], "Go"))
+            pins.append((parts[0], _canonical_go_version(parts[1]), "Go"))
 
     text = _strip_go_mod_comments(
         go_mod.read_text(encoding="utf-8", errors="ignore")

@@ -444,6 +444,39 @@ def test_parse_go_pins_replace_spacing_variants(tmp_path):
     assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
 
 
+def test_parse_go_pins_canonicalises_versions_for_replace_matching(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Go canonicalises the selector v0.1 to v0.1.0, so it must match
+    # the requirement spelled v0.1.0.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net v0.1 => golang.org/x/net v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+    # And the other way round: a short requirement is reported in
+    # canonical form and matched by a full selector.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1\n\n"
+        "replace golang.org/x/net v0.1.0 => golang.org/x/net v0.20\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+    # The meaningful +incompatible suffix survives canonicalisation.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require example.com/legacy v2+incompatible\n"
+    )
+    assert _parse_go_pins(repo) == [
+        ("example.com/legacy", "v2.0.0+incompatible", "Go")
+    ]
+
+
 def test_check_vulnerabilities_includes_go_pins(tmp_path):
     from aletheore.vulnerabilities import check_vulnerabilities
 
