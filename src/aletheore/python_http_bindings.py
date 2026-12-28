@@ -229,7 +229,7 @@ def direct_http_imports(source):
 _FUNCTIONS = {'function_definition', 'lambda'}
 _COMPREHENSIONS = {'list_comprehension', 'set_comprehension', 'dictionary_comprehension', 'generator_expression'}
 _BINDERS = {'assignment': 'left', 'augmented_assignment': 'left', 'for_statement': 'left',
-            'for_in_clause': 'left', 'named_expression': 'name', 'as_pattern': 'alias'}
+            'named_expression': 'name', 'as_pattern': 'alias'}
 
 
 def _names(node):
@@ -266,7 +266,7 @@ def _local_names(function):
 
 
 def binding_scope(node, name, cache):
-    """Start byte of the function or class body whose `name` is in view at `node`, else -1."""
+    """Start byte of the function, class body or comprehension whose `name` is in view at `node`, else -1."""
     in_function = False
     child = grandchild = None
     while node is not None:
@@ -283,11 +283,16 @@ def binding_scope(node, name, cache):
                 cache[node.start_byte] = _local_names(node)
             if name in cache[node.start_byte]:
                 return node.start_byte
-        # A comprehension cannot see a class namespace either, except from its outermost iterable.
+        # A comprehension has its own variables and cannot see a class namespace either, except
+        # from its outermost iterable, which the surrounding scope evaluates.
         if node.type in _COMPREHENSIONS:
-            first = next((c for c in node.named_children if c.type == 'for_in_clause'), None)
-            if not (child == first and grandchild == first.child_by_field_name('right')):
+            clauses = [c for c in node.named_children if c.type == 'for_in_clause']
+            if not (clauses and child == clauses[0] and grandchild == clauses[0].child_by_field_name('right')):
                 in_function = True
+                if node.start_byte not in cache:
+                    cache[node.start_byte] = {n for c in clauses for n in _names(c.child_by_field_name('left'))}
+                if name in cache[node.start_byte]:
+                    return node.start_byte
         grandchild, child = child, node
         node = node.parent
     return -1
