@@ -1039,8 +1039,8 @@ Full output: /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/here
 
 - The base is where the branch left the default branch, or `HEAD` when it has no commits of its own. Name another with `--base`.
 - Exit code 0: the change broke nothing (old failures may remain). 1: it broke a test, or a new test fails. 2: it could
-  not start. 3: no answer, for example because the base run never got to
-  the failing test (a file there did not import or build); the report says why.
+  not start. 3: no answer, for example because the base run skipped the
+  failing test or never got to it (a file there did not import or build); the report says why.
 - Give the runner directly, without `| tail`: a pipe hides the exit code, and the full output is kept in the two files
   named at the end (the last 10 runs are kept, under the git dir).
 - Ignored dependency folders (`node_modules`, `.venv`, `vendor` and similar) are linked into the worktree, not installed
@@ -1050,6 +1050,9 @@ Full output: /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/here
 - Other ignored files, such as `.env` or build output, are not there at the base, and submodules are not checked out.
 - Failing tests are read from the output of pytest, unittest, Go, Cargo, Jest, Vitest, node:test, RSpec, PHPUnit, Gradle,
   Maven, dotnet and Swift. With another runner the two exit codes are all that is compared.
+- The base run, and the one of `--confirm`, ask pytest (`-rfEp`), unittest and `go test` (`-v`) to name the tests that pass.
+  Other runners often do not, and then a test they do not name as failing counts as passed, unless that run skipped more
+  tests or was told on the command line to stop at the first failure.
 - Tests that use the same port, database or file outside the repository see what the first run left. `--confirm` runs
   new failures once more here and sets apart those that then pass.
 - Shield names this command to the agent once per session, after an edit with nothing else to report in a repository with tests.

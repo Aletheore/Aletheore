@@ -493,3 +493,15 @@ def test_a_large_base_file_is_not_loaded(repo, monkeypatch):
     (repo / "tests" / "test_a.py").unlink()
     found, notes = weakened.check_change(repo, _change(repo))
     assert asked == [] and found == [] and any("could not be read" in note for note in notes)
+
+
+def test_a_name_git_cannot_be_asked_for_is_said(repo):
+    path = repo / "tests" / "test_new\nline.py"
+    try:
+        path.write_text(PY, encoding="utf-8")
+    except OSError:
+        pytest.skip("such a name cannot be created here")
+    for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    path.unlink()
+    assert any("could not be read" in note for note in weakened.check_change(repo, _change(repo))[1])

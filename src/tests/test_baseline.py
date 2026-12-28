@@ -320,3 +320,134 @@ def test_an_installed_package_finds_the_bases_workspace_package(repo):
     (repo / "packages" / "ui" / "v.txt").write_text("new", encoding="utf-8")
     result = baseline.run_baseline([sys.executable, "show.py"], cwd=repo)
     assert result.here.failing == ["t.py::new"] and result.base.failing == ["t.py::old"]
+
+
+TAP = """# Subtest: same name
+not ok 1 - same name
+  ---
+  type: 'test'
+  location: '/w/shop/a.test.js:2:1'
+  ...
+# Subtest: suite
+    # Subtest: in  ner
+    not ok 1 - in  ner
+      ---
+      location: '/w/shop/a.test.js:3:23'
+      ...
+    # Subtest: fine
+    ok 2 - fine
+    1..2
+not ok 2 - suite
+  ---
+  location: '/w/shop/a.test.js:3:1'
+  ...
+# Subtest: same name
+ok 3 - same name
+# Subtest: later
+not ok 4 - later # TODO
+1..4
+"""
+
+
+def test_tap_names_carry_their_file_and_group():
+    results = baseline.read_output(TAP, "/w/shop")
+    assert results.failing == ["same name (a.test.js)", "suite > in  ner (a.test.js)"]
+    assert results.passed == {"suite > fine", "same name"} and results.skipped == {"later"}
+
+
+def test_nodes_own_format():
+    text = "✖ same name (0.4ms)\n▶ suite\n  ✖ in  ner (0.1ms)\n  ✔ fine (0.03ms)\n✖ suite (0.5ms)\n﹣ skipme (0.04ms) # SKIP\nℹ pass 1\n\n✖ failing tests:\n\ntest at a.test.js:3:23\n✖ in  ner (0.1ms)\n"
+    results = baseline.read_output(text)
+    assert results.failing == ["same name", "suite > in  ner"] and results.passed == {"suite > fine"} and results.skipped == {"skipme"}
+
+
+def test_what_passed_is_read_from_each_runner_that_says_it():
+    go = "--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/x_y (0.00s)\n    --- PASS: TestA/ok (0.00s)\n--- SKIP: TestS (0.00s)\nFAIL\nFAIL\tex.com/m\t0.1s\n"
+    results = baseline.read_output(go)
+    assert (results.failing, results.passed, results.skipped) == (["TestA/x_y (ex.com/m)"], {"TestA/ok (ex.com/m)"}, {"TestS (ex.com/m)"})
+    unit = "test_a (t.T.test_a) ... noise\nok\ntest_d (t.T.test_d)\nDoc line ... ok\ntest_f (t.T.test_f) ... FAIL\ntest_s (t.T.test_s) ... skipped 'x'\n"
+    results = baseline.read_output(unit)
+    assert results.passed == {"test_a (t.T.test_a)", "test_d (t.T.test_d)"} and results.skipped == {"test_s (t.T.test_s)"}
+    assert baseline.read_output("PASSED tests/test_a.py::T::test_x[a b]\n").passed == {"tests/test_a.py::T::test_x[a b]"}
+
+
+@pytest.mark.parametrize("command, asked", [
+    (["pytest", "-q"], ["pytest", "-rfEp", "-q"]),
+    (["uv", "run", "pytest"], ["uv", "run", "pytest", "-rfEp"]),
+    (["python", "-m", "unittest", "discover", "-q", "-s", "t"], ["python", "-m", "unittest", "discover", "-v", "-s", "t"]),
+    (["go", "test", "./..."], ["go", "test", "-v", "./..."]),
+    (["npm", "test"], ["npm", "test"]),
+    (["python", "run.py", "pytest"], ["python", "run.py", "pytest"]),
+])  # fmt: skip
+def test_the_base_run_is_asked_to_name_what_passes(command, asked):
+    assert baseline._naming_passes(command) == asked
+
+
+@pytest.mark.parametrize("runner", ["unittest", "pytest"])
+def test_a_test_the_base_skips_blames_nobody(repo, runner):
+    command = [*PYTEST, "test_calc.py"] if runner == "pytest" else UNITTEST
+    skipped = UNIT.replace("    def test_add", "    @unittest.skip('later')\n    def test_add") + "\n    def test_ok(self):\n        pass\n"
+    (repo / "test_calc.py").write_text(skipped, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "skipped")
+    (repo / "test_calc.py").write_text(skipped.replace("    @unittest.skip('later')\n", "").replace("2), 3", "2), 4"), encoding="utf-8")
+    result = baseline.run_baseline(command, cwd=repo)
+    assert not result.caused and len(result.undetermined) == 1 and result.exit_code == 3
+
+
+def test_a_confirming_run_that_stopped_early_clears_nothing(repo):
+    unit = "import os, unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        A\n\n    def test_b(self):\n        B\n"
+    (repo / "test_calc.py").write_text(unit.replace("        A", "        pass").replace("        B", "        pass"), encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "unit")
+    first = "        seen = os.path.exists('seen')\n        open('seen', 'w').close()\n        self.assertFalse(seen)"
+    (repo / "test_calc.py").write_text(unit.replace("        A", first).replace("        B", "        self.fail()"), encoding="utf-8")
+    result = baseline.run_baseline([*UNITTEST, "-f"], cwd=repo, confirm=True)
+    assert len(result.caused) == 1 and "test_b" in result.caused[0] and not result.unsteady
+
+
+def _runner(repo, base_output, output, *flags):
+    """A made-up runner that prints one text at the base and another here."""
+    (repo / "run.py").write_text("import sys\nsys.stdout.reconfigure(encoding='utf-8')\nprint(open('out.txt', encoding='utf-8').read())\nsys.exit(1)\n", encoding="utf-8")
+    (repo / "out.txt").write_text(base_output, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "runner")
+    (repo / "out.txt").write_text(output, encoding="utf-8")
+    return baseline.run_baseline([sys.executable, "run.py", *flags], cwd=repo)
+
+
+def test_one_name_that_passes_and_fails_is_not_called_old(repo):
+    result = _runner(repo, "✖ test_add (1ms)\n✔ test_add (1ms)\n", "✔ test_add (1ms)\n✖ test_add (1ms)\n")
+    assert result.undetermined == ["test_add"] and not result.already and result.exit_code == 3
+
+
+@pytest.mark.parametrize("base, flags", [("2 passed, 1 skipped", []), ("FAILED tests/test_calc.py::test_sub - x\n1 failed", ["--maxfail=1"])])
+def test_a_runner_that_does_not_name_passes(repo, base, flags):
+    here = "FAILED tests/test_calc.py::test_add - x\n1 failed"
+    assert not _runner(repo, base, here, *flags).caused
+    assert names(_runner(repo, "3 passed\n", here).caused) == ["test_add"]
+
+
+def test_a_long_log_is_read_whole(tmp_path):
+    log = tmp_path / "log"
+    log.write_bytes(b"FAILED tests/test_a.py::test_x - e\n" + b"x" * 9_000_000 + b"\n" + b"noise\n" * 200_000 + b"FAILED tests/test_a.py::test_y - e\n1 failed")
+    results = baseline.read_log(log)
+    assert names(results.failing) == ["test_x", "test_y"] and results.ran
+
+
+def test_a_name_in_prose_does_not_make_a_test_old(repo):
+    (repo / "README.md").write_text("see test_new\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "docs")
+    (repo / "tests" / "test_new.py").write_text("def test_new():\n    assert False\n", encoding="utf-8")
+    result = baseline.run_baseline(PYTEST, cwd=repo)
+    assert names(result.new_tests) == ["test_new"] and not result.caused
+
+
+def test_a_new_set_of_parameters_is_a_new_test(repo):
+    text = "import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\ndef test_n(n):\n    assert n < 3\n"
+    (repo / "tests" / "test_n.py").write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "n")
+    (repo / "tests" / "test_n.py").write_text(text.replace("[1, 2]", "[1, 2, 3]"), encoding="utf-8")
+    assert names(baseline.run_baseline(PYTEST, cwd=repo).new_tests) == ["test_n[3]"]

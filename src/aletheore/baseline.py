@@ -17,8 +17,10 @@ What makes the second run honest, since a base run that quietly used the new cod
 - An editable Python install points at the working tree as well. The command's
   own Python is asked which of its import folders do, and the same folders of the base go on PYTHONPATH before them.
 - Arguments and environment variables that name a path inside the working tree are rewritten to the base.
-- When the base did not run a test (a missing dependency, a failed build, a file that does not import), the answer is
-  "not known", never "caused by the change".
+- When the base did not run a test (a missing dependency, a failed build, a file that does not import, a skip), the
+  answer is "not known", never "caused by the change". So the base run asks pytest, unittest and Go to name the tests
+  that pass as well. Other runners are taken at their word: a test they do not name as failing passed, unless the run
+  skipped more tests than the one here or stops at the first failure.
 
 The working tree, the index and the current branch are not touched. Git hooks do not run. Both outputs are kept in
 full under the git dir, because a filtered test run is the usual reason for running it twice. It runs the command it
@@ -45,7 +47,7 @@ LOG_DIRNAME = "aletheore-baseline"
 KEEP_LOGS = 10
 DEFAULT_TIMEOUT_S = 1800.0
 _LINKED_DIRS = frozenset({"node_modules", ".venv", "venv", "env", "vendor", "bower_components", "Pods", ".bundle", "deps"})
-_MAX_PARSE = 20 * 1024 * 1024
+_MAX_LINE = 2000
 
 
 class BaselineError(ValueError):
@@ -60,15 +62,11 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _FAILED = (
     re.compile(r"^(?:FAILED|ERROR) (\S+\.py(?:::.+?)?)(?= - |$)"),  # pytest summary; a name can hold spaces
     re.compile(r"^(?:FAIL|ERROR): ([\w.]+ \([\w.<>]+\))"),  # unittest
-    re.compile(r"^\s*--- FAIL: (\S+)"),  # go test
     re.compile(r"^FAIL\s+(\S+) \[(?:build|setup) failed\]"),  # go test, a package that does not build
-    re.compile(r"^test (\S+)(?: - should panic)? \.\.\. FAILED"),  # cargo test
     re.compile(r"^\s*FAIL\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?(\S+ \S+)"),  # cargo nextest
     re.compile(r"^\s*● (.+ › .+)$"),  # jest: "● suite › name"
     re.compile(r"^\s*FAIL\s+(?:\|?[\w-]+\|?\s+)?(\S+\.\w+ > .+?)(?:\s+\d+ms)?$"),  # vitest: "FAIL  file > suite > name"
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.\w+)"),  # jest and vitest, a file that does not load
-    re.compile(r"^\s*not ok \d+ - (?!.*# (?:TODO|SKIP))(.+)$"),  # TAP
-    re.compile(r"^✖ (.+?) \([\d.]+m?s\)$"),  # node --test
     re.compile(r"^rspec \S+ # (.+)$"),  # rspec; the line number moves, the description does not
     re.compile(r"^\d+\) ([\w\\]+::\w+.*)$"),  # phpunit
     re.compile(r"^\s*(\S+ > .+?) FAILED$"),  # gradle
@@ -78,66 +76,226 @@ _FAILED = (
     re.compile(r"^✘ Test (.+?) failed after"),  # swift test (Swift Testing)
 )  # fmt: skip
 # What the runner says before (Cargo, Jest) or after (Go) the names, which tells tests of one name apart.
-_GO_TEST = re.compile(r"^\s*--- FAIL: ")
+_GO_TEST = re.compile(r"^\s*--- (FAIL|PASS|SKIP): (\S+)")
 _GO_PACKAGE = re.compile(r"^(?:ok|FAIL)\s+(\S+)\s+(?:[\d.]+s|\(cached\))")
-_CARGO_TEST = re.compile(r"^test \S+(?: - should panic)? \.\.\. ")
+_CARGO_TEST = re.compile(r"^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)")
 _CARGO_BINARY = re.compile(r"^\s*(?:Running .*\(.*?[/\\]([\w-]+?)(?:-[0-9a-f]{16})?(?:\.exe)?\)|Doc-tests (\S+))$")
 _JEST_TEST = re.compile(r"^\s*● .+ › ")
 _JEST_FILE = re.compile(r"^\s*(?:FAIL|PASS)\s+(?:\S+\s+)?(\S+\.[cm]?[jt]sx?)(?:\s+\([\d.]+ m?s\))?$")
 _RSPEC = re.compile(r"^rspec (\S+?)(?::\d+|\[[\d:]+\]) # ")
 _LOADER = re.compile(r"^([\w.]+) \(unittest\.loader\._FailedTest")  # unittest could not import this module
 _CLASS_SETUP = re.compile(r"^setUp(?:Class|Module) \(([\w.]+)\)$")
+_PYTEST_PASS = re.compile(r"^PASSED (\S+\.py::.+?)(?= - |$)")
+_UNITTEST_RUN = re.compile(r"^([\w.]+ \([\w.<>]+\))(?: \.\.\. ?(.*))?$")
+_TAP_OPEN = re.compile(r"^( *)# Subtest: (.*)$")
+_TAP_TEST = re.compile(r"^( *)(not ok|ok) \d+(?: - (.*))?$")
+_TAP_PLACE = re.compile(r"^ *location: '(.+?):\d+:\d+'$")
+_NODE_GROUP = re.compile(r"^( *)▶ (.+)$")
+_NODE_TEST = re.compile(r"^( *)([✔✖﹣]) (.+?) \([\d.]+m?s\)(?: # .*)?$")
+_SKIPS = re.compile(r"\b(\d+) (?:skipped|pending|ignored)\b|\bskipped=(\d+)|\bSkipped: +(\d+)|^(?:#|ℹ) skipped (\d+)", re.I)
+_UNITTEST_COUNT = re.compile(r"^Ran (\d+) tests?\b")
 # A line that shows at least one test ran, passing or not.
 _RAN = re.compile(
     r"\b[1-9]\d* (?:passed|passing|failed|failing)\b|^Ran [1-9]\d* tests?\b|^(?:ok|FAIL)\s+\S+\s+(?:[\d.]+s|\(cached\))(?!.*\[no tests)"
     r"|^\s*--- (?:PASS|FAIL): |^[1-9]\d* examples?, |^OK \([1-9]\d* test|^Tests: [1-9]|Tests run: [1-9]|^(?:#|ℹ) (?:pass|fail) [1-9]"
-    r"|Executed [1-9]\d* tests?|Test run with [1-9]|^Passed!|^Failed!|^\d+\.\.[1-9]\d*$|^BUILD SUCCESSFUL",
-    re.M,
+    r"|Executed [1-9]\d* tests?|Test run with [1-9]|^Passed!|^Failed!|^\d+\.\.[1-9]\d*$|^BUILD SUCCESSFUL"
 )
 
 
-def failing_tests(output: str) -> list[str]:
-    """The names of the failing tests a runner printed, in order, each once. Where the runner names a test without its
-    package or file, that follows in brackets: two packages may each have a TestValue."""
-    names: dict[str, None] = {}
-    waiting: list[str] = []  # Go names its package below the tests
-    binary = file = ""
+@dataclass
+class Results:
+    """What one run's output says about single tests. Where the runner names a test without its package or file, that
+    follows in brackets: two packages may each have a TestValue."""
 
-    def package(suffix: str) -> None:
+    failing: list[str] = field(default_factory=list)
+    passed: set[str] = field(default_factory=set)  # named as passing, which many runners do not do
+    skipped: set[str] = field(default_factory=set)
+    unplaced: dict[str, str] = field(default_factory=dict)  # failing name -> as this runner writes it when it passes
+    ran: bool = False  # at least one test ran
+    skips: int = 0  # the largest number of skipped tests it states
+
+    def outcome(self, name: str, written: str) -> str:
+        """"passed", "failing", "skipped" or "" for a test of another run."""
+        if name in self.failing:
+            # Named as both: two tests share the name, and which of them failed cannot be told.
+            return "unclear" if name in self.passed else "failing"
+        if name in self.passed or written in self.passed:
+            return "unclear" if name in self.skipped or written in self.skipped else "passed"
+        return "skipped" if name in self.skipped or written in self.skipped else ""
+
+
+class _Reader:
+    """Reads output line by line, so that a log of any size is read whole."""
+
+    def __init__(self, root: str = "") -> None:
+        self.results = Results()
+        self.root = root.replace("\\", "/").rstrip("/") + "/" if root else ""
+        self.failing: dict[str, None] = {}
+        self.go: list[tuple[str, str]] = []  # Go names its package below the tests
+        self.binary = self.file = self.started = ""
+        self.groups: list[tuple[int, str]] = []  # (indentation, name) of the open groups of node:test
+        self.tap: str | None = None  # a failing test, until the line that says where it is
+        self.node_done = False
+        self.unittest_ran = self.unittest_broken = 0
+
+    def _end_go(self, suffix: str) -> None:
         # Go prints a parent as failed because of its child; the children say it more exactly.
-        for name in waiting:
-            if not any(other.startswith(name + "/") for other in waiting):
-                names.setdefault(name + suffix)
-        waiting.clear()
+        failed = [name for status, name in self.go if status == "FAIL"]
+        for status, name in self.go:
+            if status == "PASS":
+                self.results.passed.add(name + suffix)
+            elif status == "SKIP":
+                self.results.skipped.add(name + suffix)
+            elif not any(other.startswith(name + "/") for other in failed):
+                self.failing.setdefault(name + suffix)
+        self.go.clear()
 
-    for line in _ANSI.sub("", output).splitlines():
-        if len(line) > 2000:
-            continue
-        if waiting and (found := _GO_PACKAGE.match(line)):
-            package(f" ({found.group(1)})")
-            continue
-        if found := _CARGO_BINARY.match(line):
-            binary = found.group(1) or found.group(2)
-        elif found := _JEST_FILE.match(line):
-            file = found.group(1)
-        for pattern in _FAILED:
-            match = pattern.match(line)
-            if match:
-                name = " ".join(match.group(1).split())
-                if _GO_TEST.match(line):
-                    waiting.append(name)
+    def _end_tap(self, place: str = "") -> None:
+        if self.tap is not None:
+            place = place.replace("\\\\", "/").replace("\\", "/").removeprefix(self.root)
+            name = f"{self.tap} ({place})" if place and not self.tap.endswith(place) else self.tap
+            self.failing.setdefault(name)
+            self.results.unplaced[name] = self.tap
+            self.tap = None
+
+    def _path(self, indent: int, name: str) -> str:
+        while self.groups and self.groups[-1][0] >= indent:
+            self.groups.pop()
+        return " > ".join([*(group for _, group in self.groups), name.strip().replace("\\", "/").removeprefix(self.root)])
+
+    def _node(self, line: str) -> bool:
+        """TAP, and node:test's own format."""
+        if found := _TAP_PLACE.match(line):
+            self._end_tap(found.group(1))
+        elif found := _TAP_OPEN.match(line) or (None if self.node_done else _NODE_GROUP.match(line)):
+            self._end_tap()
+            indent, name = len(found.group(1)), found.group(2)
+            self._path(indent, name)
+            self.groups.append((indent, name.strip()))
+        elif found := _TAP_TEST.match(line):
+            self._end_tap()
+            name, _, directive = (found.group(3) or "").partition(" # ")
+            if not name:
+                return False
+            path = self._path(len(found.group(1)), name)
+            if directive.upper().startswith(("TODO", "SKIP")):
+                self.results.skipped.add(path)
+            elif found.group(2) == "ok":
+                self.results.passed.add(path)
+            else:
+                self.tap = path
+        elif line == "✖ failing tests:":
+            self.node_done = True  # the same failures again, without their groups
+        elif found := _NODE_TEST.match(line):
+            if not self.node_done:
+                path = self._path(len(found.group(1)), found.group(3))
+                if found.group(2) == "✖":
+                    self.failing.setdefault(path)
+                else:
+                    (self.results.passed if found.group(2) == "✔" else self.results.skipped).add(path)
+        else:
+            return False
+        return True
+
+    def _unittest(self, line: str) -> None:
+        """`test_a (m.T.test_a) ... ok`; the first line of a docstring, or what the test prints, may come between."""
+        end = line
+        if found := _UNITTEST_RUN.match(line):
+            self.started, end = found.group(1), found.group(2) or ""
+        if self.started:
+            end = end.rpartition(" ... ")[2]
+            if end == "ok":
+                self.results.passed.add(self.started)
+            elif end.startswith("skipped "):
+                self.results.skipped.add(self.started)
+            elif end not in ("FAIL", "ERROR"):
+                return
+            self.started = ""
+
+    def line(self, line: str) -> None:
+        results = self.results
+        for found in _SKIPS.finditer(line):
+            results.skips = max(results.skips, int(next(g for g in found.groups() if g)[:9]))
+        if found := _UNITTEST_COUNT.match(line):
+            self.unittest_ran += int(found.group(1)[:9])
+        elif not results.ran and _RAN.search(line):
+            results.ran = True
+        if self.go and (found := _GO_PACKAGE.match(line)):
+            self._end_go(f" ({found.group(1)})")
+            return
+        if self._node(line):
+            return
+        self._unittest(line)
+        if found := _GO_TEST.match(line):
+            self.go.append((found.group(1), found.group(2)))
+        elif found := _CARGO_TEST.match(line):
+            name = found.group(1) + (f" ({self.binary})" if self.binary else "")
+            if found.group(2) == "FAILED":
+                self.failing.setdefault(name)
+            else:
+                (results.passed if found.group(2) == "ok" else results.skipped).add(name)
+        elif found := _PYTEST_PASS.match(line):
+            results.passed.add(found.group(1).strip())
+        else:
+            if found := _CARGO_BINARY.match(line):
+                self.binary = found.group(1) or found.group(2)
+            elif found := _JEST_FILE.match(line):
+                self.file = found.group(1)
+            for pattern in _FAILED:
+                if match := pattern.match(line):
+                    name = match.group(1).strip()
+                    if _JEST_TEST.match(line) and self.file:
+                        name += f" ({self.file})"
+                    elif found := _RSPEC.match(line):
+                        name += f" ({found.group(1)})"
+                    if _LOADER.match(name):
+                        self.unittest_broken += 1
+                    self.failing.setdefault(name)
                     break
-                if _CARGO_TEST.match(line) and binary:
-                    name += f" ({binary})"
-                elif _JEST_TEST.match(line) and file:
-                    name += f" ({file})"
-                elif found := _RSPEC.match(line):
-                    name += f" ({found.group(1)})"
-                names.setdefault(name)
-                break
-    package("")
-    # Jest names each file with a failing test as failed too.
-    return [n for n in names if not any(_holds(n, other) for other in names if other != n)]
+
+    def end(self) -> Results:
+        self._end_go("")
+        self._end_tap()
+        results = self.results
+        written = {results.unplaced.get(name, name) for name in self.failing}
+        # A group of node:test fails with its tests, and Jest names each file with a failing test as failed too.
+        parents = {w[:i] for w in written for i in range(len(w)) if w.startswith(" > ", i)}
+        boxes = [name for name in self.failing if _container(name)]
+        full = {box for box in boxes if any(_holds(box, other) for other in self.failing if other != box)}
+        results.failing = [n for n in self.failing if n not in full and results.unplaced.get(n, n) not in parents]
+        # unittest counts a module it could not import as a test.
+        results.ran = results.ran or bool(results.passed) or self.unittest_ran > self.unittest_broken
+        return results
+
+
+def read_output(output: str, root: str = "") -> Results:
+    reader = _Reader(root)
+    for line in _ANSI.sub("", output).splitlines():
+        if len(line) <= _MAX_LINE:
+            reader.line(line)
+    return reader.end()
+
+
+def read_log(log: Path, root: str = "") -> Results:
+    reader = _Reader(root)
+    with log.open("rb") as handle:
+        whole = True  # the last piece ended its line
+        while piece := handle.readline(4 * _MAX_LINE + 2):
+            started, whole = whole, piece.endswith(b"\n")
+            if started and (whole or len(piece) <= 4 * _MAX_LINE):  # else part of a line too long to be a result
+                for line in _ANSI.sub("", piece.decode("utf-8", "replace")).splitlines():
+                    if len(line) <= _MAX_LINE:
+                        reader.line(line)
+    return reader.end()
+
+
+def failing_tests(output: str) -> list[str]:
+    """The names of the failing tests a runner printed, in order, each once."""
+    return read_output(output).failing
+
+
+def tests_ran(output: str) -> bool:
+    return read_output(output).ran
 
 
 def _container(name: str) -> str:
@@ -159,15 +317,6 @@ def _holds(name: str, test: str) -> bool:
     return where == box or ("/" not in box and f".{box}." in f".{where}.")
 
 
-def tests_ran(output: str) -> bool:
-    """Whether the output shows that at least one test ran. unittest counts a module it could not import as one."""
-    text = _ANSI.sub("", output)
-    broken = len(re.findall(r"^ERROR: [\w.]+ \(unittest\.loader\._FailedTest", text, re.M))
-    if broken:
-        text = re.sub(r"^Ran (\d+) tests?\b", lambda m: m.group() if int(m.group(1)) > broken else "", text, flags=re.M)
-    return bool(_RAN.search(text))
-
-
 # --------------------------------------------------------------------------------------------------
 # Running
 # --------------------------------------------------------------------------------------------------
@@ -176,26 +325,54 @@ def tests_ran(output: str) -> bool:
 @dataclass(frozen=True)
 class Run:
     exit_code: int | None  # None: stopped at the time limit
-    output: str
+    results: Results
     log: Path
     seconds: float
+    stops_early: bool = False  # it was told to stop at the first failure
 
     @property
     def failing(self) -> list[str]:
-        return failing_tests(self.output)
+        return self.results.failing
 
     @property
     def usable(self) -> bool:
         """Whether this run says anything about single tests."""
-        return self.exit_code is not None and (tests_ran(self.output) or bool(self.failing))
+        return self.exit_code is not None and (self.results.ran or bool(self.failing))
 
-    def passes(self, names: list[str]) -> set[str]:
-        """Those of `names`, none of them named as failing, that this run can be said to have passed: it ran tests, and
-        what holds them was loaded."""
-        if self.exit_code is None or not tests_ran(self.output):
-            return set()
-        broken = [n for n in self.failing if _container(n)]
-        return {name for name in names if not any(_holds(b, name) for b in broken)}
+    def passes(self, name: str, here: Run) -> bool:
+        """Whether `name`, which failed in the run `here`, passed in this one."""
+        if self.exit_code is None or not self.results.ran:
+            return False
+        outcome = self.results.outcome(name, here.results.unplaced.get(name, name))
+        if outcome or self.results.passed:
+            return outcome == "passed"  # this runner names what passes
+        return not (
+            any(_holds(broken, name) for broken in self.failing)
+            or self.results.skips > here.results.skips  # it may be one of those
+            or (self.stops_early and self.failing)
+        )
+
+
+_STOP_FLAGS = re.compile(r"-[a-zA-Z]*x[a-zA-Z]*$|--?(?:exitfirst|maxfail|fail-?fast|bail|stop-?on-?(?:failure|error|defect)|fast-?fail)(?:=.*)?$|-f$")
+
+
+def _naming_passes(command: list[str]) -> list[str]:
+    """The same test command, asked to name the tests that pass as well: pytest, unittest and Go do so on request."""
+    for index, word in enumerate(command[:8]):
+        name = Path(word).name.lower().removesuffix(".exe")
+        runs = index == 0 or command[index - 1] == "-m" or command[index - 1 : index] == ["run"] or name == "test"
+        if not runs:
+            continue
+        head, rest = command[: index + 1], command[index + 1 :]
+        if name in ("pytest", "py.test"):
+            return [*head, "-rfEp", *rest]  # before the user's own options, which win
+        if name == "unittest" and index:
+            if rest[:1] == ["discover"]:
+                head, rest = [*head, "discover"], rest[1:]
+            return [*head, "-v", *(a for a in rest if a not in ("-q", "--quiet"))]
+        if name == "test" and index == 1 and Path(command[0]).name.lower().removesuffix(".exe") == "go":
+            return [*head, "-v", *rest]
+    return command
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -212,7 +389,7 @@ def _stop(process: subprocess.Popen) -> None:
         pass  # it ended on its own  # nosec B110
 
 
-def _execute(command: list[str], cwd: Path, env: dict[str, str], log: Path, timeout: float) -> Run:
+def _execute(command: list[str], cwd: Path, env: dict[str, str], log: Path, timeout: float, root: Path) -> Run:
     started = time.monotonic()
     with log.open("wb") as handle:
         try:
@@ -231,11 +408,8 @@ def _execute(command: list[str], cwd: Path, env: dict[str, str], log: Path, time
         except BaseException:
             _stop(process)
             raise
-    with log.open("rb") as handle:
-        size = handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, size - _MAX_PARSE))
-        output = handle.read().decode("utf-8", "replace")
-    return Run(code, output, log, time.monotonic() - started)
+    early = any(_STOP_FLAGS.match(word) for word in command[1:])
+    return Run(code, read_log(log, str(root)), log, time.monotonic() - started, early)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -477,7 +651,7 @@ class Result:
     new_tests: list[str] = field(default_factory=list)  # fail here, and the base has no such test
     fixed: list[str] = field(default_factory=list)  # failed at the base only
     unsteady: list[str] = field(default_factory=list)  # failed here once, passed when run again
-    undetermined: list[str] = field(default_factory=list)  # fail here, and the base did not run them
+    undetermined: list[str] = field(default_factory=list)  # fail here, and the base run does not show whether they passed there
     unknown: str = ""  # why there is no answer
     notes: list[str] = field(default_factory=list)
 
@@ -497,20 +671,53 @@ def _leaf(name: str) -> str:
     return re.sub(r"\[.*\]$", "", last).strip()
 
 
+def _new_case(name: str, base_run: Run) -> bool:
+    """A set of parameters the base does not have: it ran the same pytest function with others."""
+    if "::" not in name or "[" not in name or base_run.exit_code is None:
+        return False
+    if base_run.stops_early or base_run.results.skips or not base_run.results.passed:
+        return False  # it may have left this one out
+    function = name.partition("[")[0] + "["
+    return any(other.startswith(function) for other in (*base_run.results.passed, *base_run.failing))
+
+
+_CODE_FILE = r"[^\s()]+\.(?:py|rb|[cm]?[jt]sx?)"
+_PROSE_FILES = (":(exclude,icase,glob)**/*.md", ":(exclude,icase,glob)**/*.rst", ":(exclude,icase,glob)**/*.txt")
+
+
+def _files_of(name: str, listed: list[str]) -> list[str] | None:
+    """The files of the base a test's name points at; None when the name points at none."""
+    if module := _LOADER.match(name) or _CLASS_SETUP.match(name) or re.match(r"\w+ \(([\w.]+)\)$", name):
+        parts = module.group(1).split(".")
+        for length in range(len(parts), 0, -1):
+            path = "/".join(parts[:length])
+            if found := [f for f in listed if f"/{f}".endswith((f"/{path}.py", f"/{path}/__init__.py"))]:
+                return found
+        return [] if "." in module.group(1) or _LOADER.match(name) else None
+    place = re.match(rf"({_CODE_FILE})(?=::| > |$)", name) or re.search(rf" \(({_CODE_FILE})\)$", name)
+    if not place:
+        return None
+    path = re.sub(r"^(?:\.\.?/)+", "", place.group(1))
+    return [f for f in listed if f"/{f}".endswith(f"/{path}")]
+
+
 def _in_base(repo: Path, commit: str, name: str) -> bool:
-    box = _container(name)
-    module = _LOADER.match(name)
-    if module or re.search(r"\.(?:py|[cm]?[jt]sx?)$", box):  # a file that could not be loaded
-        path = box.replace(".", "/") if module else re.sub(r"^(?:\.\.?/)+", "", box)
-        wanted = (f"/{path}.py", f"/{path}/__init__.py") if module else (f"/{path}",)
-        done = run_git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit, timeout=30)
-        listed = done.stdout.decode("utf-8", "surrogateescape").split("\0")
-        return done.returncode != 0 or any(f"/{file}".endswith(wanted) for file in listed)
+    """Whether the base has this test. Only a clear "nowhere" makes it a new one, not a git that did not answer."""
+    done = run_git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit, timeout=30)
+    if done.returncode != 0:
+        return True
+    files = _files_of(name, done.stdout.decode("utf-8", "surrogateescape").split("\0"))
+    if files is not None and (not files or _container(name)):
+        return bool(files)
     leaf = _leaf(name)
     if not leaf:
         return True
-    # Found, or git did not answer: only a clear "nowhere" makes it a new test.
-    return run_git(repo, "grep", "-q", "-F", "-e", leaf, commit, "--", timeout=30).returncode != 1
+    where = [f":(top,literal){f}" for f in files] if files else [":(top)", *_PROSE_FILES]
+    if name.startswith(("Test", "Fuzz", "Example")) and re.search(r" \([\w./-]+\)$", name) and not files:
+        where = [":(top,glob)**/*_test.go"]
+    patterns = [part for text in dict.fromkeys([leaf, leaf.replace("_", " ")]) for part in ("-e", text)]  # Go: x y is x_y
+    whole = ["-w"] if re.fullmatch(r"\w+", leaf) else []
+    return run_git(repo, "grep", "-q", "-F", *whole, *patterns, commit, "--", *where, timeout=30).returncode != 1
 
 
 def _logs(git_dir: Path) -> Path:
@@ -536,7 +743,7 @@ def run_baseline(
     logs = _logs(git_dir)
     env = dict(os.environ)
     progress("running the command here")
-    here = _execute(command, cwd, env, logs / "here.log", timeout)
+    here = _execute(command, cwd, env, logs / "here.log", timeout, top)
     result = Result(command, here, commit, label)
     if here.exit_code == 0:
         if here.failing:
@@ -595,8 +802,9 @@ def run_baseline(
         at_base = _rewrite(os.path.normpath(executable), top, tree, linked) if os.path.isabs(executable) else executable
         if (tree in Path(at_base).parents) and Path(at_base).exists():
             executable = at_base  # else a tool outside the repository, or one git ignores
-        base_command = [executable, *(_rewrite(a, top, tree, linked) for a in command[1:])]
-        base_run = _execute(base_command, folder, base_env, logs / "base.log", timeout)
+        asked = _naming_passes(command)
+        base_command = [executable, *(_rewrite(a, top, tree, linked) for a in asked[1:])]
+        base_run = _execute(base_command, folder, base_env, logs / "base.log", timeout, tree)
     finally:
         _remove_tree(top, tree, links)
     result.base = base_run
@@ -616,27 +824,35 @@ def run_baseline(
     if result.unknown or not failing:
         return result
 
-    before = set(base_run.failing)
-    result.already = [n for n in failing if n in before]
+    fresh = []
+    for name in failing:
+        outcome = base_run.results.outcome(name, name)
+        if outcome == "failing" and name not in here.results.passed:
+            result.already.append(name)
+        elif outcome in ("failing", "unclear"):
+            result.undetermined.append(name)  # two tests of this name, of which one passes
+        else:
+            fresh.append(name)
     result.fixed = [n for n in base_run.failing if n not in set(failing)]
-    fresh = [n for n in failing if n not in before]
-    if fresh and base_run.exit_code != 0 and not before:
+    if fresh and base_run.exit_code != 0 and not base_run.failing:
         result.notes.append("the base run failed too, but named no test")
     if fresh and confirm:
         progress("running it here once more")
-        again = _execute(command, cwd, env, logs / "again.log", timeout)
+        again = _execute(_naming_passes(command), cwd, env, logs / "again.log", timeout, top)
         gone = [n for n in fresh if n not in set(again.failing)]
-        passed = again.passes(gone)
-        result.unsteady = [n for n in gone if n in passed]
-        fresh = [n for n in fresh if n not in passed]
-        if len(passed) < len(gone):
-            result.notes.append("the second run here did not run every failing test, so those it left out are kept")
-    passed = base_run.passes(fresh)
+        result.unsteady = [n for n in gone if again.passes(n, here)]
+        fresh = [n for n in fresh if n not in result.unsteady]
+        if len(result.unsteady) < len(gone):
+            result.notes.append("the second run here did not show every failing test to pass, so the others are kept")
     for name in fresh:
-        if not _in_base(top, commit, name):
+        if base_run.passes(name, here):
+            # A runner that does not name what passes leaves a new test looking like one that passed.
+            known = name in base_run.results.passed or here.results.unplaced.get(name) in base_run.results.passed
+            (result.caused if known or _in_base(top, commit, name) else result.new_tests).append(name)
+        elif _new_case(name, base_run) or not _in_base(top, commit, name):
             result.new_tests.append(name)
         else:
-            (result.caused if name in passed else result.undetermined).append(name)
+            result.undetermined.append(name)
     return result
 
 
@@ -654,7 +870,7 @@ def to_json(result: Result) -> dict:
     return {
         "command": result.command, "base": {"commit": result.base_commit, "chosen": result.base_label},
         "caused_by_change": result.caused, "failing_new_tests": result.new_tests, "already_failing": result.already,
-        "not_run_at_base": result.undetermined,
+        "not_known": result.undetermined,
         "failing_only_at_base": result.fixed, "unsteady": result.unsteady, "unknown": result.unknown or None,
         "failing_here": result.here.failing, "notes": result.notes,
         "runs": {"here": run(result.here), "base": run(result.base)}, "exit_code": result.exit_code,
@@ -665,7 +881,7 @@ def render(result: Result, limit: int = 30) -> str:
     here = result.here
     lines = []
     if result.base is None and not result.unknown:
-        ran = "" if tests_ran(here.output) else " Its output shows no test result, so check that it ran any."
+        ran = "" if here.results.ran else " Its output shows no test result, so check that it ran any."
         lines.append(f"The command passes here (exit 0), so the base was not run.{ran}")
     elif result.unknown:
         lines.append(f"Not known: {result.unknown}.")
@@ -675,7 +891,7 @@ def render(result: Result, limit: int = 30) -> str:
     for title, names in (
         ("Caused by the change (pass at the base, fail here)", result.caused),
         ("Failing tests the base does not have", result.new_tests),
-        ("Not known (fail here, and the base run did not get to them)", result.undetermined),
+        ("Not known (fail here; the base run does not show whether they passed there)", result.undetermined),
         ("Failed once, passed when run again", result.unsteady),
         ("Already failing at the base", result.already),
         ("Failing at the base, not here", result.fixed),

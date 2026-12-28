@@ -106,14 +106,16 @@ def main() -> None:
                     continue
                 checked += 1
                 started = time.perf_counter()
+                gaps: list[str] = []
                 found, unread = weakened.compare(
                     {k.split(":", 1)[1]: v for k, v in old.items()}, {k.split(":", 1)[1]: v for k, v in new.items()}, is_test,
-                    lambda names: weakened.find_names(repo, names, rev=sha),
+                    lambda names: weakened.find_names(repo, names, rev=sha), gaps=gaps,
                 )  # fmt: skip
                 slowest = max(slowest, time.perf_counter() - started)
             flagged += any(f.kind != "silenced" for f in found)
             kinds.update({f.kind for f in found})
             kinds.update(["(unreadable)"] if unread else [])
+            kinds.update(["(incomplete)"] if gaps else [])  # removed tests may be missing from its findings
             if out:
                 for f in found:
                     out.write(json.dumps({"repo": str(repo), "sha": sha, "subject": subject, "kind": f.kind, "message": f.message, "where": f.where}) + "\n")

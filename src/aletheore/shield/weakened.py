@@ -749,6 +749,7 @@ def check_change(
     if sizes is None or before is None:
         return [], ["weakened-test check: git did not answer"]
     before.update({name: b"\0" for name, size in sizes.items() if size > MAX_FILE_BYTES})  # too large to read
+    before.update({name: b"\0" for name in wanted if "\n" in name or "\r" in name})  # git cannot be asked for these
     after: dict[str, bytes] = {}
     for path in paths:
         if path in change.deleted:
