@@ -14,7 +14,7 @@ In `pkg/rpc/state.go`, `setupServerTls` assigns `tls.RequestClientCert` at line 
 
 Aletheore's Go tree-sitter scanner found one LOW-confidence INFO candidate at `pkg/rpc/state.go:401` and reported zero skipped files. It requires a same-function TLS config receiver with a client CA pool, an unverified client-auth mode, and an explicitly no-op `VerifyConnection` callback. It resolves aliases for the `crypto/tls` import. This is a configuration candidate, not proof that an attacker can reach the authenticator or a runtime exploit reproduction.
 
-The focused scanner suite checks the positive case, a strict `RequireAndVerifyClientCert` configuration, a selective verifier, missing client CAs, and an incomplete config. The tests passed (3).
+The focused scanner suite checks the positive case, a strict `RequireAndVerifyClientCert` configuration, a selective verifier, missing client CAs, an incomplete config, and replacing the config receiver after unsafe assignments. The tests passed (4). A cached-repository replay after adding receiver reset tracking still found exactly the same candidate, with zero skipped files.
 
 ## Limits
 
