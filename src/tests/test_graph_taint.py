@@ -10610,6 +10610,93 @@ def test_go_graph_path_flow_keeps_symlink_proof_tainted_after_mutation_or_wrong_
     ]
 
 
+@pytest.mark.parametrize(
+    ("guard", "safe"),
+    [
+        ('if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) { return }; ', True),
+        ('if strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || rel == ".." { return }; ', True),
+        ('if rel == ".." { return }; ', False),
+        ('if rel == ".." || strings.HasPrefix(rel, "../") { return }; ', False),
+    ],
+)
+def test_go_graph_path_flow_proves_filepath_rel_parent_prefix_rejection(tmp_path, guard, safe):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath"; "strings")\n'
+        'func Read(name string) { '
+        'root, err := filepath.EvalSymlinks("/srv/files"); if err != nil { return }; '
+        'candidate, err := filepath.EvalSymlinks(filepath.Join(root, name)); if err != nil { return }; '
+        'rel, err := filepath.Rel(root, candidate); if err != nil { return }; '
+        f'{guard}os.ReadFile(candidate) }}\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    path_findings = [item for item in findings if item.get("cwe") == ["CWE-22"]]
+    if safe:
+        assert path_findings == []
+    else:
+        assert [item["rule_id"] for item in path_findings] == [
+            "go-graph-cross-file-path-traversal",
+        ]
+
+
+def test_go_graph_path_flow_resolves_rel_parent_prefix_stdlib_aliases(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; fp "path/filepath"; str "strings")\n'
+        'func Read(name string) { '
+        'root, err := fp.EvalSymlinks("/srv/files"); if err != nil { return }; '
+        'candidate, err := fp.EvalSymlinks(fp.Join(root, name)); if err != nil { return }; '
+        'rel, err := fp.Rel(root, candidate); if err != nil { return }; '
+        'if rel == ".." || str.HasPrefix(rel, ".."+string(os.PathSeparator)) { return }; '
+        'os.ReadFile(candidate) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert not [item for item in findings if item.get("cwe") == ["CWE-22"]]
+
+
+def test_go_graph_path_flow_does_not_trust_shadowed_strings_prefix_guard(tmp_path):
+    repo = _go_repo(
+        tmp_path,
+        'import "example.test/app/db"\nfunc Handler(fileName string) { db.Read(fileName) }\n',
+        'import ("os"; "path/filepath"; "strings")\n'
+        'type fakeStrings struct{}\nfunc (fakeStrings) HasPrefix(string, string) bool { return true }\n'
+        'func Read(name string) { '
+        'strings := fakeStrings{}; '
+        'root, err := filepath.EvalSymlinks("/srv/files"); if err != nil { return }; '
+        'candidate, err := filepath.EvalSymlinks(filepath.Join(root, name)); if err != nil { return }; '
+        'rel, err := filepath.Rel(root, candidate); if err != nil { return }; '
+        'if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) { return }; '
+        'os.ReadFile(candidate) }\n',
+    )
+
+    findings, skipped = find_go_graph_sql_candidates(
+        repo,
+        build_call_graph(repo, ["go"]),
+        [{"file": "api.go", "handler": "Handler", "path": "/files/{fileName}"}],
+    )
+
+    assert skipped == []
+    assert [item["rule_id"] for item in findings if item.get("cwe") == ["CWE-22"]] == [
+        "go-graph-cross-file-path-traversal",
+    ]
+
+
 def test_go_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
     repo = _go_repo(
         tmp_path,
