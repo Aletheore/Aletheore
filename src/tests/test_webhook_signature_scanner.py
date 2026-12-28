@@ -83,6 +83,33 @@ def test_express_route_signature_middleware_is_reported_as_unverified_evidence(t
     assert result["tools_skipped"] == []
 
 
+def test_express_signature_middleware_scan_handles_multiline_routes_and_ignores_strings(tmp_path):
+    path = "routes.js"
+    (tmp_path / path).write_text(
+        "router.post(\n"
+        "  '/webhooks/stripe',\n"
+        "  verifyStripeSignature,\n"
+        "  stripeHandler\n"
+        ");\n"
+        "router.post('/webhooks/other', 'verifyStripeSignature', otherHandler);\n"
+        "function stripeHandler(req, res) { res.sendStatus(204); }\n"
+        "function otherHandler(req, res) { res.sendStatus(204); }\n",
+        encoding="utf-8",
+    )
+
+    result = check_webhook_signatures(tmp_path, [
+        {"method": "POST", "path": "/webhooks/stripe", "file": path,
+         "line": 1, "handler": "stripeHandler"},
+        {"method": "POST", "path": "/webhooks/other", "file": path,
+         "line": 6, "handler": "otherHandler"},
+    ])
+
+    assert [finding.get("signature_middleware_candidate") for finding in result["findings"]] == [
+        "verifyStripeSignature", None,
+    ]
+    assert result["tools_skipped"] == []
+
+
 def test_reports_unisolatable_webhook_handler_as_partial_coverage(tmp_path):
     (tmp_path / "routes.py").write_text('app.post("/webhooks/x", inline_handler)\n')
 

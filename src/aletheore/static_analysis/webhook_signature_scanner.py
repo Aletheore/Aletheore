@@ -223,7 +223,9 @@ def _route_registration_has_signature_middleware(
     handler_name = re.split(r"[.:#]", handler.strip())[-1] if isinstance(handler, str) else ""
     for start, end in spans[1:]:  # First argument is the route path/options.
         raw_argument = source_text[start:end].strip()
-        identifiers = re.findall(r"[A-Za-z_$][A-Za-z0-9_$]*", raw_argument)
+        identifiers = re.findall(
+            r"[A-Za-z_$][A-Za-z0-9_$]*", masked_source[start:end]
+        )
         if handler_name and raw_argument in {handler, handler_name}:
             continue
         candidate = next((name for name in identifiers if _SIGNATURE_MIDDLEWARE_NAME.fullmatch(name)), None)
