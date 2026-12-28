@@ -149,12 +149,53 @@ def _raw_tls_hostname_parameter(function: _Function) -> str | None:
     params = set(_function_params(function))
     if not params:
         return None
-    for node in _scope_nodes(function.node):
+    aliases = {name: {name} for name in params}
+    sanitized: set[str] = set()
+    nodes = list(_scope_nodes(function.node))
+    parents = {
+        child: parent
+        for parent in ast.walk(function.node)
+        for child in ast.iter_child_nodes(parent)
+    }
+    assignments = sorted(
+        (node for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+    for statement in assignments:
+        value = statement.value
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        target_names = {target.id for target in targets if isinstance(target, ast.Name)}
+        if not target_names:
+            continue
+        raw_sources = _canonical_names(value, aliases) & params if value is not None else set()
+        sanitized_value = value is not None and any(
+            isinstance(child, ast.Call) and _idna2008_resolve_expr(child)
+            for child in ast.walk(value)
+        )
+        if _nested_under_control(statement, function, parents):
+            for name in target_names:
+                aliases.setdefault(name, set()).update(raw_sources)
+                sanitized.discard(name)
+            continue
+        for name in target_names:
+            if sanitized_value:
+                aliases[name] = set()
+                sanitized.add(name)
+            else:
+                aliases[name] = set(raw_sources)
+                sanitized.discard(name)
+
+    for node in nodes:
         if not isinstance(node, ast.Call) or not _call_name(node.func).endswith(("wrap_bio", "wrap_socket")):
             continue
         hostname = _kw(node, "server_hostname")
-        if isinstance(hostname, ast.Name) and hostname.id in params:
-            return hostname.id
+        if hostname is None or _idna2008_resolve_expr(hostname):
+            continue
+        if isinstance(hostname, ast.Name) and hostname.id in sanitized:
+            continue
+        raw_sources = _canonical_names(hostname, aliases) & params
+        if raw_sources:
+            return sorted(raw_sources)[0]
     return None
 
 
