@@ -9231,3 +9231,13 @@ handler itself and does not treat generic webhook callbacks as signature
 verification. The finding remains visible because the callback name does not
 prove its implementation. Shared/global middleware is not modeled. The
 webhook/route-auth/IDOR scanner suite passed (**35 tests**).
+
+
+### npm constructor calls in native SCA reachability (2026-12-28)
+
+Aletheore's native npm reachability pass now includes imported package
+constructors such as `new vuln.Parser()` and aliased named imports. These are
+recorded as package-call reachability candidates only; the result does not
+claim the constructor is the advisory-vulnerable symbol. A shadowing handler
+parameter remains unresolved. SCA reachability and advisory suites passed
+(**376 tests**); Ruff and `git diff --check` passed.

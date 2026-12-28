@@ -288,8 +288,8 @@ def _js_imported_packages(
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
-            if node.type == "call_expression":
-                function = node.child_by_field_name("function")
+            if node.type in {"call_expression", "new_expression"}:
+                function = node.child_by_field_name("function") or node.child_by_field_name("constructor")
                 if function is not None:
                     local = _text(source, function)
                     args = node.child_by_field_name("arguments")

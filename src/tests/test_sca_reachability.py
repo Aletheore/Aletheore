@@ -1254,6 +1254,45 @@ def test_npm_package_call_uses_internal_route_call_graph(tmp_path):
     assert "does not identify an advisory-vulnerable symbol" in reachability["basis"]
 
 
+@pytest.mark.parametrize(("binding", "constructor"), [
+    ('const vuln = require("@scope/vuln");', "new vuln.Parser()"),
+    ('import { Parser as VulnerableParser } from "@scope/vuln";', "new VulnerableParser()"),
+])
+def test_npm_imported_package_constructors_are_checked_for_route_reachability(
+    tmp_path, binding, constructor
+):
+    (tmp_path / "handler.ts").write_text(
+        f'{binding}\nexport function handler() {{ return {constructor}; }}\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "handler.ts", "handler": "handler", "path": "/parse"}],
+    )
+
+    reachability = result["findings"][0]["reachability"]
+    assert reachability["status"] == "package_call_reachable"
+    assert reachability["calls"] == [{"path": "handler.ts", "line": 2}]
+
+
+def test_npm_constructor_shadowing_does_not_create_package_reachability(tmp_path):
+    (tmp_path / "handler.js").write_text(
+        'const vuln = require("@scope/vuln");\n'
+        'export function handler(vuln) { return new vuln.Parser(); }\n',
+        encoding="utf-8",
+    )
+    result = {"findings": [_npm_finding()]}
+
+    annotate_sca_reachability(
+        result, tmp_path, CallGraph(),
+        [{"file": "handler.js", "handler": "handler", "path": "/parse"}],
+    )
+
+    assert result["findings"][0]["reachability"]["status"] == "unknown"
+
+
 def test_npm_package_call_follows_internal_cross_file_edge(tmp_path):
     (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
     (tmp_path / "helper.js").write_text(
