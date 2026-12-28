@@ -68,6 +68,11 @@ def _is_compiler_name(frame: dict, name: str) -> bool:
     return (frame.get("file") or "").lower().endswith(".cs") and _CSHARP_COMPILER_NAME.fullmatch(name) is not None
 
 
+def _source_name(symbol_name: str, frame: dict) -> str:
+    """A symbol's name as the runtime prints it: C#'s `@Run` escapes a keyword-like name and is `Run` in a trace."""
+    return symbol_name.removeprefix("@") if (frame.get("file") or "").lower().endswith(".cs") else symbol_name
+
+
 def _csharp_moved_from(frame: dict, symbol_name: str) -> str | None:
     """The label of a C# frame that cannot be in the function `symbol_name`, else None. The scan lists methods and
     constructors as functions, never accessors, operators, finalizers or local functions."""
@@ -246,13 +251,13 @@ class _Resolver:
 
         # 2. the function name the trace printed, against the function now at that line
         name = _checked_name(frame)
-        if name and not verified and (symbol is None or symbol.name != name):
-            same_name = [s for s in symbols if s.kind == "function" and s.name == name]
+        if name and not verified and (symbol is None or _source_name(symbol.name, frame) != name):
+            same_name = [s for s in symbols if s.kind == "function" and _source_name(s.name, frame) == name]
             now_in = f"line {line} is now in {symbol.name}" if symbol else f"line {line} is in no function now"
             if len(same_name) == 1:
                 moved = same_name[0]
                 return normalize_resolution(
-                    kind="symbol", file=path, line=moved.start, end_line=moved.end, symbol=name, confidence="inferred",
+                    kind="symbol", file=path, line=moved.start, end_line=moved.end, symbol=moved.name, confidence="inferred",
                     suggestion=f"the trace was in {name}, but {now_in}; {name} is at lines {moved.start}-{moved.end}: the code changed since the trace",
                 )
             strict = (frame.get("file") or "").lower().endswith(_STRICT_NAME_EXTENSIONS) and not frame.get("name_uncertain")

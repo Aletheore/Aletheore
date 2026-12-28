@@ -210,6 +210,18 @@ def test_dotnet_library_frame_is_resolved_when_the_scanned_repository_is_that_li
     assert python["confidence"] == "unavailable"
 
 
+def test_csharp_verbatim_method_name_matches_the_name_in_the_trace():
+    module = {"path": "Service.cs", "symbols": {"classes": [], "functions": [
+        {"name": "@Run", "start_line": 1, "end_line": 5}, {"name": "Stop", "start_line": 6, "end_line": 9},
+    ]}}
+    frames = [_frame("/b/Service.cs", line, "App.Service.Run") for line in (2, 7)]
+
+    same, moved = resolve_frames({"repository": {"modules": [module]}}, frames)
+
+    assert (same["symbol"], same["confidence"], same["suggestion"]) == ("@Run", "exact", None)
+    assert (moved["symbol"], moved["line"], moved["confidence"]) == ("@Run", 1, "inferred")
+
+
 def test_node_function_named_like_a_csharp_lambda_is_not_relocated():
     module = {"path": "app.js", "symbols": {"classes": [], "functions": [
         {"name": "Other", "start_line": 1, "end_line": 5}, {"name": "Run", "start_line": 10, "end_line": 12},
