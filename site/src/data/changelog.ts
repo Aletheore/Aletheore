@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-28",
+    title: "Aletheore 0.20.2: a Swift code graph fix and sturdier handling of bad input",
+    tags: ["fix"],
+    body: "Aletheore 0.20.2 is on PyPI (pip install --upgrade aletheore). It holds the Swift parser below a new release that made the code graph miss calls to methods named each, and fixes a set of crashes on malformed or oversized files, mostly in Council.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-27",
     title: "Aletheore 0.20.1: Go coverage reports, C and C++ tests, and more JavaScript frameworks",
     tags: ["feature", "fix"],

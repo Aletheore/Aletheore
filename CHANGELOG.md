@@ -5,7 +5,15 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.20.2 - 2026-12-28
+
 - Fixed: `tree-sitter-swift` is held below 0.7.5, with which the code graph missed calls to a Swift method named `each`.
+- Fixed: Council reports or ignores malformed config, registry, inbox, outbox and resume data (such as `null`, a non-object, or `true` where a number belongs) instead of crashing or reading it as a value.
+- Fixed: Council checks the size of bundles, blobs, attachments and clipboard images before reading them into memory.
+- Fixed: Council closes lock files and releases wake locks when taking or releasing a lock fails.
+- Fixed: a shallow-history count or commit time that git returns unreadable no longer stops the decisions reader.
+- Fixed: the code graph ignores `true` or `false` given as a line number, and the graph diff accepts a module with no imports list.
+- Fixed: a report rewritten quickly is noticed, and a failed Windows junction check no longer raises.
 
 ## 0.20.1 - 2026-12-27
 
