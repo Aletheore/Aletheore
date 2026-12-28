@@ -1257,13 +1257,42 @@ def _go_path_has_containment_guard(function: _Function, value_name: str, sink, t
             continue
         normalized = re.sub(r"\s+", "", _text(function.source, condition))
         match = re.fullmatch(r"!([A-Za-z_]\w*)\.IsLocal\(([A-Za-z_]\w*)\)", normalized)
-        if match is None or match.group(2) != relative_name:
-            continue
-        package_name = match.group(1)
-        if (
-            not is_path_containment_guard("go", "IsLocal")
-            or not _go_imported_filepath_is_local(function, package_name)
-        ):
+        if match is not None and match.group(2) == relative_name:
+            package_name = match.group(1)
+            accepted_guard = (
+                is_path_containment_guard("go", "IsLocal")
+                and _go_imported_filepath_is_local(function, package_name)
+            )
+        else:
+            parts = normalized.split("||")
+            if len(parts) != 2:
+                continue
+            equality = next(
+                (item for part in parts if (item := re.fullmatch(r'([A-Za-z_]\w*)=="\.\."', part))),
+                None,
+            )
+            parent_prefix = next(
+                (
+                    item for part in parts
+                    if (item := re.fullmatch(
+                        r'([A-Za-z_]\w*)\.HasPrefix\(([A-Za-z_]\w*),"\.\."\+'
+                        r'string\(([A-Za-z_]\w*)\.PathSeparator\)\)',
+                        part,
+                    ))
+                ),
+                None,
+            )
+            if equality is None or parent_prefix is None:
+                continue
+            equality_value = equality.group(1)
+            prefix_package, prefix_value, prefix_os = parent_prefix.groups()
+            accepted_guard = (
+                equality_value == prefix_value == relative_name
+                and is_path_containment_guard("go", "Rel")
+                and _go_imported_stdlib_package(function, prefix_package, "strings")
+                and _go_imported_stdlib_package(function, prefix_os, "os")
+            )
+        if not accepted_guard:
             continue
         if not _go_go_block_terminates(function, control.child_by_field_name("body")):
             continue
@@ -1330,6 +1359,11 @@ def _go_is_filepath_join(function: _Function, call) -> bool:
 
 def _go_imported_filepath_is_local(function: _Function, package_name: str) -> bool:
     """Resolve filepath APIs to the standard-library path/filepath import."""
+    return _go_imported_stdlib_package(function, package_name, "path/filepath")
+
+
+def _go_imported_stdlib_package(function: _Function, package_name: str, expected_import_path: str) -> bool:
+    """Resolve a Go package binding to one exact standard-library import."""
     root = function.node
     while root.parent is not None:
         root = root.parent
@@ -1343,12 +1377,12 @@ def _go_imported_filepath_is_local(function: _Function, package_name: str) -> bo
             path_node = spec.child_by_field_name("path")
             if path_node is None:
                 continue
-            import_path = _text(function.source, path_node).strip(chr(34) + chr(96))
+            imported_path = _text(function.source, path_node).strip(chr(34) + chr(96))
             alias_node = spec.child_by_field_name("name")
-            bound = _text(function.source, alias_node) if alias_node is not None else import_path.rsplit("/", 1)[-1]
+            bound = _text(function.source, alias_node) if alias_node is not None else imported_path.rsplit("/", 1)[-1]
             if bound == package_name:
-                imported.add(import_path)
-    if imported != {"path/filepath"} or package_name in function.parameters:
+                imported.add(imported_path)
+    if imported != {expected_import_path} or package_name in function.parameters:
         return False
     body = function.node.child_by_field_name("body")
     for node in _walk(body) if body is not None else ():
