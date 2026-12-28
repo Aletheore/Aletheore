@@ -688,6 +688,7 @@ def _semgrep_disabled() -> bool:
 def _semgrep_command(
     binary: str, configs: list[str], targets: list[str], repo_path: Path,
     project_root: Path | None = None,
+    *, rule_timeout_seconds: int | None = None,
 ) -> list[str]:
     command = [binary]
     for config in configs:
@@ -701,7 +702,7 @@ def _semgrep_command(
         # resolution (when `auto` is configured) remains enabled independently.
         "--disable-version-check",
         "--jobs", str(min(SEMGREP_MAX_JOBS, os.cpu_count() or 1)),
-        "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
+        "--timeout", str(rule_timeout_seconds or SEMGREP_RULE_TIMEOUT_SECONDS),
         "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
         # Scan large source files too; Semgrep's 1 MB target default silently
         # omits generated-but-readable code and data-backed source files.
@@ -767,8 +768,12 @@ def _include_fixpoint_timeouts_as_errors(payload: dict) -> None:
 def _run_semgrep_payload(
     binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int | None,
     project_root: Path | None = None,
+    *, rule_timeout_seconds: int | None = None,
 ) -> tuple[dict | None, str | None]:
-    command = _semgrep_command(binary, configs, targets, repo_path, project_root)
+    command = _semgrep_command(
+        binary, configs, targets, repo_path, project_root,
+        rule_timeout_seconds=rule_timeout_seconds,
+    )
     # Semgrep's OCaml TLS stack can start with an empty trust store on macOS
     # and some minimal containers even when Python's certifi bundle is
     # installed. It fails before local-only rules run, so registry fallback
@@ -926,6 +931,7 @@ def _retry_local_fixpoint_timeout_files(
                 )
                 isolated_payload, isolated_error = _run_semgrep_payload(
                     binary, [str(isolated_config)], [raw_path], repo_path, timeout,
+                    rule_timeout_seconds=max(SEMGREP_RULE_TIMEOUT_SECONDS * 3, 60),
                 )
             if isolated_error or isolated_payload is None:
                 continue
