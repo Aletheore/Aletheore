@@ -27,7 +27,7 @@ MANIFEST_FILENAMES = frozenset(
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
-        "Gemfile", "Gemfile.lock",
+        "Gemfile", "Gemfile.lock", "gems.locked",
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
