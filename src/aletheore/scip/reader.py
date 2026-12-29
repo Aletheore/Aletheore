@@ -177,7 +177,7 @@ def _relationship(data: bytes) -> Relationship:
     for number, _w, value in _fields(data):
         if number == 1:
             symbol = _text(value)
-        elif number in flags:
+        elif number in flags and isinstance(value, int):
             flags[number] = bool(value)
     return Relationship(symbol, flags[2], flags[3], flags[4], flags[5])
 
