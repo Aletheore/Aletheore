@@ -361,6 +361,8 @@ def _load_bank() -> dict:
         # process, so say so once instead of degrading silently.
         _LOG.warning("router phrasing bank unavailable (%s); falling back to keyword matching only", exc)
         raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
     for intent, phrases in raw.items():
         if intent not in _INTENTS_BY_NAME or not isinstance(phrases, list):
             continue

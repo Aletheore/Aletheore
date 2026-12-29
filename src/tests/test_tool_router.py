@@ -365,3 +365,13 @@ def test_skill_override_with_target_does_not_compare_against_stale_skill_score()
     assert result.intent == "endpoints"
     assert result.tool == "aletheore_endpoints"
     assert result.target == "src/app.py"
+
+
+def test_load_bank_handles_non_dict_json(tmp_path, monkeypatch):
+    bad_bank = tmp_path / "router_phrasings.json"
+    bad_bank.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(tr, "_PHRASINGS_PATH", bad_bank)
+    monkeypatch.setattr(tr, "_bank", None)
+    bank = tr._load_bank()
+    assert bank["docs"] == {} and bank["n"] == 0
+    monkeypatch.setattr(tr, "_bank", None)
