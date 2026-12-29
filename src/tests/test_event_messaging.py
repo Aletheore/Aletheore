@@ -875,3 +875,123 @@ function unrelated() {
     assert [(c["broker"], c["operation"], c["destination"], c["symbol"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders", "second")]
     assert [link["destination"] for link in result["links"]] == ["orders"]
     assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+def test_bullmq_targeted_parenthesized_namespace_receiver(tmp_path, suffix):
+    (tmp_path / f"jobs.{suffix}").write_text('''import * as jobs from "bullmq";
+new (/* receiver */ (jobs)).Queue("orders");
+new jobs.Worker("orders", () => {});
+new (other).Queue("wrong");
+function unrelated(jobs) { new (jobs).Queue("wrong"); }
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["links"][0]["producers"] == result["producers"]
+    assert result["links"][0]["consumers"] == result["consumers"]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+def test_bullmq_targeted_deep_binding_pattern_does_not_crash(tmp_path, suffix):
+    from tree_sitter import Parser
+
+    from aletheore.event_messaging import _LANGUAGES
+
+    pattern = "[" * 1100 + "Queue" + "]" * 1100
+    code = ('import { Queue, Worker } from "bullmq";\n'
+            f'function unrelated(values) {{ const {pattern} = values; new Queue("wrong"); }}\n'
+            'new Queue("orders");\nnew Worker("orders", () => {});')
+    assert not Parser(_LANGUAGES[f".{suffix}"][1]).parse(code.encode()).root_node.has_error
+    (tmp_path / f"jobs.{suffix}").write_text(code)
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_bullmq_targeted_quoted_commonjs_destructuring_keys(tmp_path, suffix, quote):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        f'const {{{quote}Queue{quote}: Q, {quote}Worker{quote}: W}} = require("bullmq");\n'
+        'new Q("orders");\nnew W("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["links"][0]["producers"] == result["producers"]
+    assert result["links"][0]["consumers"] == result["consumers"]
+
+
+def test_bullmq_targeted_literal_resolution_work_grows_linearly(tmp_path, monkeypatch):
+    import aletheore.event_messaging as messaging
+
+    original_literal = messaging._literal
+    work = 0
+
+    def counted_literal(node, source):
+        nonlocal work
+        value = original_literal(node, source)
+        if value == " orders ":
+            work += 1
+        return value
+
+    monkeypatch.setattr(messaging, "_literal", counted_literal)
+    counts = []
+    for size in (20, 40):
+        (tmp_path / "jobs.js").write_text(
+            'import { Queue } from "bullmq";\nlet NAME;\n'
+            + 'NAME = " orders ";\n' * size + 'new Queue(NAME);\n' * size
+        )
+        work = 0
+        result = extract_event_messaging(tmp_path)
+        counts.append(work)
+        assert len(result["producers"]) == size
+        assert {(p["broker"], p["operation"], p["destination"]) for p in result["producers"]} == {("bullmq", "Queue", " orders ")}
+        assert result["consumers"] == result["links"] == result["coverage"]["unresolved_sites"] == []
+    assert counts[1] <= 2 * counts[0] + 2
+    assert counts[1] <= 3 * 40
+
+
+def test_bullmq_targeted_literal_cache_preserves_scopes_and_unresolved_values(tmp_path):
+    (tmp_path / "jobs.js").write_text('''import { Queue, Worker } from "bullmq";
+function first() {
+    let NAME; NAME = " orders "; NAME = " orders ";
+    new Queue(NAME);
+    new Worker(NAME, () => {});
+}
+function second() {
+    const NAME = "payments";
+    new Queue(NAME);
+    new Worker(NAME, () => {});
+}
+function ambiguous() {
+    let NAME = "orders"; NAME = "payments";
+    new Queue(NAME);
+    new Worker(NAME, () => {});
+}
+function dynamic() {
+    const NAME = `orders-${suffix}`;
+    new Queue(NAME);
+    new Worker(NAME, () => {});
+}
+function parameter(NAME) {
+    new Queue(NAME);
+    new Worker(NAME, () => {});
+}
+''')
+    result = extract_event_messaging(tmp_path)
+    for role, operation in [("producers", "Queue"), ("consumers", "Worker")]:
+        assert [(r["broker"], r["operation"], r["destination"], r["symbol"]) for r in result[role]] == [
+            ("bullmq", operation, " orders ", "first"), ("bullmq", operation, "payments", "second"),
+        ]
+    assert [link["destination"] for link in result["links"]] == [" orders ", "payments"]
+    assert result["coverage"]["unresolved_site_count"] == 6
+    assert {(s["operation"], s["line"]) for s in result["coverage"]["unresolved_sites"]} == {
+        ("Queue", 14), ("Worker", 15), ("Queue", 19), ("Worker", 20), ("Queue", 23), ("Worker", 24),
+    }

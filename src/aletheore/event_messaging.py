@@ -54,7 +54,7 @@ def _bullmq_constructor_key(node, source):
     if node.type in {"identifier", "type_identifier", "shorthand_property_identifier_pattern"}:
         return (_text(node, source),)
     if node.type in {"member_expression", "subscript_expression"}:
-        obj = node.child_by_field_name("object")
+        obj = _bullmq_unwrap(node.child_by_field_name("object"))
         prop = node.child_by_field_name("property" if node.type == "member_expression" else "index")
         name = _text(prop, source) if node.type == "member_expression" else _literal(prop, source)
         if obj is not None and obj.type == "identifier" and name in {"Queue", "Worker"}:
@@ -63,19 +63,21 @@ def _bullmq_constructor_key(node, source):
 
 
 def _bullmq_pattern_keys(pattern, source):
-    if pattern is None:
-        return
-    if (key := _bullmq_constructor_key(pattern, source)) is not None:
-        yield key
-    elif pattern.type == "pair_pattern":
-        yield from _bullmq_pattern_keys(pattern.child_by_field_name("value"), source)
-    elif pattern.type in {"assignment_pattern", "object_assignment_pattern"}:
-        yield from _bullmq_pattern_keys(pattern.child_by_field_name("left"), source)
-    elif pattern.type in {"required_parameter", "optional_parameter"}:
-        yield from _bullmq_pattern_keys(pattern.child_by_field_name("pattern"), source)
-    elif pattern.type in {"formal_parameters", "object_pattern", "array_pattern", "rest_pattern"}:
-        for child in pattern.named_children:
-            yield from _bullmq_pattern_keys(child, source)
+    stack = [pattern]
+    while stack:
+        pattern = stack.pop()
+        if pattern is None:
+            continue
+        if (key := _bullmq_constructor_key(pattern, source)) is not None:
+            yield key
+        elif pattern.type == "pair_pattern":
+            stack.append(pattern.child_by_field_name("value"))
+        elif pattern.type in {"assignment_pattern", "object_assignment_pattern"}:
+            stack.append(pattern.child_by_field_name("left"))
+        elif pattern.type in {"required_parameter", "optional_parameter"}:
+            stack.append(pattern.child_by_field_name("pattern"))
+        elif pattern.type in {"formal_parameters", "object_pattern", "array_pattern", "rest_pattern"}:
+            stack.extend(reversed(pattern.named_children))
 
 
 def _bullmq_binding(node, key, bindings):
@@ -213,7 +215,9 @@ def _bullmq_constructors(root, source, bindings):
                     if part.type == "shorthand_property_identifier_pattern":
                         bind(part, _text(part, source), value)
                     elif part.type == "pair_pattern":
-                        bind(part.child_by_field_name("value"), _text(part.child_by_field_name("key"), source), value)
+                        key = part.child_by_field_name("key")
+                        exported = _literal(key, source) if key is not None and key.type == "string" else _text(key, source)
+                        bind(part.child_by_field_name("value"), exported, value)
     return constructors
 
 
@@ -301,21 +305,33 @@ def _is_context_argument(node, source):
     return text in {"ctx", "context"} or text.startswith(("context.Background(", "context.TODO(", "ctx.")) or text.endswith(("Ctx", "Context"))
 
 
-def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str], *, bullmq_bindings=None):
+def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str], *, bullmq_bindings=None, bullmq_destinations=None):
     if broker == "bullmq":
         args = [arg for arg in args if arg.type != "comment"]
         first = _bullmq_unwrap(args[0]) if args else None
         if first is None:
             return []
         values = {first}
+        cache_key = None
         if first.type == "identifier":
             key = (_text(first, source),)
-            values = _bullmq_binding(first, key, bullmq_bindings or {}).get(key, set())
+            local = _bullmq_binding(first, key, bullmq_bindings or {})
+            if not local:
+                return []
+            # The nearest scope's dictionary identifies this lexical binding.
+            cache_key = (id(local), key)
+            bullmq_destinations = {} if bullmq_destinations is None else bullmq_destinations
+            if cache_key in bullmq_destinations:
+                return bullmq_destinations[cache_key]
+            values = local.get(key, set())
         literals = {None if value is None or any(child.type == "template_substitution" for child in value.named_children)
                     else _literal(value, source) for value in values}
         destination = next(iter(literals)) if len(literals) == 1 else None
         # BullMQ uses the exact name in its Redis keys, including whitespace.
-        return [destination] if destination and len(destination) <= 512 and not any(ord(c) < 32 for c in destination) else []
+        destinations = [destination] if destination and len(destination) <= 512 and not any(ord(c) < 32 for c in destination) else []
+        if cache_key is not None:
+            bullmq_destinations[cache_key] = destinations
+        return destinations
     if len(args) > 1 and _is_context_argument(args[0], source):
         args = args[1:]   # Go passes a context.Context first: `js.Publish(ctx, "subject", data)`
     if not args:
@@ -464,6 +480,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
         tree = None
         bullmq_constructors = {}
         bullmq_bindings = {}
+        bullmq_destinations = {}
         if "bullmq" in brokers:
             if language in {"javascript", "typescript"}:
                 tree = Parser(grammar).parse(source)
@@ -520,7 +537,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                     continue
                 destinations = _destinations(broker, role, method, args, receiver, source,
                                              constants,
-                                             bullmq_bindings=bullmq_bindings)
+                                             bullmq_bindings=bullmq_bindings, bullmq_destinations=bullmq_destinations)
                 if not destinations:
                     unresolved.append({"broker": broker, "file": rel, "line": node.start_point.row + 1,
                                        "operation": method, "reason": "destination is dynamic or unsupported"})
