@@ -1099,3 +1099,25 @@ def test_the_credential_warning_mentions_no_account_upload():
 
     [warning] = skill_hub.custom_skill_warnings("key: AKIA" + "Z7Q2M4X9B1C3D5F6")
     assert "plain text on this machine" in warning and "account" not in warning
+
+
+def test_parse_skill_file_rejects_bool_quality(tmp_path):
+    from aletheore.skill_hub import _parse_skill_file
+
+    skill_md = tmp_path / "cat" / "demo" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text(
+        "---\n"
+        "skill_id: cat/demo\n"
+        "title: Demo\n"
+        "description: Demo skill\n"
+        "source_url: https://example.com\n"
+        "license: MIT\n"
+        "aletheore:\n"
+        "  quality: true\n"
+        "---\n"
+        "Body\n",
+        encoding="utf-8",
+    )
+    skill = _parse_skill_file(skill_md)
+    assert skill is not None and skill.quality == 0

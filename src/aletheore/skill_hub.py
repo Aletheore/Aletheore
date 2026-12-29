@@ -485,7 +485,7 @@ def _parse_skill_file(path: Path) -> CuratedSkill | None:
             license=frontmatter["license"],
             shelf=str(frontmatter.get("shelf") or _SEED_SHELF.get(category, "other")),
             requires=[str(item) for item in requires] if isinstance(requires, list) else [],
-            quality=quality if isinstance(quality, int) else 0,
+            quality=quality if isinstance(quality, int) and not isinstance(quality, bool) else 0,
             upstream_commit=upstream_commit,
         )
     except Exception as exc:
