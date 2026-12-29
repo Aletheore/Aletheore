@@ -93,7 +93,11 @@ def _fields_before(repo: Path, change: str, added: set[str]) -> dict[str, dict]:
     for path in sorted((repo / change).parent.glob("*.py")):
         rel = path.relative_to(repo).as_posix()
         if rel not in added:
-            _merge_schema_events(tables, [], [], [], _events(path.read_bytes(), rel, repo))
+            try:
+                sibling = path.read_bytes()
+            except OSError:
+                continue
+            _merge_schema_events(tables, [], [], [], _events(sibling, rel, repo))
     return tables
 
 

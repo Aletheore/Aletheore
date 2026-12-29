@@ -131,3 +131,25 @@ def test_a_migration_that_cannot_be_read_is_named(tmp_path):
 
 def test_files_outside_migration_folders_are_ignored(tmp_path):
     assert drops(tmp_path, RAILS, {"lib/x.rb": rails("remove_column :users, :nick, :string")}) == ([], [])
+
+
+def test_fields_before_skips_unreadable_sibling_migration(tmp_path, monkeypatch):
+    from pathlib import Path
+    from aletheore.column_use.dropped import _fields_before
+
+    mig_dir = tmp_path / "api" / "migrations"
+    mig_dir.mkdir(parents=True)
+    bad = mig_dir / "0001_bad.py"
+    bad.write_text(DJANGO["api/migrations/0001_initial.py"])
+    good = mig_dir / "0002_good.py"
+    good.write_text(DJANGO["api/migrations/0001_initial.py"])
+    orig_read_bytes = Path.read_bytes
+
+    def fake_read_bytes(self):
+        if self == bad:
+            raise OSError("permission denied")
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", fake_read_bytes)
+    tables = _fields_before(tmp_path, "api/migrations/0003_new.py", {"api/migrations/0003_new.py"})
+    assert "api_check" in tables
