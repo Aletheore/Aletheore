@@ -4,7 +4,7 @@ import legal from "@/data/legal.json";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
-  description: "How Aletheore handles your source code and derived evidence across the free CLI, the GitHub App and our LLM providers.",
+  description: "What the Aletheore CLI and this website send, to whom, and how to turn it off. Your source code stays on your machine unless you choose an AI provider.",
   alternates: { canonical: "/privacy" },
 };
 

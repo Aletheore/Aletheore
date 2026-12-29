@@ -20,7 +20,6 @@ from mcp.types import ToolAnnotations
 
 from aletheore.adapters.base import AgentAdapter
 from aletheore.answer import answer_question
-from aletheore.credentials import get_api_key
 from aletheore.evidence import (
     EvidenceWriteError,
     IncompatibleEvidenceVersionError,
@@ -32,7 +31,6 @@ from aletheore.evidence import (
 from aletheore.healthcheck import run_healthcheck, save_healthcheck
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
-from aletheore.managed_audit_client import run_managed_audit_request
 from aletheore.column_use import ColumnUseError, column_use
 from aletheore.mcp_budget import BudgetError, apply_budget, budget_chars
 from aletheore.query import (
@@ -58,7 +56,6 @@ from aletheore.repo_config import load_repo_config, path_glob_matcher
 from aletheore.secrets import iter_all_files
 from aletheore.search_index import (
     EmbeddingProviderUnavailableError,
-    HostedEmbeddingUnavailableError,
     IndexDimensionMismatchError,
     IndexNotFoundError,
     search_index,
@@ -93,7 +90,7 @@ def read_evidence(repo_path: Path, calls: bool = False) -> dict:
     """The scan evidence, with imports and the fact sections from the code graph index when it is from this very scan.
 
     calls: also rebuild `repository.call_graph` from the index. Only tools that walk calls ask for it (change impact,
-    tests-for through `aletheore_ask`, the `aletheore_calls` fallback, the managed audit upload); the rebuild decodes
+    tests-for through `aletheore_ask`, the `aletheore_calls` fallback); the rebuild decodes
     every edge, which made the first call of a fresh server several times slower for tools that never read it. Without
     it the section is the one `air.json` holds, which the index gate found identical."""
     evidence_path = repo_path / ".aletheore" / "air.json"
@@ -658,7 +655,7 @@ def _stop_search_process(process) -> None:
 # reach the network, or transmit this repository's evidence to a third party.
 # Until this, nothing distinguished them - an agent driving the server saw one
 # undifferentiated list and could trigger a scan, a live HTTP probe, or an
-# upload to the hosted audit service without anyone having agreed to it.
+# upload to a third party without anyone having agreed to it.
 #
 # Two mechanisms, because one alone isn't enough:
 #
@@ -685,10 +682,7 @@ _ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL, EFFECT_
 #
 # `external` is the one class off by default. Scanning and indexing are what a
 # tool called "aletheore" is for, and their effects stay on this machine; the
-# genuinely surprising action is this repository's evidence leaving it. That
-# happens with no launch-time consent step today, because the managed-audit
-# tool silently resolves a token from the OS keychain - a user who once ran
-# `aletheore login` has an agent that can upload without ever being asked.
+# genuinely surprising action is this repository's evidence leaving it.
 #
 # (aletheore_answer also reaches an LLM: TOOL_REQUIRED_EFFECTS lists only
 # `network` for it, since a `requires_consent=False` local CLI adapter never
@@ -1313,7 +1307,7 @@ def _register_ask_tool(
             evidence = read_evidence(repo_path, calls=True)
         result = tool_router.answer(
             question, target, evidence, repo_path,
-            semantic=EFFECT_NETWORK in effects, allow_hosted=EFFECT_EXTERNAL in effects,
+            semantic=EFFECT_NETWORK in effects,
         )
         text = _toon_result(result)
         if len(text) > tool_router.ANSWER_MAX_CHARS:
@@ -1432,11 +1426,8 @@ def _register_skill_hub_tools(
 def _register_add_custom_skill_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     # Writes under the user's home config directory (not under repo_path -
     # custom skills are local-user-scoped, not repo-scoped), but it's still a
-    # filesystem write an agent could trigger unprompted, and when a Skill
-    # Hub personal token is saved it also pushes the skill over the network,
-    # so it's gated the same way aletheore_scan/aletheore_index are: behind
-    # the `write` and `network` effects, absent (not merely refusing) unless
-    # both are permitted.
+    # filesystem write an agent could trigger unprompted, so it is absent
+    # (not merely refusing) unless the `write` effect is permitted.
     @mcp_instance.tool(
         name="aletheore_add_custom_skill",
         # Matches aletheore_scan's annotations: every gated (effectful) tool in
@@ -1453,48 +1444,37 @@ def _register_add_custom_skill_tool(mcp_instance: MCPServer, repo_path: Path) ->
         and '_' (no path separators)."""
         try:
             warnings = skill_hub.custom_skill_warnings(content)
-            skill_id, note = skill_hub.add_custom_skill_with_sync(name, content)
+            skill_id = skill_hub.add_custom_skill(name, content)
         except ValueError as exc:
             return str(exc)
         message = f"Saved custom skill as '{skill_id}'."
         for warning in warnings:
             message += f" WARNING: {warning}."
-        if note:
-            message += f" {note}"
         return message
 
 
 def _register_remove_custom_skill_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
-    # Same gating as _register_add_custom_skill_tool above: this also writes
-    # under the user's home config directory and makes a best-effort network
-    # call (skill_hub_sync.delete_custom_skill_best_effort) when a Hallbook
-    # personal token is saved, so it's gated behind the same `write` and
-    # `network` effects.
+    # Same gating as _register_add_custom_skill_tool above.
     @mcp_instance.tool(
         name="aletheore_remove_custom_skill",
-        # Destructive: it deletes the local file (a <name>.md.deleted-<time>.bak copy is kept) and
-        # the account copy on the server when signed in, which cannot be
-        # undone from here. Otherwise matches aletheore_add_custom_skill's
-        # annotations - see test_effectful_tools_are_distinguishable_from_read_only_ones.
+        # Destructive: it deletes the local file (a <name>.md.deleted-<time>.bak copy is kept).
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True
         ),
     )
     def aletheore_remove_custom_skill(name: str) -> str:
-        """Deletes a custom skill by name: the local file (a <name>.md.deleted-<time>.bak
-        copy is kept next to it) and, when signed in, the copy on your
-        account, which is removed for every machine. Returns a clean message
+        """Deletes a custom skill by name (a <name>.md.deleted-<time>.bak
+        copy is kept next to it). Returns a clean message
         either way - deleting a name that was never added (or already
         removed) is not an error. name must contain only letters, digits,
         '-', and '_' (no path separators)."""
         try:
-            existed, note = skill_hub.remove_custom_skill_with_sync(name)
+            existed = skill_hub.remove_custom_skill(name)
         except ValueError as exc:
             return str(exc)
-        message = (
+        return (
             f"Removed custom skill custom/{name}." if existed else f"custom/{name} was not present - nothing to remove."
         )
-        return f"{message} {note}" if note else message
 
 
 def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
@@ -1979,8 +1959,7 @@ def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: froz
     @mcp_instance.tool(
         name="aletheore_index",
         # Writes the vector index and sends code chunks to the embedding
-        # provider - Aletheore's hosted endpoint if entitled and permitted,
-        # else local Ollama, else OpenAI on fallback.
+        # provider: local Ollama, else OpenAI on a confirmed fallback.
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True
         ),
@@ -1989,10 +1968,7 @@ def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: froz
     def aletheore_index() -> str:
         """Build the semantic search index for this repo's evidence, required
         before aletheore_search_codebase or aletheore_answer can be used.
-        Embeds via Aletheore's hosted endpoint if this session has permission
-        to transmit evidence externally and a token is available, else a
-        local Ollama instance, falling back to OpenAI if that's unavailable
-        too."""
+        Embeds with a local Ollama instance."""
         from aletheore.search_index import build_index
 
         # Read inside the lock, not before it: the background watcher can
@@ -2006,8 +1982,6 @@ def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: froz
             try:
                 count = build_index(
                     repo_path, evidence,
-                    allow_hosted=EFFECT_EXTERNAL in effects,
-                    already_consented=EFFECT_EXTERNAL in effects,
                 )
             except Exception as exc:  # noqa: BLE001
                 return _error_result({"error": str(exc)})
@@ -2054,13 +2028,12 @@ def _register_search_codebase_tool(
                 query,
                 k=k,
                 language=language,
-                allow_hosted=EFFECT_EXTERNAL in effects,
             )
         except IndexNotFoundError:
             return _error_result(_no_index_error(effects))
         except IndexDimensionMismatchError as exc:
             return _error_result({"error": str(exc)})
-        except (EmbeddingProviderUnavailableError, HostedEmbeddingUnavailableError) as exc:
+        except EmbeddingProviderUnavailableError as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(repo_path, results, budget_chars=search_budget_chars)
 
@@ -2082,44 +2055,15 @@ def _register_answer_tool(
         try:
             return _toon_result(
                 answer_question(
-                    repo_path, question, answer_adapter, k=k, allow_hosted=EFFECT_EXTERNAL in effects
+                    repo_path, question, answer_adapter, k=k
                 )
             )
         except IndexNotFoundError:
             return _error_result(_no_index_error(effects))
         except IndexDimensionMismatchError as exc:
             return _error_result({"error": str(exc)})
-        except (EmbeddingProviderUnavailableError, HostedEmbeddingUnavailableError) as exc:
+        except EmbeddingProviderUnavailableError as exc:
             return _error_result({"error": str(exc)})
-
-
-def _register_managed_audit_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
-    @mcp_instance.tool(
-        name="aletheore_managed_audit",
-        # Uploads this repository's full evidence to the hosted service.
-        annotations=ToolAnnotations(
-            readOnlyHint=True, destructiveHint=False, idempotentHint=False, openWorldHint=True
-        ),
-    )
-    @_guard_evidence_read_errors
-    def aletheore_managed_audit(token: str | None = None) -> str:
-        """Run a full audit report using Aletheore's managed audit service."""
-        # Same resolution the CLI's own `aletheore audit --managed` uses -
-        # before this fix, this only checked the raw env var, so a user who
-        # ran `aletheore login` (saved to the OS keychain/credentials file,
-        # no env var set) got a false "no token available" through MCP even
-        # though the CLI itself worked. prompt_fn is a no-op: an MCP tool
-        # call is driven by an agent, not a human at a terminal, and must
-        # never block waiting for interactive input.
-        resolved_token = token or get_api_key(
-            "ALETHEORE_API_TOKEN", "aletheore-managed-audit", prompt_fn=lambda _: ""
-        )
-        if not resolved_token:
-            return _error_result(
-                {"error": "no managed-audit token available (run 'aletheore login', set ALETHEORE_API_TOKEN, or pass token)"}
-            )
-        evidence = read_evidence(repo_path, calls=True)  # the whole evidence is uploaded, call graph included
-        return _toon_result({"report": run_managed_audit_request(evidence, resolved_token)})
 
 
 """What each effectful tool needs permission to do.
@@ -2155,18 +2099,14 @@ def _watch_report(message: str) -> None:
         pass
 
 
-def ensure_watcher(repo_path: Path, allow_hosted: bool = True, allow_network: bool = True) -> None:
+def ensure_watcher(repo_path: Path, allow_network: bool = True) -> None:
     """Start the background watcher for this repository if it is not running.
 
     Safe to call repeatedly (after every scan). A start that was refused for a
     reason that will not change on its own (too many files, another process
     already watching) is remembered so it is not re-announced on every scan.
 
-    allow_hosted must be the operator's actual `external` effect grant, not
-    just left at its True default here - see build_server's watching setup
-    (Strix security review, 2026-10-15: the watcher used to always allow
-    hosted embedding on every edit-triggered reindex regardless of whether
-    `external` was denied). allow_network is the `network` grant, for the
+    allow_network is the `network` grant, for the
     dependency checks a manifest or lock file edit runs again.
     """
     with _watchers_lock:
@@ -2177,7 +2117,7 @@ def ensure_watcher(repo_path: Path, allow_hosted: bool = True, allow_network: bo
             return
         had_evidence = (repo_path / ".aletheore" / "air.json").exists()
         watcher = start_background_watch(
-            repo_path, _watch_report, allow_hosted=allow_hosted, allow_network=allow_network)
+            repo_path, _watch_report, allow_network=allow_network)
         if watcher is not None:
             _watchers[repo_path] = watcher
         elif had_evidence:
@@ -2201,15 +2141,9 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_healthcheck": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
-    "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
     "aletheore_lsp_references": frozenset({EFFECT_EXEC}),
-    # Network too: skill_hub.add_custom_skill pushes the skill to the user's
-    # Hallbook account whenever a personal token is saved.
-    "aletheore_add_custom_skill": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
-    # Same reasoning: skill_hub.remove_custom_skill also makes a best-effort
-    # network call (skill_hub_sync.delete_custom_skill_best_effort) whenever a
-    # personal token is saved.
-    "aletheore_remove_custom_skill": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
+    "aletheore_add_custom_skill": frozenset({EFFECT_WRITE}),
+    "aletheore_remove_custom_skill": frozenset({EFFECT_WRITE}),
 }
 
 
@@ -2404,7 +2338,7 @@ def build_server(
             f"file watching off: it rewrites .aletheore/ and the write effect is not permitted (see {_ALLOW_ENV_VAR})"
         )
 
-    grants = {"allow_hosted": EFFECT_EXTERNAL in effects, "allow_network": EFFECT_NETWORK in effects}
+    grants = {"allow_network": EFFECT_NETWORK in effects}
 
     if permitted("aletheore_scan"):
         _register_scan_tool(
@@ -2420,8 +2354,6 @@ def build_server(
         _register_index_tool(mcp_instance, repo_path, effects)
     if permitted("aletheore_search_codebase"):
         _register_search_codebase_tool(mcp_instance, repo_path, effects)
-    if permitted("aletheore_managed_audit"):
-        _register_managed_audit_tool(mcp_instance, repo_path)
     if permitted("aletheore_add_custom_skill"):
         _register_add_custom_skill_tool(mcp_instance, repo_path)
     if permitted("aletheore_remove_custom_skill"):

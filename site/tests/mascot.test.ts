@@ -4,7 +4,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AletheoreMascot } from "@/components/site/aletheore-mascot";
-import { WebsiteCompanion } from "@/components/site/website-companion";
 import { Logo } from "@/components/site/logo";
 import { Hero } from "@/components/scenes/hero";
 
@@ -86,26 +85,4 @@ it.each(Object.keys(MASCOT_POSE_COORDINATES))("renders the requested %s pose lit
   expect(html).toContain(`background-position:${x}% ${y}%`);
   expect(html).toContain('role="img"');
   expect(html).toContain('aria-label="Aletheore"');
-});
-
-it("shows visitors production wording in live mode, never developer or demo labels", () => {
-  const html = renderToStaticMarkup(createElement(WebsiteCompanion, { live: true }));
-  expect(html).toContain("ANSWERS FROM OUR PUBLIC DOCS");
-  expect(html).toContain("Hi! I&#x27;m Theo.");
-  for (const developerWording of ["LOCAL", "TEST", "DEMO", "Preview only", "being prepared", "AVAILABLE YET", "Aletheore</span>", "ALETHEORE"]) {
-    expect(html, developerWording).not.toContain(developerWording);
-  }
-});
-
-it("renders one accessible corner-companion trigger with its chat initially closed", () => {
-  const html = renderToStaticMarkup(createElement(WebsiteCompanion));
-  expect(html).toContain('aria-label="Chat with Theo"');
-  expect(html).toContain('aria-expanded="false"');
-  expect(html).toContain('class="companion-chat"');
-  expect(html).not.toContain('<dialog open');
-  expect(html).toContain('aria-haspopup="dialog"');
-  expect(html).toContain('data-pose="neutral"');
-  expect(html).toContain('<textarea');
-  expect(html).toContain('AVAILABLE YET');
-  expect(html).toContain('disabled=""');
 });

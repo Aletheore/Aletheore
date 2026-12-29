@@ -4,7 +4,6 @@ import { ExpertMap } from "@/components/labs/expert-map";
 import { MountainScene } from "@/components/labs/mountain-scene";
 import { End, Repos, Work } from "@/components/labs/sections";
 import { PenteliMark } from "@/components/labs/penteli-mark";
-import { SubscribedNotice } from "@/components/site/subscribed-notice";
 import { labs, penteli } from "@/content/labs";
 import { brandJsonLd } from "@/data/brand-jsonld";
 import { getStartedHref } from "@/data/site-links";
@@ -23,7 +22,6 @@ export const metadata: Metadata = {
 export default function LabsHome() {
   return (
     <div className="lab">
-      <SubscribedNotice />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(brandJsonLd) }} />
       <section className="lab-paint lab-hero">
         <MountainScene view="rise" />

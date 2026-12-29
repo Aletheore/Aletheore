@@ -239,17 +239,17 @@ def _answer(question, **kwargs):
 def test_an_unmatched_open_ended_question_falls_back_to_semantic_search():
     calls = []
 
-    def search(repo_path, query, k=5, allow_hosted=False):
-        calls.append((query, k, allow_hosted))
+    def search(repo_path, query, k=5):
+        calls.append((query, k))
         return [_hit(), _hit("pkg/other.py", "helper", 3, 9)]
 
-    result = _answer(_CONCEPT_QUESTION, semantic=True, allow_hosted=True, search=search)
+    result = _answer(_CONCEPT_QUESTION, semantic=True, search=search)
     assert result["routed_to"] == "aletheore_search_codebase"
     assert result["confidence"] == "medium"
     first = result["answer"][0]
     assert (first["path"], first["symbol"], first["lines"]) == ("pkg/core.py", "auto_open", "10-20")
     assert len(first["code"]) <= tr.SEMANTIC_SNIPPET_CHARS
-    assert calls == [(_CONCEPT_QUESTION, tr.SEMANTIC_RESULTS, True)]
+    assert calls == [(_CONCEPT_QUESTION, tr.SEMANTIC_RESULTS)]
 
 
 def test_a_no_match_open_ended_question_also_falls_back_to_semantic_search():

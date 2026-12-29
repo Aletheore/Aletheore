@@ -110,7 +110,7 @@ def create_registry_app(registry: Registry, clock: Callable[[], float] = time.ti
         c = registry.counter()
         return (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
                 f"<title>Aletheore Council tunnels</title><body style='font:16px system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem'>"
-                f"<h1>Free tunnels</h1><p><strong>free slots in use: {c['in_use']} / {c['total']}</strong>"
+                f"<h1>Council tunnels</h1><p><strong>free slots in use: {c['in_use']} / {c['total']}</strong>"
                 f"{'' if not c['queued'] else f' ({c[chr(113)+chr(117)+chr(101)+chr(117)+chr(101)+chr(100)]} waiting)'}</p>"
                 f"<p>{html.escape(SPONSOR)}</p></body>")
 

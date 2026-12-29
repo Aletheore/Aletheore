@@ -121,32 +121,6 @@ def test_endpoint_list_is_capped(tmp_path, monkeypatch):
     assert "truncated" not in endpoints.map_api_endpoints(tmp_path)
 
 
-def test_one_malformed_server_skill_entry_does_not_abort_the_merge(monkeypatch):
-    from aletheore import skill_hub_sync
-
-    class Resp:
-        def __init__(self, payload):
-            self.payload = payload
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return self.payload
-
-    listing = {"account_id": "a", "skills": [{"nothing": 1}, "junk", {"name": "../evil"}, {"name": "good-skill"}]}
-    merged = []
-    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: "t")
-    monkeypatch.setattr(skill_hub_sync.httpx, "get", lambda *a, **k: Resp(listing))
-    monkeypatch.setattr(skill_hub_sync, "_handle_account_switch", lambda account: None)
-    monkeypatch.setattr(skill_hub_sync, "_load_pending_deletes", lambda: set())
-    monkeypatch.setattr(skill_hub_sync, "_load_sync_state", lambda: {})
-    monkeypatch.setattr(skill_hub_sync.skill_hub, "list_custom_skill_names", lambda: [])
-    monkeypatch.setattr(skill_hub_sync, "_merge_one_server_skill", lambda name, *a, **k: merged.append(name))
-    skill_hub_sync.pull_merge_custom_skills()
-    assert merged == ["good-skill"]
-
-
 @pytest.mark.parametrize("raw", ["/", "", "\\", "//"])
 def test_under_that_means_the_whole_repo_by_accident_is_flagged(capsys, raw):
     from aletheore.cli import _warn_unmatched_under

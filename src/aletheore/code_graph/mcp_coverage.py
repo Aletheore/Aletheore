@@ -44,7 +44,6 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_http_clients": _t(_FED, "stored whole"),
     "aletheore_licenses": _t(_FED, "stored whole (package-level)"),
     "aletheore_vulnerabilities": _t(_FED, "stored whole (package-level)"),
-    "aletheore_managed_audit": _t(_FED, "uploads the evidence, which is index-built"),
     "aletheore_changes": _t("history", "compares older scan snapshots"),
     "aletheore_add_custom_skill": _t("not-graph"), "aletheore_remove_custom_skill": _t("not-graph"),
     "aletheore_decisions": _t("not-graph", "ADR files, git log and comments, read on demand"),
@@ -60,4 +59,4 @@ MCP_COVERAGE: dict[str, dict] = {
 # Tools that walk `repository.call_graph`, so they read the evidence with `read_evidence(..., calls=True)` (the ask tool only
 # when it routes to tests-for). Every other tool skips rebuilding the call graph from the index, which was most of the
 # first-call cost of a fresh server. `tests/test_mcp_index_coverage.py` checks this list against the tools' code.
-READS_CALL_GRAPH = frozenset({"aletheore_ask", "aletheore_calls", "aletheore_change_impact", "aletheore_managed_audit"})
+READS_CALL_GRAPH = frozenset({"aletheore_ask", "aletheore_calls", "aletheore_change_impact"})

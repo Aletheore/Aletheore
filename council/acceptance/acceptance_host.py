@@ -1,4 +1,4 @@
-"""ACCEPTANCE TEST, HOST SIDE (Mac). Real `council serve` behind the real free tunnel and registry, a sealed room, a real invitation, and a scripted
+"""ACCEPTANCE TEST, HOST SIDE (Mac). Real `council serve` behind a real tunnel and registry, a sealed room, a real invitation, and a scripted
 conversation with a guest on another network. Prints PASS/FAIL for every check; cleans up and releases the slot at the end."""
 import hashlib, os, random, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -61,8 +61,8 @@ class Server:
             if SCENARIO == "local":
                 if "Council room server on" in text: time.sleep(2); return "http://127.0.0.1:8765"
             else:
-                m = re.search(r"https://slot-\d+\.aletheorecouncil\.com", text)
-                if m: return m.group(0)
+                # the console wraps long addresses, so the log only says when it is ready; serve saves the whole address in this file
+                if "Friends can reach this room at" in text: return (HOME / "public-address.txt").read_text(encoding="utf-8").strip()
             time.sleep(1)
         raise RuntimeError("serve did not come up:\n" + "".join(self.lines))
     def tree(self):
@@ -130,13 +130,13 @@ try:
         link = next(w for w in cli_run("invite-link", "--room", room, "--me", "hosty").stdout.split() if w.startswith("http"))
     if SCENARIO == "recycled":
         # the link names slot-001; now the host gives that slot up, a stranger takes it, and the host comes back on a different slot
-        from aletheore.council.cli import DEFAULT_REGISTRY_URL, DEFAULT_REGISTRY_KEY
+        REGISTRY_URL, REGISTRY_KEY = os.environ["COUNCIL_REGISTRY"], os.environ["COUNCIL_REGISTRY_KEY"]
         from aletheore.council.identity import Keystore
         from aletheore.council.registry_client import RegistryClient
         SERVER.crash()
-        hostc = RegistryClient(httpx.Client(base_url=DEFAULT_REGISTRY_URL, timeout=20), Keystore(HOME / "keys").load_or_create("device"), bytes.fromhex(DEFAULT_REGISTRY_KEY))
+        hostc = RegistryClient(httpx.Client(base_url=REGISTRY_URL, timeout=20), Keystore(HOME / "keys").load_or_create("device"), bytes.fromhex(REGISTRY_KEY))
         hostc.release()
-        stranger = RegistryClient(httpx.Client(base_url=DEFAULT_REGISTRY_URL, timeout=20), Keystore(HOME / "stranger").load_or_create("device"), bytes.fromhex(DEFAULT_REGISTRY_KEY))
+        stranger = RegistryClient(httpx.Client(base_url=REGISTRY_URL, timeout=20), Keystore(HOME / "stranger").load_or_create("device"), bytes.fromhex(REGISTRY_KEY))
         taken = stranger.claim(); registry_cleanup.append(stranger)
         check("recycled", "a stranger now holds the slot the invitation names", addr.startswith("https://" + str(taken.get("slot")) + "."), str(taken.get("slot")))
         addr2 = SERVER.start()
@@ -250,16 +250,16 @@ finally:
     except Exception: pass
     if SCENARIO != "local":
         try:
-            from aletheore.council.cli import DEFAULT_REGISTRY_URL, DEFAULT_REGISTRY_KEY
+            REGISTRY_URL, REGISTRY_KEY = os.environ["COUNCIL_REGISTRY"], os.environ["COUNCIL_REGISTRY_KEY"]
             from aletheore.council.identity import Keystore
             from aletheore.council.registry_client import RegistryClient
             import httpx
             for ident_dir in (HOME / "keys", HOME / "stranger"):
                 if ident_dir.exists():
-                    rc = RegistryClient(httpx.Client(base_url=DEFAULT_REGISTRY_URL, timeout=20), Keystore(ident_dir).load_or_create("device"), bytes.fromhex(DEFAULT_REGISTRY_KEY))
+                    rc = RegistryClient(httpx.Client(base_url=REGISTRY_URL, timeout=20), Keystore(ident_dir).load_or_create("device"), bytes.fromhex(REGISTRY_KEY))
                     try: rc.release()
                     except Exception: pass
-            say_(f"slots released; registry now {httpx.get(DEFAULT_REGISTRY_URL + '/v1/status').json()['in_use']} / 150")
+            say_(f"slots released; registry now {httpx.get(REGISTRY_URL + '/v1/status').json()['in_use']} in use")
         except Exception as exc: say_(f"RELEASE FAILED: {exc}")
     for p in psutil.process_iter(["name"]):
         if "cloudflared" in (p.info["name"] or "").lower() and False: pass
