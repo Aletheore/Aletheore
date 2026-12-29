@@ -443,6 +443,7 @@ _COMMAND_SUMMARIES = [
     ("runtime-error", "resolve a pasted stack trace to the functions it names in this repo"),
     ("impact", "what a change to a symbol, a file or the working-tree diff reaches: callers, endpoints, tests, risk"),
     ("coverage-diff", "which changed lines no test ran, from a coverage report and the git diff"),
+    ("baseline", "which failing tests your change caused, and which already failed before it"),
     ("watch", "re-scan and re-index automatically as files change"),
     ("init", "scaffold a repository-local .aletheore.json config file"),
     ("hook", "commands for coding-agent hooks (read guard)"),
@@ -472,7 +473,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "coverage-diff"],
+        ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "coverage-diff", "baseline"],
     ),
     ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
@@ -2695,7 +2696,7 @@ _COMMAND_PROMPTS = {
     "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
 }
-_COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
+_COMMAND_HELP = ("mcp", "baseline", "council", "query-dataflow", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -3921,6 +3922,40 @@ def coverage_diff(
     # from the counts, not the rounded percentage: 2 of 3 must not pass 66.67
     if fail_under is not None and result["total"] and result["covered"] * 100 < fail_under * result["total"]:
         raise typer.Exit(code=1)
+
+
+@app.command(
+    help=(
+        "run a test command here and on the base commit, and say which failures the change caused, which already "
+        "failed and which are in new tests. e.g. aletheore baseline -- pytest tests -q"
+    ),
+    context_settings={"allow_interspersed_args": False},  # everything after the command's first word belongs to it
+)
+def baseline(
+    command: list[str] = typer.Argument(..., metavar="COMMAND...", help="the test command, after --"),
+    base: Optional[str] = typer.Option(
+        None, "--base", help="commit to compare with (default: where the branch left the default branch, else HEAD)"
+    ),
+    path_option: Optional[str] = typer.Option(None, "--path", help="folder to run in (default: current directory)"),
+    confirm: bool = typer.Option(False, "--confirm", help="run new failures here once more, to set apart unsteady tests"),
+    timeout: float = typer.Option(1800, "--timeout", min=1, help="seconds each run may take"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
+) -> None:
+    from aletheore import baseline as baseline_module
+
+    folder = Path(_resolve_path(".", path_option)).resolve()
+    if not folder.is_dir():  # exit 2, not _checked_dir's 1: here 1 means that the change broke a test
+        print(f"error: not a directory: {folder}", file=sys.stderr)
+        raise typer.Exit(code=2)
+    try:
+        result = baseline_module.run_baseline(
+            command, cwd=folder, base=base, confirm=confirm, timeout=timeout, progress=baseline_module.stderr_progress
+        )
+    except (baseline_module.BaselineError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=2)
+    typer.echo(json.dumps(baseline_module.to_json(result), ensure_ascii=False) if as_json else baseline_module.render(result))
+    raise typer.Exit(code=result.exit_code)
 
 
 def _stdin_is_tty() -> bool:

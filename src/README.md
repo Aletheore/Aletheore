@@ -670,7 +670,13 @@ tracked and untracked files minus ignored files, secret-looking files (such as `
 `.env.sample`, `.env.template` and source code such as `credentials.py` are kept), Shield's own
 folder and files over the size caps. Receipts are Markdown files in `.aletheore/shield/receipts/`.
 
-**What the guard checks.** New dependencies from manifest additions and new imports (PyPI and npm
+**What the guard checks.** Weakened checks: a test removed (its name is nowhere else in the code, and no
+changed file holds much the same test), a test that ran and is now always skipped, `.only`, a test with fewer
+assertions, more comments that silence a type checker, linter or coverage tool, more CI steps allowed to
+fail, and a lower coverage minimum. Python, JavaScript/TypeScript, Go, Rust, Java, Kotlin, C#, Ruby, PHP
+and Swift; no scan is needed. The agent is told about skips, `.only`, silenced checks and CI changes right
+after the edit; removed tests and dropped assertions wait for turn end, commit and `shield check`, because
+a test being moved looks removed halfway. New dependencies from manifest additions and new imports (PyPI and npm
 only; each is checked for existence, age and a near match to a popular package); files that import
 the changed files and candidate tests; changed function signatures, stated per file that imports the
 module; and new secret and import-cycle findings against the session's base evidence. Vulnerability and
@@ -712,6 +718,9 @@ The setup screen prints the active network plan.
   also shows the name does not exist or is recent. The line says whether the registry was not asked or
   the lookup failed.
 - Only PyPI and npm are checked; other ecosystems are reported as not checked.
+- A weakened check is a fact, not an accusation: removing a feature removes its tests. A test replaced by a
+  different one is reported as removed. Conditional skips (`skipif`) are not reported, assertions made in a
+  helper are not counted, and the change is compared with `HEAD`, so what was already committed is not seen.
 - JS/TS imports are read with the tree-sitter TSX parser. A file it cannot parse within 1 s (hostile or
   badly broken text) is listed as not checked. Git-ignored registry configs (`.npmrc`, `pip.conf`, ...)
   are read too, so a private registry is respected even when its config is not committed.
@@ -974,6 +983,47 @@ aletheore coverage-diff --base main --fail-under 80
 - With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
 - A file edited after the report was written is listed too: its line numbers may no longer match.
 - Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
+### `aletheore baseline [--base REF] [--path DIR] [--confirm] [--timeout SECONDS] [--json] -- COMMAND...`
+
+Were these tests failing before my change? Runs the test command here and, if it fails, on the base commit in a
+temporary worktree, then names each failing test: caused by the change, in a test the base does not have, or already
+failing. It needs no scan.
+
+```bash
+aletheore baseline -- pytest tests -q
+aletheore baseline --base main -- go test ./...
+```
+
+```text
+Caused by the change (pass at the base, fail here): 1
+  tests/test_calc.py::test_add
+Already failing at the base: 1
+  tests/test_calc.py::test_sub
+Base: 34dac209ff, where this branch left origin/main.
+Full output: /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/here.log
+             /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/base.log
+```
+
+- The base is where the branch left the default branch, or `HEAD` when it has no commits of its own. Name another with `--base`.
+- Exit code 0: the change broke nothing (old failures may remain). 1: it broke a test, or a new test fails. 2: it could
+  not start. 3: no answer, for example because the base run skipped the
+  failing test or never got to it (a file there did not import or build); the report says why.
+- Give the runner directly, without `| tail`: a pipe hides the exit code, and the full output is kept in the two files
+  named at the end (the last 10 runs are kept, under the git dir).
+- Ignored dependency folders (`node_modules`, `.venv`, `vendor` and similar) are linked into the worktree, not installed
+  again. If the change also changed a dependency, the base runs with the new version. Workspace packages and editable
+  Python installs are pointed at the base. With pnpm or Bun, an installed package that imports one of your own packages
+  still gets the working tree's; the report notes it, since such a failure can be listed as already failing.
+- Other ignored files, such as `.env` or build output, are not there at the base, and submodules are not checked out.
+- Failing tests are read from the output of pytest, unittest, Go, Cargo, Jest, Vitest, node:test, RSpec, PHPUnit, Gradle,
+  Maven, dotnet and Swift. With another runner the two exit codes are all that is compared.
+- The base run, and the one of `--confirm`, ask pytest (`-rfEp`), unittest and `go test` (`-v`) to name the tests that pass.
+  Other runners often do not, and then a test they do not name as failing counts as passed, unless that run skipped more
+  tests or was told on the command line to stop at the first failure.
+- Tests that use the same port, database or file outside the repository see what the first run left. `--confirm` runs
+  new failures once more here and sets apart those that then pass.
+- Shield names this command to the agent once per session, after an edit with nothing else to report in a repository with tests.
 
 ### `aletheore watch [path] [--debounce SECONDS] [--yes]`
 
