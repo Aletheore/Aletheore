@@ -13,9 +13,11 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Changed: Council no longer offers a free tunnel. `council serve` works on one machine or network as before; to reach a room from elsewhere, run your own tunnel or Tailscale and set `COUNCIL_PUBLIC_ADDRESS`. A tunnel registry you run yourself still works through `COUNCIL_REGISTRY` and `COUNCIL_REGISTRY_KEY`. An invitation link whose address is out of date can no longer be redirected without one.
 - Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
 - Added: `aletheore mcp-install` can set up Trae, selectable with `--target trae`.
+- Added: framework detection names Starlette, Sanic, Tornado, Litestar, aiohttp, Quart, Bottle, Pyramid and Streamlit.
 - Fixed: a repository's own license is read from the classifiers in `pyproject.toml`.
 - Fixed: Python method parameter defaults are resolved in the enclosing class scope.
 - Fixed: Council rejects oversized sealed objects before reading them into memory, and leaves a task unchanged when cancelling it with an invalid replacement.
+- Fixed: Council stops reading a room when a page does not move forward, instead of looping.
 - Fixed: Council, `verify`, the wiki, symbol intent and trace evidence handle more malformed values (such as `null`, `true` where a number belongs, or invalid JSON) instead of crashing or reading them as real ones.
 
 ## 0.20.2 - 2026-12-28
