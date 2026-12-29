@@ -105,13 +105,14 @@ def _bullmq_local_bindings(root, source):
         kinds = _JS_VAR_SCOPES if function_only else _JS_SCOPES
         while parent is not None and parent.type not in kinds:
             parent = parent.parent
+        # Body var declarations are invisible to parameter initializers.
+        if function_only and parent is not None and parent.type in _JS_FUNCTIONS:
+            return parent.child_by_field_name("body")
         return parent
 
     def bind(owner, pattern, values=(None,), assignment=False):
         if owner is None:
             return
-        if assignment and _bullmq_constructor_key(pattern, source) is None:
-            values = (None,)  # Destructuring writes do not assign the whole RHS.
         for key in _bullmq_pattern_keys(pattern, source):
             local = (_bullmq_binding(owner, key, bindings) or bindings[root.id]) if assignment else bindings[owner.id]
             local.setdefault(key, set()).update(values)
@@ -119,13 +120,24 @@ def _bullmq_local_bindings(root, source):
     for node in _walk_nodes(root):
         name = node.child_by_field_name("name")
         if node.type == "variable_declarator":
-            owner = scope(node, function_only=node.parent.type == "variable_declaration")
+            is_var = node.parent.type == "variable_declaration"
+            owner = scope(node, function_only=is_var)
             value = node.child_by_field_name("value")
+            values = (value,) if value is not None else ()
             # Destructuring a string does not bind that string to every name.
             if name is not None and name.type != "identifier" and value is not None and value.type != "call_expression":
-                bind(owner, name)
+                values = (None,)
+            if is_var:
+                bind(owner, name, ())
+                # A redeclared parameter retains its unknown origin in the body.
+                if owner is not None and owner.parent is not None and owner.parent.type in _JS_FUNCTIONS:
+                    for key in _bullmq_pattern_keys(name, source):
+                        bindings[owner.id][key].update(bindings.get(owner.parent.id, {}).get(key, ()))
+                # Hoist the declaration, but resolve its initializer as a write.
+                if values:
+                    assignments.append((node, name, values[0]))
             else:
-                bind(owner, name, (value,) if value is not None else ())
+                bind(owner, name, values)
         elif node.type in _JS_FUNCTIONS:
             bind(node, node.child_by_field_name("parameters"))
             bind(node, node.child_by_field_name("parameter"))
@@ -141,10 +153,11 @@ def _bullmq_local_bindings(root, source):
             else:
                 bind(scope(node, function_only=True) if kind.type == "var" else node, node.child_by_field_name("left"))
         elif node.type in {"assignment_expression", "augmented_assignment_expression", "update_expression"}:
-            assignments.append((node, node.child_by_field_name("argument" if node.type == "update_expression" else "left"),
-                                node.child_by_field_name("right") if node.type == "assignment_expression" else None))
+            target = node.child_by_field_name("argument" if node.type == "update_expression" else "left")
+            value = node.child_by_field_name("right") if node.type == "assignment_expression" and _bullmq_constructor_key(target, source) is not None else None
+            assignments.append((node, target, value))
         elif node.type == "import_statement" and not any(child.type == "type" for child in node.children):
-            clause = next((child for child in node.named_children if child.type == "import_clause"), None)
+            clause = next((child for child in node.named_children if child.type in {"import_clause", "import_require_clause"}), None)
             if clause is not None:
                 for part in clause.named_children:
                     if part.type == "identifier":
@@ -180,11 +193,14 @@ def _bullmq_constructors(root, source, bindings):
 
     for node in _walk_nodes(root):
         if node.type == "import_statement":
-            if _literal(node.child_by_field_name("source"), source) != "bullmq" or any(child.type == "type" for child in node.children):
-                continue
-            clause = next((child for child in node.named_children if child.type == "import_clause"), None)
+            clause = next((child for child in node.named_children if child.type in {"import_clause", "import_require_clause"}), None)
             if clause is None:
                 continue
+            module = clause if clause.type == "import_require_clause" else node
+            if _literal(module.child_by_field_name("source"), source) != "bullmq" or any(child.type == "type" for child in node.children):
+                continue
+            if clause.type == "import_require_clause":
+                bind(next((child for child in clause.named_children if child.type == "identifier"), None), "*", node)
             for part in clause.named_children:
                 if part.type == "namespace_import":
                     bind(next((child for child in part.named_children if child.type == "identifier"), None), "*", node)
@@ -197,11 +213,13 @@ def _bullmq_constructors(root, source, bindings):
                         bind(alias if alias is not None else name, _text(name, source), node)
         elif node.type == "variable_declarator":
             value = node.child_by_field_name("value")
-            if value is None or value.type != "call_expression" or _text(value.child_by_field_name("function"), source) != "require":
+            required = value.child_by_field_name("object") if value is not None and value.type == "member_expression" else value
+            exported = _text(value.child_by_field_name("property"), source) if value is not None and value.type == "member_expression" else "*"
+            if required is None or required.type != "call_expression" or _text(required.child_by_field_name("function"), source) != "require":
                 continue
             if _bullmq_binding(node, ("require",), bindings):
                 continue
-            args = value.child_by_field_name("arguments")
+            args = required.child_by_field_name("arguments")
             args = [arg for arg in args.named_children if arg.type != "comment"] if args is not None else []
             if len(args) != 1 or _literal(args[0], source) != "bullmq":
                 continue
@@ -209,8 +227,8 @@ def _bullmq_constructors(root, source, bindings):
             if target is None:
                 continue
             if target.type == "identifier":
-                bind(target, "*", value)
-            elif target.type == "object_pattern":
+                bind(target, exported, value)
+            elif target.type == "object_pattern" and exported == "*":
                 for part in target.named_children:
                     if part.type == "shorthand_property_identifier_pattern":
                         bind(part, _text(part, source), value)
