@@ -86,6 +86,10 @@ def create_bundle(repo: Path, branch: str, base_sha: str, out_path: Path) -> Bun
         _git(repo, "bundle", "create", str(out_path), f"refs/heads/{branch}", f"^{base_sha}")
     except GitError as exc:
         raise TransportError(f"could not create bundle: {exc}") from exc
+    size = out_path.stat().st_size
+    if size > MAX_BUNDLE_BYTES:
+        out_path.unlink(missing_ok=True)
+        raise TransportError(f"bundle is {size} bytes, over the {MAX_BUNDLE_BYTES} byte limit")
     data = out_path.read_bytes()
     if len(data) > MAX_BUNDLE_BYTES:
         out_path.unlink(missing_ok=True)
@@ -121,6 +125,8 @@ def import_bundle(repo: Path, participant: str, branch: str, bundle_path: Path, 
     validate_participant(participant)
     validate_branch_name(branch)
     bundle_path = Path(bundle_path)
+    if bundle_path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise TransportError("bundle is over the size limit")
     data = bundle_path.read_bytes()
     if len(data) > MAX_BUNDLE_BYTES:
         raise TransportError("bundle is over the size limit")
