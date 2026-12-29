@@ -183,8 +183,15 @@ def load_exemptions(skills_root: Path) -> dict[str, list[dict]]:
         data = json.loads((skills_root / EXEMPTIONS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    exemptions = data.get("exemptions")
+    if not isinstance(exemptions, dict):
+        return {}
     out: dict[str, list[dict]] = {}
-    for skill_id, entries in (data.get("exemptions") or {}).items():
+    for skill_id, entries in exemptions.items():
+        if not isinstance(entries, list):
+            continue
         valid = [e for e in entries if isinstance(e, dict) and all(isinstance(e.get(k), str) and e[k].strip() for k in ("reason", "detail_contains", "why"))]
         if valid:
             out[skill_id] = valid
