@@ -102,7 +102,7 @@ def _is_connection_noise(event: dict) -> bool:
     """h11's LocalProtocolError ("can't handle event type Response when role=SERVER and state=CLOSED") is what the
     local dashboard server logs when a client drops the connection mid-request, most often on Windows. It is not a
     crash of Aletheore and nothing in it is actionable."""
-    for exc_value in event.get("exception", {}).get("values", []):
+    for exc_value in _values(event.get("exception")):
         if exc_value.get("type") == "LocalProtocolError" and str(exc_value.get("module", "")).startswith("h11"):
             return True
     return False
@@ -165,9 +165,12 @@ def _scrub_event(event: dict, hint: dict) -> dict | None:
     # absolute paths, repo names, and any free-text query arguments - to
     # every event. Dropping it entirely (rather than trying to redact
     # each argument) is the only way to not leak whatever a user typed.
-    event.get("extra", {}).pop("sys.argv", None)
+    extra = event.get("extra")
+    if isinstance(extra, dict):
+        extra.pop("sys.argv", None)
 
-    device = event.get("contexts", {}).get("device")
+    contexts = event.get("contexts")
+    device = contexts.get("device") if isinstance(contexts, dict) else None
     if isinstance(device, dict):
         device.pop("name", None)
 
