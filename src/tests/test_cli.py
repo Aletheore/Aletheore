@@ -2173,6 +2173,44 @@ def test_audit_command_bails_out_cleanly_when_scan_hits_git_analysis_error(tmp_p
     mock_select_adapter.assert_not_called()
 
 
+def test_scan_command_prints_a_git_analysis_error_to_stderr(tmp_path):
+    with patch(
+        "aletheore.cli.scan_repository",
+        side_effect=GitAnalysisError("git log was killed (likely out of memory)"),
+    ):
+        result = runner.invoke(app, ["scan", str(tmp_path)])
+
+    assert result.exit_code == GIT_ANALYSIS_RESOURCE_EXIT_CODE
+    assert "error: git log was killed (likely out of memory)" in " ".join(result.stderr.split())
+    assert "git log was killed" not in " ".join(result.stdout.split())
+
+
+@pytest.mark.parametrize("error_type", [NoAdapterAvailableError, AmbiguousAdapterError])
+def test_audit_prints_an_agent_selection_error_after_the_scan_to_stderr(tmp_path, error_type):
+    (tmp_path / "main.py").write_text("x = 1\n")
+
+    with patch("aletheore.cli.select_adapter", side_effect=error_type("pass --agent NAME to choose one")):
+        result = runner.invoke(app, ["audit", str(tmp_path)])
+
+    assert result.exit_code == 1
+    stdout = " ".join(result.stdout.split())
+    assert "error: pass --agent NAME to choose one" in " ".join(result.stderr.split())
+    assert "pass --agent NAME" not in stdout
+    assert "Evidence is still available at" in stdout
+
+
+def test_audit_prints_an_agent_invocation_error_to_stderr(tmp_path):
+    (tmp_path / "main.py").write_text("x = 1\n")
+
+    result = _invoke_audit_stopping_after_the_scan([str(tmp_path)])
+
+    assert result.exit_code == 1
+    stdout = " ".join(result.stdout.split())
+    assert "error: stop" in " ".join(result.stderr.split())
+    assert "error: stop" not in stdout
+    assert "Evidence is still available at" in stdout
+
+
 def test_known_adapters_includes_every_provider():
     from aletheore.cli import KNOWN_ADAPTERS
 

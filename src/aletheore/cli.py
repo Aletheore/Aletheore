@@ -736,7 +736,7 @@ def _scan(
         if coverage_evidence is not None:
             evidence["coverage"] = coverage_evidence
     except GitAnalysisError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
     try:
         evidence_path = write_evidence(evidence, repo, edit_gitignore=edit_gitignore)
@@ -910,7 +910,7 @@ def _audit(
             KNOWN_ADAPTERS, forced_name=forced_agent, interactive=sys.stdin.isatty()
         )
     except (NoAdapterAvailableError, AmbiguousAdapterError) as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         console.print(_markup('Evidence is still available at {} for manual use.', evidence_path))
         return 1
 
@@ -927,7 +927,7 @@ def _audit(
         with _ElapsedTicker(f"Waiting on {adapter.name}"):
             report_path = run_reasoning_phase(adapter, repo_path=str(repo), manual_dir=MANUAL_DIR)
     except AdapterInvocationError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         console.print(_markup('Evidence is still available at {} for manual use.', evidence_path))
         return 1
     except OSError as exc:
