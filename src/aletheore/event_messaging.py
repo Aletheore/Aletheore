@@ -38,9 +38,11 @@ _JS_VAR_SCOPES = _JS_FUNCTIONS | {"program", "class_static_block"}
 _JS_SCOPES = _JS_VAR_SCOPES | {"statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement", "class", "class_declaration"}
 
 
-def _bullmq_unwrap(node):
-    while node is not None and node.type == "parenthesized_expression":
+def _bullmq_unwrap(node, *, type_wrappers=False):
+    while node is not None and (node.type == "parenthesized_expression" or type_wrappers and node.type in {"as_expression", "non_null_expression"}):
         children = [child for child in node.named_children if child.type != "comment"]
+        if node.type == "as_expression":
+            children = children[:1]
         if len(children) != 1:
             return None
         node = children[0]
@@ -124,8 +126,9 @@ def _bullmq_local_bindings(root, source):
             owner = scope(node, function_only=is_var)
             value = node.child_by_field_name("value")
             values = (value,) if value is not None else ()
+            unwrapped = _bullmq_unwrap(value, type_wrappers=True)
             # Destructuring a string does not bind that string to every name.
-            if name is not None and name.type != "identifier" and value is not None and value.type != "call_expression":
+            if name is not None and name.type != "identifier" and value is not None and (unwrapped is None or unwrapped.type != "call_expression"):
                 values = (None,)
             if is_var:
                 bind(owner, name, ())
@@ -213,8 +216,9 @@ def _bullmq_constructors(root, source, bindings):
                         bind(alias if alias is not None else name, _text(name, source), node)
         elif node.type == "variable_declarator":
             value = node.child_by_field_name("value")
-            required = value.child_by_field_name("object") if value is not None and value.type == "member_expression" else value
-            exported = _text(value.child_by_field_name("property"), source) if value is not None and value.type == "member_expression" else "*"
+            unwrapped = _bullmq_unwrap(value, type_wrappers=True)
+            required = _bullmq_unwrap(unwrapped.child_by_field_name("object"), type_wrappers=True) if unwrapped is not None and unwrapped.type == "member_expression" else unwrapped
+            exported = _text(unwrapped.child_by_field_name("property"), source) if unwrapped is not None and unwrapped.type == "member_expression" else "*"
             if required is None or required.type != "call_expression" or _text(required.child_by_field_name("function"), source) != "require":
                 continue
             if _bullmq_binding(node, ("require",), bindings):

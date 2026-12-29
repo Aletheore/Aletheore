@@ -1121,3 +1121,42 @@ new Worker("orders", () => {});
     assert result["links"][0]["producers"] == result["producers"]
     assert [c["destination"] for c in result["links"][0]["consumers"]] == ["control"]
     assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix,wrapper", [("js", "({})"), ("ts", "{} as any"), ("ts", "{}!")])
+@pytest.mark.parametrize("imports,queue,worker", [
+    ('const jobs = {module};', "jobs.Queue", "jobs.Worker"),
+    ('var {{Queue, Worker}} = {module};', "Queue", "Worker"),
+    ('const Q = {queue}; const W = {worker};', "Q", "W"),
+    ('const Q = ({module}).Queue; const W = ({module}).Worker;', "Q", "W"),
+])
+def test_bullmq_wrapped_commonjs_imports(tmp_path, suffix, wrapper, imports, queue, worker):
+    module = 'require("bullmq")'
+    imports = imports.format(module=wrapper.format(module), queue=wrapper.format(module + '.Queue'),
+                             worker=wrapper.format(module + '.Worker'))
+    (tmp_path / f"jobs.{suffix}").write_text(
+        imports + f'\nnew {queue}("orders");\nnew {worker}("orders", () => {{}});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["links"][0]["producers"] == result["producers"]
+    assert result["links"][0]["consumers"] == result["consumers"]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("prefix,package", [('const require = load;', "bullmq"), ('', "other")])
+def test_bullmq_wrapped_commonjs_imports_preserve_require_verification(tmp_path, prefix, package):
+    module = f'require("{package}")'
+    (tmp_path / "jobs.ts").write_text(
+        prefix + '\n// bullmq\n'
+        f'const jobs = ({module} as any)!;\n'
+        f'const {{Queue, Worker}} = ({module})!;\n'
+        f'const Q = ({module}.Queue as any)!; const W = ({module}.Worker)!;\n'
+        'new jobs.Queue("orders"); new jobs.Worker("orders");\n'
+        'new Queue("orders"); new Worker("orders");\nnew Q("orders"); new W("orders");'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_sites"] == []
