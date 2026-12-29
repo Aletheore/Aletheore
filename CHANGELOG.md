@@ -6,8 +6,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: Shield reports when a change weakens the checks that judge it: tests removed or now always skipped, `.only`, tests with fewer assertions, new comments that silence a type checker, linter or coverage tool, CI steps allowed to fail and a lower coverage minimum. It covers ten languages, needs no scan and calls no model. See `benchmarks/weakened-checks/`.
-- Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
 - Added: `aletheore baseline -- <test command>` says which failing tests a change caused, which already failed and which are new. It runs the command here and on the base commit in a temporary worktree, with dependency folders linked in. It keeps both full outputs, and says when it does not know. Shield tells the agent about it once per session.
+
 ## 0.21.0 - 2026-12-29
 
 - Removed: everything that needed Aletheore's hosted service, which is ending earlier than the 15 January 2027 date given before. Aletheore is now only free, open-source software that runs on your own machine. Gone are `aletheore login`, `aletheore audit --managed` and `--token`, the MCP tool `aletheore_managed_audit`, hosted embeddings for `aletheore index`, and copying custom skills to an account. `ALETHEORE_API_TOKEN` and `ALETHEORE_PERSONAL_TOKEN` are no longer read. Custom skills saved on this machine are not touched.
