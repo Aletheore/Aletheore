@@ -73,3 +73,18 @@ def test_autonomy_flag_toggles():
     assert project(events).autonomy is True
     events.append(ev(5, EventType.SYSTEM, {"subtype": "autonomy_set", "on": False}))
     assert project(events).autonomy is False
+
+
+def test_cancel_without_replaced_by_and_invalid_replaced_by():
+    events = base() + [
+        ev(4, EventType.TASK, {"op": "assign", "task_id": "t1", "area": "redis"}),
+        ev(5, EventType.TASK, {"op": "cancelled", "task_id": "t1", "replaced_by": 123}),
+    ]
+    assert project(events).tasks["t1"].status == "assigned"
+
+    events_ok = base() + [
+        ev(4, EventType.TASK, {"op": "assign", "task_id": "t1", "area": "redis"}),
+        ev(5, EventType.TASK, {"op": "cancelled", "task_id": "t1"}),
+    ]
+    task = project(events_ok).tasks["t1"]
+    assert task.status == "cancelled" and task.replaced_by == ""

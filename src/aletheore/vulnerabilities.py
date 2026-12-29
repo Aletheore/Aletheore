@@ -996,14 +996,30 @@ def _parse_gemspec_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+# Bundler reads `gems.rb` and `gems.locked` as other names for `Gemfile` and
+# `Gemfile.lock`; the lock file is written the same way under either name.
+_BUNDLER_LOCKFILES = ("Gemfile.lock", "gems.locked")
+
+
 def _parse_gemfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
-    gemfile_lock = repo_path / "Gemfile.lock"
-    if not gemfile_lock.exists():
+    lockfiles = [path for name in _BUNDLER_LOCKFILES if (path := repo_path / name).exists()]
+    if not lockfiles:
         return _parse_gemspec_pins(repo_path)
+    # A folder that holds both names (a move to gems.rb left half done, say)
+    # has both read, and a gem pinned the same way in each is listed once.
+    pins: list[tuple[str, str, str]] = []
+    for lockfile in lockfiles:
+        for pin in _parse_bundler_lockfile(lockfile):
+            if pin not in pins:
+                pins.append(pin)
+    return pins
+
+
+def _parse_bundler_lockfile(lockfile: Path) -> list[tuple[str, str, str]]:
     pins = []
     in_gem_section = False
     in_gem_specs = False
-    for line in gemfile_lock.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for line in lockfile.read_text(encoding="utf-8", errors="ignore").splitlines():
         if line == "GEM":
             in_gem_section = True
             in_gem_specs = False

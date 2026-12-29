@@ -36,7 +36,8 @@ def _symbols(modules):
         for kind in ("classes", "functions"):
             for symbol in section.get(kind) or []:
                 name, start, end = symbol.get("name"), symbol.get("start_line"), symbol.get("end_line")
-                if (isinstance(name, str) and name and isinstance(start, int) and isinstance(end, int)
+                if (isinstance(name, str) and name and isinstance(start, int) and not isinstance(start, bool)
+                        and isinstance(end, int) and not isinstance(end, bool)
                         and start > 0 and end >= start):
                     rows.append({"file": path, "symbol": name, "kind": _KINDS[kind], "start_line": start, "end_line": end})
                     if len(rows) >= _MAX_SYMBOLS:
@@ -66,8 +67,12 @@ def _parse_blame(output: str) -> dict[int, dict]:
             i += 1
         if i < len(lines) and lines[i].startswith("\t"):
             if set(sha) != {"0"}:
+                try:
+                    committer_time = int(values.get("committer-time", "0") or 0)
+                except ValueError:
+                    committer_time = 0
                 by_line[final_line] = {"commit": sha, "summary": values.get("summary", ""),
-                                       "committer_time": int(values.get("committer-time", "0") or 0),
+                                       "committer_time": committer_time,
                                        "boundary": bool(values.get("boundary"))}
             i += 1
     return by_line

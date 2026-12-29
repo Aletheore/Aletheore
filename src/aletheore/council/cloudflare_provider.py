@@ -34,7 +34,8 @@ class CloudflareProvider:
         token = os.environ.get("COUNCIL_CF_TOKEN", "")
         path = os.environ.get("COUNCIL_CF_TOKEN_FILE")
         if not token and path:
-            token = open(path, encoding="utf-8").read().strip()
+            with open(path, encoding="utf-8") as fh:
+                token = fh.read().strip()
         return cls(token, account_id, zone_id, domain, local_port)
 
     def _call(self, method: str, path: str, **kw) -> dict:
@@ -43,8 +44,12 @@ class CloudflareProvider:
             data = resp.json()
         except ValueError:
             raise CloudflareError(f"Cloudflare answered {resp.status_code} with something that is not JSON") from None
+        if not isinstance(data, dict):
+            raise CloudflareError(f"Cloudflare answered {resp.status_code} with an unexpected JSON payload")
         if resp.status_code >= 400 or not data.get("success", False):
-            errors = "; ".join(str(e.get("message", e)) for e in data.get("errors", [])) or f"status {resp.status_code}"
+            raw_errors = data.get("errors")
+            items = raw_errors if isinstance(raw_errors, list) else []
+            errors = "; ".join(str(e.get("message", e) if isinstance(e, dict) else e) for e in items) or f"status {resp.status_code}"
             raise CloudflareError(f"Cloudflare refused: {errors}")
         return data
 

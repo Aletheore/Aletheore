@@ -5,7 +5,21 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-29
+
+- Removed: everything that needed Aletheore's hosted service, which is ending earlier than the 15 January 2027 date given before. Aletheore is now only free, open-source software that runs on your own machine. Gone are `aletheore login`, `aletheore audit --managed` and `--token`, the MCP tool `aletheore_managed_audit`, hosted embeddings for `aletheore index`, and copying custom skills to an account. `ALETHEORE_API_TOKEN` and `ALETHEORE_PERSONAL_TOKEN` are no longer read. Custom skills saved on this machine are not touched.
+- Changed: `aletheore index` embeds with Ollama on your machine, or with your own OpenAI key if you agree to it. An index built with hosted embeddings is rebuilt on the next `aletheore index`.
+- Changed: `aletheore logout` removes tokens an earlier release saved on this machine and contacts nothing; `--all-devices` is gone. `aletheore status --json` no longer has login fields.
+- Changed: Council no longer offers a free tunnel. `council serve` works on one machine or network as before; to reach a room from elsewhere, run your own tunnel or Tailscale and set `COUNCIL_PUBLIC_ADDRESS`. A tunnel registry you run yourself still works through `COUNCIL_REGISTRY` and `COUNCIL_REGISTRY_KEY`. An invitation link whose address is out of date can no longer be redirected without one.
 - Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
+- Added: the vulnerability check reads `gems.locked`, the name Bundler gives the lock file of a project that uses `gems.rb` in place of `Gemfile`. A folder with both `Gemfile.lock` and `gems.locked` has both read, and a gem pinned the same way in each is listed once.
+- Added: `aletheore mcp-install` can set up Trae, selectable with `--target trae`.
+- Added: framework detection names Starlette, Sanic, Tornado, Litestar, aiohttp, Quart, Bottle, Pyramid and Streamlit.
+- Fixed: a repository's own license is read from the classifiers in `pyproject.toml`.
+- Fixed: Python method parameter defaults are resolved in the enclosing class scope.
+- Fixed: Council rejects oversized sealed objects before reading them into memory, and leaves a task unchanged when cancelling it with an invalid replacement.
+- Fixed: Council stops reading a room when a page does not move forward, instead of looping.
+- Fixed: Council, `verify`, the wiki, symbol intent and trace evidence handle more malformed values (such as `null`, `true` where a number belongs, or invalid JSON) instead of crashing or reading them as real ones.
 
 ## 0.20.2 - 2026-12-28
 

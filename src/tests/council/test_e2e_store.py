@@ -250,3 +250,21 @@ def test_the_store_behaves_like_any_room_store(net):
     assert net.meg.room_info(ROOM).crypto == "e2e-v1"
     with pytest.raises(ProtocolError):
         net.meg.append(EventDraft(ROOM, "x", "t", EventType.ENVELOPE, "megan", None, None, {}))
+
+
+def test_open_object_rejects_oversized_file_before_read_bytes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from aletheore.council import e2e_store
+
+    src = tmp_path / "obj.bin"
+    src.write_bytes(b"x" * 20)
+    monkeypatch.setattr(e2e_store, "MAX_BUNDLE_BYTES", 5)
+    monkeypatch.setattr(e2e_store, "OBJECT_SLACK", 5)
+
+    def fail_read_bytes(self):
+        raise AssertionError("read_bytes should not be called for oversized objects")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
+    with pytest.raises(ValueError, match="too large"):
+        e2e_store.open_object(Keyring(), src, tmp_path / "out.bin", "0" * 64)

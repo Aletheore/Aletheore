@@ -262,3 +262,10 @@ def test_unhashable_type_returns_422_instead_of_crashing_worker(env):
         r = post(url, token, type=bad_type)
         assert r.status_code == 422
         assert "type" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("bad", [{"ttl_s": True}, {"max_posts": True}, {"max_reads": False}])
+def test_mint_rejects_boolean_ttl_and_limits(env, bad):
+    _, broker, _, _ = env
+    with pytest.raises(ValueError):
+        broker.mint("alice-claude", **bad)

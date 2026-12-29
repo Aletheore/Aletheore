@@ -483,8 +483,8 @@ def test_api_graph_returns_shape(tmp_path):
 
 def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
     # The dashboard lists what an agent would actually be offered, so it
-    # shows the default posture: everything except the evidence-upload tool,
-    # which is withheld until ALETHEORE_MCP_ALLOW opts into `external`.
+    # shows the default posture: every tool that needs no third-party
+    # upload. No tool of our own uploads evidence any more.
     repo = make_repo_with_evidence(tmp_path)
     app = build_app(repo)
     client = TestClient(app, base_url="http://127.0.0.1")

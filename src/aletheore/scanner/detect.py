@@ -62,6 +62,15 @@ FRAMEWORK_MARKERS_PY = {
     "flask": "flask",
     "django": "django",
     "uvicorn": "uvicorn",
+    "starlette": "starlette",
+    "sanic": "sanic",
+    "tornado": "tornado",
+    "litestar": "litestar",
+    "aiohttp": "aiohttp",
+    "quart": "quart",
+    "bottle": "bottle",
+    "pyramid": "pyramid",
+    "streamlit": "streamlit",
 }
 
 FRAMEWORK_MARKERS_JS = {

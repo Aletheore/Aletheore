@@ -425,7 +425,7 @@ def test_all_cli_markup_calls_match_the_strict_placeholder_contract():
     tree = ast.parse(Path(cli.__file__).read_text(encoding='utf-8'))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Name) and n.func.id == '_markup']
-    assert len(calls) >= 100
+    assert len(calls) >= 90
     for call in calls:
         assert isinstance(call.args[0], ast.Constant), call.lineno
         assert call.args[0].value.count('{}') == len(call.args) - 1, call.lineno

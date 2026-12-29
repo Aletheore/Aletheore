@@ -2,14 +2,6 @@ import pytest
 from aletheore import skill_hub
 
 
-@pytest.fixture(autouse=True)
-def _no_network_push(monkeypatch):
-    # add_custom_skill now makes a best-effort network push; keep every test
-    # offline by default. Tests that exercise the push override this stub.
-    from aletheore import skill_hub_sync
-
-    monkeypatch.setattr(skill_hub_sync, "push_custom_skill_best_effort", lambda *a, **k: None)
-
 def test_custom_skills_dir_under_user_config(monkeypatch, tmp_path):
     monkeypatch.setattr(skill_hub, "user_home", lambda: tmp_path)
     d = skill_hub.custom_skills_dir()
@@ -124,33 +116,10 @@ def test_custom_skill_can_never_shadow_curated_id(tmp_path, monkeypatch):
     assert skill_hub.get_skill("custom/security-focused").content == "mine"
 
 
-def test_add_custom_skill_triggers_best_effort_push(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
-    monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    calls = []
-    monkeypatch.setattr(skill_hub_sync, "push_custom_skill_best_effort", lambda name, content, **kw: calls.append(name))
-    skill_hub.add_custom_skill("my-review", "x")
-    assert calls == ["my-review"]
-
-
-def test_add_custom_skill_succeeds_even_if_push_raises(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
-    monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    def boom(*a, **k): raise RuntimeError("should never happen, but even so")
-    monkeypatch.setattr(skill_hub_sync, "push_custom_skill_best_effort", boom)
-    # add_custom_skill itself must not propagate this - belt-and-suspenders
-    # on top of push_custom_skill_best_effort's own internal try/except.
-    with pytest.raises(RuntimeError):
-        skill_hub.add_custom_skill("my-review", "x")  # documents current behavior; see Step 3
-
-
 def test_add_custom_skill_backs_up_existing_content_before_overwriting(tmp_path, monkeypatch):
     # A second add under an existing name (say, a prompt-injected agent
     # calling aletheore_add_custom_skill on a name the user already has) must
-    # not silently destroy the first version: it goes to <name>.md.bak, the
-    # same convention skill_hub_sync's pull-merge uses.
+    # not silently destroy the first version: it goes to <name>.md.bak.
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
     skill_hub.add_custom_skill("my-review", "first version")
 
@@ -174,10 +143,7 @@ def test_add_custom_skill_keeps_earlier_versions_not_just_the_last(tmp_path, mon
 
 
 def test_only_the_five_newest_backups_are_kept_across_add_and_remove(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     for number in range(1, 10):
         skill_hub.add_custom_skill("my-review", f"v{number}")
     assert _bak_texts(tmp_path, "my-review") == ["v4", "v5", "v6", "v7", "v8"]
@@ -246,25 +212,15 @@ def test_backup_file_is_not_listed_as_a_skill(tmp_path, monkeypatch):
     assert skill_hub.list_custom_skill_names() == ["my-review"]
 
 
-def test_remove_custom_skill_deletes_local_file_and_pushes(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
+def test_remove_custom_skill_deletes_local_file(tmp_path, monkeypatch):
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    calls = []
-    monkeypatch.setattr(
-        skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: calls.append(name)
-    )
     skill_hub.add_custom_skill("my-review", "x")
     assert skill_hub.remove_custom_skill("my-review") is True
     assert skill_hub.read_custom_skill_file("my-review") is None
-    assert calls == ["my-review"]
 
 
 def test_remove_custom_skill_already_gone_returns_false_not_error(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     assert skill_hub.remove_custom_skill("never-existed") is False
 
 
@@ -274,29 +230,11 @@ def test_remove_custom_skill_rejects_unsafe_name():
 
 
 def test_remove_custom_skill_leaves_bak_file_alone(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     skill_hub.add_custom_skill("my-review", "v1")
     skill_hub.add_custom_skill("my-review", "v2")  # keeps "v1" as a backup
     skill_hub.remove_custom_skill("my-review")
     assert "v1" in _bak_texts(tmp_path, "my-review")
-
-
-def test_remove_custom_skill_calls_sync_delete_even_when_local_file_absent(tmp_path, monkeypatch):
-    # The server might still hold a stale copy from an earlier, now-forgotten
-    # local delete - a repeated remove must keep trying to clear it there even
-    # though there's nothing left to unlink locally.
-    from aletheore import skill_hub_sync
-
-    monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    calls = []
-    monkeypatch.setattr(
-        skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: calls.append(name)
-    )
-    assert skill_hub.remove_custom_skill("never-existed") is False
-    assert calls == ["never-existed"]
 
 
 # --- Hallbook at catalog scale: overview, search, companion files, the shipped index ---
@@ -795,20 +733,14 @@ def test_search_results_have_no_duplicate_ids_after_collapsing():
 
 
 def test_remove_custom_skill_keeps_a_backup_copy(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     skill_hub.add_custom_skill("my-review", "precious content")
     skill_hub.remove_custom_skill("my-review")
     assert [p.read_text(encoding="utf-8") for p in tmp_path.glob("my-review.md.deleted-*.bak")] == ["precious content"]
 
 
 def test_custom_skill_matched_by_name_never_reaches_high_confidence(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "push_custom_skill_best_effort", lambda *a, **k: None)
     skill_hub.add_custom_skill("flaky-test-triage-checklist", "unvetted text the user wrote")
 
     result = skill_hub.find_skill("flaky test triage checklist")
@@ -1160,3 +1092,10 @@ def test_hallbook_search_json_keeps_the_argument_errors(args, message):
     assert result.exit_code == 1
     assert message in result.output
     assert not result.stdout.lstrip().startswith("[")
+
+
+def test_the_credential_warning_mentions_no_account_upload():
+    from aletheore import skill_hub
+
+    [warning] = skill_hub.custom_skill_warnings("key: AKIA" + "Z7Q2M4X9B1C3D5F6")
+    assert "plain text on this machine" in warning and "account" not in warning

@@ -678,6 +678,100 @@ def test_parse_gemfile_lock_pins_empty_when_no_gemfile_lock(tmp_path):
     assert _parse_gemfile_lock_pins(repo) == []
 
 
+_BUNDLER_LOCK_TEXT = (
+    "PATH\n"
+    "  remote: .\n"
+    "  specs:\n"
+    "    mygem (1.0.0)\n"
+    "      rack (>= 3.0)\n\n"
+    "GEM\n"
+    "  remote: https://rubygems.org/\n"
+    "  specs:\n"
+    "    nokogiri (1.15.4-x86_64-linux)\n"
+    "      racc (~> 1.4)\n"
+    "    racc (1.7.1)\n"
+    "    rack (3.0.0)\n\n"
+    "PLATFORMS\n"
+    "  x86_64-linux\n"
+)
+
+
+def test_parse_gemfile_lock_pins_reads_gems_locked_like_gemfile_lock(tmp_path):
+    from aletheore.vulnerabilities import _parse_gemfile_lock_pins
+
+    for name in ("Gemfile.lock", "gems.locked"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / name).write_text(_BUNDLER_LOCK_TEXT)
+
+    pins = _parse_gemfile_lock_pins(tmp_path / "gems.locked")
+
+    assert pins == [
+        ("nokogiri", "1.15.4", "RubyGems"),
+        ("racc", "1.7.1", "RubyGems"),
+        ("rack", "3.0.0", "RubyGems"),
+    ]
+    assert pins == _parse_gemfile_lock_pins(tmp_path / "Gemfile.lock")
+
+
+def test_parse_gemfile_lock_pins_lists_a_gem_once_when_both_lockfiles_exist(tmp_path):
+    from aletheore.vulnerabilities import _parse_gemfile_lock_pins
+
+    (tmp_path / "Gemfile.lock").write_text(_BUNDLER_LOCK_TEXT)
+    (tmp_path / "gems.locked").write_text(_BUNDLER_LOCK_TEXT)
+
+    assert _parse_gemfile_lock_pins(tmp_path) == [
+        ("nokogiri", "1.15.4", "RubyGems"),
+        ("racc", "1.7.1", "RubyGems"),
+        ("rack", "3.0.0", "RubyGems"),
+    ]
+
+
+def test_parse_gemfile_lock_pins_keeps_a_version_only_one_lockfile_pins(tmp_path):
+    from aletheore.vulnerabilities import _parse_gemfile_lock_pins
+
+    (tmp_path / "Gemfile.lock").write_text("GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.0.0)\n")
+    (tmp_path / "gems.locked").write_text(
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.1.8)\n    rake (13.2.1)\n"
+    )
+
+    assert _parse_gemfile_lock_pins(tmp_path) == [
+        ("rack", "3.0.0", "RubyGems"),
+        ("rack", "3.1.8", "RubyGems"),
+        ("rake", "13.2.1", "RubyGems"),
+    ]
+
+
+def test_parse_gemfile_lock_pins_prefers_gems_locked_over_gemspec(tmp_path):
+    from aletheore.vulnerabilities import _parse_gemfile_lock_pins
+
+    (tmp_path / "mygem.gemspec").write_text('Gem::Specification.new { |s| s.add_dependency "rack", "~> 2.0" }\n')
+    (tmp_path / "gems.locked").write_text("GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.0.0)\n")
+
+    assert _parse_gemfile_lock_pins(tmp_path) == [("rack", "3.0.0", "RubyGems")]
+
+
+def test_collect_pins_finds_gems_locked_in_a_subdirectory(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api" / "gems.rb").write_text('source "https://rubygems.org"\ngem "rack"\n')
+    (tmp_path / "api" / "gems.locked").write_text(_BUNDLER_LOCK_TEXT)
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "Gemfile.lock").write_text(_BUNDLER_LOCK_TEXT)
+    (tmp_path / "web" / "gems.locked").write_text(_BUNDLER_LOCK_TEXT)
+    clear_manifest_cache()
+
+    pins, manifests_by_pin, _info = collect_pins(tmp_path)
+
+    assert pins == [
+        ("nokogiri", "1.15.4", "RubyGems"),
+        ("racc", "1.7.1", "RubyGems"),
+        ("rack", "3.0.0", "RubyGems"),
+    ]
+    assert manifests_by_pin[("rack", "3.0.0", "RubyGems")] == ["api", "web"]
+
+
 def test_parse_composer_pins_reads_packages_array(tmp_path):
     from aletheore.vulnerabilities import _parse_composer_pins
 
@@ -2346,7 +2440,7 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
     "lockfile",
     [
         "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock", "pubspec.lock",
-        "Manifest.toml", "manifest.toml", "renv.lock", "rebar.lock",
+        "Manifest.toml", "manifest.toml", "renv.lock", "rebar.lock", "gems.locked",
     ],
 )
 def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):

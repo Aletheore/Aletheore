@@ -14,9 +14,9 @@ describe("legacy .html redirects", () => {
   });
 });
 
-it("sends the closed pricing and PR review pages to the changelog, temporarily", async () => {
+it("sends the closed pricing, PR review and status pages to the changelog, temporarily", async () => {
   const rules = await nextConfig.redirects!();
-  expect(rules.find((r) => r.source === "/:page(pricing|pr-reviews)")).toMatchObject({ destination: "/changelog", permanent: false });
+  expect(rules.find((r) => r.source === "/:page(pricing|pr-reviews|status)")).toMatchObject({ destination: "/changelog", permanent: false });
 });
 
 describe("cutover compatibility", () => {
