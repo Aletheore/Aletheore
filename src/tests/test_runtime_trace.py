@@ -562,6 +562,8 @@ def test_dotnet_exception_headers(header, etype, value):
 
 @pytest.mark.parametrize("printed,function", [
     ("App.Service.<RunAsync>d__5`1.MoveNext", "App.Service.RunAsync"),
+    ("App.Service.<Run\u093e>d__0.MoveNext", "App.Service.Run\u093e"),
+    ("App.Service.<<Run\u0301>g__Local\u093e|0_0>d.MoveNext", "App.Service.<Run\u0301>g__Local\u093e|0_0"),
     ("App.Service.<>c.<<RunAsync>b__0_0>d.MoveNext", "App.Service.<>c.<RunAsync>b__0_0"),
     ("App.Service.<>c.<<-ctor>b__0_0>d.MoveNext", "App.Service.<>c.<.ctor>b__0_0"),
     ("App.Service.<App-IJob-RunAsync>d__5.MoveNext", "App.Service.App.IJob.RunAsync"),
@@ -696,9 +698,45 @@ def test_python_trace_that_quotes_a_dotnet_trace_is_still_read():
         assert parse_stack_trace(json.dumps({"stack": stack, "downstream": DOTNET_TRACE}))["frames"] == parse_stack_trace(stack)["frames"]
 
 
-def test_dotnet_message_that_quotes_a_javascript_stack_does_not_hide_the_dotnet_frames():
+@pytest.mark.parametrize("arrow", ["\n ---> ", " ---> "])
+@pytest.mark.parametrize("log", ["", "Error: "])
+def test_dotnet_inner_blazor_exception_keeps_the_dotnet_frames(log, arrow):
     result = parse_stack_trace(
-        "Microsoft.JSInterop.JSException: x is undefined\nTypeError: x is undefined\n    at http://localhost:5000/app.js:1:497\n    at run (http://localhost:5000/app.js:1:9)\n"
+        f"{log}System.InvalidOperationException: Could not load.{arrow}Microsoft.JSInterop.JSException: x is undefined\n"
+        "TypeError: x is undefined\n    at run (http://localhost:5000/app.js:1:9)\n"
+        "   at App.Index.Run() in /src/Index.razor.cs:line 12\n"
+        "   --- End of inner exception stack trace ---\n"
+        "   at App.Page.Load() in /src/Page.cs:line 7\n"
+    )
+
+    assert result["exception_type"] == "System.InvalidOperationException"
+    assert [f["file"] for f in result["frames"]] == ["/src/Page.cs"]
+    [cause] = result["causes"]
+    assert (cause["exception_type"], cause["frames"][0]["line"]) == ("Microsoft.JSInterop.JSException", 12)
+
+
+@pytest.mark.parametrize("name", ["Error", "TypeError", "Error [ERR_INTEROP]", "Uncaught (in promise) Error"])
+@pytest.mark.parametrize("log", ["", "[ERR] "])
+def test_node_message_that_mentions_blazor_keeps_its_javascript_stack(log, name):
+    node = f"{log}{name}: Microsoft.JSInterop.JSException: boom\n    at foo (http://x/app.js:1:2)\n"
+
+    assert parse_stack_trace(node + "   at App.Foo() in /src/Foo.cs:line 3\n") == parse_stack_trace(node)
+
+
+@pytest.mark.parametrize("prefix", [
+    "",
+    "Unhandled exception. ",
+    "Unhandled Exception: ",
+    "[ERR] ",
+    "Error in circuit abc: ",
+    "Standard Error: ",
+    "Error: Unhandled exception. ",
+    "fail: Microsoft.AspNetCore.Components.Server.Circuits.RemoteRenderer[100]\n"
+    "      Unhandled exception rendering component: x is undefined\n      ",
+])
+def test_dotnet_message_that_quotes_a_javascript_stack_does_not_hide_the_dotnet_frames(prefix):
+    result = parse_stack_trace(
+        f"{prefix}Microsoft.JSInterop.JSException: x is undefined\nTypeError: x is undefined\n    at http://localhost:5000/app.js:1:497\n    at run (http://localhost:5000/app.js:1:9)\n"
         "   at App.Index.Run() in C:\\src\\network\\Index.razor.cs:line 12\n"
     )
 

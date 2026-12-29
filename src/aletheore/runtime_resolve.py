@@ -14,6 +14,7 @@ from pathlib import Path
 from aletheore.code_locator import _files_changed_since_scan, _innermost, _symbols_of
 from aletheore.evidence_resolution import normalize_resolution
 from aletheore.git_exec import git_executable
+from aletheore.runtime_trace import _CSHARP_MARKS_AND_CONNECTORS, _csharp_match_text
 from aletheore.trace_evidence.mapper import _same_file
 
 _JVM_EXTENSIONS = (".java", ".kt", ".scala", ".groovy")
@@ -88,7 +89,7 @@ def _is_csharp_identifier(name: str) -> bool:
     """The character categories of the C# specification; Python's `\\w` and `str.isidentifier` differ from them."""
     letters = ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl")
     return bool(name) and (name[0] == "_" or unicodedata.category(name[0]) in letters) and all(
-        unicodedata.category(c) in (*letters, "Mn", "Mc", "Nd", "Pc") for c in name
+        unicodedata.category(c) in (*letters, "Nd", *_CSHARP_MARKS_AND_CONNECTORS) for c in name
     )
 
 
@@ -98,9 +99,14 @@ def _csharp_moved_from(frame: dict, symbol_name: str) -> str | None:
     function = frame.get("function") or ""
     if not (frame.get("file") or "").lower().endswith(".cs"):
         return None
-    nested = _CSHARP_NESTED.search(function)
+    # A bracketed suffix can only end at the last character and cannot contain a closing bracket.
+    label = function.removesuffix("\n")
+    start = label.rfind("]", 0, -1) + 1 if label.endswith("]") else label.rfind("[") + 1
+    nested = _CSHARP_NESTED.search(_csharp_match_text(function), start)
     if nested:
-        owner, name, local = function[:nested.start()], nested[1], nested[2]
+        owner = function[:nested.start()]
+        name = function[nested.start(1):nested.end(1)]
+        local = function[nested.start(2):nested.end(2)] if nested[2] else None
     else:
         owner, _, name = function.rpartition(".")
         local = None
@@ -126,7 +132,9 @@ def _checked_name(frame: dict) -> str | None:
         return None
     raw = (frame.get("function") or "").split("/")[-1]
     if frame["file"].lower().endswith(".cs"):
-        raw = _CSHARP_LAMBDA.sub(r"\1", raw)
+        generated = _CSHARP_LAMBDA.search(_csharp_match_text(raw))
+        if generated:
+            raw = raw[:generated.start()] + raw[generated.start(1):generated.end(1)] + raw[generated.end():]
     if "$" in raw or raw.startswith(("block in ", "rescue in ", "ensure in ")):
         return None  # lambdas, inner and anonymous classes, Ruby blocks
     raw = re.sub(r"\[[^\]]*\]", "", raw).replace("async ", "").replace("()", "").strip()
