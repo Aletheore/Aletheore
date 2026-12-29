@@ -807,135 +807,6 @@ def _plugin_param(source: bytes, function_node: Node) -> str | None:
     return _text(source, first) if first is not None and first.type == "identifier" else None
 
 
-def express_wildcard_versions(all_facts, sources, versions, resolve_module, receiver_node):
-    """Version metadata for proven Express receivers, including direct default-export registrations.
-
-    This does not change route detection. Unattributed receivers and registrations
-    used with unknown or conflicting instances retain the unversioned dialect.
-    """
-    by_file = {facts["file"]: facts for facts in all_facts}
-    source_bytes = {rel: source for rel, (_root, source) in sources.items()}
-    owned: set[tuple[str, str]] = set()
-    callbacks: dict[str, tuple[int, str]] = {}
-    local_bindings: dict[str, set[str]] = {}
-    mutations: dict[str, set[str]] = {}
-
-    def parameter_shadows(node, source, name):
-        cursor = node.parent
-        while cursor is not None:
-            if cursor.type in _FUNCTION_NODES:
-                params = cursor.child_by_field_name("parameters") or cursor.child_by_field_name("parameter")
-                if params is not None and any(
-                    n.type == "identifier" and _text(source, n) == name for n in _walk(params)
-                ):
-                    return cursor
-            cursor = cursor.parent
-        return None
-
-    for rel, (root, source) in sources.items():
-        nodes = list(_walk(root))
-        factories: set[str] = set()
-        declarations: dict[str, list[Node | None]] = {}
-        reassigned: set[str] = set()
-        exported = []
-        for n in nodes:
-            if n.type == "import_statement" and _string(source, n.child_by_field_name("source")) == "express":
-                for clause in (c for c in n.children if c.type == "import_clause"):
-                    for part in clause.named_children:
-                        if part.type == "identifier":
-                            factories.update({_text(source, part), _text(source, part) + ".Router"})
-                        elif part.type == "named_imports":
-                            for spec in part.named_children:
-                                if _text(source, spec.child_by_field_name("name")) == "Router":
-                                    factories.add(_text(source, spec.child_by_field_name("alias") or spec.child_by_field_name("name")))
-            elif n.type == "variable_declarator":
-                name, value = n.child_by_field_name("name"), n.child_by_field_name("value")
-                spec, member = _require_target(source, value)
-                if name is not None and name.type == "identifier":
-                    declarations.setdefault(_text(source, name), []).append(value)
-                    if spec == "express" and member in (None, "default", "Router"):
-                        factories.add(_text(source, name))
-                        if member != "Router":
-                            factories.add(_text(source, name) + ".Router")
-                elif name is not None and name.type == "object_pattern" and spec == "express" and member is None:
-                    for part in name.named_children:
-                        if part.type == "shorthand_property_identifier_pattern" and _text(source, part) == "Router":
-                            factories.add("Router")
-                        elif part.type == "pair_pattern" and _text(source, part.child_by_field_name("key")) == "Router":
-                            factories.add(_text(source, part.child_by_field_name("value")))
-            elif n.type == "assignment_expression":
-                name, value = n.child_by_field_name("left"), n.child_by_field_name("right")
-                reassigned.add(_text(source, name))
-                if _text(source, name) == "module.exports":
-                    exported.append(value)
-            elif n.type == "export_statement" and any(c.type == "default" for c in n.children):
-                exported.append(n.child_by_field_name("value") or n.child_by_field_name("declaration"))
-        for name, values in declarations.items():
-            if len(values) != 1 or name in reassigned:
-                continue
-            value = _unwrap_chain(source, _unwrap_js_expression(values[0]))
-            if value is None or value.type != "call_expression":
-                continue
-            func = value.child_by_field_name("function")
-            factory = _text(source, func)
-            factory_root = factory.split(".")[0]
-            factory_declarations = declarations.get(factory_root, [])
-            spec, member = _require_target(source, func)
-            bound_factory = (
-                factory in factories and not {factory, factory_root}.intersection(reassigned)
-                and len(factory_declarations) <= 1
-                and (not factory_declarations or _require_target(source, factory_declarations[0])[0] == "express")
-                and parameter_shadows(value, source, factory_root) is None
-            )
-            if bound_factory or spec == "express" and member in (None, "default", "Router"):
-                owned.add((rel, name))
-        local_bindings[rel] = set(declarations)
-        mutations[rel] = reassigned
-        if len(exported) == 1 and exported[0] is not None and exported[0].type in _FUNCTION_NODES:
-            param = _plugin_param(source, exported[0])
-            if param:
-                callbacks[rel] = (exported[0].start_byte, param)
-
-    def owns(rel, name, call):
-        if not name or name in mutations[rel] or parameter_shadows(call, source_bytes[rel], name) is not None:
-            return False
-        if name in local_bindings[rel]:
-            return (rel, name) in owned
-        node = receiver_node(rel, name)
-        return node in owned and versions.get(node[0]) == versions.get(rel)
-
-    registrations: dict[str, set[int | None]] = {}
-    for rel, (root, source) in sources.items():
-        for call in _walk(root):
-            if call.type != "call_expression":
-                continue
-            func, args = call.child_by_field_name("function"), call.child_by_field_name("arguments")
-            if parameter_shadows(call, source, _text(source, func)) is not None or _text(source, func) in mutations[rel]:
-                continue
-            target = by_file[rel]["imports"].get(_text(source, func))
-            if target is None:
-                spec, member = _require_target(source, func)
-                if spec and member is None:
-                    target = (resolve_module(rel, spec), "default")
-            if target is None or target[1] != "default" or target[0] not in callbacks:
-                continue
-            first = args.named_children[0] if args is not None and args.named_children else None
-            name = _text(source, first) if first is not None and first.type == "identifier" else None
-            registrations.setdefault(target[0], set()).add(versions.get(rel) if owns(rel, name, call) else None)
-
-    def version_for(rel, name, call):
-        major = versions.get(rel)
-        if major is None or name is None or call is None or name in mutations[rel]:
-            return None
-        shadow = parameter_shadows(call, source_bytes[rel], name)
-        if shadow is not None:
-            registered = callbacks.get(rel) == (shadow.start_byte, name) and registrations.get(rel) == {major}
-            return major if registered and name not in local_bindings[rel] else None
-        return major if owns(rel, name, call) else None
-
-    return version_for
-
-
 def _fastify_plugins(root: Node, source: bytes, string_text) -> dict[int, tuple[str, str, str | None]]:
     """Fastify `parent.register(plugin, { prefix: "/x" })` with a plugin function written inline or declared in this file:
     function start byte -> (the plugin's own instance parameter, its prefix, the receiver the plugin is registered on)."""
@@ -1057,7 +928,7 @@ def _adonis_group_prefix(call: Node, source: bytes, receivers: set[str]) -> str:
 
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
-    receiver_node, helpers, wildcard_version=None,
+    receiver_node, helpers,
 ) -> list[dict]:
     """Route entries of one file with mounted prefixes applied, `route()` chains expanded and resolved `use` mounts
     left out. `helpers` = (looks_like_express_path, express_handler_label, js_string_literal_text)."""
@@ -1080,17 +951,12 @@ def extract_routes(
             bases = [join_path(b, plugin_base) if b else plugin_base for b in bases]
         is_unresolved = (node in unresolved_nodes if node is not None else False) or unknown_plugin
         for base in bases:
-            entry = {
+            entries.append({
                 "method": method, "path": join_path(base, path) if base else path, "framework": "express",
                 "file": rel_path, "line": line, "handler": handler_label(handler_node, source),
                 "unresolved": is_unresolved,
                 "note": "router is mounted under a prefix that is not a string literal" if is_unresolved else None,
-            }
-            if wildcard_version is not None and "*" in entry["path"]:
-                major = wildcard_version(receiver_name, at)
-                if major is not None:
-                    entry["framework_version"] = major
-            entries.append(entry)
+            })
 
     for n in _walk(root):
         if n.type != "call_expression":

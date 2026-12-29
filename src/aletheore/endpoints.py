@@ -1230,48 +1230,6 @@ def _looks_like_express_path(path: str) -> bool:
     return path == "*" or path.startswith("/")
 
 
-def _express_major_version(repo_path: Path, source_path: Path, cache: dict[Path, int | None]) -> int | None:
-    """The nearest package's declared Express 4/5 major, without guessing across complex npm ranges."""
-    folder = source_path.parent
-    visited: list[Path] = []
-    major = None
-    while folder.is_relative_to(repo_path):
-        if folder in cache:
-            major = cache[folder]
-            break
-        visited.append(folder)
-        raw = read_bytes_or_none(folder / "package.json")
-        if raw is not None:
-            try:
-                package = json.loads(raw)
-            except (ValueError, UnicodeDecodeError):
-                break
-            if not isinstance(package, dict):
-                break
-            for field in ("optionalDependencies", "dependencies", "devDependencies"):
-                dependencies = package.get(field)
-                if isinstance(dependencies, dict) and "express" in dependencies:
-                    version = dependencies["express"]
-                    match = (
-                        re.fullmatch(
-                            r"\s*[~^]?(4|5)(?:\.\d+(?:\.(?:\d+|[xX*]))?|\.[xX*](?:\.[xX*])?)?\s*",
-                            version,
-                        )
-                        if isinstance(version, str) else None
-                    )
-                    major = int(match.group(1)) if match else None
-                    break
-            # A package without an Express declaration is still a boundary:
-            # its routes must not inherit another project's wildcard dialect.
-            break
-        if folder == repo_path:
-            break
-        folder = folder.parent
-    for visited_folder in visited:
-        cache[visited_folder] = major
-    return major
-
-
 _NEXT_APP_ROUTE = re.compile(r"^((?:[^/]+/)*?(?:src/)?)app/((?:[^/]+/)*)route\.(?:ts|js|tsx|jsx)$")
 _NEXT_PAGES_API = re.compile(r"^((?:[^/]+/)*?(?:src/)?)pages/(api(?:/[^/]+)*)\.(?:ts|js|tsx|jsx)$")
 _NEXT_HTTP_EXPORT = re.compile(
@@ -7075,24 +7033,15 @@ def map_api_endpoints(
     cross_file_mount_defining_files |= rocket_prelude_files
 
     express_facts: list[dict] = []
-    express_sources: dict[str, tuple[Node, bytes]] = {}
-    express_versions: dict[str, int | None] = {}
-    express_version_cache: dict[Path, int | None] = {}
     for path in source_paths:
         parser_key = {".js": "js", ".jsx": "js", ".ts": "ts", ".tsx": "tsx"}.get(path.suffix)
         if parser_key is None:
             continue
         source = read_bytes_or_none(path)
-        if source is None or (b"express" not in source and b".use(" not in source and b"Router" not in source and b"*" not in source
-                              and b"require" not in source and b"import" not in source
+        if source is None or (b"express" not in source and b".use(" not in source and b"Router" not in source
                               and not _JS_REEXPORT.search(source)):  # a barrel that re-exports routers
             continue
         tree = parsers[parser_key].parse(source)
-        rel = _rel(repo_path, path)
-        express_sources[rel] = (tree.root_node, source)
-        express_versions[rel] = _express_major_version(repo_path, path, express_version_cache)
-        # Metadata depends on both package.json and callers of registration modules.
-        cross_file_mount_defining_files.add(rel)
         express_facts.append(_em.collect_file_facts(
             tree.root_node, source, _rel(repo_path, path),
             lambda spec, _p=path: _resolve_js_module_spec(repo_path, _p, spec),
@@ -7101,17 +7050,11 @@ def map_api_endpoints(
         _em.resolve(express_facts) if express_facts else ({}, set(), set(), lambda _f, _n: None)
     )
     express_helpers = (_looks_like_express_path, _express_handler_label, _js_string_literal_text)
-    express_version_for = _em.express_wildcard_versions(
-        express_facts, express_sources, express_versions,
-        lambda rel, spec: _resolve_js_module_spec(repo_path, repo_path / rel, spec), express_receiver_node,
-    )
-    express_sources.clear()  # Keep source bytes for ownership checks, not the prescan's syntax trees.
 
     def express_extract(root_node, source_bytes, rel):
         return _em.extract_routes(
             root_node, source_bytes, rel, express_prefixes, express_unresolved, express_resolved_sites,
             express_receiver_node, express_helpers,
-            wildcard_version=lambda receiver, call: express_version_for(rel, receiver, call),
         )
 
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache

@@ -230,7 +230,7 @@ def _skip_balanced_group(path: str, start: int) -> int:
 
 
 def _substitute_path_params(
-    path: str, *, framework: str | None = None, framework_version: int | None = None
+    path: str, *, framework: str | None = None
 ) -> tuple[str, bool]:
     """``path`` with a placeholder for each parameter, and whether there was one.
 
@@ -243,9 +243,7 @@ def _substitute_path_params(
     existing substitution behavior even when framework metadata is unavailable.
     """
     pattern = _PATH_PARAM_PATTERN
-    if framework == "express" and framework_version == 4:
-        pattern = _ANONYMOUS_WILDCARD_PATH_PARAM_PATTERN
-    elif framework in _NAMED_ASTERISK_WILDCARD_FRAMEWORKS:
+    if framework in _NAMED_ASTERISK_WILDCARD_FRAMEWORKS:
         pattern = _NAMED_WILDCARD_PATH_PARAM_PATTERN
     elif framework == "ktor":
         pattern = _SEGMENT_WILDCARD_PATH_PARAM_PATTERN
@@ -312,7 +310,6 @@ def _check_endpoint(endpoint: dict, base_url: str, opener, timeout: float) -> di
     resolved_path, had_params = _substitute_path_params(
         endpoint["path"],
         framework=endpoint.get("framework"),
-        framework_version=endpoint.get("framework_version"),
     )
     # Percent-encode so spaces and non-ASCII reach the wire legally; "%" is
     # kept safe so an already-encoded %20 is not encoded twice.
