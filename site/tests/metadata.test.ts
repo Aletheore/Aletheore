@@ -5,8 +5,8 @@ import { siteMetadata as metadata } from "@/lib/site-metadata";
 
 describe("site metadata", () => {
   it("describes the product with the same words as the GitHub repo", () => {
-    expect(metadata.title).toMatchObject({ default: "Aletheore | Open-Source Code Intelligence for AI Agents and PR Review" });
-    expect(metadata.description).toMatch(/^Open-source code intelligence for AI agents and PR review\./);
+    expect(metadata.title).toMatchObject({ default: "Aletheore | Open-Source Code Intelligence for AI Agents" });
+    expect(metadata.description).toMatch(/^Open-source code intelligence for AI agents\./);
   });
   it("links the website to the organization behind it", () => {
     const [organization, website] = brandJsonLd["@graph"];
@@ -17,7 +17,7 @@ describe("site metadata", () => {
   it("uses the canonical www host", () => {
     expect(String(metadata.metadataBase)).toBe("https://www.aletheore.com/");
   });
-  it("publishes only the free offer, now that the hosted plans are closed", () => {
+  it("publishes only the free offer, now that nothing is sold", () => {
     expect((ld.offers as { name: string; price: string }[]).map((o) => [o.name, o.price])).toEqual([["Aletheore Community", "0"]]);
   });
 });

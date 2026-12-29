@@ -90,6 +90,8 @@
     "pynacl",
     "platformdirs",
     "Sinatra",
+    "Trae",
+    "Streamlit",
     "httprouter",
     "Trendshift",
     "phuryn",

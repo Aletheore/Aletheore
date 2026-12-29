@@ -15,8 +15,7 @@ comments, the MCP server, the dashboard) is built on top of that same evidence a
 anything it can't cite back to a specific field in it.
 
 This is the real, working CLI package — the same code that runs in CI (a real test suite,
-1,600+ tests across this package and the hosted service) and in production behind the hosted
-GitHub App, which is maintained separately. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
+1,600+ tests) and on your machine. Aletheore runs no hosted service. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
 
 ## Quickstart
 
@@ -267,6 +266,11 @@ aletheore scan . --check-bearer                # include the sensitive-data flow
 aletheore scan . --check-joern                 # include the Go asymmetric-cache-trust query
 ```
 
+`--exact-index <path>` (repeatable) reads exact call edges from a prebuilt index file instead of
+Aletheore's own call analysis for the files that index covers; every other file keeps Aletheore's
+own edges. Use it when you already generated an index file outside the scan — the same list can
+be set as `exact_edges.index` in `.aletheore.json` (see [Configuration](#configuration)).
+
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
 field falling back to its OSI classifiers; npm's `license` field) and categorizes it as
 `permissive`, `copyleft-weak` (LGPL, MPL, EPL), `copyleft-strong` (GPL, AGPL), or `unknown` —
@@ -336,8 +340,8 @@ out-of-memory history walk apart from an ordinary failure).
 
 Builds a local LanceDB vector index over the repository's code chunks from an existing scan.
 This is explicit and never runs as a side effect of `scan`. Embeddings use local Ollama's
-OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (the same model Aletheore's
-hosted tier uses, served locally via its official int8 GGUF quantization).
+OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (served locally via its
+official int8 GGUF quantization).
 
 If Ollama is unreachable and `OPENAI_API_KEY` is configured (same lookup `audit` already uses -
 environment variable first, then a saved credential), Aletheore asks for explicit confirmation
@@ -448,47 +452,24 @@ aletheore audit . --agent ollama
 
 **Exit codes.** `audit` exits 0 when the report was written, and also 0 when you decline the
 consent prompt for a remote API provider (nothing was sent, but nothing went wrong). It exits 1
-when the path does not exist or is not a directory, the scan phase failed, no usable agent or
-managed-audit token was available, or the report could not be written; declining a broad-folder
+when the path does not exist or is not a directory, the scan phase failed, no usable agent was
+available, or the report could not be written; declining a broad-folder
 prompt on a terminal is also 1. It exits 2 for a bad invocation: an unknown `--agent`, a
 non-interactive broad folder without `--yes`, or a positional PATH and `--path` naming different
 folders, plus the scan phase's own exit-2 cases (an invalid path, or a git analysis that ran out
 of resources) carried through unchanged.
 
-#### `--managed`: BYOK vs. Aletheore's own key
-
-Everything above is **BYOK** (bring your own key) - `audit` uses whichever provider/CLI *you*
-already have configured, and the reasoning cost is yours. `aletheore audit . --managed` is the
-alternative: it runs the identical report against Aletheore's own hosted reasoning service
-instead, using a token tied to a paid GitHub App installation rather than any of your own
-provider credentials.
-
-```bash
-aletheore login             # GitHub device-flow auth, saves a managed-audit token
-aletheore audit . --managed
-aletheore status             # confirm login state and installed version
-aletheore logout             # clear the saved token
-```
-
-`--managed` reads the token from `ALETHEORE_API_TOKEN` first, then the credential
-`aletheore login` saved to `~/.config/aletheore/credentials.json` (`--token` overrides both,
-and only has any effect together with `--managed`). `--agent` is BYOK-only and has no effect
-with `--managed`, since there's no local/API provider selection to make.
-
-### `aletheore login`
-
-Authenticates with GitHub via device flow (prints a one-time code and a URL to enter it at),
-resolves which of your paid GitHub App installations to attach to (prompting if you have more
-than one), and saves a managed-audit API token locally. Replaces any previously saved token.
+`audit` is **BYOK** (bring your own key): it uses whichever provider or agent CLI you already have
+configured, and the reasoning cost is yours.
 
 ### `aletheore logout`
 
-Clears the locally saved managed-audit token. Safe to run even if not currently logged in.
+Removes tokens that Aletheore 0.20.2 or earlier saved on this machine for the hosted service, which
+has ended. It contacts nothing, and is safe to run when there is nothing to remove.
 
 ### `aletheore status`
 
-Prints the installed version, whether a newer one is available on PyPI, and - if a
-managed-audit token is saved - who it's logged in as and which plan that installation is on.
+Prints the installed version, and whether a newer one is available on PyPI.
 
 ### `aletheore doctor`
 
@@ -1293,7 +1274,10 @@ Shows which commits last touched a symbol's current source lines, issue or PR re
 
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. With `--listen`, `--flush-seconds <seconds>`
+(default `10.0`, must be greater than zero) sets how often newly arrived spans are saved to disk.
+Lower it when you want `aletheore query observed` to see live traffic sooner, or raise it to
+reduce disk writes during busy captures. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
 widen it and says so. It is a development tool, not a collector: no TLS, no retries, and the span buffer is capped at 250,000 spans (further
 requests get a 429 and the count of refused spans is printed), so for long captures write files with a collector's file exporter and ingest those.
 
@@ -1427,10 +1411,6 @@ when started with `--agent`:
   persists the result under `.aletheore/healthchecks/`.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
-- `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full
-  managed audit report via Aletheore's hosted service, resolving the token the same way
-  `aletheore login` does: an explicit `token` argument, then `ALETHEORE_API_TOKEN`, then the
-  credential saved by `aletheore login`.
 - Optional: `aletheore_answer(question, k=5)` — available only when the MCP server is started
   with `--agent`, answers from the semantic index using the selected provider.
 
@@ -1507,11 +1487,13 @@ does not appear in the tool list and cannot be called.
 | `external` | Transmits this repository's evidence to a third-party service. | **off** |
 | `exec` | Starts a language server on this repository (`aletheore_lsp_references`). | **off** |
 
-`external` is the class that matters most to keep off by default. Scanning and indexing are what the tool is *for*, and
-their effects stay on this machine; the genuinely surprising action is your repository's evidence
-leaving it. That could previously happen with no consent step at all, because
-`aletheore_managed_audit` silently resolves a token from the OS keychain — anyone who had once run
-`aletheore login` had an agent that could upload without being asked.
+`external` stays off by default because your repository's evidence leaving your machine should never
+be a surprise. Two tools need it, and only in these cases; without it they are not registered:
+
+- `aletheore_answer`, when `--agent` names a provider that asks for consent because it sends code to
+  a remote API (such as `openai`).
+- `aletheore_scan`, when SonarQube is set up (`SONARQUBE_HOST_URL` is set and `sonar-scanner` is
+  installed), because that scan uploads your source to the server you named.
 
 ### Language-server references (`exec`)
 
@@ -1551,13 +1533,13 @@ Override a command with `ALETHEORE_LSP_<LANG>` (for example
   proof of completeness. Windows has not been run.
 
 ```bash
-# Default: everything except evidence upload.
+# Default: no language servers, and nothing that sends code to a remote service.
 aletheore mcp .
 
-# Allow the managed-audit tool to upload evidence.
-ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp .
+# Also allow answers from a remote provider.
+ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp . --agent openai
 
-# Also allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
+# Allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
 ALETHEORE_MCP_ALLOW=write,network,exec aletheore mcp .
 
 # Read-only server: evidence queries only, no scans, writes, or network.
@@ -1568,8 +1550,8 @@ An explicit value **replaces** the default rather than adding to it, so `read` r
 read-only. An unrecognized effect name is a startup error rather than a silent no-op. When tools
 are withheld, the server prints one line to stderr naming them and the variable to set.
 
-`aletheore_answer` reaches an LLM provider but is not gated, because it is registered only when
-you pass `aletheore mcp --agent` — that flag is already the consent step.
+`aletheore_answer` is registered only when you pass `aletheore mcp --agent`. A provider that sends code
+to a remote API also needs `external`, as above.
 
 `aletheore_search_codebase` (and the query side of `aletheore_answer`) always embeds through a
 local Ollama instance and can fall back to OpenAI, which is why it might look like it belongs
@@ -1578,13 +1560,7 @@ outright when stdin isn't a TTY, and an MCP server is always spawned with piped 
 this tool reaches Ollama on localhost or fails — it cannot send code to OpenAI. If Ollama isn't
 running, expect an "embedding provider unavailable" error rather than a silent upload.
 
-`aletheore_index` embeds the same way by default, but it has a second path `aletheore_search_codebase`
-doesn't: when `external` is permitted, it prefers Aletheore's own hosted embedding endpoint over
-the local instance, uploading this repository's code chunks there instead of embedding on your
-machine. With `external` withheld (the default posture), `aletheore_index` never reaches that
-hosted endpoint either — it falls through to the local Ollama/OpenAI-fallback path above, for the
-same reason `aletheore_managed_audit` doesn't upload evidence without being asked. Set
-`ALETHEORE_MCP_ALLOW=write,network,external` to opt in.
+`aletheore_index` embeds the same way.
 
 `aletheore mcp --profile nav` starts a smaller server with only `aletheore_locate`,
 `aletheore_symbol_source` and `aletheore_search`: about a tenth of the tool-definition text of the
@@ -1608,12 +1584,12 @@ recurring cost:
 
 Writes the MCP server registration into your coding tool's own config, so it launches
 `aletheore mcp` for you automatically instead of you running it by hand. By default writes for
-every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), VS Code
-(`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
-(`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`),
-Qwen Code (`.qwen/settings.json`), JetBrains Junie (`.junie/mcp/mcp.json`), Kilo Code
-(`.kilo/kilo.json`, or `kilo.json` if one already exists), Factory Droid (`.factory/mcp.json`),
-and OpenAI Codex CLI (`.codex/config.toml`).
+every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), Trae
+(`.trae/mcp.json`), VS Code (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode
+(`opencode.json`), Antigravity (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI
+(`.gemini/settings.json`), Qwen Code (`.qwen/settings.json`), JetBrains Junie
+(`.junie/mcp/mcp.json`), Kilo Code (`.kilo/kilo.json`, or `kilo.json` if one already exists),
+Factory Droid (`.factory/mcp.json`), and OpenAI Codex CLI (`.codex/config.toml`).
 Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
 created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into
@@ -1650,6 +1626,10 @@ MCP tools available for the repo.
 aletheore dashboard . --port 8420
 ```
 
+With `--export <file>`, `--no-source` omits file source text from the generated HTML snapshot
+while keeping the architecture map, findings, and endpoints. Use it when sharing the exported
+map with people who should not receive the repository's source code.
+
 **Exit codes.** `dashboard` runs until you stop it. It exits 1 when it cannot start: the path does not
 exist or is not a directory, `--port` is outside 1-65535 or already in use, or there is no scan and
 none was made. It exits 2 when the positional PATH and `--path` name different folders, the path is
@@ -1683,7 +1663,7 @@ It only ever calls `aletheore scan` and `aletheore diff`, matching the reasoning
 something fast and deterministic, not a full agent-driven audit.
 
 ```yaml
-- uses: Aletheore/Aletheore@v0.20.2   # pin to a tagged release, not @master
+- uses: Aletheore/Aletheore@v0.21.0   # pin to a tagged release, not @master
   with:
     fail-on-new-secrets: true              # exit 1 if a new real (non-placeholder) secret appears
     fail-on-new-vulnerabilities: true      # exit 1 if a new dependency vulnerability appears

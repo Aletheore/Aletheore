@@ -2,7 +2,13 @@
 
 Goal: friends on different networks and different operating systems share one Council room. Each person has their own identity (one per device), the host approves everyone who joins, and the server only ever stores sealed data it cannot read.
 
-Council is part of every Aletheore install: `pip install aletheore` (it used to be the `council` extra, and `pip install 'aletheore[council]'` still installs it, with a pip warning that the extra no longer exists). The commands below work as `council ...` or `aletheore council ...`. Rooms on your own machine or network need no tunnel; the free tunnel service (see `registry-runbook.md` for how it is run) lets a host on a home network reach people on other networks. Never expose the plain HTTP port directly to the internet.
+Council is part of every Aletheore install: `pip install aletheore` (it used to be the `council` extra, and `pip install 'aletheore[council]'` still installs it, with a pip warning that the extra no longer exists). The commands below work as `council ...` or `aletheore council ...`. By default the server listens on `127.0.0.1`, so only your own machine reaches it. To let others in, set `COUNCIL_PUBLIC_ADDRESS` to the address they should use when you start it (invitation links then carry it), and make that address reach the server:
+
+- **A network you trust:** listen on your LAN address, for example `COUNCIL_PUBLIC_ADDRESS=http://192.168.1.20:8765 council serve --local --host 192.168.1.20`. Your own commands then need `COUNCIL_SERVER` set to the same address.
+- **Tailscale:** keep the default address and forward to it, for example with `tailscale serve 8765`.
+- **Your own tunnel:** keep the default address and point the tunnel (for example cloudflared) at `http://127.0.0.1:8765`.
+
+Aletheore no longer runs a free tunnel service; `registry-runbook.md` describes running a tunnel registry of your own. Never expose the plain HTTP port directly to the internet.
 
 ## Who does what
 - **The server** can be any machine you run (the host's laptop, a small VPS, a container). It stores sealed events, sealed files and the account list. It cannot read rooms.

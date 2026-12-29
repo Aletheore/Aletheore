@@ -384,3 +384,79 @@ class A:
         return client.get('/b')
 ''')
     assert paths(result) == [(5, '/inside/a'), (7, '/module/b')]
+
+
+def test_python_method_default_value_sees_the_class_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+class A:
+    client = httpx.Client(base_url='https://example.test/inside')
+    def method(self, value=client.get('/a')):
+        return value
+''')
+    assert paths(result) == [(4, '/inside/a')]
+
+
+def test_python_method_default_edge_cases_follow_python_scope(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A:
+    client = httpx.Client(base_url='https://example.test/inside')
+    def method(self, *, kw: object = client.get('/kw'),
+               fn=lambda x=client.get('/lam-default'): client.get('/lam-body'),
+               client=client.get('/shadow')):
+        return client.get('/body')
+''')
+    assert paths(result) == [
+        (5, '/inside/kw'),
+        (6, '/inside/lam-default'),
+        (6, '/module/lam-body'),
+        (7, '/inside/shadow'),
+        (8, '/body'),
+    ]
+
+
+def test_python_comprehension_in_a_method_default_skips_the_class_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A:
+    client = httpx.Client(base_url='https://example.test/inside')
+    def method(self, a=[client.get('/list') for _ in [0]],
+               b={client.get('/set') for _ in [0]},
+               c={k: client.get('/dict') for k in [0]},
+               d=(client.get('/gen') for _ in [0]),
+               e=[v for v in client.get('/first')],
+               f=[v for w in [0] for v in client.get('/second')],
+               g=[v for v in [0] if client.get('/cond')]):
+        return a
+''')
+    assert paths(result) == [
+        (5, '/module/list'),
+        (6, '/module/set'),
+        (7, '/module/dict'),
+        (8, '/module/gen'),
+        (9, '/inside/first'),
+        (10, '/module/second'),
+        (11, '/module/cond'),
+    ]
+
+
+def test_python_class_base_uses_the_enclosing_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(type(client.get('/base'))):
+    client = httpx.Client(base_url='https://example.test/inside')
+''')
+    assert paths(result) == [(3, '/module/base')]
+
+
+def test_python_class_header_and_nested_class_bases_use_enclosing_scope(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(metaclass=client.get('/meta')):
+    client = httpx.Client(base_url='https://example.test/inside')
+class Outer:
+    client = httpx.Client(base_url='https://example.test/outer')
+    class Inner(client.get('/nested')):
+        client = httpx.Client(base_url='https://example.test/inner')
+''')
+    assert paths(result) == [(3, '/module/meta'), (7, '/outer/nested')]
