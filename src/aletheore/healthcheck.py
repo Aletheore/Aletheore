@@ -164,8 +164,18 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
 # <int:id>, {id} and Express's :id, matched in one pass from the left so that no style rewrites text belonging to
 # another (a "<" inside an Express param's regex, say).
 _PATH_PARAM_PATTERN = re.compile(r"<[^>]+>|\{[^}]+\}|(?P<colon>:[A-Za-z_][A-Za-z0-9_]*)")
-_WILDCARD_PATH_PARAM_PATTERN = re.compile(
+_NAMED_WILDCARD_PATH_PARAM_PATTERN = re.compile(
     _PATH_PARAM_PATTERN.pattern + r"|\*+(?:[A-Za-z_][A-Za-z0-9_]*)?"
+)
+_ANONYMOUS_WILDCARD_PATH_PARAM_PATTERN = re.compile(_PATH_PARAM_PATTERN.pattern + r"|\*+")
+_SEGMENT_WILDCARD_PATH_PARAM_PATTERN = re.compile(
+    _PATH_PARAM_PATTERN.pattern + r"|(?<![^/])\*(?=/|$)"
+)
+_SEGMENT_CATCHALL_PATH_PARAM_PATTERN = re.compile(
+    _PATH_PARAM_PATTERN.pattern + r"|(?<![^/])\*{1,2}(?=/|$)"
+)
+_TAIL_CATCHALL_PATH_PARAM_PATTERN = re.compile(
+    _PATH_PARAM_PATTERN.pattern + r"|(?<![^/])\*\*(?=/|$)"
 )
 # Extractor labels whose route syntax uses unbraced asterisk wildcards. Koa and
 # Hono routes currently carry the "express" label. Brace/angle catch-alls are
@@ -178,7 +188,15 @@ _ASTERISK_WILDCARD_FRAMEWORKS = {
     "axum", "loco", "tide", "poem", "iron",
     "flight", "fatfree", "cakephp",
     "vapor", "kemal", "mojolicious", "dancer", "kelp",
-    "compojure", "reitit", "pedestal", "lapis", "lor", "dream",
+    "compojure", "reitit", "pedestal", "lapis", "lor", "dream", "plug", "phoenix",
+}
+# Only these labels consume a name after '*'. Anonymous globs must retain
+# literal suffixes: Spring's /files/*archive is probed as /files/1archive.
+_NAMED_ASTERISK_WILDCARD_FRAMEWORKS = {
+    "express", "nestjs", "sails", "routing-controllers",
+    "gin", "httprouter", "rails", "pyramid", "jooby",
+    "axum", "loco", "tide", "poem", "iron", "kemal", "mojolicious", "kelp",
+    "reitit", "pedestal", "plug", "phoenix",
 }
 MAX_BODY_BYTES_FOR_SHAPE = 65_536
 
@@ -211,16 +229,32 @@ def _skip_balanced_group(path: str, start: int) -> int:
     return len(path)
 
 
-def _substitute_path_params(path: str, *, substitute_wildcards: bool = False) -> tuple[str, bool]:
+def _substitute_path_params(
+    path: str, *, framework: str | None = None, framework_version: int | None = None
+) -> tuple[str, bool]:
     """``path`` with a placeholder for each parameter, and whether there was one.
 
     An Express param can carry a regex and a modifier, as in /users/:id(\\d+)? or /files/:path*. Both describe the
     parameter, so they go with it: left in, the probed path does not match the route and a healthy endpoint is
     reported as unhealthy.
 
-    Standalone asterisks are replaced only when the caller knows they are wildcard syntax.
+    The framework decides whether asterisks introduce named captures, anonymous
+    globs, whole-segment wildcards, or literal text. Other parameters keep their
+    existing substitution behavior even when framework metadata is unavailable.
     """
-    pattern = _WILDCARD_PATH_PARAM_PATTERN if substitute_wildcards else _PATH_PARAM_PATTERN
+    pattern = _PATH_PARAM_PATTERN
+    if framework == "express" and framework_version == 4:
+        pattern = _ANONYMOUS_WILDCARD_PATH_PARAM_PATTERN
+    elif framework in _NAMED_ASTERISK_WILDCARD_FRAMEWORKS:
+        pattern = _NAMED_WILDCARD_PATH_PARAM_PATTERN
+    elif framework == "ktor":
+        pattern = _SEGMENT_WILDCARD_PATH_PARAM_PATTERN
+    elif framework == "vapor":
+        pattern = _SEGMENT_CATCHALL_PATH_PARAM_PATTERN
+    elif framework == "dream":
+        pattern = _TAIL_CATCHALL_PATH_PARAM_PATTERN
+    elif framework in _ASTERISK_WILDCARD_FRAMEWORKS:
+        pattern = _ANONYMOUS_WILDCARD_PATH_PARAM_PATTERN
     pieces: list[str] = []
     cursor = 0
     # Searched from the cursor each time, not with finditer: a match inside a skipped regex group would reach past it.
@@ -277,7 +311,8 @@ def _check_endpoint(endpoint: dict, base_url: str, opener, timeout: float) -> di
 
     resolved_path, had_params = _substitute_path_params(
         endpoint["path"],
-        substitute_wildcards=endpoint.get("framework") in _ASTERISK_WILDCARD_FRAMEWORKS,
+        framework=endpoint.get("framework"),
+        framework_version=endpoint.get("framework_version"),
     )
     # Percent-encode so spaces and non-ASCII reach the wire legally; "%" is
     # kept safe so an already-encoded %20 is not encoded twice.

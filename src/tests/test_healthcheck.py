@@ -193,6 +193,8 @@ def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path):
     ("lapis", "/files/*"),
     ("lor", "/files/*"),
     ("dream", "/files/**"),
+    ("plug", "/files/*glob"),
+    ("phoenix", "/files/*glob"),
 ])
 def test_run_healthcheck_substitutes_supported_framework_wildcards(framework, path):
     endpoint = {"method": "GET", "path": path, "framework": framework}
@@ -263,6 +265,272 @@ def test_substitute_path_params_preserves_literal_asterisks_by_default(path, exp
     assert _substitute_path_params(path) == (expected, True)
 
 
+@pytest.mark.parametrize("framework", [
+    "spring_boot", "spring_functional", "sinatra", "spark", "fiber",
+    "fatfree", "compojure", "lapis",
+])
+@pytest.mark.parametrize("path,expected", [
+    ("/files/*archive", "/files/1archive"),
+    ("/files/pre*archive", "/files/pre1archive"),
+    ("/files/*2026.zip", "/files/12026.zip"),
+    ("/users/{id}/files/*archive", "/users/1/files/1archive"),
+])
+def test_substitute_path_params_preserves_anonymous_wildcard_suffixes(framework, path, expected):
+    assert _substitute_path_params(path, framework=framework) == (expected, True)
+
+
+@pytest.mark.parametrize("framework", ["ktor", "vapor"])
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*archive", "/files/*archive", False),
+    ("/files/pre*archive", "/files/pre*archive", False),
+    ("/files/*/archive", "/files/1/archive", True),
+    ("/files/{id}/*archive", "/files/1/*archive", True),
+])
+def test_substitute_path_params_recognizes_only_whole_segment_wildcards(
+    framework, path, expected, had_params
+):
+    assert _substitute_path_params(path, framework=framework) == (expected, had_params)
+
+
+@pytest.mark.parametrize("framework,expected,had_params", [
+    ("ktor", "/files/**", False),
+    ("vapor", "/files/1", True),
+    ("dream", "/files/1", True),
+])
+def test_substitute_path_params_distinguishes_segment_wildcards_from_catchalls(
+    framework, expected, had_params
+):
+    assert _substitute_path_params("/files/**", framework=framework) == (expected, had_params)
+
+
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*", "/files/*", False),
+    ("/files/pre*archive", "/files/pre*archive", False),
+    ("/files/:id/*", "/files/1/*", True),
+    ("/files/pre**archive", "/files/pre**archive", False),
+])
+def test_substitute_path_params_preserves_dream_literal_stars(path, expected, had_params):
+    assert _substitute_path_params(path, framework="dream") == (expected, had_params)
+
+
+@pytest.mark.parametrize("status", [200, 404])
+@pytest.mark.parametrize("filename,source,framework,path,expected", [
+    (
+        "Files.java",
+        'import org.springframework.web.bind.annotation.*;\n'
+        '@RestController class Files { @GetMapping("/files/*archive") '
+        'public String files() { return "ok"; } }',
+        "spring_boot", "/files/*archive", "/files/1archive",
+    ),
+    (
+        "Files.java",
+        'import org.springframework.web.servlet.function.RouterFunctions;\n'
+        'class Files { Object routes() { return RouterFunctions.route()'
+        '.GET("/users/{id}/files/*archive", this::files).build(); } }',
+        "spring_functional", "/users/{id}/files/*archive", "/users/1/files/1archive",
+    ),
+    (
+        "Files.kt",
+        'import org.springframework.web.bind.annotation.*\n'
+        '@RestController class Files {\n@GetMapping("/files/*archive")\n'
+        'fun files(): String = "ok"\n}',
+        "spring_boot", "/files/*archive", "/files/1archive",
+    ),
+    (
+        "router.ex",
+        'defmodule Router do\n  use Plug.Router\n  plug :match\n  plug :dispatch\n'
+        '  get "/files/*glob" do\n    send_resp(conn, 200, "ok")\n  end\nend\n',
+        "plug", "/files/*glob", "/files/1",
+    ),
+    (
+        "router.ex",
+        'defmodule Router do\n  use Phoenix.Router\n'
+        '  get "/files/*glob", FileController, :show\nend\n',
+        "phoenix", "/files/*glob", "/files/1",
+    ),
+    (
+        "router.ex",
+        'use Plug.Router\nget "/users/:id/files/*glob" do\n'
+        '  send_resp(conn, 200, "ok")\nend\n',
+        "plug", "/users/:id/files/*glob", "/users/1/files/1",
+    ),
+    (
+        "router.ex",
+        'use Phoenix.Router\nget "/users/:id/files/*glob", FileController, :show\n',
+        "phoenix", "/users/:id/files/*glob", "/users/1/files/1",
+    ),
+    (
+        "routes.js",
+        'const express = require("express");\nconst app = express();\n'
+        'app.get("/files/*path", files);\n',
+        "express", "/files/*path", "/files/1",
+    ),
+    (
+        "routes.go",
+        'package main\nimport "github.com/gin-gonic/gin"\n'
+        'func routes() { r := gin.Default(); r.GET("/files/*path", files) }\n',
+        "gin", "/files/*path", "/files/1",
+    ),
+    (
+        "app.py",
+        'from flask import Flask\napp = Flask(__name__)\n'
+        '@app.route("/files/*archive")\ndef files():\n    return "ok"\n',
+        "flask", "/files/*archive", "/files/*archive",
+    ),
+    (
+        "routes.ml",
+        'let routes = Dream.router [Dream.get "/files/*" handler]\n',
+        "dream", "/files/*", "/files/*",
+    ),
+])
+def test_run_healthcheck_uses_scanner_wildcard_semantics(
+    tmp_path, filename, source, framework, path, expected, status
+):
+    from aletheore.endpoints import map_api_endpoints
+
+    (tmp_path / filename).write_text(source)
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    assert len(endpoints) == 1
+    assert endpoints[0]["framework"] == framework
+    assert endpoints[0]["path"] == path
+    expected_url = "http://localhost:5000" + expected
+
+    def serve_matching_route(request, **kwargs):
+        if request.full_url != expected_url:
+            raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+        if status == 404:
+            raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+        return _mock_response(200)
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=serve_matching_route
+    ) as mock_urlopen:
+        result = run_healthcheck(endpoints, "http://localhost:5000")
+
+    assert mock_urlopen.call_args[0][0].full_url == expected_url
+    entry = result["results"][0]
+    assert entry["path"] == path
+    assert entry["status_code"] == status
+    assert entry["reachable"] is True
+    assert entry["healthy"] is (status == 200)
+    assert entry["note"] == (
+        None if path == expected else "path contains parameters, tested with placeholder value(s)"
+    )
+
+
+@pytest.mark.parametrize("version,major", [
+    ("4.21.2", 4), ("^4.21.2", 4), ("~4.21.2", 4), ("4", 4),
+    ("5.1.0", 5), ("^5.1.0", 5),
+])
+@pytest.mark.parametrize("path,legacy_path,named_path", [
+    ("/ab*cd", "/ab1cd", "/ab1"),
+    ("/files/*path", "/files/1path", "/files/1"),
+])
+def test_run_healthcheck_respects_declared_express_wildcard_dialect(
+    tmp_path, version, major, path, legacy_path, named_path
+):
+    from aletheore.endpoints import map_api_endpoints
+
+    (tmp_path / "package.json").write_text('{"dependencies":{"express":"' + version + '"}}')
+    (tmp_path / "app.js").write_text(
+        'const express = require("express");\nconst app = express();\n'
+        f'app.get("{path}", handler);\n'
+    )
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    assert len(endpoints) == 1
+    assert endpoints[0]["framework_version"] == major
+    expected_url = "http://localhost:5000" + (legacy_path if major == 4 else named_path)
+
+    def serve_matching_route(request, **kwargs):
+        if request.full_url != expected_url:
+            raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+        return _mock_response(200)
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=serve_matching_route
+    ) as mock_urlopen:
+        result = run_healthcheck(endpoints, "http://localhost:5000")
+
+    assert mock_urlopen.call_args[0][0].full_url == expected_url
+    assert result["results"][0]["healthy"] is True
+    assert result["results"][0]["note"] == "path contains parameters, tested with placeholder value(s)"
+
+
+@pytest.mark.parametrize("new_version", ["^5.1.0", "latest"])
+def test_express_package_version_changes_refresh_cached_route_metadata(tmp_path, new_version):
+    from aletheore.endpoints import map_api_endpoints
+
+    manifest = tmp_path / "package.json"
+    manifest.write_text('{"dependencies":{"express":"^4.21.2"}}')
+    (tmp_path / "app.js").write_text(
+        'import express from "express";\nconst app = express();\napp.get("/ab*cd", handler);\n'
+    )
+    previous = map_api_endpoints(tmp_path)["endpoints"]
+    assert previous[0]["framework_version"] == 4
+    manifest.write_text('{"dependencies":{"express":"' + new_version + '"}}')
+
+    current = map_api_endpoints(tmp_path, unchanged_endpoints={"app.js": previous})["endpoints"]
+
+    assert previous[0]["framework_version"] == 4
+    assert current[0].get("framework_version") == (5 if new_version.startswith("^5") else None)
+
+
+def test_express_version_comes_from_the_nearest_declaring_package(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+
+    (tmp_path / "package.json").write_text('{"dependencies":{"express":"^4.21.2"}}')
+    nested = tmp_path / "service"
+    nested.mkdir()
+    (nested / "package.json").write_text('{"dependencies":{"express":"^5.1.0"}}')
+    (nested / "app.js").write_text(
+        'import express from "express";\nconst app = express();\napp.get("/files/*path", handler);\n'
+        'app.get("/health", handler);\n'
+    )
+
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+
+    assert len(endpoints) == 2
+    wildcard = next(endpoint for endpoint in endpoints if endpoint["path"] == "/files/*path")
+    plain = next(endpoint for endpoint in endpoints if endpoint["path"] == "/health")
+    assert wildcard["framework_version"] == 5
+    assert "framework_version" not in plain
+
+
+@pytest.mark.parametrize("manifest", [
+    "{}", "{invalid json", '{"dependencies":{"express":null}}',
+    '{"dependencies":{"express":">=4 <6"}}',
+])
+def test_express_version_is_not_guessed_from_unusable_metadata(tmp_path, manifest):
+    from aletheore.endpoints import map_api_endpoints
+
+    (tmp_path / "package.json").write_text(manifest)
+    (tmp_path / "app.js").write_text(
+        'import express from "express";\nconst app = express();\napp.get("/files/*path", handler);\n'
+    )
+
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+
+    assert len(endpoints) == 1
+    assert "framework_version" not in endpoints[0]
+
+
+@pytest.mark.parametrize("source", [
+    'import { Hono } from "hono";\nconst app = new Hono();\napp.get("/files/*", handler);\n',
+    'import express from "express";\nimport { Hono } from "hono";\n'
+    'const app = new Hono();\napp.get("/files/*", handler);\n',
+])
+def test_express_dependency_does_not_assign_its_version_to_other_routers(tmp_path, source):
+    from aletheore.endpoints import map_api_endpoints
+
+    (tmp_path / "package.json").write_text('{"dependencies":{"express":"^4.21.2"}}')
+    (tmp_path / "app.js").write_text(source)
+
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+
+    assert endpoints
+    assert all("framework_version" not in endpoint for endpoint in endpoints)
+
+
 def test_substitute_path_params_drops_express_regex_suffixes():
     cases = [
         ("/users/:id", "/users/1"),
@@ -276,7 +544,7 @@ def test_substitute_path_params_drops_express_regex_suffixes():
         ("/health", "/health"),
     ]
     for path, expected in cases:
-        assert _substitute_path_params(path, substitute_wildcards=True)[0] == expected, path
+        assert _substitute_path_params(path, framework="express")[0] == expected, path
 
 
 def test_substitute_path_params_reports_whether_a_parameter_was_replaced():
