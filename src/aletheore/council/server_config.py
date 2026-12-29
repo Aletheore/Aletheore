@@ -77,7 +77,11 @@ def _coerce(name: str, raw, current):
         except (TypeError, ValueError):
             raise ValueError(f"{name} must be a whole number") from None
     if isinstance(current, list):
-        return [p.strip() for p in raw.split(",") if p.strip()] if isinstance(raw, str) else list(raw)
+        if isinstance(raw, str):
+            return [p.strip() for p in raw.split(",") if p.strip()]
+        if isinstance(raw, list):
+            return list(raw)
+        raise ValueError(f"{name} must be a list")
     return str(raw)
 
 
