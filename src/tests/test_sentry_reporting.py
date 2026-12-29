@@ -501,3 +501,10 @@ def test_h11_connection_noise_is_dropped_but_other_errors_are_kept():
     # a LocalProtocolError from some other library is still reported
     other = {"exception": {"values": [{"type": "LocalProtocolError", "module": "mylib", "value": "boom"}]}}
     assert _scrub_event(other, {}) is other
+
+
+def test_scrub_event_handles_none_or_non_dict_sections():
+    event = {"exception": None, "extra": None, "contexts": "invalid", "message": "ok"}
+    scrubbed = _scrub_event(event, {})
+    assert scrubbed["message"] == "ok"
+    assert scrubbed["user"] == {"ip_address": "127.0.0.1"}
