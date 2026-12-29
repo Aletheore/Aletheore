@@ -142,6 +142,7 @@ class _Reader:
         self.broken_groups: set[int] = set()  # indentations of those in which a test failed
         self.tap: str | None = None  # a failing test, until the line that says where it is
         self.repeated = False  # the next failure of node:test was printed before, with its group
+        self.diagnostic: int | None = None  # indentation of such a failure, whose error text follows it
         self.unittest_ran = self.unittest_broken = 0
 
     def _end_go(self, suffix: str) -> None:
@@ -178,6 +179,11 @@ class _Reader:
 
     def _node(self, line: str) -> bool:
         """TAP, and node:test's own format."""
+        if self.diagnostic is not None:
+            # The error text is indented further, and may itself look like a test line.
+            if not line.strip() or len(line) - len(line.lstrip(" ")) > self.diagnostic:
+                return True
+            self.diagnostic = None
         if found := _TAP_PLACE.match(line):
             self._end_tap(found.group(1))
         elif found := _TAP_OPEN.match(line) or _NODE_GROUP.match(line):
@@ -205,6 +211,8 @@ class _Reader:
                 (self.results.passed if found.group(2) == "✔" else self.results.skipped).add(self._path(indent, name))
             elif not self.repeated and (path := self._fails(indent, name)):
                 self.failing.setdefault(path)
+            if self.repeated and found.group(2) == "✖":
+                self.diagnostic = indent
             self.repeated = False
         else:
             return False

@@ -476,3 +476,11 @@ def test_a_deselected_set_of_parameters_is_not_new(repo):
     (repo / "tests" / "test_n.py").write_text("def test_n(n):\n    pass\n", encoding="utf-8")
     result = _runner(repo, "PASSED tests/test_n.py::test_n[1]\n1 passed, 1 deselected", "FAILED tests/test_n.py::test_n[2] - x\n1 failed")
     assert not result.new_tests and names(result.undetermined) == ["test_n[2]"] and result.exit_code == 3
+
+
+def test_the_error_text_of_a_node_summary_is_not_another_test():
+    output = (
+        "✖ real (2ms)\nℹ fail 1\n\n✖ failing tests:\n\ntest at a.test.js:1:1\n✖ real (2ms)\n"
+        "  Error: boom\n\n  ✖ new text (1ms)\n      at x\n\n✖ next run (1ms)\nℹ fail 1\n"
+    )
+    assert baseline.failing_tests(output) == ["real", "next run"]
