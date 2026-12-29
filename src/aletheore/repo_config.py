@@ -195,8 +195,16 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         value = data["exact_edges"]
         if not isinstance(value, dict) or not isinstance(value.get("index", []), list):
             problems.append(".aletheore.json: exact_edges must be an object with an index list; ignored")
-        elif value.get("mode", "all") not in ("safe", "all", "off"):
-            problems.append(f".aletheore.json: exact_edges.mode must be \"all\", \"safe\" or \"off\", got {value['mode']!r}; using \"all\"")
+        else:
+            bad_index = sum(1 for entry in value.get("index", []) if not isinstance(entry, str))
+            if bad_index:
+                problems.append(
+                    f".aletheore.json: exact_edges.index has {bad_index} "
+                    f"entr{'y' if bad_index == 1 else 'ies'} that "
+                    f"{'is' if bad_index == 1 else 'are'} not a string; ignored"
+                )
+            if value.get("mode", "all") not in ("safe", "all", "off"):
+                problems.append(f".aletheore.json: exact_edges.mode must be \"all\", \"safe\" or \"off\", got {value['mode']!r}; using \"all\"")
     if "disabled_checks" in data:
         value = data["disabled_checks"]
         if not isinstance(value, list):

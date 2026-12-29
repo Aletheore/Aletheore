@@ -420,3 +420,8 @@ def test_path_glob_keeps_a_literal_brace_name_and_expands_past_the_old_limit():
 
     assert path_glob_matcher("src/{a,b}.py")("src/{a,b}.py")
     assert path_glob_matcher("{a,b}" * 7 + ".py")("aaaaaaa.py")
+
+
+def test_validate_repo_config_warns_on_non_string_exact_edges_index():
+    problems = validate_repo_config_text('{"exact_edges": {"index": ["a.scip", 123]}}')
+    assert any("exact_edges.index" in p and "not a string" in p for p in problems)
