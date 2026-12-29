@@ -269,7 +269,8 @@ def test_bullmq_import_bindings(tmp_path, suffix, imports, queue, worker):
 
 
 @pytest.mark.parametrize("destination,expected", [
-    ('" orders "', "orders"),
+    ('" orders "', " orders "),
+    ('"   "', "   "),
     ('("orders")', "orders"),
     ('`orders`', "orders"),
     ('QUEUE_NAME', "orders"),
@@ -288,7 +289,7 @@ def test_bullmq_reuses_literal_destination_validation(tmp_path, destination, exp
 
 
 @pytest.mark.parametrize("destination", [
-    '', '""', '"   "', '"' + 'x' * 513 + '"', '`orders\x01`',
+    '', '""', '"' + 'x' * 513 + '"', '`orders\x01`',
     '"orders\\n"', '123', 'undefined', 'getQueueName()', 'process.env.QUEUE',
     '...names', '`orders-${suffix}`', 'DYNAMIC', 'AMBIGUOUS',
     'ctx, "wrong-queue"', '{ name: "orders" }', '["orders"]',
@@ -412,6 +413,7 @@ def test_bullmq_and_existing_broker_operations_remain_independent(tmp_path, brok
     'for (const Queue of constructors) { new Queue("wrong"); }',
     'function f() { if (true) { var Queue = Other; } new Queue("wrong"); }',
     'function f() { for (var Queue of constructors) {} new Queue("wrong"); }',
+    'class C { static { var Queue = class {}; new Queue("wrong"); } }',
 ])
 def test_bullmq_import_shadowing_does_not_create_false_producers(tmp_path, suffix, body):
     (tmp_path / f"jobs.{suffix}").write_text(
@@ -640,21 +642,21 @@ def test_bullmq_review_imported_destination_does_not_use_an_unrelated_local_lite
 def test_bullmq_review_only_matching_constructors_are_processed(tmp_path, monkeypatch, verified_import):
     import aletheore.event_messaging as messaging
 
-    parts, shadows = [], []
-    original_parts, original_shadowed = messaging._call_parts, messaging._bullmq_shadowed
+    parts, resolutions = [], []
+    original_parts, original_binding = messaging._call_parts, messaging._bullmq_binding
 
     def call_parts(node, source):
         if node.type == "new_expression":
             parts.append(node.text.decode())
         return original_parts(node, source)
 
-    def shadowed(node, *args, **kwargs):
+    def binding(node, *args, **kwargs):
         if node.type == "new_expression":
-            shadows.append(node.text.decode())
-        return original_shadowed(node, *args, **kwargs)
+            resolutions.append(node.text.decode())
+        return original_binding(node, *args, **kwargs)
 
     monkeypatch.setattr(messaging, "_call_parts", call_parts)
-    monkeypatch.setattr(messaging, "_bullmq_shadowed", shadowed)
+    monkeypatch.setattr(messaging, "_bullmq_binding", binding)
     code = 'import Redis from "ioredis";\n// bullmq is not import provenance\n'
     code += 'new Date("unrelated");\nnew Other.Queue("unrelated");\nclient.publish("updates", "data");\n'
     if verified_import:
@@ -662,7 +664,7 @@ def test_bullmq_review_only_matching_constructors_are_processed(tmp_path, monkey
     (tmp_path / "jobs.ts").write_text(code)
     result = extract_event_messaging(tmp_path)
     expected = ['new Queue("orders")', 'new Worker("orders")'] if verified_import else []
-    assert sorted(parts) == sorted(shadows) == expected
+    assert sorted(parts) == sorted(resolutions) == expected
     assert [(p["broker"], p["destination"]) for p in result["producers"] if p["broker"] == "redis"] == [("redis", "updates")]
     if verified_import:
         assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"] if p["broker"] == "bullmq"] == [("bullmq", "Queue", "orders")]
@@ -670,3 +672,206 @@ def test_bullmq_review_only_matching_constructors_are_processed(tmp_path, monkey
         assert [link["destination"] for link in result["links"]] == ["orders"]
     else:
         assert result["consumers"] == result["links"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("write", [
+    'for (Queue of [class Other {}]) {}',
+    'for (Queue in constructors) {}',
+    'for ([Queue] of constructors) {}',
+    'Queue++;', '++Queue;', '--Queue;',
+    'var Queue = class {};',
+])
+def test_bullmq_review_constructor_writes_preserve_the_other_import(tmp_path, suffix, write):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        'var { Queue, Worker } = require("bullmq");\n' + write + '\n'
+        'new Queue("orders");\nnew Worker("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["links"] == []
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("kind", ["let", "const", "var"])
+def test_bullmq_review_loop_declarations_keep_their_lexical_owner(tmp_path, kind):
+    (tmp_path / "jobs.js").write_text(
+        'const { Queue, Worker } = require("bullmq");\n'
+        f'function start() {{ for ({kind} Queue of constructors) {{ new Queue("wrong"); }}\n'
+        'new Queue("after-loop"); }\nnew Queue("orders");\nnew Worker("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    expected = ["orders"] if kind == "var" else ["after-loop", "orders"]
+    assert [p["destination"] for p in result["producers"]] == expected
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["links"][0]["consumers"] == result["consumers"]
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("write", ['NAME++;', '++NAME;', 'NAME--;', 'for (NAME of names) {}'])
+def test_bullmq_review_destination_writes_are_unresolved(tmp_path, suffix, write):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        'import { Queue, Worker } from "bullmq";\nlet NAME = "orders";\n' + write + '\n'
+        'new Queue(NAME);\nnew Worker("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["links"] == []
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert result["coverage"]["unresolved_sites"] == [{
+        "broker": "bullmq", "file": f"jobs.{suffix}", "line": 4,
+        "operation": "Queue", "reason": "destination is dynamic or unsupported",
+    }]
+
+
+@pytest.mark.parametrize("imports", ['const jobs = require("bullmq");', 'import * as jobs from "bullmq";'])
+@pytest.mark.parametrize("write", [
+    'jobs.Queue = class {};', 'jobs["Queue"] = class {};',
+    'jobs.Queue++;', 'for (jobs["Queue"] of constructors) {}',
+    '({Queue: jobs.Queue} = other);',
+])
+def test_bullmq_review_direct_namespace_member_writes(tmp_path, imports, write):
+    (tmp_path / "jobs.js").write_text(
+        imports + '\n' + write + '\nnew jobs.Queue("orders");\n'
+        'new jobs["Queue"]("orders");\nnew jobs.Worker("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["links"] == []
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+def test_bullmq_review_namespace_write_to_a_shadow_stays_local(tmp_path):
+    (tmp_path / "jobs.js").write_text('''const jobs = require("bullmq");
+function unrelated(jobs) { jobs["Queue"] = class {}; new jobs.Queue("wrong"); }
+new jobs.Queue("orders");
+new jobs.Worker("orders", () => {});
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("imports,queue,worker", [
+    ('const { Queue, Worker } = require("bullmq");', "Queue", "Worker"),
+    ('const { Queue: Q, Worker: W } = require("bullmq");', "Q", "W"),
+    ('const jobs = require("bullmq");', "jobs.Queue", "jobs.Worker"),
+])
+def test_bullmq_review_nested_commonjs_provenance_is_lexical(tmp_path, suffix, imports, queue, worker):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        f'function start() {{\n{imports}\nnew {queue}("orders");\nnew {worker}("orders", () => {{}});\n}}\n'
+        f'new {queue}("wrong");\nnew {worker}("wrong");\n'
+        f'function unrelated(require) {{ {imports} new {queue}("wrong"); }}'
+    )
+    result = extract_event_messaging(tmp_path)
+    for role, operation in [("producers", "Queue"), ("consumers", "Worker")]:
+        assert [(r["broker"], r["operation"], r["destination"], r["symbol"]) for r in result[role]] == [("bullmq", operation, "orders", "start")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["links"][0]["producers"] == result["producers"]
+    assert result["links"][0]["consumers"] == result["consumers"]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+def test_bullmq_review_export_wrapped_commonjs_declaration(tmp_path):
+    (tmp_path / "jobs.ts").write_text('''export const { Queue, Worker } = require("bullmq");
+new Queue("orders");
+new Worker("orders", () => {});
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["destination"]) for p in result["producers"]] == [("bullmq", "orders")]
+    assert [(c["broker"], c["destination"]) for c in result["consumers"]] == [("bullmq", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+
+
+def test_bullmq_review_destinations_use_the_nearest_binding(tmp_path):
+    (tmp_path / "jobs.ts").write_text('''import { Queue, Worker } from "bullmq";
+let NAME;
+function first() { const NAME = "orders"; new Queue(NAME); }
+function second() { let NAME; NAME = "payments"; new Queue(NAME); }
+new Queue(NAME);
+new Queue(MISSING);
+new Worker("orders", () => {});
+new Worker("payments", () => {});
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"], p["symbol"]) for p in result["producers"]] == [
+        ("bullmq", "Queue", "orders", "first"), ("bullmq", "Queue", "payments", "second"),
+    ]
+    assert [link["destination"] for link in result["links"]] == ["orders", "payments"]
+    for link in result["links"]:
+        assert link["producers"] == [p for p in result["producers"] if p["destination"] == link["destination"]]
+        assert link["consumers"] == [c for c in result["consumers"] if c["destination"] == link["destination"]]
+    assert {(s["operation"], s["line"]) for s in result["coverage"]["unresolved_sites"]} == {("Queue", 5), ("Queue", 6)}
+
+
+@pytest.mark.parametrize("destination", ['" orders "', 'NAME', '"   "'])
+def test_bullmq_review_whitespace_is_part_of_destination_identity(tmp_path, destination):
+    (tmp_path / "jobs.js").write_text(
+        'import { Queue, Worker } from "bullmq";\nconst NAME = " orders ";\n'
+        f'new Queue({destination});\nnew Worker("orders", () => {{}});'
+    )
+    result = extract_event_messaging(tmp_path)
+    expected = "   " if destination == '"   "' else " orders "
+    assert [(p["broker"], p["destination"]) for p in result["producers"]] == [("bullmq", expected)]
+    assert [(c["broker"], c["destination"]) for c in result["consumers"]] == [("bullmq", "orders")]
+    assert result["links"] == result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("imports,queue,worker", [
+    ('import { Queue, Worker } from "bullmq";', '(/* ctor */ (Queue))', '(Worker)'),
+    ('import * as jobs from "bullmq";', 'jobs["Queue"]', '(jobs["Worker"])'),
+    ('const jobs = require("bullmq");', '(jobs.Queue)', 'jobs["Worker"]'),
+])
+def test_bullmq_review_constructor_forms_keep_verified_provenance(tmp_path, suffix, imports, queue, worker):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        imports + f'\nnew {queue}("orders");\nnew {worker}("orders", () => {{}});\n'
+        'new (Date)("wrong");\nnew other["Queue"]("wrong");\nnew jobs[property]("wrong");'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("redeclare", ['var Queue;', 'var {Queue} = require("bullmq");'])
+def test_bullmq_review_redeclaration_without_replacing_the_constructor(tmp_path, redeclare):
+    (tmp_path / "jobs.js").write_text(
+        'var {Queue, Worker} = require("bullmq");\n' + redeclare + '\n'
+        'new Queue("orders");\nnew Worker("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+
+
+@pytest.mark.parametrize("declaration", ['const [NAME] = "orders";', 'let NAME; [NAME] = "orders";'])
+def test_bullmq_review_destructuring_is_not_a_literal_destination_assignment(tmp_path, declaration):
+    (tmp_path / "jobs.js").write_text(
+        'import {Queue, Worker} from "bullmq";\n' + declaration + '\n'
+        'new Queue(NAME);\nnew Worker("orders", () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["links"] == []
+    assert [(c["broker"], c["destination"]) for c in result["consumers"]] == [("bullmq", "orders")]
+    assert [(s["broker"], s["operation"]) for s in result["coverage"]["unresolved_sites"]] == [("bullmq", "Queue")]
+
+
+def test_bullmq_review_same_named_commonjs_imports_keep_their_own_provenance(tmp_path):
+    (tmp_path / "jobs.js").write_text('''function first() {
+    const {Queue: Job} = require("bullmq"); new Job("orders");
+}
+function second() {
+    const {Worker: Job} = require("bullmq"); new Job("orders", () => {});
+}
+function unrelated() {
+    const {Queue: Job} = require("other"); new Job("wrong");
+}
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"], p["symbol"]) for p in result["producers"]] == [("bullmq", "Queue", "orders", "first")]
+    assert [(c["broker"], c["operation"], c["destination"], c["symbol"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders", "second")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["coverage"]["unresolved_sites"] == []

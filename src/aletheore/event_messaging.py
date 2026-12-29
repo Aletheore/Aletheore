@@ -34,62 +34,96 @@ _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?K
 
 
 _JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
-_JS_SCOPES = _JS_FUNCTIONS | {"program", "statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement", "class", "class_declaration"}
+_JS_VAR_SCOPES = _JS_FUNCTIONS | {"program", "class_static_block"}
+_JS_SCOPES = _JS_VAR_SCOPES | {"statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement", "class", "class_declaration"}
 
 
-def _bullmq_binding_names(pattern, source):
+def _bullmq_unwrap(node):
+    while node is not None and node.type == "parenthesized_expression":
+        children = [child for child in node.named_children if child.type != "comment"]
+        if len(children) != 1:
+            return None
+        node = children[0]
+    return node
+
+
+def _bullmq_constructor_key(node, source):
+    node = _bullmq_unwrap(node)
+    if node is None:
+        return None
+    if node.type in {"identifier", "type_identifier", "shorthand_property_identifier_pattern"}:
+        return (_text(node, source),)
+    if node.type in {"member_expression", "subscript_expression"}:
+        obj = node.child_by_field_name("object")
+        prop = node.child_by_field_name("property" if node.type == "member_expression" else "index")
+        name = _text(prop, source) if node.type == "member_expression" else _literal(prop, source)
+        if obj is not None and obj.type == "identifier" and name in {"Queue", "Worker"}:
+            return (_text(obj, source), name)
+    return None
+
+
+def _bullmq_pattern_keys(pattern, source):
     if pattern is None:
         return
-    if pattern.type in {"identifier", "type_identifier", "shorthand_property_identifier_pattern"}:
-        yield _text(pattern, source)
+    if (key := _bullmq_constructor_key(pattern, source)) is not None:
+        yield key
     elif pattern.type == "pair_pattern":
-        yield from _bullmq_binding_names(pattern.child_by_field_name("value"), source)
+        yield from _bullmq_pattern_keys(pattern.child_by_field_name("value"), source)
     elif pattern.type in {"assignment_pattern", "object_assignment_pattern"}:
-        yield from _bullmq_binding_names(pattern.child_by_field_name("left"), source)
+        yield from _bullmq_pattern_keys(pattern.child_by_field_name("left"), source)
     elif pattern.type in {"required_parameter", "optional_parameter"}:
-        yield from _bullmq_binding_names(pattern.child_by_field_name("pattern"), source)
+        yield from _bullmq_pattern_keys(pattern.child_by_field_name("pattern"), source)
     elif pattern.type in {"formal_parameters", "object_pattern", "array_pattern", "rest_pattern"}:
         for child in pattern.named_children:
-            yield from _bullmq_binding_names(child, source)
+            yield from _bullmq_pattern_keys(child, source)
+
+
+def _bullmq_binding(node, key, bindings):
+    """Return the nearest owner of a name; member writes share that owner."""
+    while node is not None:
+        local = bindings.get(node.id, {})
+        if (key[0],) in local:
+            return local
+        node = node.parent
+    return {}
 
 
 def _bullmq_local_bindings(root, source):
-    """Index shadowing of direct imports and file constants, without following aliases."""
+    """Index direct bindings and all their writes, without execution-path analysis.
+
+    Values are initializer/import nodes, or None for an unknown write. An empty
+    set declares an uninitialized local; only identical literal writes resolve.
+    Queue/Worker member writes are checked only on verified namespace imports.
+    """
     bindings = defaultdict(dict)
     assignments = []
 
     def scope(node, function_only=False):
         parent = node.parent
-        kinds = _JS_FUNCTIONS | {"program"} if function_only else _JS_SCOPES
+        kinds = _JS_VAR_SCOPES if function_only else _JS_SCOPES
         while parent is not None and parent.type not in kinds:
             parent = parent.parent
         return parent
 
-    def bind(owner, pattern, value=None, assignment=False):
+    def bind(owner, pattern, values=(None,), assignment=False):
         if owner is None:
             return
-        for name in _bullmq_binding_names(pattern, source):
-            target = owner
-            if assignment:
-                # Any write invalidates the enclosing binding, irrespective of
-                # execution order; a nested block does not own an outer name.
-                while target != root and name not in bindings.get(target.id, {}):
-                    target = scope(target)
-            imported = value is not None and value.type == "import_statement"
-            # Module declarations provide the imports/constants being checked.
-            if target != root or name == "require" or assignment or imported:
-                local = bindings[target.id]
-                if name in local and (value is None or _literal(value, source) is None or _literal(value, source) != _literal(local[name], source)):
-                    local[name] = None
-                else:
-                    local[name] = value
+        if assignment and _bullmq_constructor_key(pattern, source) is None:
+            values = (None,)  # Destructuring writes do not assign the whole RHS.
+        for key in _bullmq_pattern_keys(pattern, source):
+            local = (_bullmq_binding(owner, key, bindings) or bindings[root.id]) if assignment else bindings[owner.id]
+            local.setdefault(key, set()).update(values)
 
     for node in _walk_nodes(root):
         name = node.child_by_field_name("name")
         if node.type == "variable_declarator":
             owner = scope(node, function_only=node.parent.type == "variable_declaration")
-            value = node.child_by_field_name("value") if name is not None and name.type == "identifier" else None
-            bind(owner, name, value)
+            value = node.child_by_field_name("value")
+            # Destructuring a string does not bind that string to every name.
+            if name is not None and name.type != "identifier" and value is not None and value.type != "call_expression":
+                bind(owner, name)
+            else:
+                bind(owner, name, (value,) if value is not None else ())
         elif node.type in _JS_FUNCTIONS:
             bind(node, node.child_by_field_name("parameters"))
             bind(node, node.child_by_field_name("parameter"))
@@ -100,62 +134,49 @@ def _bullmq_local_bindings(root, source):
             bind(node, node.child_by_field_name("parameter"))
         elif node.type == "for_in_statement":
             kind = node.child_by_field_name("kind")
-            bind(scope(node, function_only=True) if kind is not None and kind.type == "var" else node,
-                 node.child_by_field_name("left"))
-        elif node.type in {"assignment_expression", "augmented_assignment_expression"}:
-            assignments.append(node)
+            if kind is None:
+                assignments.append((node, node.child_by_field_name("left"), None))
+            else:
+                bind(scope(node, function_only=True) if kind.type == "var" else node, node.child_by_field_name("left"))
+        elif node.type in {"assignment_expression", "augmented_assignment_expression", "update_expression"}:
+            assignments.append((node, node.child_by_field_name("argument" if node.type == "update_expression" else "left"),
+                                node.child_by_field_name("right") if node.type == "assignment_expression" else None))
         elif node.type == "import_statement" and not any(child.type == "type" for child in node.children):
             clause = next((child for child in node.named_children if child.type == "import_clause"), None)
             if clause is not None:
                 for part in clause.named_children:
                     if part.type == "identifier":
-                        bind(root, part, node)
+                        bind(root, part, (node,))
                     elif part.type == "namespace_import":
                         for child in part.named_children:
-                            bind(root, child, node)
+                            bind(root, child, (node,))
                     elif part.type == "named_imports":
                         for spec in part.named_children:
                             if spec.type != "import_specifier" or any(child.type == "type" for child in spec.children):
                                 continue
                             alias = spec.child_by_field_name("alias")
-                            bind(root, alias if alias is not None else spec.child_by_field_name("name"), node)
+                            bind(root, alias if alias is not None else spec.child_by_field_name("name"), (node,))
     # Declarations must be indexed before writes so shadowed locals stay local.
-    for node in assignments:
-        bind(scope(node), node.child_by_field_name("left"),
-             node.child_by_field_name("right") if node.type == "assignment_expression" else None,
-             assignment=True)
+    for node, target, value in assignments:
+        bind(node, target, (value,), assignment=True)
     return bindings
 
 
-def _bullmq_shadowed(node, name, bindings, source, constants=None):
-    while node is not None:
-        local = bindings.get(node.id, {})
-        if name in local:
-            if local[name] is not None and local[name].type == "import_statement":
-                # A verified constructor import is usable, but imports cannot
-                # inherit literal values from unrelated local declarations.
-                return constants is not None or name == "require"
-            # Keep using the existing file-constant resolver for literal locals.
-            return constants is None or local[name] is None or _literal(local[name], source) != constants.get(name)
-        node = node.parent
-    return False
-
-
 def _bullmq_constructors(root, source, bindings):
-    """Bind direct module imports only; text markers are just a parsing prefilter."""
-    constructors = {}
+    """Index direct imports by their initializer identity, never just their name."""
+    constructors = defaultdict(dict)
 
-    def bind(local, exported):
+    def bind(local, exported, origin):
         if local is None or local.type not in {"identifier", "shorthand_property_identifier_pattern"}:
             return
         name = _text(local, source)
         if exported == "*":
             for operation in ("Queue", "Worker"):
-                constructors[(name, operation)] = operation
+                constructors[(name, operation)][origin.id] = operation
         elif exported in {"Queue", "Worker"}:
-            constructors[(name,)] = exported
+            constructors[(name,)][origin.id] = exported
 
-    for node in root.named_children:
+    for node in _walk_nodes(root):
         if node.type == "import_statement":
             if _literal(node.child_by_field_name("source"), source) != "bullmq" or any(child.type == "type" for child in node.children):
                 continue
@@ -164,38 +185,35 @@ def _bullmq_constructors(root, source, bindings):
                 continue
             for part in clause.named_children:
                 if part.type == "namespace_import":
-                    bind(next((child for child in part.named_children if child.type == "identifier"), None), "*")
+                    bind(next((child for child in part.named_children if child.type == "identifier"), None), "*", node)
                 elif part.type == "named_imports":
                     for spec in part.named_children:
                         if spec.type != "import_specifier" or any(child.type == "type" for child in spec.children):
                             continue
                         name = spec.child_by_field_name("name")
                         alias = spec.child_by_field_name("alias")
-                        bind(alias if alias is not None else name, _text(name, source))
-        elif node.type in {"lexical_declaration", "variable_declaration"}:
-            if _bullmq_shadowed(node, "require", bindings, source):
+                        bind(alias if alias is not None else name, _text(name, source), node)
+        elif node.type == "variable_declarator":
+            value = node.child_by_field_name("value")
+            if value is None or value.type != "call_expression" or _text(value.child_by_field_name("function"), source) != "require":
                 continue
-            for declaration in node.named_children:
-                if declaration.type != "variable_declarator":
-                    continue
-                value = declaration.child_by_field_name("value")
-                if value is None or value.type != "call_expression" or _text(value.child_by_field_name("function"), source) != "require":
-                    continue
-                args = value.child_by_field_name("arguments")
-                args = [arg for arg in args.named_children if arg.type != "comment"] if args is not None else []
-                if len(args) != 1 or _literal(args[0], source) != "bullmq":
-                    continue
-                target = declaration.child_by_field_name("name")
-                if target is None:
-                    continue
-                if target.type == "identifier":
-                    bind(target, "*")
-                elif target.type == "object_pattern":
-                    for part in target.named_children:
-                        if part.type == "shorthand_property_identifier_pattern":
-                            bind(part, _text(part, source))
-                        elif part.type == "pair_pattern":
-                            bind(part.child_by_field_name("value"), _text(part.child_by_field_name("key"), source))
+            if _bullmq_binding(node, ("require",), bindings):
+                continue
+            args = value.child_by_field_name("arguments")
+            args = [arg for arg in args.named_children if arg.type != "comment"] if args is not None else []
+            if len(args) != 1 or _literal(args[0], source) != "bullmq":
+                continue
+            target = node.child_by_field_name("name")
+            if target is None:
+                continue
+            if target.type == "identifier":
+                bind(target, "*", value)
+            elif target.type == "object_pattern":
+                for part in target.named_children:
+                    if part.type == "shorthand_property_identifier_pattern":
+                        bind(part, _text(part, source), value)
+                    elif part.type == "pair_pattern":
+                        bind(part.child_by_field_name("value"), _text(part.child_by_field_name("key"), source), value)
     return constructors
 
 
@@ -233,7 +251,7 @@ _ASSIGNED_NAME_FIELDS = ("name", "left", "pattern")
 _ASSIGNED_VALUE_FIELDS = ("value", "right")
 
 
-def _string_constants(root, source, *, literal_templates_only=False):
+def _string_constants(root, source):
     """Identifiers assigned exactly one distinct string literal in this file (`QUEUE = "hello"`, `const topic = "x"`)."""
     seen: dict[str, set] = {}
     for node in _walk_nodes(root):
@@ -243,8 +261,7 @@ def _string_constants(root, source, *, literal_templates_only=False):
             continue
         if value.type == "expression_list" and len(value.named_children) == 1:   # Go: `const queue = "hello"`
             value = value.named_children[0]
-        literal = (None if literal_templates_only and any(child.type == "template_substitution" for child in _walk_nodes(value))
-                   else _literal(value, source))
+        literal = _literal(value, source)
         seen.setdefault(_text(name, source), set()).add(literal)
     return {key: next(iter(values)) for key, values in seen.items() if len(values) == 1 and None not in values}
 
@@ -287,18 +304,18 @@ def _is_context_argument(node, source):
 def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str], *, bullmq_bindings=None):
     if broker == "bullmq":
         args = [arg for arg in args if arg.type != "comment"]
-        if not args or any(child.type == "template_substitution" for child in _walk_nodes(args[0])):
+        first = _bullmq_unwrap(args[0]) if args else None
+        if first is None:
             return []
-        first = args[0]
-        while first.type == "parenthesized_expression":
-            children = [child for child in first.named_children if child.type != "comment"]
-            if len(children) != 1:
-                return []
-            first = children[0]
-        if first.type == "identifier" and _bullmq_shadowed(first, _text(first, source), bullmq_bindings or {}, source, constants):
-            return []
-        destination = _literal_topic(first, source, constants)
-        return [destination] if destination else []
+        values = {first}
+        if first.type == "identifier":
+            key = (_text(first, source),)
+            values = _bullmq_binding(first, key, bullmq_bindings or {}).get(key, set())
+        literals = {None if value is None or any(child.type == "template_substitution" for child in value.named_children)
+                    else _literal(value, source) for value in values}
+        destination = next(iter(literals)) if len(literals) == 1 else None
+        # BullMQ uses the exact name in its Redis keys, including whitespace.
+        return [destination] if destination and len(destination) <= 512 and not any(ord(c) < 32 for c in destination) else []
     if len(args) > 1 and _is_context_argument(args[0], source):
         args = args[1:]   # Go passes a context.Context first: `js.Publish(ctx, "subject", data)`
     if not args:
@@ -466,7 +483,6 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             call_brokers = []
         tree = tree if tree is not None else Parser(grammar).parse(source)
         constants = _string_constants(tree.root_node, source)
-        bullmq_constants = _string_constants(tree.root_node, source, literal_templates_only=True) if bullmq_constructors else {}
         if tree.root_node.has_error:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "parse errors; partial results"})
         rel = path.relative_to(repo).as_posix()
@@ -476,18 +492,15 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             if node.type == "new_expression":
                 if not bullmq_constructors:
                     continue
-                constructor = node.child_by_field_name("constructor")
-                if constructor is None:
+                key = _bullmq_constructor_key(node.child_by_field_name("constructor"), source)
+                candidates = bullmq_constructors.get(key)
+                if not candidates:
                     continue
-                if constructor.type == "identifier":
-                    key = (_text(constructor, source),)
-                elif constructor.type == "member_expression" and (obj := constructor.child_by_field_name("object")) is not None and obj.type == "identifier":
-                    key = (_text(constructor.child_by_field_name("object"), source),
-                           _text(constructor.child_by_field_name("property"), source))
-                else:
-                    continue
-                method = bullmq_constructors.get(key)
-                if method is None or _bullmq_shadowed(node, key[0], bullmq_bindings, source):
+                local = _bullmq_binding(node, key, bullmq_bindings)
+                values = local.get((key[0],), set())
+                methods = {candidates.get(origin.id) if origin is not None else None for origin in values}
+                method = next(iter(methods)) if len(methods) == 1 else None
+                if method is None or (len(key) == 2 and key in local):
                     continue
                 _, receiver, args = _call_parts(node, source)
                 site_brokers = ["bullmq"]
@@ -506,7 +519,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                 if role is None:
                     continue
                 destinations = _destinations(broker, role, method, args, receiver, source,
-                                             bullmq_constants if broker == "bullmq" else constants,
+                                             constants,
                                              bullmq_bindings=bullmq_bindings)
                 if not destinations:
                     unresolved.append({"broker": broker, "file": rel, "line": node.start_point.row + 1,
