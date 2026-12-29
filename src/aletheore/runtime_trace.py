@@ -6,6 +6,7 @@ innermost last, whatever order the language prints them in.
 """
 
 import re
+import unicodedata
 from urllib.parse import unquote
 
 MAX_FRAMES = 200
@@ -62,6 +63,8 @@ _DOTNET_CODE = r"(?: \([^()]{1,40}\))?"  # an error code: `(0x80004005)`
 _DOTNET_TYPE = rf"(?:(?:[A-Za-z_]\w*[.+])+\w+|\w*Exception){_DOTNET_GENERIC}"
 _DOTNET_MESSAGE = r"(?: ?:\s?(?P<value>.*)|$)"  # test runners print ` : `
 _DOTNET_HEAD = re.compile(rf"^\s*(?P<fatal>Unhandled [Ee]xception[.:] )?(?P<type>{_DOTNET_TYPE}){_DOTNET_CODE}{_DOTNET_MESSAGE}")
+_BLAZOR_EXCEPTION = "Microsoft.JSInterop.JSException: "
+_JS_ERROR = re.compile(r"\s*(?:\[[^\]]*\]\s*)*(?:Uncaught (?:\(in promise\) )?)?\w*Error(?: \[\w+\])?: ")
 _DOTNET_LOGGED = re.compile(  # after other text, as in `Error: System.Exception: x`
     rf"(?<![\w.+])(?P<type>(?:(?:[A-Za-z_]\w*[.+])+\w*|\w+)Exception{_DOTNET_GENERIC}){_DOTNET_CODE}: (?P<value>.*)$"
 )
@@ -79,6 +82,14 @@ _LIBRARY_MARKERS = (
 _LIBRARY_PATTERNS = (re.compile(r"(^|/)lib/python\d"), re.compile(r"(^|/)usr/(local/)?lib/"), re.compile(r"^node:"))
 _LIBRARY_DOTNET_PREFIXES = ("System.", "Microsoft.")
 _LIBRARY_JAVA_PREFIXES = ("java.", "javax.", "jdk.", "sun.", "com.sun.")
+_CSHARP_MARKS_AND_CONNECTORS = ("Mn", "Mc", "Pc")
+
+
+def _csharp_match_text(function: str) -> str:
+    r"""Use a \w character absent from the compiler delimiters, keeping offsets into the original spelling."""
+    if function.isascii() or "<" not in function:
+        return function
+    return "".join("q" if not c.isascii() and unicodedata.category(c) in _CSHARP_MARKS_AND_CONNECTORS else c for c in function)
 
 
 _LOG_PREFIX = re.compile(
@@ -286,7 +297,14 @@ def _parse_dotnet(lines: list[str]) -> dict | None:
         if frame:
             if not waiting:
                 begin("Error", "")
-            function = _DOTNET_ASYNC.sub(lambda m: m[1].replace("-", "."), frame["fn"])
+            function = frame["fn"]
+            if function.endswith(".MoveNext"):
+                # The state machine name and its optional arity cannot cross the preceding dot.
+                start = function.rfind(".", 0, -len(".MoveNext")) + 1
+                generated = _DOTNET_ASYNC.search(_csharp_match_text(function), start)
+                if generated:
+                    method = function[generated.start(1):generated.end(1)]
+                    function = function[:generated.start()] + method.replace("-", ".")
             waiting[-1]["frames"].append({
                 "file": frame["file"], "line": int(frame["line"]), "function": function,
                 "in_app": _in_app(frame["file"], function, "dotnet"),
@@ -345,7 +363,9 @@ def _is_blazor_js_error(lines: list[str]) -> bool:
         if not named:
             if _NODE.match(line):
                 return False
-            named = "Microsoft.JSInterop.JSException: " in line
+            # after other text too, but not as the message of a JavaScript error: `Error: Microsoft.JSInterop...`
+            before, named, _ = line.partition(_BLAZOR_EXCEPTION)
+            named = bool(named) and not _JS_ERROR.fullmatch(before)
         elif _is_dotnet_frame(line):
             return quoted
         elif _dotnet_header(line)[0] > 1:
@@ -499,7 +519,7 @@ def parse_stack_trace(text: str) -> dict | None:
                     value = (exception.groupdict().get("value") or "").strip()
                     candidates.append((segment, frames_in(segment), exception["type"], value))
 
-    blazor = "Microsoft.JSInterop.JSException: " in text and all(f["_style"] == "node" for f in frames)
+    blazor = _BLAZOR_EXCEPTION in text and all(f["_style"] == "node" for f in frames)
     if ") in " in text and ":line " in text and (not frames or blazor):  # every .NET frame has both
         pasted = prepared
         if "\\n" in text:

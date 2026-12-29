@@ -279,6 +279,21 @@ def test_csharp_accessor_with_a_combining_mark_is_not_relocated_to_a_method_of_t
     assert (result["line"], result["suggestion"]) == (2, None)
 
 
+@pytest.mark.parametrize("function,expected", [
+    ("App.Service.<Run>g__Local\u093e|0_0", (None, 2, "weak")),
+    ("App.Service.<Run\u093e>g__Local|0_0", (None, 2, "weak")),
+    ("App.Service.<>c.<App.IJob\u0301.Run\u093e>b__0_0", ("Run\u093e", 10, "inferred")),
+])
+def test_csharp_generated_name_with_a_combining_mark_disagrees_with_the_line(function, expected):
+    module = {"path": "Service.cs", "symbols": {"classes": [], "functions": [
+        {"name": "Other", "start_line": 1, "end_line": 5}, {"name": "Run\u093e", "start_line": 10, "end_line": 12},
+    ]}}
+
+    [result] = resolve_frames({"repository": {"modules": [module]}}, [_frame("/b/Service.cs", 2, function)])
+
+    assert (result["symbol"], result["line"], result["confidence"]) == expected
+
+
 def test_node_function_named_like_a_csharp_lambda_is_not_relocated():
     module = {"path": "app.js", "symbols": {"classes": [], "functions": [
         {"name": "Other", "start_line": 1, "end_line": 5}, {"name": "Run", "start_line": 10, "end_line": 12},
