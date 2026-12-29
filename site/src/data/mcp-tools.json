@@ -1,6 +1,6 @@
 {
   "source": "aletheore package build_server() and cli.QUERY_KIND_GROUPS",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "default": [
     "aletheore_add_custom_skill",
     "aletheore_ask",
