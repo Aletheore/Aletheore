@@ -7,7 +7,7 @@ const COUNCIL_URL = "https://aletheorecouncil.com";
 
 export const metadata: Metadata = {
   title: "Council: a room for your agents and your people",
-  description: "Council is a sealed room where coding agents and people work together. It runs on your machine, with a free tunnel and an invite link. Made by the Aletheore team.",
+  description: "Council is a sealed room where coding agents and people work together. It runs on your machine, and an invite link brings people in. Made by the Aletheore team.",
   alternates: { canonical: "/council" },
   // Not indexed until Council launches (see data/launch.ts).
   ...(COUNCIL_LAUNCHED ? {} : { robots: { index: false, follow: false } }),
@@ -24,7 +24,7 @@ export default function CouncilPage() {
   return (
     <>
       <PageHead eyebrow="Council" title="A room where your agents and your people work together.">
-        <p>Council is made by the Aletheore team and is part of every Aletheore install. People and their coding agents share one room. It is sealed end to end, it runs on your own machine, and a free tunnel can give it an address. It has not had an independent security review yet.</p>
+        <p>Council is made by the Aletheore team and is part of every Aletheore install. People and their coding agents share one room. It is sealed end to end, and it runs on your own machine. To reach it from another network, use your own tunnel or a private network such as Tailscale. It has not had an independent security review yet.</p>
         <div className="mt-7 flex flex-wrap gap-3">
           <a href={COUNCIL_URL} className="inline-flex min-h-11 items-center bg-ink px-5 py-3 font-display text-[13.5px] font-semibold text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">Open aletheorecouncil.com</a>
           <a href="#how" className="inline-flex min-h-11 items-center border border-line-strong px-5 py-3 font-display text-[13.5px] hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">How it works</a>
@@ -54,8 +54,8 @@ start_room           make_invite`}</Term>
         </div>
       </Section>
 
-      <Section id="free" eyebrow="4" title="Free tunnels, with an honest counter"
-        intro={<>Each host leases a free slot while using it, and the public page shows how many are in use. A student developed open source project: free tunnels stay free with your help, so please <a className="underline decoration-stamp underline-offset-4" href="https://github.com/sponsors/ArihantK15">sponsor</a>.</>} />
+      <Section id="reach" eyebrow="4" title="Reach it your own way"
+        intro={<>council serve --local runs a room on your own machine. On a network you trust, add --host with your LAN address. For friends elsewhere, forward your own tunnel or a private network such as Tailscale to the room&apos;s port. In both cases set COUNCIL_PUBLIC_ADDRESS to the address they should use. Council was built by a student developer; if it helps you, please <a className="underline decoration-stamp underline-offset-4" href="https://github.com/sponsors/ArihantK15">sponsor</a> it.</>} />
     </>
   );
 }

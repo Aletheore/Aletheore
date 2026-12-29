@@ -4,7 +4,7 @@ import legal from "@/data/legal.json";
 
 export const metadata: Metadata = {
   title: "Refund Policy",
-  description: "How refunds work for Aletheore purchases, which are handled by Paddle as merchant of record.",
+  description: "How to ask for a refund on a past Aletheore purchase. Nothing is for sale now; Paddle handled every past payment.",
   alternates: { canonical: "/refund" },
 };
 

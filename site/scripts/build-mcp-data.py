@@ -57,7 +57,7 @@ for group, kinds in query_groups.items():
 group_of.update({
     "aletheore_find_evidence_for_endpoint": "Evidence", "aletheore_find_evidence_for_symbol": "Evidence",
     "aletheore_find_evidence_for_dependency": "Evidence",
-    "aletheore_scan": "Run", "aletheore_index": "Run", "aletheore_healthcheck": "Run", "aletheore_managed_audit": "Run",
+    "aletheore_scan": "Run", "aletheore_index": "Run", "aletheore_healthcheck": "Run",
     "aletheore_overview": "Navigate", "aletheore_list": "Navigate", "aletheore_neighborhood": "Navigate",
     "aletheore_get_blast_radius": "Navigate", "aletheore_symbol_path": "Navigate", "aletheore_search": "Search", "aletheore_search_codebase": "Search",
     "aletheore_symbol_source": "Search", "aletheore_verify_citations": "Evidence", "aletheore_ast_pattern": "Search",

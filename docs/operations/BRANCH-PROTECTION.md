@@ -8,7 +8,7 @@
 
 ## Purpose
 
-This document defines the repository rules that should protect the default branch before treating hosted Aletheore as paid-beta ready.
+This document defines the repository rules that should protect the default branch before a release.
 
 ## Protected Branch
 
@@ -51,5 +51,5 @@ Repository administrators may bypass protections only for urgent security or rec
 
 ## Deployment Coupling
 
-Merging to `master` does not prove production is current. Verify the hosted deployment separately before claiming a change is live.
+Merging to `master` does not prove production is current. Check the PyPI release and the website deployment separately before claiming a change is live.
 

@@ -304,14 +304,6 @@ details.more { margin-top: 1.2rem; } details.more summary { cursor: pointer; fon
 .entry[hidden], .month[hidden] { display: none; }
 .cl-bar { position: sticky; top: 4.1rem; z-index: 4; background: var(--paper); padding: .9rem 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 
-/* ---- status ---- */
-.sbanner { border-radius: 28px; padding: 2rem 2.2rem; border: 1px solid var(--line); background: var(--raised); display: flex; align-items: center; gap: 1.4rem; }
-.sbanner::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: var(--faint); box-shadow: 0 0 0 6px rgb(0 0 0 / .05); flex: none; }
-.sbanner[data-state="ok"] { background: var(--ok-soft); border-color: #BCD5BD; } .sbanner[data-state="ok"]::before { background: var(--ok); animation: pulse 2.4s infinite; }
-.sbanner[data-state="degraded"] { background: var(--warn-soft); } .sbanner[data-state="degraded"]::before { background: var(--warn); }
-.sbanner[data-state="down"] { background: var(--stamp-soft); } .sbanner[data-state="down"]::before { background: var(--stamp); }
-@keyframes pulse { 0%,100% { box-shadow: 0 0 0 5px rgb(61 107 65 / .15); } 50% { box-shadow: 0 0 0 10px rgb(61 107 65 / .05); } }
-.sbanner h2 { font-size: 1.7rem; letter-spacing: -.03em; font-weight: 500; } .sbanner p { color: var(--muted); font-size: .95rem; margin-top: .2rem; }
 .m { color: var(--stamp); font-size: .72rem; letter-spacing: .08em; }
 
 /* ---- hallbook ---- */
@@ -339,7 +331,7 @@ details.more { margin-top: 1.2rem; } details.more summary { cursor: pointer; fon
   .flow__pin { padding-top: 5rem; gap: 1rem; align-content: start; } .flow .term { min-height: 15rem; } .flow-step p { display: none; }
 }
 @media (max-width: 520px) { .how { grid-template-columns: 1fr; } .foot__in > :is(:first-child, :nth-last-child(2)) { grid-column: 1 / -1; } .foot { padding-bottom: 7rem; } }
-@media (prefers-reduced-motion: reduce) { .strip__row, .sbanner::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .strip__row { animation: none; } }
 
 /* header "More" menu */
 .nav .more { position: relative; }

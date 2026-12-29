@@ -32,7 +32,7 @@ def _mermaid_safe_label(text: str) -> str:
 def _file_to_cluster_map(clusters: list[dict]) -> dict[str, int]:
     mapping: dict[str, int] = {}
     for cluster in clusters:
-        for file_path in cluster.get("modules", []):
+        for file_path in cluster.get("modules") or []:
             mapping[file_path] = cluster["id"]
     return mapping
 
@@ -145,7 +145,7 @@ def build_subsystem_diagram(evidence: dict, cluster: dict) -> str:
         if module is None:
             continue
         confidence = module.get("import_confidence") or {}
-        for imported in module.get("imports", []):
+        for imported in module.get("imports") or []:
             if imported not in member_set:
                 continue
             if confidence.get(imported) == "ambiguous":

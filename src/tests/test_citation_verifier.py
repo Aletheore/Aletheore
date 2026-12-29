@@ -393,3 +393,13 @@ def test_brackets_around_an_ordinary_citation_are_not_part_of_its_path():
 
 def test_an_address_with_a_port_in_backticks_is_not_a_citation():
     assert extract_citations("Connect to `deploy@example.com:22` or `git@github.com:443`.") == []
+
+
+def test_non_dict_repository_is_handled_safely(tmp_path):
+    assert verify_citations("See `app.py:1`.", {"repository": None})["all_verified"] is False
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    (repo / ".aletheore" / "air.json").write_text(
+        json.dumps({"aletheore_version": EVIDENCE_VERSION, "repository": None})
+    )
+    assert load_verifiable_evidence(repo) is None

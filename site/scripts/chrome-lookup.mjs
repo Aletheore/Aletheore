@@ -1,6 +1,6 @@
 // Shared Chrome/Chromium lookup for the site E2E scripts (#2136).
 // This is the exact logic previously copy-pasted into e2e-nav.mjs and
-// e2e-frames.mjs; e2e-companion.mjs and e2e-mobile-graph.mjs now use it too.
+// e2e-frames.mjs; e2e-mobile-graph.mjs now uses it too.
 import { statSync } from "node:fs";
 import { join } from "node:path";
 

@@ -8,6 +8,7 @@ caller names). Each downgrades the answer and says why; none ever raises confide
 
 import re
 import subprocess  # nosec B404 - runs git with a literal argument list, never a shell
+import unicodedata
 from pathlib import Path
 
 from aletheore.code_locator import _files_changed_since_scan, _innermost, _symbols_of
@@ -20,9 +21,15 @@ _JVM_EXTENSIONS = (".java", ".kt", ".scala", ".groovy")
 # C-function frame with the callee (`Kernel#Integer`) at the caller's line, so there a missing name proves nothing; a name
 # found elsewhere in the file still shows where the code moved. JavaScript's names are inferred by the engine, and PHP's
 # innermost name may be a builtin the user's code called: both are used the same way, to relocate and never to give up.
-_STRICT_NAME_EXTENSIONS = (".py", ".java", ".kt", ".scala", ".go", ".php")
+_STRICT_NAME_EXTENSIONS = (".py", ".java", ".kt", ".scala", ".go", ".php", ".cs")
 _RELOCATE_NAME_EXTENSIONS = (".rb", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
 _TRUSTED_NAME_EXTENSIONS = _STRICT_NAME_EXTENSIONS + _RELOCATE_NAME_EXTENSIONS
+# Names the C# compiler makes for constructors, finalizers, accessors and operators: not in the source.
+_CSHARP_COMPILER_NAME = re.compile(r"c?ctor|Finalize|(?:get|set|add|remove|op)_[^\s.()<>|`\[\]]+")
+# A C# lambda carries the name of the method that holds it, `<App.IJob.Run>` for an explicit interface method
+_CSHARP_LAMBDA = re.compile(r"<(?:[\w.]*\.)?(\w+)>b__\w+$")
+# A lambda or local function: the member that holds it (`.ctor` too), then a local function's own name
+_CSHARP_NESTED = re.compile(r"(?:[.+]<>c\w*(?:`\d+)?)?\.<(?:[\w.]*\.)?(\w+|<Main>\$)>(?:b__\w+|g__(\w+)\|\w+)(?:\[[^\]]*\])?$")
 _ANONYMOUS = re.compile(r"^(<.*>|\{closure\}|lambda.*|anonymous.*|func\d+|\(anonymous.*|)$", re.IGNORECASE)
 
 
@@ -58,6 +65,54 @@ def _jvm_class_path(frame: dict) -> str | None:
     return klass.replace(".", "/") + "." + file.rsplit(".", 1)[1]
 
 
+def _is_compiler_name(frame: dict, name: str) -> bool:
+    return (frame.get("file") or "").lower().endswith(".cs") and _CSHARP_COMPILER_NAME.fullmatch(name) is not None
+
+
+def _source_name(symbol_name: str, frame: dict) -> str:
+    """A symbol's name as the runtime prints it, without C# identifier escapes."""
+    if not (frame.get("file") or "").lower().endswith(".cs"):
+        return symbol_name
+
+    def decode_escape(match: re.Match[str]) -> str:
+        code_point = int(match[0][2:], 16)
+        if code_point > 0x10FFFF or 0xD800 <= code_point <= 0xDFFF:
+            return match[0]
+        return chr(code_point)
+
+    name = re.sub(r"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})", decode_escape, symbol_name.removeprefix("@"))
+    return "".join(c for c in name if unicodedata.category(c) != "Cf")  # C# drops formatting characters
+
+
+def _is_csharp_identifier(name: str) -> bool:
+    """The character categories of the C# specification; Python's `\\w` and `str.isidentifier` differ from them."""
+    letters = ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl")
+    return bool(name) and (name[0] == "_" or unicodedata.category(name[0]) in letters) and all(
+        unicodedata.category(c) in (*letters, "Mn", "Mc", "Nd", "Pc") for c in name
+    )
+
+
+def _csharp_moved_from(frame: dict, symbol_name: str) -> str | None:
+    """The label of a C# frame that cannot be in the function `symbol_name`, else None. The scan lists methods and
+    constructors as functions, never accessors, operators, finalizers or local functions."""
+    function = frame.get("function") or ""
+    if not (frame.get("file") or "").lower().endswith(".cs"):
+        return None
+    nested = _CSHARP_NESTED.search(function)
+    if nested:
+        owner, name, local = function[:nested.start()], nested[1], nested[2]
+    else:
+        owner, _, name = function.rpartition(".")
+        local = None
+        if not _is_compiler_name(frame, name) and name != "<Main>$":  # `<Main>$` holds a file's top-level statements
+            return None
+    if symbol_name == name:  # source may declare a method such as `get_value`
+        return None
+    if name in ("ctor", "cctor") and symbol_name == re.split(r"[.+]", owner.rstrip("."))[-1].split("`")[0]:
+        return None
+    return local or name
+
+
 def _method_name(function: str | None) -> str | None:
     """The bare method name from a runtime function label: `async Cart.sum [as total]` gives `sum`."""
     name = re.sub(r"\s*\[as [^\]]+\]", "", function or "").replace("async ", "").replace("new ", "").strip()
@@ -70,11 +125,16 @@ def _checked_name(frame: dict) -> str | None:
     if not (frame.get("file") or "").lower().endswith(_TRUSTED_NAME_EXTENSIONS):
         return None
     raw = (frame.get("function") or "").split("/")[-1]
+    if frame["file"].lower().endswith(".cs"):
+        raw = _CSHARP_LAMBDA.sub(r"\1", raw)
     if "$" in raw or raw.startswith(("block in ", "rescue in ", "ensure in ")):
         return None  # lambdas, inner and anonymous classes, Ruby blocks
     raw = re.sub(r"\[[^\]]*\]", "", raw).replace("async ", "").replace("()", "").strip()
     name = re.split(r"::|->|\.|#|:", raw)[-1].strip("() *")
-    if _ANONYMOUS.match(name) or not re.fullmatch(r"[A-Za-z_][\w]*", name):
+    valid = _is_csharp_identifier if frame["file"].lower().endswith(".cs") else re.compile(r"[A-Za-z_][\w]*").fullmatch
+    if not valid(name) or _is_compiler_name(frame, name):
+        return None
+    if _ANONYMOUS.match(name) and not frame["file"].lower().endswith(".cs"):  # .NET prints `<Run>b__0` for a lambda
         return None
     return name
 
@@ -159,13 +219,16 @@ class _Resolver:
 
     # -- matching ----------------------------------------------------------
     def resolve(self, frame: dict) -> dict:
-        if not frame.get("in_app", True):
-            return _unavailable(frame)
         frame_path = (frame.get("file") or "").replace("\\", "/")
+        # a deterministic .NET build prints `/_/` for the repository's root, whoever's repository it is
+        dotnet_root = frame_path.startswith("/_/") and frame_path.lower().endswith((".cs", ".fs", ".vb"))
+        at_root = [m for m in self.modules if m.get("path") == frame_path[3:]] if dotnet_root else []
+        if not frame.get("in_app", True) and not at_root:
+            return _unavailable(frame)
         jvm_path = _jvm_class_path(frame)
         if jvm_path:
             frame_path = jvm_path
-        matches = [m for m in self.modules if _same_file(frame_path, m.get("path") or "")]
+        matches = at_root or [m for m in self.modules if _same_file(frame_path, m.get("path") or "")]
         if not matches:
             return _unavailable(frame)
 
@@ -209,13 +272,13 @@ class _Resolver:
 
         # 2. the function name the trace printed, against the function now at that line
         name = _checked_name(frame)
-        if name and not verified and (symbol is None or symbol.name != name):
-            same_name = [s for s in symbols if s.kind == "function" and s.name == name]
+        if name and not verified and (symbol is None or _source_name(symbol.name, frame) != name):
+            same_name = [s for s in symbols if s.kind == "function" and _source_name(s.name, frame) == name]
             now_in = f"line {line} is now in {symbol.name}" if symbol else f"line {line} is in no function now"
             if len(same_name) == 1:
                 moved = same_name[0]
                 return normalize_resolution(
-                    kind="symbol", file=path, line=moved.start, end_line=moved.end, symbol=name, confidence="inferred",
+                    kind="symbol", file=path, line=moved.start, end_line=moved.end, symbol=moved.name, confidence="inferred",
                     suggestion=f"the trace was in {name}, but {now_in}; {name} is at lines {moved.start}-{moved.end}: the code changed since the trace",
                 )
             strict = (frame.get("file") or "").lower().endswith(_STRICT_NAME_EXTENSIONS) and not frame.get("name_uncertain")
@@ -224,6 +287,13 @@ class _Resolver:
                     kind="symbol", file=path, line=line, confidence="weak",
                     suggestion=f"the trace names {name}, but {now_in} and {name} {'is declared more than once' if same_name else 'is not in this file'}: the code changed since the trace",
                 )
+
+        moved_from = _csharp_moved_from(frame, _source_name(symbol.name, frame)) if symbol and name is None else None
+        if moved_from:
+            return normalize_resolution(
+                kind="symbol", file=path, line=line, confidence="weak",
+                suggestion=f"the trace names {moved_from}, but line {line} is now in {symbol.name}: the code changed since the trace",
+            )
 
         if name and verified and (symbol is None or symbol.name != name):
             # The source line is unchanged, so this is probably the same code under a new name (or a nested function the
@@ -244,7 +314,7 @@ class _Resolver:
         if symbol is None:
             method = _method_name(frame.get("function"))
             in_class = _innermost(line, symbols, "class") if isinstance(line, int) else None
-            if method and in_class:
+            if method and in_class and not _is_compiler_name(frame, method):
                 # The scanner records the class but not this language's methods: the name comes from the trace,
                 # so it must still be there. A renamed or removed method is the code having changed.
                 body = self._file_lines(path)

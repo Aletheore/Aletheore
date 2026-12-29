@@ -126,7 +126,9 @@ def _looks_like_host(path: str, known_paths: set[str] | None) -> bool:
 
 
 def _known_file_paths(evidence: dict) -> set[str]:
-    repository = evidence.get("repository", {})
+    repository = evidence.get("repository")
+    if not isinstance(repository, dict):
+        return set()
     paths = {m.get("path") for m in repository.get("modules", []) if m.get("path")}
     paths |= {f.get("path") for f in repository.get("unparseable_files", []) if f.get("path")}
     return paths
@@ -342,7 +344,8 @@ def load_verifiable_evidence(repo_path: Path) -> dict | None:
         return None
     if not is_evidence_version_compatible(evidence.get("aletheore_version")):
         return None
-    if not evidence.get("repository", {}).get("modules"):
+    repository = evidence.get("repository")
+    if not isinstance(repository, dict) or not repository.get("modules"):
         return None
     return evidence
 

@@ -110,9 +110,16 @@ class Broker:
             raise ValueError("agent id must be 1 to 64 letters, digits, '.', '_' or '-'")
         if not kinds or not set(kinds) <= WORKER_POST_TYPES:
             raise ValueError(f"kinds must be some of: {', '.join(sorted(WORKER_POST_TYPES))}")
-        if not 0 < ttl_s <= MAX_TTL_S:
+        if isinstance(ttl_s, bool) or not 0 < ttl_s <= MAX_TTL_S:
             raise ValueError(f"ttl must be between 0 and {MAX_TTL_S} seconds")
-        if max_posts < 0 or max_reads < 0:
+        if (
+            isinstance(max_posts, bool)
+            or not isinstance(max_posts, int)
+            or max_posts < 0
+            or isinstance(max_reads, bool)
+            or not isinstance(max_reads, int)
+            or max_reads < 0
+        ):
             raise ValueError("limits cannot be negative")
         token = secrets.token_urlsafe(32)
         with self._lock:

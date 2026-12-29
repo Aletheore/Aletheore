@@ -518,7 +518,7 @@ def _carry_forward_call_rescues(evidence: dict, previous: dict, repo_path: Path)
 
 
 def rebuild(
-    repo_path: Path, report: Callable[[str], None], allow_hosted: bool = True, edit_gitignore: bool = True
+    repo_path: Path, report: Callable[[str], None], edit_gitignore: bool = True
 ) -> None:
     """One scan-and-reindex cycle.
 
@@ -550,14 +550,6 @@ def rebuild(
     index means embedding every chunk, which needs a provider and real time;
     starting that unasked because someone edited a file would be a surprise.
 
-    allow_hosted defaults to True to preserve the CLI `aletheore watch`
-    command's existing behavior, but an MCP-server-started watcher always
-    passes the operator's actual `external` effect grant through here - see
-    build_server's watching setup (Strix security review, 2026-10-15: this
-    used to always default True regardless of the MCP effect policy, so an
-    operator who denied `external` still had edited files silently
-    hosted-embedded on every watcher-triggered reindex).
-
     edit_gitignore defaults to True (the watch command and the MCP server add
     `.aletheore/` to .gitignore as a scan does); Shield's detached refresh
     passes False, because Shield promises never to touch .gitignore.
@@ -584,7 +576,7 @@ def rebuild(
     from aletheore.search_index import build_index
 
     try:
-        count = build_index(repo_path, evidence, allow_hosted=allow_hosted)
+        count = build_index(repo_path, evidence)
     except Exception as exc:  # noqa: BLE001
         # An unreachable embedding provider must not end the watch. Evidence
         # is already current, which is most of the value, and the next edit
@@ -602,7 +594,6 @@ def watch(
     poll_seconds: float = 0.25,
     announce: str | None = None,
     initial_mtimes: dict[Path, float] | None = None,
-    allow_hosted: bool = True,
     allow_network: bool = True,
 ) -> None:
     """Rebuild evidence whenever watched source files settle after changing.
@@ -658,7 +649,7 @@ def watch(
                 dependencies_changed = dependencies_changed or any(is_dependency_file(path) for path in batch)
                 try:
                     with EVIDENCE_WRITE_LOCK:
-                        rebuild(repo_path, report, allow_hosted=allow_hosted)
+                        rebuild(repo_path, report)
                     if dependencies_changed or dependencies.needs_retry:
                         dependencies.request()
                         dependencies_changed = False
@@ -765,14 +756,12 @@ class BackgroundWatcher:
         debounce_seconds: float,
         max_files: int,
         lock_handle,
-        allow_hosted: bool = True,
         allow_network: bool = True,
     ) -> None:
         self.repo_path = repo_path
         self._report = report
         self._debounce_seconds = debounce_seconds
         self._max_files = max_files
-        self._allow_hosted = allow_hosted
         self._allow_network = allow_network
         self._stop = threading.Event()
         self._lock_handle = lock_handle
@@ -812,7 +801,6 @@ class BackgroundWatcher:
                     f"{self._debounce_seconds:g}s after edits settle. Turn off with --no-watch or {WATCH_ENV_VAR}=0"
                 ),
                 initial_mtimes=mtimes,
-                allow_hosted=self._allow_hosted,
                 allow_network=self._allow_network,
             )
         except Exception as exc:  # noqa: BLE001
@@ -850,7 +838,6 @@ def start_background_watch(
     *,
     debounce_seconds: float = MCP_DEBOUNCE_SECONDS,
     max_files: int = MCP_MAX_WATCHED_FILES,
-    allow_hosted: bool = True,
     allow_network: bool = True,
 ) -> BackgroundWatcher | None:
     """Start keeping this repository's evidence current in the background.
@@ -879,7 +866,7 @@ def start_background_watch(
     # _LOCK_UNSUPPORTED falls through with no handle: watch without exclusion.
 
     watcher = BackgroundWatcher(
-        repo_path, report, debounce_seconds, max_files, lock_handle, allow_hosted=allow_hosted, allow_network=allow_network
+        repo_path, report, debounce_seconds, max_files, lock_handle, allow_network=allow_network
     )
     watcher._thread = threading.Thread(target=watcher._run, name="aletheore-mcp-watch", daemon=True)
     watcher._thread.start()

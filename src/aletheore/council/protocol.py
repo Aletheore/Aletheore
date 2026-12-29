@@ -128,7 +128,14 @@ def validate_draft(raw: dict, *, room_id: str, sender_participant: str, sender_a
 def evidence_ref(commit_sha: str, path: str, start_line: int, end_line: int, symbol: str | None = None) -> dict:
     if not isinstance(commit_sha, str) or not _SHA_RE.match(commit_sha):
         raise ProtocolError("evidence requires a full 40-character lowercase commit sha")
-    if end_line < start_line or start_line < 1:
+    if (
+        isinstance(start_line, bool)
+        or not isinstance(start_line, int)
+        or isinstance(end_line, bool)
+        or not isinstance(end_line, int)
+        or end_line < start_line
+        or start_line < 1
+    ):
         raise ProtocolError("evidence line range is invalid")
     return {"commit_sha": commit_sha, "path": path, "start_line": start_line, "end_line": end_line, "symbol": symbol}
 

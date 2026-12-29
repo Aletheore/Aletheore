@@ -33,19 +33,6 @@ def has_api_key(
     return _load_saved_key(provider_name, credentials_path) is not None
 
 
-# Shown wherever an Aletheore API token is obtained (login, the managed-audit
-# prompt) and once per run when the hosted embedder is actually used, since a
-# token set through ALETHEORE_API_TOKEN never passes through either prompt.
-# Saving a token silently switches 'aletheore index' from the local embedder
-# to the hosted one, which is the one path where the CLI uploads source code.
-HOSTED_EMBEDDINGS_DISCLOSURE = (
-    "With an Aletheore token, 'aletheore index' sends chunks of the repository's source code "
-    "to Aletheore's hosted embedding service to build the search index. They are embedded and "
-    "returned, not stored. Run 'aletheore logout' (or unset ALETHEORE_API_TOKEN) to keep "
-    "indexing on this machine."
-)
-
-
 def get_api_key(
     env_var: str,
     provider_name: str,
