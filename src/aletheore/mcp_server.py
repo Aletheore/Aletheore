@@ -1813,7 +1813,7 @@ def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> No
     @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
     def aletheore_runtime_error(trace: str, commit: str = "") -> str:
-        """Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."""
+        """Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, pytest): maps frames to repo functions, with confidence."""
         from aletheore.runtime_resolve import CommitError, resolve_runtime_error
 
         try:

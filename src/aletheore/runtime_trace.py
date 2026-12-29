@@ -1,4 +1,4 @@
-"""Parse a pasted stack trace (Python, Node, Java, Go, pytest) into frames.
+"""Parse a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, pytest) into frames.
 
 Only the exception type, message and frames (file, line, function) are kept;
 everything else in the input is dropped. Frames come back outermost first and
@@ -50,6 +50,24 @@ _PHP_HEAD = re.compile(
 _PHP_NEXT = re.compile(r"^Next (?P<type>[\w\\]+): (?P<msg>.*) in (?P<file>.+?):(?P<line>\d+)\s*$")
 _PHP_FRAME = re.compile(r"^#(?P<n>\d+) (?:(?P<file>.+?)\((?P<line>\d+)\)|\[internal function\]): (?P<call>.*)$")
 _PHP_CALLEE = re.compile(r"^(?P<fn>\{closure[^}]*\}|[^(]+)\(")
+# `at App.Service.Run(String x) in /src/Service.cs:line 42`; without debug symbols .NET prints no `in ...`.
+# A `yield` method prints as `App.Service.Read()+MoveNext()`.
+_DOTNET_FRAME = re.compile(r"^\s*at (?P<fn>[^\s(\\][^(\\]*)\([^)\\]*\)(?:\+MoveNext\(\))? in (?P<file>\S.*):line (?P<line>\d+)\s*$")
+# An async method, lambda or iterator can carry the name of its state machine: `App.Service.<RunAsync>d__5.MoveNext`
+# (there `-` stands for a dot: `<-ctor>`, `<App-IJob-Run>`)
+_DOTNET_ASYNC = re.compile(r"<([\w-]+|<Main>\$|<(?:[\w-]+|<Main>\$)>[bg]__[\w|]+)>d(?:__\d+)?(?:`[^.]*)?\.MoveNext$")
+# A dotted name, or a bare one that ends in Exception; `FaultException`1[App.Fault]` is a generic one
+_DOTNET_GENERIC = r"(?:`\d+(?:\[\S{0,300}\])?)?"
+_DOTNET_CODE = r"(?: \([^()]{1,40}\))?"  # an error code: `(0x80004005)`
+_DOTNET_TYPE = rf"(?:(?:[A-Za-z_]\w*[.+])+\w+|\w*Exception){_DOTNET_GENERIC}"
+_DOTNET_MESSAGE = r"(?: ?:\s?(?P<value>.*)|$)"  # test runners print ` : `
+_DOTNET_HEAD = re.compile(rf"^\s*(?P<fatal>Unhandled [Ee]xception[.:] )?(?P<type>{_DOTNET_TYPE}){_DOTNET_CODE}{_DOTNET_MESSAGE}")
+_DOTNET_LOGGED = re.compile(  # after other text, as in `Error: System.Exception: x`
+    rf"(?<![\w.+])(?P<type>(?:(?:[A-Za-z_]\w*[.+])+\w*|\w+)Exception{_DOTNET_GENERIC}){_DOTNET_CODE}: (?P<value>.*)$"
+)
+_DOTNET_INNER = re.compile(rf" ?---> (?:\(Inner Exception #(\d+)\) )?(?={_DOTNET_TYPE}{_DOTNET_CODE}(?::| --->|$))")
+_DOTNET_UNLOCATED = re.compile(r"^\s*at [^\s(][^(]*\([^)]*\)(?:\+MoveNext\(\))?$")
+_DOTNET_INNER_END = "--- End of inner exception stack trace ---"
 _NODE_PREAMBLE = re.compile(r"^(?P<file>(?:file://)?(?:/?[A-Za-z]:)?[^\s:()][^:()]*\.(?:c|m)?[jt]sx?):(?P<line>\d+)$")
 _CARET_LINE = re.compile(r"^[\^~\s]+$")
 _PREFIXED = re.compile(r"^\s*\| ?(.*)$")  # python exception-group boxes: "  |   File ..."
@@ -59,6 +77,7 @@ _LIBRARY_MARKERS = (
     "<frozen ", "Python.framework", "/gems/", "/lib/ruby/",
 )
 _LIBRARY_PATTERNS = (re.compile(r"(^|/)lib/python\d"), re.compile(r"(^|/)usr/(local/)?lib/"), re.compile(r"^node:"))
+_LIBRARY_DOTNET_PREFIXES = ("System.", "Microsoft.")
 _LIBRARY_JAVA_PREFIXES = ("java.", "javax.", "jdk.", "sun.", "com.sun.")
 
 
@@ -84,7 +103,16 @@ def _frame_lines(text: str) -> int:
     )
 
 
-def _decode_escaped_line(line: str) -> str:
+def _is_dotnet_frame(line: str) -> bool:
+    line = line.rstrip().removesuffix("<---")
+    return len(line) <= _MAX_LINE_CHARS and line.count(":line ") == 1 and _DOTNET_FRAME.match(line) is not None
+
+
+def _dotnet_frame_lines(text: str) -> int:
+    return sum(map(_is_dotnet_frame, text.splitlines()))
+
+
+def _decode_escaped_line(line: str, frame_lines=_frame_lines) -> str:
     """One line holding a JSON-escaped trace, alone, as a quoted value, or inside a JSON log object."""
     import json
 
@@ -107,7 +135,7 @@ def _decode_escaped_line(line: str) -> str:
             with_breaks = [v for v in strings if "\n" in v]
             if with_breaks:
                 # the field that reads as a stack: most frame-shaped lines, then the longest
-                return max(with_breaks, key=lambda v: (_frame_lines(v), len(v)))
+                return max(with_breaks, key=lambda v: (frame_lines(v), len(v)))
         except ValueError:
             pass
     body = stripped[1:-1] if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"' else line
@@ -120,12 +148,12 @@ def _decode_escaped_line(line: str) -> str:
     return _ESCAPE.sub(lambda m: _ESCAPED[m.group(1)], body)  # one pass, so `\\\\n` stays a backslash and an n
 
 
-def _unescape(text: str) -> str:
+def _unescape(text: str, frame_lines=_frame_lines) -> str:
     """A trace pasted from a JSON log field has literal \\n instead of line breaks. Each real line that carries
     them is decoded on its own, so a log with real line breaks around an escaped trace still reads."""
     if "\\n" not in text:
         return text
-    return "\n".join(_decode_escaped_line(line) if "\\n" in line else line for line in text.split("\n"))
+    return "\n".join(_decode_escaped_line(line, frame_lines) if "\\n" in line else line for line in text.split("\n"))
 
 
 def _strip_log_prefix(lines: list[str]) -> list[str]:
@@ -143,6 +171,8 @@ def _is_library(file: str) -> bool:
 
 
 def _in_app(file: str, function: str | None, style: str) -> bool:
+    if style == "dotnet" and file.startswith("/_/") and (function or "").startswith(_LIBRARY_DOTNET_PREFIXES):
+        return False  # the namespace alone is no proof: apps put their own helpers in Microsoft.Extensions.*
     if style == "java":
         name = (function or "").split("/")[-1]
         return not name.startswith(_LIBRARY_JAVA_PREFIXES)
@@ -213,6 +243,118 @@ def _parse_php(lines: list[str]) -> dict | None:
     return result
 
 
+def _dotnet_header(line: str) -> tuple[int, re.Match | None]:
+    """The exception a line names. Of several before the frames the best rank wins: `Unhandled exception.` (4), a line
+    that opens with an exception (3), one that has it after other text (2), any other dotted name (1), often a logger's
+    category."""
+    whole = _DOTNET_HEAD.match(line)
+    if whole and whole["fatal"]:
+        return 4, whole
+    if whole and whole["type"].split("`")[0].endswith("Exception"):
+        return 3, whole
+    logged = _DOTNET_LOGGED.search(line) if "Exception: " in line or "): " in line else None
+    return (2, logged) if logged else (1, whole)
+
+
+def _parse_dotnet(lines: list[str]) -> dict | None:
+    """.NET's `Exception.ToString()`. An inner exception (`--->`) is printed whole, frames included, before the
+    frames of the exception that wraps it, so the exceptions still waiting for their frames are kept on a stack.
+    One without a located frame keeps its type and message: a cause thrown by the framework often has none.
+    Older versions print the first exception of an AggregateException again as `(Inner Exception #0)`: that is left out."""
+    blocks: list[dict] = []
+    waiting: list[dict] = []
+    located = False  # some exception has a frame with a location
+    started = False  # the outermost exception's own frames have begun, with a location or without
+    header_rank = 0
+    # every `--->` after a message is closed by this line; without one, the arrow is part of the message
+    closed = any(line.strip().startswith(_DOTNET_INNER_END) for line in lines[:_MAX_LINES])
+
+    def begin(type_: str, value: str | None, index: str | None = None) -> None:
+        waiting.append({"exception_type": type_, "exception_value": (value or "").strip()[:_MAX_LINE_CHARS], "frames": [],
+                        "_listed": index is not None, "_repeated": index == "0" or bool(waiting and waiting[-1]["_repeated"])})
+        blocks.append(waiting[-1])
+
+    for line in lines[:_MAX_LINES]:
+        line = line.rstrip()
+        # `<---` closes one exception in the list an AggregateException prints
+        listed_end = line.endswith("<---") and (
+            "---> (Inner Exception #" in line or line.strip() == _DOTNET_INNER_END + "<---" or bool(waiting and waiting[-1]["_listed"])
+        )
+        if listed_end:
+            line = line[:-len("<---")]
+        frame = _DOTNET_FRAME.match(line) if len(line) <= _MAX_LINE_CHARS else None
+        if frame:
+            if not waiting:
+                begin("Error", "")
+            function = _DOTNET_ASYNC.sub(lambda m: m[1].replace("-", "."), frame["fn"])
+            waiting[-1]["frames"].append({
+                "file": frame["file"], "line": int(frame["line"]), "function": function,
+                "in_app": _in_app(frame["file"], function, "dotnet"),
+            })
+            started = started or len(waiting) == 1
+            located = True
+        elif _DOTNET_UNLOCATED.match(line):
+            started = started or len(waiting) == 1
+        elif line.strip() == _DOTNET_INNER_END:
+            if len(waiting) > 1:
+                waiting.pop()
+            started = started or len(waiting) == 1
+        else:
+            first, *inner = _DOTNET_INNER.split(line)
+            if first.strip() and not closed:
+                first, inner = line, []
+            if started and len(waiting) == 1 and first.strip() and not first.lstrip().startswith(("at ", "---")):
+                if located:
+                    break  # the trace is over; the same text may hold another one
+            rank, head = _dotnet_header(first)
+            if head and len(waiting) == 1 and (started or rank > header_rank):
+                blocks.clear()
+                waiting.clear()
+                started = False
+            if head and not waiting:
+                begin(head["type"], head["value"])
+                header_rank = rank
+            for index, text in zip(inner[::2], inner[1::2]):
+                if not waiting:
+                    begin("Error", "")
+                head = _DOTNET_HEAD.match(text)
+                if head:
+                    begin(head["type"], head["value"], index)
+        if listed_end and len(waiting) > 1 and waiting[-1]["_listed"]:
+            waiting.pop()
+
+    blocks = [b for b in blocks if not b["_repeated"]]
+    if blocks and blocks[0]["exception_type"] == "Error" and not blocks[0]["frames"]:
+        blocks.pop(0)  # stood in for an outer exception the text does not name
+    if not any(b["frames"] for b in blocks):
+        return None
+    main, *causes = [
+        {"exception_type": b["exception_type"], "exception_value": b["exception_value"], "frames": b["frames"][::-1][-MAX_FRAMES:]}
+        for b in blocks
+    ]
+    return {**main, "causes": causes} if causes else main
+
+
+def _is_blazor_js_error(lines: list[str]) -> bool:
+    """Whether the JavaScript frames are the stack in the message of Blazor's JSException: that exception is named
+    before them, and a .NET frame follows with no other exception named in between."""
+    named = quoted = False
+    for line in lines[:_MAX_LINES]:
+        if len(line) > _MAX_LINE_CHARS:
+            continue  # no frame, as in the parsers
+        if not named:
+            if _NODE.match(line):
+                return False
+            named = "Microsoft.JSInterop.JSException: " in line
+        elif _is_dotnet_frame(line):
+            return quoted
+        elif _dotnet_header(line)[0] > 1:
+            return False
+        else:
+            quoted = quoted or bool(_NODE.match(line))
+    return False
+
+
 _SEPARATOR = re.compile(
     r"^\s*(?:The above exception was the direct cause of the following exception:"
     r"|During handling of the above exception, another exception occurred:)\s*$"
@@ -223,7 +365,7 @@ _CAUSE_PREFIX = re.compile(r"^\s*(?:Caused by: |\[cause\]: )(?P<rest>.*)$")
 def parse_stack_trace(text: str) -> dict | None:
     """Returns None when no frame is found, never a half-filled result.
 
-    A chained exception (Python "direct cause", Java `Caused by:`, Node `[cause]:`) is split into
+    A chained exception (Python "direct cause", Java `Caused by:`, Node `[cause]:`, .NET `--->`) is split into
     segments: `frames` and the exception fields describe the exception that was finally raised, and
     `causes` lists the earlier ones, each with its own frames.
     """
@@ -357,6 +499,16 @@ def parse_stack_trace(text: str) -> dict | None:
                     value = (exception.groupdict().get("value") or "").strip()
                     candidates.append((segment, frames_in(segment), exception["type"], value))
 
+    blazor = "Microsoft.JSInterop.JSException: " in text and all(f["_style"] == "node" for f in frames)
+    if ") in " in text and ":line " in text and (not frames or blazor):  # every .NET frame has both
+        pasted = prepared
+        if "\\n" in text:
+            # as pasted when that has whole frames: the `\\n` of a Windows path such as `C:\\src\\new` is no line break
+            pasted = _strip_log_prefix(text.splitlines())
+            if not any(map(_is_dotnet_frame, pasted)):
+                pasted = _strip_log_prefix(_unescape(text, _dotnet_frame_lines).splitlines())
+        if not frames or _is_blazor_js_error(pasted):
+            return _parse_dotnet(pasted)
     if not frames:
         return None
 

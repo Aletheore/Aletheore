@@ -320,7 +320,7 @@
     {
       "name": "aletheore_runtime_error",
       "group": "Other",
-      "description": "Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."
+      "description": "Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, pytest): maps frames to repo functions, with confidence."
     },
     {
       "name": "aletheore_scan",

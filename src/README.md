@@ -1067,8 +1067,8 @@ positional PATH and `--path` name different folders, or the path is invalid.
 
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
-Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
-repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
+Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, and pytest output) to the functions it names in
+this repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
 function and (when the trace prints it) the source line of each frame are read. A trace pasted from a log with a timestamp
 prefix on every line, or JSON-escaped on one line, is read too. A chained exception prints the exception finally raised,
 then `caused by:` and the earlier ones.

@@ -214,6 +214,8 @@ def test_huge_inputs_stay_fast():
     parse_stack_trace("  File \"/a.py\", line 1, in f\n" * 200_000 + "ValueError: x\n")
     parse_stack_trace("\n".join(["main.f(0x1?, 0x2?)", "\t/srv/app/main.go:5 +0x1"] * 100_000))
     parse_stack_trace("(" * 1_900 + "x" * 100)
+    blazor = "Microsoft.JSInterop.JSException: x\n    at " + "(0x1) " * 40_000 + "\n    at f (/a.js:1:2)\n   at A.B() in /a.cs:line 1\n"
+    assert parse_stack_trace(blazor)["frames"][0]["file"] == "/a.cs"
 
     assert time.time() - started < 10
 
@@ -429,3 +431,311 @@ def test_python_message_lines_are_not_the_exception_in_a_chained_cause():
 
     assert (parsed["exception_type"], parsed["exception_value"]) == ("RuntimeError", "bad user")
     assert [c["exception_type"] for c in parsed["causes"]] == ["pydantic_core._pydantic_core.ValidationError"]
+
+
+# ---- .NET (`Exception.ToString()`) ----
+
+DOTNET_TRACE = """System.NullReferenceException: Object reference not set
+   at App.Service.Run(String x) in /src/App/Service.cs:line 42
+   at App.Program.Main() in /src/App/Program.cs:line 7
+"""
+
+
+def _dotnet(entry):
+    return [(f["file"], f["line"], f["function"]) for f in entry["frames"]]
+
+
+def test_dotnet_stack():
+    result = parse_stack_trace(DOTNET_TRACE)
+
+    assert (result["exception_type"], result["exception_value"]) == ("System.NullReferenceException", "Object reference not set")
+    assert _dotnet(result) == [("/src/App/Program.cs", 7, "App.Program.Main"), ("/src/App/Service.cs", 42, "App.Service.Run")]
+    assert "causes" not in result
+
+
+def test_dotnet_windows_paths_with_spaces_and_parentheses():
+    frames = parse_stack_trace(
+        "System.Exception: x\r\n"
+        "   at App.Service.Run(String x, List`1 y) in C:\\src\\Service.cs:line 42\r\n"
+        "   at App.Net.Send() in C:\\src\\network\\tcp\\Net.cs:line 5\r\n"  # the \\n and \\t are not escapes
+        "   at App.Nat.Run() in C:\\src\\nat home(test)\\Nat.cs:line 6\r\n"
+        "   at App.Program.Main() in C:\\Program Files (x86)\\made in house\\Program.cs:line 7\r\n"
+    )["frames"]
+
+    assert [(f["file"], f["line"]) for f in frames] == [
+        ("C:\\Program Files (x86)\\made in house\\Program.cs", 7), ("C:\\src\\nat home(test)\\Nat.cs", 6), ("C:\\src\\network\\tcp\\Net.cs", 5),
+        ("C:\\src\\Service.cs", 42),
+    ]
+
+
+def test_dotnet_frames_without_a_location_are_skipped():
+    result = parse_stack_trace(
+        "Unhandled exception. System.FormatException: bad 'x'\n"
+        "   at System.Number.ThrowFormatException[TChar](ReadOnlySpan`1 value)\n"
+        "   at System.Int32.Parse(String s)\n"
+        "   at App.Program.Main() in /src/App/Program.cs:line 7\n"
+    )
+
+    assert (result["exception_type"], result["exception_value"]) == ("System.FormatException", "bad 'x'")
+    assert _dotnet(result) == [("/src/App/Program.cs", 7, "App.Program.Main")]
+    assert parse_stack_trace("System.Exception: x\n   at System.Int32.Parse(String s)\n") is None
+
+
+@pytest.mark.parametrize("opening", [
+    "System.InvalidOperationException: outer\n ---> App.LoadException: middle\n ---> System.FormatException: inner\n",  # .NET
+    "System.InvalidOperationException: outer ---> App.LoadException: middle ---> System.FormatException: inner\n",  # .NET Framework
+])
+def test_dotnet_inner_exceptions_are_causes_nearest_first(opening):
+    result = parse_stack_trace(
+        opening
+        + "   at App.Num.Parse(String s) in /src/App/Num.cs:line 3\n"
+        "   --- End of inner exception stack trace ---\n"
+        "   at App.Loader.Load() in /src/App/Loader.cs:line 9\n"
+        "   --- End of inner exception stack trace ---\n"
+        "   at App.Service.Run() in /src/App/Service.cs:line 42\n"
+        "--- End of stack trace from previous location ---\n"
+        "   at App.Program.Main() in /src/App/Program.cs:line 7\n"
+    )
+
+    assert (result["exception_type"], result["exception_value"]) == ("System.InvalidOperationException", "outer")
+    assert [f["line"] for f in result["frames"]] == [7, 42]
+    assert [(c["exception_type"], c["exception_value"], [f["line"] for f in c["frames"]]) for c in result["causes"]] == [
+        ("App.LoadException", "middle", [9]), ("System.FormatException", "inner", [3]),
+    ]
+
+
+def test_dotnet_aggregate_exception_lists_every_inner_exception():
+    first = "System.FormatException: one\n   at App.A.Run() in /src/App/A.cs:line 1\n"
+    result = parse_stack_trace(
+        f"System.AggregateException: One or more errors occurred. (one) (two)\n ---> {first}"
+        "   --- End of inner exception stack trace ---\n"
+        "   at App.Program.Main() in /src/App/Program.cs:line 7\n"
+        f" ---> (Inner Exception #0) {first.rstrip()}<---\n\n"  # .NET Framework repeats the first one
+        " ---> (Inner Exception #1) System.TimeoutException: two\n   at App.B.Run() in /src/App/B.cs:line 2<---\n\n"
+        f" ---> (Inner Exception #2) {first.rstrip()}<---\n"  # another failure at the same place
+    )
+
+    assert result["exception_type"] == "System.AggregateException"
+    assert _dotnet(result) == [("/src/App/Program.cs", 7, "App.Program.Main")]
+    assert [(c["exception_type"], [f["line"] for f in c["frames"]]) for c in result["causes"]] == [
+        ("System.FormatException", [1]), ("System.TimeoutException", [2]), ("System.FormatException", [1]),
+    ]
+
+
+def test_dotnet_listed_exception_that_was_never_thrown_does_not_take_the_outer_frames():
+    result = parse_stack_trace(
+        "App.OuterException: outer\n ---> System.AggregateException: two\n ---> System.FormatException: one\n"
+        "   at App.A.Run() in /src/A.cs:line 1\n   --- End of inner exception stack trace ---\n"
+        " ---> (Inner Exception #1) App.WrapException: wrap\n ---> System.TimeoutException: slow\n"
+        "   --- End of inner exception stack trace ---<---\n\n"
+        "   --- End of inner exception stack trace ---\n   at App.Program.Main() in /src/Program.cs:line 7\n"
+    )
+
+    assert (result["exception_type"], _dotnet(result)) == ("App.OuterException", [("/src/Program.cs", 7, "App.Program.Main")])
+    assert [(c["exception_type"], len(c["frames"])) for c in result["causes"]] == [
+        ("System.AggregateException", 0), ("System.FormatException", 1), ("App.WrapException", 0), ("System.TimeoutException", 0),
+    ]
+
+
+@pytest.mark.parametrize("header,etype,value", [
+    ("System.IO.FileNotFoundException: no 'C:\\new\\data.txt'", "System.IO.FileNotFoundException", "no 'C:\\new\\data.txt'"),
+    ("Unhandled Exception: App.Oops: no suffix", "App.Oops", "no suffix"),
+    ("OrderException: no namespace", "OrderException", "no namespace"),
+    ("Npgsql.PostgresException (0x80004005): 42P01: no table", "Npgsql.PostgresException", "42P01: no table"),
+    ("System.ServiceModel.FaultException`1[App.Fault]: refused", "System.ServiceModel.FaultException`1[App.Fault]", "refused"),
+    ("App.QuietException", "App.QuietException", ""),
+    ("App.BadInputException: 2 errors\nApp.Name: required\nApp.Age: too low", "App.BadInputException", "2 errors"),
+    ("System.FormatException : as a test runner prints it", "System.FormatException", "as a test runner prints it"),
+    ("[ERR] Request failed: System.Exception: boom", "System.Exception", "boom"),
+    ("System.TimeoutException: retrying\nUnhandled exception. System.Exception: boom", "System.Exception", "boom"),
+    ("[WRN] Retrying after System.TimeoutException: slow\nSystem.Exception: boom", "System.Exception", "boom"),
+    ("System.Exception: " + "x" * 3_000, "System.Exception", "x" * 2_000),
+    ("Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware: Error: unhandled\nSystem.Exception: boom", "System.Exception", "boom"),
+    # what Microsoft.Extensions.Logging prints before the exception
+    ("App.Startup: Information: ready\nfail: App.Worker[13]\n      Request failed: 500\n      System.Exception: boom", "System.Exception", "boom"),
+])
+def test_dotnet_exception_headers(header, etype, value):
+    result = parse_stack_trace(header + "\n   at App.Service.Run() in /src/App/Service.cs:line 42\n")
+
+    assert (result["exception_type"], result["exception_value"]) == (etype, value)
+
+
+@pytest.mark.parametrize("printed,function", [
+    ("App.Service.<RunAsync>d__5`1.MoveNext", "App.Service.RunAsync"),
+    ("App.Service.<>c.<<RunAsync>b__0_0>d.MoveNext", "App.Service.<>c.<RunAsync>b__0_0"),
+    ("App.Service.<>c.<<-ctor>b__0_0>d.MoveNext", "App.Service.<>c.<.ctor>b__0_0"),
+    ("App.Service.<App-IJob-RunAsync>d__5.MoveNext", "App.Service.App.IJob.RunAsync"),
+    ("Program.<<Main>$>d__0.MoveNext", "Program.<Main>$"),
+    ("Program.<<<Main>$>g__Load|0_0>d.MoveNext", "Program.<<Main>$>g__Load|0_0"),
+    ("App.Service.Read()+MoveNext", "App.Service.Read"),
+    ("App.Cursor.MoveNext", "App.Cursor.MoveNext"),
+])
+def test_dotnet_async_state_machine_is_named_after_its_method(printed, function):
+    result = parse_stack_trace(f"System.Exception: x\n   at {printed}() in /src/App/Service.cs:line 42\n")
+
+    assert result["frames"][0]["function"] == function
+
+
+def test_dotnet_framework_code_is_not_app_code():
+    result = parse_stack_trace(
+        "System.Exception: x\n   at App.Service.Run() in /src/App/Service.cs:line 42\n"
+        "   at Microsoft.AspNetCore.Routing.EndpointMiddleware.Invoke(HttpContext c) in /_/src/Http/EndpointMiddleware.cs:line 5\n"
+        "   at Microsoft.Extensions.DependencyInjection.AppExtensions.AddApp(IServiceCollection s) in /src/App/AppExtensions.cs:line 9\n"
+    )
+
+    assert [f["in_app"] for f in result["frames"]] == [True, False, True]
+
+
+@pytest.mark.parametrize("second", ["System.TimeoutException", "App.Oops"])
+def test_dotnet_reads_the_first_of_two_traces(second):
+    other = DOTNET_TRACE.replace("System.NullReferenceException", second).replace("line 42", "line 99")
+
+    assert parse_stack_trace(DOTNET_TRACE + other) == parse_stack_trace(DOTNET_TRACE)
+
+
+def test_dotnet_trace_without_locations_does_not_lend_its_exception_to_the_next_one():
+    handled = "System.FormatException: bad\n   at System.Int32.Parse(String s)\n"
+
+    assert parse_stack_trace(handled + DOTNET_TRACE) == parse_stack_trace(DOTNET_TRACE)
+
+
+@pytest.mark.parametrize("inner_at,outer_at", [("in /src/App/Service.cs:line 42", ""), ("", "in /src/App/Service.cs:line 42")])
+def test_dotnet_exception_without_a_located_frame_keeps_its_type(inner_at, outer_at):
+    result = parse_stack_trace(
+        f"App.LoadException: outer\n ---> System.FormatException: inner\n{'   at App.A.Run() ' + inner_at}".rstrip()
+        + f"\n   --- End of inner exception stack trace ---\n{'   at App.B.Run() ' + outer_at}".rstrip()
+    )
+
+    assert (result["exception_type"], result["exception_value"]) == ("App.LoadException", "outer")
+    [cause] = result["causes"]
+    assert (cause["exception_type"], cause["exception_value"]) == ("System.FormatException", "inner")
+    assert [len(result["frames"]), len(cause["frames"])] == ([0, 1] if inner_at else [1, 0])
+
+
+def test_dotnet_test_output_with_two_failed_asserts_is_not_merged():
+    failed = "  Error Message:\n   Assert.Equal() Failure\n  Stack Trace:\n     at App.T.{0}() in /src/T.cs:line {1}\n  Failed App.T.Next [1 ms]\n"
+
+    assert _dotnet(parse_stack_trace(failed.format("A", 4) + failed.format("B", 9))) == [("/src/T.cs", 4, "App.T.A")]
+
+
+def test_dotnet_exception_that_was_never_thrown_does_not_take_the_next_ones_frames():
+    logged = "App.LoadException: outer\n ---> System.FormatException: inner\n   at App.A.Run() in /src/A.cs:line 1\n   --- End of inner exception stack trace ---\n"
+    result = parse_stack_trace(logged + DOTNET_TRACE)
+
+    assert (result["exception_type"], result["frames"]) == ("App.LoadException", [])
+    assert _dotnet(result["causes"][0]) == [("/src/A.cs", 1, "App.A.Run")]
+
+
+def test_dotnet_framework_inner_exception_without_a_message_is_a_cause():
+    result = parse_stack_trace(
+        "System.Exception: outer ---> App.EmptyException ---> System.Exception: inner\n   at App.A.Run() in /src/A.cs:line 1\n"
+        "   --- End of inner exception stack trace ---\n   at App.B.Run() in /src/B.cs:line 2\n"
+        "   --- End of inner exception stack trace ---\n   at App.C.Run() in /src/C.cs:line 3\n"
+    )
+
+    assert _dotnet(result) == [("/src/C.cs", 3, "App.C.Run")]
+    assert [(c["exception_type"], [f["line"] for f in c["frames"]]) for c in result["causes"]] == [
+        ("App.EmptyException", [2]), ("System.Exception", [1]),
+    ]
+
+
+@pytest.mark.parametrize("message", ["foo ---> App.SampleException (x ---> App.OtherException: bad): tail", "see <---", "a ---> b: c", "Previous error ---> System.TimeoutException: stale"])
+def test_dotnet_message_with_arrows_does_not_break_the_reader(message):
+    result = parse_stack_trace(f"System.Exception: {message}\n   at App.A.Run() in /src/A.cs:line 1\n")
+
+    assert (result["exception_type"], result["exception_value"]) == ("System.Exception", message)
+    assert _dotnet(result) == [("/src/A.cs", 1, "App.A.Run")]
+    assert "causes" not in result
+
+
+def test_dotnet_listed_exception_with_a_windows_path_is_kept():
+    result = parse_stack_trace(
+        "System.AggregateException: two\n ---> System.Exception: one\n   --- End of inner exception stack trace ---\n"
+        " ---> (Inner Exception #1) System.Exception: two\n   at App.A.Run() in C:\\src\\network\\A.cs:line 4<---\n"
+    )
+
+    assert _dotnet(result["causes"][-1]) == [("C:\\src\\network\\A.cs", 4, "App.A.Run")]
+
+
+def test_dotnet_message_that_mentions_the_first_inner_exception_is_not_a_repeat():
+    result = parse_stack_trace(
+        "System.Exception: outer\n ---> System.Exception: see (Inner Exception #0)\n   at App.A.Run() in /src/A.cs:line 1\n"
+        "   --- End of inner exception stack trace ---\n   at App.B.Run() in /src/B.cs:line 2\n"
+    )
+
+    assert [_dotnet(c) for c in result["causes"]] == [[("/src/A.cs", 1, "App.A.Run")]]
+
+
+def test_node_trace_before_a_dotnet_trace_is_still_read():
+    node = "App.ValidationException: bad\n    at check (/srv/app/check.js:3:5)\n"
+
+    assert parse_stack_trace(node + DOTNET_TRACE) == parse_stack_trace(node)
+    assert parse_stack_trace(node + "Request failed: " + DOTNET_TRACE) == parse_stack_trace(node)
+    assert parse_stack_trace(json.dumps({"stack": node, "downstream": DOTNET_TRACE})) == parse_stack_trace(node)
+
+
+def test_escaped_python_trace_whose_message_ends_like_a_dotnet_frame_is_still_read():
+    text = PYTHON_TRACE.replace("division by zero", "Invalid setting (empty) in config:line 42").strip()
+
+    assert parse_stack_trace(json.dumps(text)[1:-1]) == parse_stack_trace(text)
+
+
+def test_dotnet_frame_with_an_absurd_line_number_is_skipped():
+    assert parse_stack_trace("System.Exception: x\n   at A.B() in /a.cs:line " + "9" * 4_500 + "\n") is None
+
+
+def test_python_trace_that_quotes_a_dotnet_trace_is_still_read():
+    trace = PYTHON_TRACE.replace("ZeroDivisionError: division by zero", "RuntimeError: worker failed: " + DOTNET_TRACE * 2)
+
+    assert parse_stack_trace(trace)["frames"] == parse_stack_trace(PYTHON_TRACE)["frames"]
+    blazor = "Microsoft.JSInterop.JSException: x is undefined\n" + PYTHON_TRACE + "   at A.B() in /src/A.cs:line 1\n"
+    assert parse_stack_trace(blazor)["frames"] == parse_stack_trace(PYTHON_TRACE)["frames"]
+    prefixed = "\n".join("2026-12-11T10:00:01Z app[web.1]: " + line for line in PYTHON_TRACE.splitlines())
+    pytest_trace = "    # add up every line\n" * 20 + "    assert total() == 3\nE   AssertionError: no\n\ntests/test_api.py:9: AssertionError\n"
+    for stack in (prefixed, pytest_trace):
+        assert parse_stack_trace(json.dumps({"stack": stack, "downstream": DOTNET_TRACE}))["frames"] == parse_stack_trace(stack)["frames"]
+
+
+def test_dotnet_message_that_quotes_a_javascript_stack_does_not_hide_the_dotnet_frames():
+    result = parse_stack_trace(
+        "Microsoft.JSInterop.JSException: x is undefined\nTypeError: x is undefined\n    at http://localhost:5000/app.js:1:497\n    at run (http://localhost:5000/app.js:1:9)\n"
+        "   at App.Index.Run() in C:\\src\\network\\Index.razor.cs:line 12\n"
+    )
+
+    assert result["exception_type"] == "Microsoft.JSInterop.JSException"
+    assert _dotnet(result) == [("C:\\src\\network\\Index.razor.cs", 12, "App.Index.Run")]
+
+
+def test_dotnet_trace_survives_log_prefixes_and_a_json_log_object():
+    expected = parse_stack_trace(DOTNET_TRACE)
+    prefixed = "\n".join("2026-12-11T10:00:01Z app[web.1]: " + line for line in DOTNET_TRACE.splitlines())
+    windows = prefixed.replace("/src/App/Service.cs", "C:\\src\\network\\Service.cs")
+
+    assert parse_stack_trace(prefixed) == expected
+    assert parse_stack_trace(windows)["frames"][-1]["file"] == "C:\\src\\network\\Service.cs"
+    assert parse_stack_trace(json.dumps(DOTNET_TRACE)) == expected
+    assert parse_stack_trace(json.dumps({"message": "a long explanation\n" * 40, "exception": DOTNET_TRACE})) == expected
+
+
+def test_dotnet_fuzz_never_raises_and_never_returns_a_trace_without_frames():
+    rng = random.Random(7)
+    pieces = ["System.Exception", "App.Oops: x", ": msg", " ---> ", "(Inner Exception #0) ", "(Inner Exception #1) ", "<---", " (0x8)",
+              "`1[A]", "   at A.B() in /a.cs:line 1", "   at A.B()", "   --- End of inner exception stack trace ---", "\\n"]
+    for _ in range(3_000):
+        result = parse_stack_trace("".join(rng.choice(pieces) + rng.choice(["", "\n"]) for _ in range(rng.randint(1, 16))))
+        assert result is None or (result["exception_type"] and any(e["frames"] for e in (result, *result.get("causes", []))))
+
+
+def test_dotnet_huge_inputs_stay_fast():
+    started = time.time()
+    parse_stack_trace("   at A.B(String x) in /a.cs:line 1\n" * 10_000)
+    parse_stack_trace("A.B: x\n" + " ---> A.C: y\n   at A.B() in /a.cs:line 1\n" * 5_000)
+    for filler in (" ", "A.", "a", " ---> ", ":line 1", "at a() in ", "Exception"):
+        parse_stack_trace(((filler * 2_000)[:1_990] + "!\n") * 200)
+    causes = "".join(f" ---> (Inner Exception #{i}) A.B: x<---\n" for i in range(1, 15_000))
+    parse_stack_trace(f"A.B: x\n   at A.B() in /a.cs:line 1\n{causes}")
+    parse_stack_trace(f"A.B: x\n{causes}" + "text\n" * 15_000 + "   at A.B() in /a.cs:line 1\n")
+    for filler in (" ---> App.Exception (", "App.Exception (", "A.Exception`1["):
+        parse_stack_trace(filler * 20_000)
+
+    assert time.time() - started < 10
