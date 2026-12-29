@@ -50,8 +50,9 @@ _PATTERNS = {
         ("call", rf'''os\.(?:getenv|environ\.get)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "javascript": [
-        ("member_expression", rf'''process\.env\.({_ENV})$''', "environment"),
-        ("subscript_expression", rf'''process\.env\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
+        ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
+        ("subscript_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
+        ("call_expression", rf'''Deno\s*\.\s*env\s*\.\s*get\s*\(\s*(?="{_ENV}"|'{_ENV}')['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "go": [
         ("call_expression", rf'''os\.(?:Getenv|LookupEnv)\(\s*"({_ENV})"\s*\)''', "environment"),
@@ -99,13 +100,34 @@ def _symbol(node, source):
     return None
 
 
+# Nodes that can sit between a name and the assignment it is the target of.
+_TARGET_WRAPPERS = {"parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression",
+                    "type_assertion", "array_pattern", "object_pattern", "rest_pattern"}
+_TARGET_FIELDS = {"pair_pattern": "value", "assignment_pattern": "left"}
+
+
 def _is_write(node):
-    parent = node.parent
+    origin, parent = node, node.parent
+    while parent is not None:
+        field = _TARGET_FIELDS.get(parent.type)
+        if field:
+            target = parent.child_by_field_name(field)
+            if target is None or target.id != node.id:
+                return False
+        elif parent.type not in _TARGET_WRAPPERS:
+            break
+        node, parent = parent, parent.parent
     if parent is None:
         return False
     if parent.type in {"update_expression", "delete_statement"}:
         return True
-    if parent.type in {"assignment", "assignment_expression", "augmented_assignment", "augmented_assignment_expression"}:
+    if parent.type == "unary_expression":
+        # delete removes a property; a call inside its operand still runs.
+        operator = parent.child_by_field_name("operator")
+        return bool(operator and operator.type == "delete"
+                    and origin.type in {"member_expression", "subscript_expression"})
+    if parent.type in {"assignment", "assignment_expression", "augmented_assignment", "augmented_assignment_expression",
+                       "for_in_statement"}:
         left = parent.child_by_field_name("left")
         return bool(left and left.start_byte <= node.start_byte and left.end_byte >= node.end_byte)
     return False
