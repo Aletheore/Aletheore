@@ -150,3 +150,12 @@ def test_frontmatter_handles_utf8_bom_and_crlf(tmp_path):
 
     title, desc, body = _custom_frontmatter("\ufeff---\r\ntitle: My Skill\r\ndescription: Helps\r\n---\r\nBody\r\n")
     assert (title, desc, body) == ("My Skill", "Helps", "Body\n")
+
+
+def test_load_exemptions_handles_malformed_shapes(tmp_path):
+    from aletheore.skill_vetting import EXEMPTIONS_FILE, load_exemptions
+
+    path = tmp_path / EXEMPTIONS_FILE
+    for payload in ("[]", '{"exemptions": []}', '{"exemptions": {"cat/skill": "bad"}}'):
+        path.write_text(payload, encoding="utf-8")
+        assert load_exemptions(tmp_path) == {}
