@@ -191,9 +191,10 @@ _ASTERISK_WILDCARD_FRAMEWORKS = {
     "compojure", "reitit", "pedestal", "lapis", "lor", "dream", "plug", "phoenix",
 }
 # Only these labels consume a name after '*'. Anonymous globs must retain
-# literal suffixes: Spring's /files/*archive is probed as /files/1archive.
+# literal suffixes: Spring's /files/*archive is probed as /files/1archive,
+# Express's /files/*archive must also match Express 4's anonymous wildcard, and
+# NestJS's ab*cd requires the literal cd suffix.
 _NAMED_ASTERISK_WILDCARD_FRAMEWORKS = {
-    "express", "nestjs", "sails", "routing-controllers",
     "gin", "httprouter", "rails", "pyramid", "jooby",
     "axum", "loco", "tide", "poem", "iron", "kemal", "mojolicious", "kelp",
     "reitit", "pedestal", "plug", "phoenix",
@@ -239,10 +240,14 @@ def _substitute_path_params(
     reported as unhealthy.
 
     The framework decides whether asterisks introduce named captures, anonymous
-    globs, whole-segment wildcards, or literal text. Other parameters keep their
-    existing substitution behavior even when framework metadata is unavailable.
+    globs, whole-segment wildcards, or literal text. Vert.x only treats a trailing
+    asterisk as a wildcard; Servlet only treats a trailing '/*' or leading '*.' as
+    wildcards. Other parameters keep their existing substitution behavior even
+    when framework metadata is unavailable.
     """
     pattern = _PATH_PARAM_PATTERN
+    terminal_star = False
+    extension_wildcard = False
     if framework in _NAMED_ASTERISK_WILDCARD_FRAMEWORKS:
         pattern = _NAMED_WILDCARD_PATH_PARAM_PATTERN
     elif framework == "ktor":
@@ -251,6 +256,22 @@ def _substitute_path_params(
         pattern = _SEGMENT_CATCHALL_PATH_PARAM_PATTERN
     elif framework == "dream":
         pattern = _TAIL_CATCHALL_PATH_PARAM_PATTERN
+    elif framework == "vertx":
+        # Vert.x only enables prefix wildcard matching when the path ends in '*';
+        # any earlier asterisks are literal path characters.
+        terminal_star = path.endswith("*")
+        if terminal_star:
+            path = path[:-1]
+    elif framework == "servlet":
+        # Servlet mappings only treat terminal /* path mappings and leading *.
+        # extension mappings as wildcards; other asterisks are literal.
+        if path.startswith("*."):
+            path = "1" + path[1:]
+            extension_wildcard = True
+        else:
+            terminal_star = path.endswith("/*")
+            if terminal_star:
+                path = path[:-1]
     elif framework in _ASTERISK_WILDCARD_FRAMEWORKS:
         pattern = _ANONYMOUS_WILDCARD_PATH_PARAM_PATTERN
     pieces: list[str] = []
@@ -264,8 +285,10 @@ def _substitute_path_params(
                 cursor = _skip_balanced_group(path, cursor)
             if path[cursor:cursor + 1] in ("?", "+", "*"):
                 cursor += 1
-    had_params = bool(pieces)
+    had_params = bool(pieces) or terminal_star or extension_wildcard
     pieces.append(path[cursor:])
+    if terminal_star:
+        pieces.append("1")
     return "".join(pieces), had_params
 
 

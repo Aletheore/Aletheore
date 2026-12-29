@@ -119,8 +119,14 @@ def test_run_healthcheck_substitutes_path_params_and_notes_it():
     )
 
 
-@pytest.mark.parametrize("path", ["/files/*", "/files/**", "/files/*path"])
-def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path):
+@pytest.mark.parametrize("path,expected", [
+    ("/files/*", "/files/1"),
+    ("/files/**", "/files/1"),
+    ("/files/*path", "/files/1path"),
+    ("/files/*archive", "/files/1archive"),
+    ("/ab*cd", "/ab1cd"),
+])
+def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path, expected):
     endpoints = [
         {
             "method": "GET",
@@ -140,7 +146,7 @@ def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path):
         result = run_healthcheck(endpoints, "http://localhost:5000")
 
     called_url = mock_urlopen.call_args[0][0].full_url
-    assert called_url == "http://localhost:5000/files/1"
+    assert called_url == "http://localhost:5000" + expected
     assert result["results"][0]["status_code"] == 404
     assert result["results"][0]["note"] == (
         "path contains parameters, tested with placeholder value(s)"
@@ -198,7 +204,7 @@ def test_run_healthcheck_substitutes_wildcard_routes_and_notes_it(path):
 ])
 def test_run_healthcheck_substitutes_supported_framework_wildcards(framework, path):
     endpoint = {"method": "GET", "path": path, "framework": framework}
-    expected = "/users/1/files/1" if framework == "express" else "/files/1"
+    expected = "/users/1/files/1path" if framework == "express" else "/files/1"
 
     with patch(
         "aletheore.healthcheck._NO_REDIRECT_OPENER.open", return_value=_mock_response(200)
@@ -363,12 +369,36 @@ def test_substitute_path_params_preserves_dream_literal_stars(path, expected, ha
         "routes.js",
         'const express = require("express");\nconst app = express();\n'
         'app.get("/files/*path", files);\n',
-        "express", "/files/*path", "/files/1",
+        "express", "/files/*path", "/files/1path",
     ),
     (
         "routes.js",
         'module.exports = (app) => { app.get("/files/*path", files); };\n',
-        "express", "/files/*path", "/files/1",
+        "express", "/files/*path", "/files/1path",
+    ),
+    (
+        "routes.js",
+        'const express = require("express");\nconst app = express();\n'
+        'app.get("/files/*archive", files);\n',
+        "express", "/files/*archive", "/files/1archive",
+    ),
+    (
+        "routes.js",
+        'const express = require("express");\nconst app = express();\n'
+        'app.get("/ab*cd", files);\n',
+        "express", "/ab*cd", "/ab1cd",
+    ),
+    (
+        "routes.js",
+        "const Router = require('@koa/router');\nconst router = new Router();\n"
+        'router.get("/files/*path", files);\n',
+        "express", "/files/*path", "/files/1path",
+    ),
+    (
+        "app.ts",
+        'import { Hono } from "hono";\nconst app = new Hono();\n'
+        'app.get("/files/*", files);\n',
+        "express", "/files/*", "/files/1",
     ),
     (
         "routes.go",
@@ -432,11 +462,116 @@ def test_substitute_path_params_drops_express_regex_suffixes():
         (r"/users/:id(\(\d+\))", "/users/1"),
         ("/users/<int:id>", "/users/1"),
         ("/users/{id}", "/users/1"),
-        ("/users/:id/files/*path", "/users/1/files/1"),
+        ("/users/:id/files/*path", "/users/1/files/1path"),
         ("/health", "/health"),
     ]
     for path, expected in cases:
         assert _substitute_path_params(path, framework="express")[0] == expected, path
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("/files/*archive", "/files/1archive"),
+    ("/ab*cd", "/ab1cd"),
+    ("/users/:id/files/*archive", "/users/1/files/1archive"),
+])
+def test_substitute_path_params_preserves_express_wildcard_suffixes(path, expected):
+    assert _substitute_path_params(path, framework="express") == (expected, True)
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("/ab*cd", "/ab1cd"),
+    ("/files/*", "/files/1"),
+    ("/files/*path", "/files/1path"),
+    ("/ab{*splat}cd", "/ab1cd"),
+    ("/files/{*splat}", "/files/1"),
+])
+def test_substitute_path_params_preserves_nestjs_wildcard_suffixes(path, expected):
+    assert _substitute_path_params(path, framework="nestjs") == (expected, True)
+
+
+@pytest.mark.parametrize("framework", ["sails", "routing-controllers"])
+@pytest.mark.parametrize("path,expected", [
+    ("/files/*", "/files/1"),
+    ("/files/*archive", "/files/1archive"),
+    ("/files/*path", "/files/1path"),
+    ("/ab*cd", "/ab1cd"),
+])
+def test_substitute_path_params_preserves_sails_and_routing_controllers_wildcard_suffixes(
+    framework, path, expected
+):
+    assert _substitute_path_params(path, framework=framework) == (expected, True)
+
+
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*archive", "/files/*archive", False),
+    ("/files/*", "/files/1", True),
+    ("/files/archive*", "/files/archive1", True),
+    ("/files/*archive/*", "/files/*archive/1", True),
+    ("/users/:id/files/*", "/users/1/files/1", True),
+])
+def test_substitute_path_params_preserves_vertx_internal_asterisks(path, expected, had_params):
+    assert _substitute_path_params(path, framework="vertx") == (expected, had_params)
+
+
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*archive", "/files/*archive", False),
+    ("/files/*", "/files/1", True),
+    ("/files/archive*", "/files/archive1", True),
+    ("/files/*archive/*", "/files/*archive/1", True),
+    ("/users/:id/files/*", "/users/1/files/1", True),
+])
+def test_run_healthcheck_notes_only_vertx_substitutions(path, expected, had_params):
+    endpoint = {"method": "GET", "path": path, "framework": "vertx"}
+    expected_url = "http://localhost:5000" + expected
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", return_value=_mock_response(200)
+    ) as mock_urlopen:
+        result = run_healthcheck([endpoint], "http://localhost:5000")
+
+    assert mock_urlopen.call_args[0][0].full_url == expected_url
+    entry = result["results"][0]
+    assert entry["healthy"] is True
+    assert entry["note"] == (
+        "path contains parameters, tested with placeholder value(s)" if had_params else None
+    )
+
+
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*", "/files/1", True),
+    ("/files/*archive", "/files/*archive", False),
+    ("/files/archive*", "/files/archive*", False),
+    ("/files/**", "/files/**", False),
+    ("*.jsp", "1.jsp", True),
+    ("/files/*archive/*", "/files/*archive/1", True),
+])
+def test_substitute_path_params_preserves_servlet_literal_asterisks(path, expected, had_params):
+    assert _substitute_path_params(path, framework="servlet") == (expected, had_params)
+
+
+@pytest.mark.parametrize("path,expected,had_params", [
+    ("/files/*", "/files/1", True),
+    ("/files/*archive", "/files/*archive", False),
+    ("/files/archive*", "/files/archive*", False),
+    ("/files/**", "/files/**", False),
+    ("*.jsp", "/1.jsp", True),
+    ("/files/*archive/*", "/files/*archive/1", True),
+])
+def test_run_healthcheck_notes_only_servlet_substitutions(path, expected, had_params):
+    endpoint = {"method": "GET", "path": path, "framework": "servlet"}
+    expected_url = "http://localhost:5000" + expected
+
+    with patch(
+        "aletheore.healthcheck._NO_REDIRECT_OPENER.open", return_value=_mock_response(200)
+    ) as mock_urlopen:
+        result = run_healthcheck([endpoint], "http://localhost:5000")
+
+    assert mock_urlopen.call_args[0][0].full_url == expected_url
+    entry = result["results"][0]
+    assert entry["healthy"] is True
+    assert entry["note"] == (
+        "path contains parameters, tested with placeholder value(s)" if had_params else None
+    )
 
 
 def test_substitute_path_params_reports_whether_a_parameter_was_replaced():
