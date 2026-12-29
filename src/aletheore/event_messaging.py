@@ -18,23 +18,234 @@ from aletheore.scanner.detect import _iter_source_files
 _MAX_BYTES = 2 * 1024 * 1024
 _MAX_SITES = 50_000
 _MAX_LINKS = 20_000
-_CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation"}
+_CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation", "new_expression"}
 _BROKER_MARKERS = {
     "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib"),
-    "redis": (b"redis",), "nats": (b"nats",),
+    "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",),
 }
 _BROKER_METHODS = {
     "kafka": {"producer": {"send", "sendmessage", "writemessages", "produce", "produceasync"}, "consumer": {"subscribe", "subscribetopics", "readmessage", "receivemessage", "consume"}},
     "rabbitmq": {"producer": {"basic_publish", "basicpublish", "publish", "publishwithcontext", "send_to_queue", "sendtoqueue"}, "consumer": {"basic_consume", "basicconsume", "consume"}},
     "redis": {"producer": {"publish"}, "consumer": {"subscribe", "psubscribe"}},
     "nats": {"producer": {"publish", "publish_async", "request"}, "consumer": {"subscribe", "queue_subscribe", "queuesubscribe", "chansubscribe"}},
+    "bullmq": {"producer": {"queue"}, "consumer": {"worker"}},
 }
 _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?KafkaListener\s*\(([^)]*)\)", re.S)
 
 
+_JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
+_JS_VAR_SCOPES = _JS_FUNCTIONS | {"program", "class_static_block"}
+_JS_SCOPES = _JS_VAR_SCOPES | {"statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement", "class", "class_declaration"}
+
+
+def _bullmq_unwrap(node, *, type_wrappers=False):
+    while node is not None and (node.type == "parenthesized_expression" or type_wrappers and node.type in {"as_expression", "non_null_expression"}):
+        children = [child for child in node.named_children if child.type != "comment"]
+        if node.type == "as_expression":
+            children = children[:1]
+        if len(children) != 1:
+            return None
+        node = children[0]
+    return node
+
+
+def _bullmq_constructor_key(node, source):
+    node = _bullmq_unwrap(node)
+    if node is None:
+        return None
+    if node.type in {"identifier", "type_identifier", "shorthand_property_identifier_pattern"}:
+        return (_text(node, source),)
+    if node.type in {"member_expression", "subscript_expression"}:
+        obj = _bullmq_unwrap(node.child_by_field_name("object"))
+        prop = node.child_by_field_name("property" if node.type == "member_expression" else "index")
+        name = _text(prop, source) if node.type == "member_expression" else _literal(prop, source)
+        if obj is not None and obj.type == "identifier" and name in {"Queue", "Worker"}:
+            return (_text(obj, source), name)
+    return None
+
+
+def _bullmq_pattern_keys(pattern, source):
+    stack = [pattern]
+    while stack:
+        pattern = stack.pop()
+        if pattern is None:
+            continue
+        if (key := _bullmq_constructor_key(pattern, source)) is not None:
+            yield key
+        elif pattern.type == "pair_pattern":
+            stack.append(pattern.child_by_field_name("value"))
+        elif pattern.type in {"assignment_pattern", "object_assignment_pattern"}:
+            stack.append(pattern.child_by_field_name("left"))
+        elif pattern.type in {"required_parameter", "optional_parameter"}:
+            stack.append(pattern.child_by_field_name("pattern"))
+        elif pattern.type in {"formal_parameters", "object_pattern", "array_pattern", "rest_pattern"}:
+            stack.extend(reversed(pattern.named_children))
+
+
+def _bullmq_binding(node, key, bindings):
+    """Return the nearest owner of a name; member writes share that owner."""
+    while node is not None:
+        local = bindings.get(node.id, {})
+        if (key[0],) in local:
+            return local
+        node = node.parent
+    return {}
+
+
+def _bullmq_local_bindings(root, source):
+    """Index direct bindings and all their writes, without execution-path analysis.
+
+    Values are initializer/import nodes, or None for an unknown write. An empty
+    set declares an uninitialized local; only identical literal writes resolve.
+    Queue/Worker member writes are checked only on verified namespace imports.
+    """
+    bindings = defaultdict(dict)
+    assignments = []
+
+    def scope(node, function_only=False):
+        parent = node.parent
+        kinds = _JS_VAR_SCOPES if function_only else _JS_SCOPES
+        while parent is not None and parent.type not in kinds:
+            parent = parent.parent
+        # Body var declarations are invisible to parameter initializers.
+        if function_only and parent is not None and parent.type in _JS_FUNCTIONS:
+            return parent.child_by_field_name("body")
+        return parent
+
+    def bind(owner, pattern, values=(None,), assignment=False):
+        if owner is None:
+            return
+        for key in _bullmq_pattern_keys(pattern, source):
+            local = (_bullmq_binding(owner, key, bindings) or bindings[root.id]) if assignment else bindings[owner.id]
+            local.setdefault(key, set()).update(values)
+
+    for node in _walk_nodes(root):
+        name = node.child_by_field_name("name")
+        if node.type == "variable_declarator":
+            is_var = node.parent.type == "variable_declaration"
+            owner = scope(node, function_only=is_var)
+            value = node.child_by_field_name("value")
+            values = (value,) if value is not None else ()
+            unwrapped = _bullmq_unwrap(value, type_wrappers=True)
+            # Destructuring a string does not bind that string to every name.
+            if name is not None and name.type != "identifier" and value is not None and (unwrapped is None or unwrapped.type != "call_expression"):
+                values = (None,)
+            if is_var:
+                bind(owner, name, ())
+                # A redeclared parameter retains its unknown origin in the body.
+                if owner is not None and owner.parent is not None and owner.parent.type in _JS_FUNCTIONS:
+                    for key in _bullmq_pattern_keys(name, source):
+                        bindings[owner.id][key].update(bindings.get(owner.parent.id, {}).get(key, ()))
+                # Hoist the declaration, but resolve its initializer as a write.
+                if values:
+                    assignments.append((node, name, values[0]))
+            else:
+                bind(owner, name, values)
+        elif node.type in _JS_FUNCTIONS:
+            bind(node, node.child_by_field_name("parameters"))
+            bind(node, node.child_by_field_name("parameter"))
+            bind(scope(node) if node.type.endswith("declaration") else node, name)
+        elif node.type in {"class", "class_declaration"}:
+            bind(scope(node) if node.type == "class_declaration" else node, name)
+        elif node.type == "catch_clause":
+            bind(node, node.child_by_field_name("parameter"))
+        elif node.type == "for_in_statement":
+            kind = node.child_by_field_name("kind")
+            if kind is None:
+                assignments.append((node, node.child_by_field_name("left"), None))
+            else:
+                bind(scope(node, function_only=True) if kind.type == "var" else node, node.child_by_field_name("left"))
+        elif node.type in {"assignment_expression", "augmented_assignment_expression", "update_expression"}:
+            target = node.child_by_field_name("argument" if node.type == "update_expression" else "left")
+            value = node.child_by_field_name("right") if node.type == "assignment_expression" and _bullmq_constructor_key(target, source) is not None else None
+            assignments.append((node, target, value))
+        elif node.type == "import_statement" and not any(child.type == "type" for child in node.children):
+            clause = next((child for child in node.named_children if child.type in {"import_clause", "import_require_clause"}), None)
+            if clause is not None:
+                for part in clause.named_children:
+                    if part.type == "identifier":
+                        bind(root, part, (node,))
+                    elif part.type == "namespace_import":
+                        for child in part.named_children:
+                            bind(root, child, (node,))
+                    elif part.type == "named_imports":
+                        for spec in part.named_children:
+                            if spec.type != "import_specifier" or any(child.type == "type" for child in spec.children):
+                                continue
+                            alias = spec.child_by_field_name("alias")
+                            bind(root, alias if alias is not None else spec.child_by_field_name("name"), (node,))
+    # Declarations must be indexed before writes so shadowed locals stay local.
+    for node, target, value in assignments:
+        bind(node, target, (value,), assignment=True)
+    return bindings
+
+
+def _bullmq_constructors(root, source, bindings):
+    """Index direct imports by their initializer identity, never just their name."""
+    constructors = defaultdict(dict)
+
+    def bind(local, exported, origin):
+        if local is None or local.type not in {"identifier", "shorthand_property_identifier_pattern"}:
+            return
+        name = _text(local, source)
+        if exported == "*":
+            for operation in ("Queue", "Worker"):
+                constructors[(name, operation)][origin.id] = operation
+        elif exported in {"Queue", "Worker"}:
+            constructors[(name,)][origin.id] = exported
+
+    for node in _walk_nodes(root):
+        if node.type == "import_statement":
+            clause = next((child for child in node.named_children if child.type in {"import_clause", "import_require_clause"}), None)
+            if clause is None:
+                continue
+            module = clause if clause.type == "import_require_clause" else node
+            if _literal(module.child_by_field_name("source"), source) != "bullmq" or any(child.type == "type" for child in node.children):
+                continue
+            if clause.type == "import_require_clause":
+                bind(next((child for child in clause.named_children if child.type == "identifier"), None), "*", node)
+            for part in clause.named_children:
+                if part.type == "namespace_import":
+                    bind(next((child for child in part.named_children if child.type == "identifier"), None), "*", node)
+                elif part.type == "named_imports":
+                    for spec in part.named_children:
+                        if spec.type != "import_specifier" or any(child.type == "type" for child in spec.children):
+                            continue
+                        name = spec.child_by_field_name("name")
+                        alias = spec.child_by_field_name("alias")
+                        bind(alias if alias is not None else name, _text(name, source), node)
+        elif node.type == "variable_declarator":
+            value = node.child_by_field_name("value")
+            unwrapped = _bullmq_unwrap(value, type_wrappers=True)
+            required = _bullmq_unwrap(unwrapped.child_by_field_name("object"), type_wrappers=True) if unwrapped is not None and unwrapped.type == "member_expression" else unwrapped
+            exported = _text(unwrapped.child_by_field_name("property"), source) if unwrapped is not None and unwrapped.type == "member_expression" else "*"
+            if required is None or required.type != "call_expression" or _text(required.child_by_field_name("function"), source) != "require":
+                continue
+            if _bullmq_binding(node, ("require",), bindings):
+                continue
+            args = required.child_by_field_name("arguments")
+            args = [arg for arg in args.named_children if arg.type != "comment"] if args is not None else []
+            if len(args) != 1 or _literal(args[0], source) != "bullmq":
+                continue
+            target = node.child_by_field_name("name")
+            if target is None:
+                continue
+            if target.type == "identifier":
+                bind(target, exported, value)
+            elif target.type == "object_pattern" and exported == "*":
+                for part in target.named_children:
+                    if part.type == "shorthand_property_identifier_pattern":
+                        bind(part, _text(part, source), value)
+                    elif part.type == "pair_pattern":
+                        key = part.child_by_field_name("key")
+                        exported = _literal(key, source) if key is not None and key.type == "string" else _text(key, source)
+                        bind(part.child_by_field_name("value"), exported, value)
+    return constructors
+
+
 def _call_parts(node, source):
     name = node.child_by_field_name("name")
-    function = node.child_by_field_name("function")
+    function = node.child_by_field_name("constructor" if node.type == "new_expression" else "function")
     obj = node.child_by_field_name("object")
     args = node.child_by_field_name("arguments")
     if name is not None:
@@ -94,6 +305,8 @@ def _literal_topic(node, source, constants: dict[str, str]):
 
 
 def _receiver_role(broker, method, receiver):
+    if broker == "bullmq":
+        return next((role for role, names in _BROKER_METHODS[broker].items() if method.lower() in names), None)
     lowered = receiver.lower()
     if broker == "kafka" and method.lower() in {"kafkaconsumer", "newconsumer", "consumer"}:
         return "consumer"
@@ -114,7 +327,33 @@ def _is_context_argument(node, source):
     return text in {"ctx", "context"} or text.startswith(("context.Background(", "context.TODO(", "ctx.")) or text.endswith(("Ctx", "Context"))
 
 
-def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str]):
+def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str], *, bullmq_bindings=None, bullmq_destinations=None):
+    if broker == "bullmq":
+        args = [arg for arg in args if arg.type != "comment"]
+        first = _bullmq_unwrap(args[0]) if args else None
+        if first is None:
+            return []
+        values = {first}
+        cache_key = None
+        if first.type == "identifier":
+            key = (_text(first, source),)
+            local = _bullmq_binding(first, key, bullmq_bindings or {})
+            if not local:
+                return []
+            # The nearest scope's dictionary identifies this lexical binding.
+            cache_key = (id(local), key)
+            bullmq_destinations = {} if bullmq_destinations is None else bullmq_destinations
+            if cache_key in bullmq_destinations:
+                return bullmq_destinations[cache_key]
+            values = local.get(key, set())
+        literals = {None if value is None or any(child.type == "template_substitution" for child in value.named_children)
+                    else _literal(value, source) for value in values}
+        destination = next(iter(literals)) if len(literals) == 1 else None
+        # BullMQ uses the exact name in its Redis keys, including whitespace.
+        destinations = [destination] if destination and len(destination) <= 512 and not any(ord(c) < 32 for c in destination) else []
+        if cache_key is not None:
+            bullmq_destinations[cache_key] = destinations
+        return destinations
     if len(args) > 1 and _is_context_argument(args[0], source):
         args = args[1:]   # Go passes a context.Context first: `js.Publish(ctx, "subject", data)`
     if not args:
@@ -260,12 +499,28 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
         brokers = [name for name, markers in _BROKER_MARKERS.items() if any(marker in source.lower() for marker in markers)]
         if not brokers:
             continue
+        tree = None
+        bullmq_constructors = {}
+        bullmq_bindings = {}
+        bullmq_destinations = {}
+        if "bullmq" in brokers:
+            if language in {"javascript", "typescript"}:
+                tree = Parser(grammar).parse(source)
+                bullmq_bindings = _bullmq_local_bindings(tree.root_node, source)
+                bullmq_constructors = _bullmq_constructors(tree.root_node, source, bullmq_bindings)
+            if not bullmq_constructors:
+                brokers.remove("bullmq")
+        if not brokers:
+            continue
         broker_names.update(brokers)
         checked_files += 1
-        if len(brokers) > 1:
+        call_brokers = [broker for broker in brokers if broker != "bullmq"]
+        if len(call_brokers) > 1:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
-            continue
-        tree = Parser(grammar).parse(source)
+            if not bullmq_constructors:
+                continue
+            call_brokers = []
+        tree = tree if tree is not None else Parser(grammar).parse(source)
         constants = _string_constants(tree.root_node, source)
         if tree.root_node.has_error:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "parse errors; partial results"})
@@ -273,10 +528,27 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
         for node in _walk_nodes(tree.root_node):
             if node.type not in _CALL_TYPES:
                 continue
-            method, receiver, args = _call_parts(node, source)
+            if node.type == "new_expression":
+                if not bullmq_constructors:
+                    continue
+                key = _bullmq_constructor_key(node.child_by_field_name("constructor"), source)
+                candidates = bullmq_constructors.get(key)
+                if not candidates:
+                    continue
+                local = _bullmq_binding(node, key, bullmq_bindings)
+                values = local.get((key[0],), set())
+                methods = {candidates.get(origin.id) if origin is not None else None for origin in values}
+                method = next(iter(methods)) if len(methods) == 1 else None
+                if method is None or (len(key) == 2 and key in local):
+                    continue
+                _, receiver, args = _call_parts(node, source)
+                site_brokers = ["bullmq"]
+            else:
+                method, receiver, args = _call_parts(node, source)
+                site_brokers = call_brokers
             if not method:
                 continue
-            for broker in brokers:
+            for broker in site_brokers:
                 role = _receiver_role(broker, method, receiver)
                 if broker == "redis" and method.lower() in {"rediscommand", "redisasynccommand"}:
                     commands = [_literal_topic(arg, source, constants) or "" for arg in args]
@@ -285,7 +557,9 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                             else None)
                 if role is None:
                     continue
-                destinations = _destinations(broker, role, method, args, receiver, source, constants)
+                destinations = _destinations(broker, role, method, args, receiver, source,
+                                             constants,
+                                             bullmq_bindings=bullmq_bindings, bullmq_destinations=bullmq_destinations)
                 if not destinations:
                     unresolved.append({"broker": broker, "file": rel, "line": node.start_point.row + 1,
                                        "operation": method, "reason": "destination is dynamic or unsupported"})
@@ -306,7 +580,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                            "destination_type": ("routing_key" if broker == "rabbitmq" and method.lower() in {"basic_publish", "publish"}
                                                 else "queue" if broker == "rabbitmq" and method.lower() in {"send_to_queue", "sendtoqueue", "basic_consume", "consume"}
                                                 else "destination" if broker == "rabbitmq"
-                                                else {"kafka": "topic", "redis": "channel", "nats": "subject"}[broker]),
+                                                else {"kafka": "topic", "redis": "channel", "nats": "subject", "bullmq": "queue"}[broker]),
                            "line": node.start_point.row + 1, "symbol": symbol,
                            "operation": method, "evidence_type": "static", "source": "tree-sitter",
                            "confidence": ("inferred" if broker == "kafka" and method.lower() in {"send", "sendmessage", "produce", "produceasync", "subscribe", "subscribetopics"}
