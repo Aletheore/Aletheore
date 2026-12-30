@@ -429,3 +429,19 @@ def test_python_environ_membership_handles_chains_and_requires_direct_environ(tm
         (8, "FIRST"), (9, "SECOND"),
     ]
     assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_membership_uses_direct_operands(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run(msg, prefix):\n'
+        '    ("A" in os.environ) == True\n'
+        '    msg == \'"B" in os.environ\'\n'
+        '    prefix + "C" in os.environ\n'
+        '    "D" "E" in os.environ\n'
+        '    # "COMMENT" in os.environ\n'
+        '    "REAL" in os.environ\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [(3, "A"), (8, "REAL")]
+    assert not result["read_coverage"]["skipped_files"]

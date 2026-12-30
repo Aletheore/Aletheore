@@ -48,7 +48,6 @@ _PATTERNS = {
     "python": [
         ("subscript", rf'''os\.environ\[\s*(?P<q>['"])(?P<name>{_ENV})(?P=q)\s*\]''', "environment"),
         ("call", rf'''os\.(?:getenv|environ\.(?:get|setdefault|pop))\(\s*(?P<q>['"])(?P<name>{_ENV})(?P=q)\s*(?:,|\))''', "environment"),
-        ("comparison_operator", rf'''(?<![A-Za-z0-9_])(?P<q>['"])(?P<name>{_ENV})(?P=q)\s+in\s+os\.environ(?![.\[\w(])''', "environment"),
     ],
     "javascript": [
         ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
@@ -173,6 +172,20 @@ def _matched_name(match):
     return groups["name"] if groups.get("name") is not None else match.group(1)
 
 
+def _python_membership_reads(node, source):
+    children = [child for child in node.children if child.type not in {"line_continuation", "comment"}]
+    for index, operator in enumerate(children):
+        if operator.type != "in" or index == 0 or index + 1 >= len(children):
+            continue
+        left, right = children[index - 1], children[index + 1]
+        if left.type != "string" or right.type != "attribute":
+            continue
+        literal = re.fullmatch(rf'''(?P<q>['"])(?P<name>{_ENV})(?P=q)''', left.text.decode("utf-8", "replace"))
+        environment = re.fullmatch(r"os\s*\.\s*environ", right.text.decode("utf-8", "replace"))
+        if literal and environment:
+            yield literal.group("name"), left.start_point.row + 1
+
+
 def _read_record(name, node, source, rel, kind, line=None):
     return {"name": name, "source": rel, "line": node.start_point.row + 1 if line is None else line,
             "symbol": _symbol(node, source), "kind": kind, "evidence_type": "static",
@@ -211,6 +224,11 @@ def detect_env_reads(repo_path, ignored_paths=None):
             patterns = [(p, k) for typ, p, k in _PATTERNS[lang] if typ == node.type]
             if node.type in {"call", "call_expression", "method_invocation", "invocation_expression", "function_call_expression", "member_call_expression", "scoped_call_expression"}:
                 patterns.append((_FLAG, "flag"))
+            if lang == "python" and node.type == "comparison_operator":
+                if not _is_write(node):
+                    for name, line in _python_membership_reads(node, source):
+                        reads.append(_read_record(name, node, source, rel, "environment", line=line))
+                continue
             if not patterns or _is_write(node):
                 continue
             # An outer call like env::var("X").map(...) starts with the
@@ -221,12 +239,6 @@ def detect_env_reads(repo_path, ignored_paths=None):
             if any(part and b"(" in source[part.start_byte:part.end_byte] for part in (function, receiver, obj)):
                 continue
             text = source[node.start_byte:min(node.end_byte, node.start_byte + 512)].decode("utf-8", "replace")
-            if node.type == "comparison_operator":
-                for pattern, kind in patterns:
-                    for match in pattern.finditer(text):
-                        line = node.start_point.row + 1 + text[:match.start()].count("\n")
-                        reads.append(_read_record(_matched_name(match), node, source, rel, kind, line=line))
-                continue
             for pattern, kind in patterns:
                 match = pattern.match(text)
                 if match:
