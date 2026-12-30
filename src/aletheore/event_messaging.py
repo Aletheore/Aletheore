@@ -20,8 +20,8 @@ _MAX_SITES = 50_000
 _MAX_LINKS = 20_000
 _CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation", "new_expression"}
 _BROKER_MARKERS = {
-    "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib"),
-    "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",),
+    "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib", b"rabbitlistener"),
+    "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",), "jms": (b"jmslistener",),
 }
 _BROKER_METHODS = {
     "kafka": {"producer": {"send", "sendmessage", "writemessages", "produce", "produceasync"}, "consumer": {"subscribe", "subscribetopics", "readmessage", "receivemessage", "consume"}},
@@ -31,6 +31,12 @@ _BROKER_METHODS = {
     "bullmq": {"producer": {"queue"}, "consumer": {"worker"}},
 }
 _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?KafkaListener\s*\(([^)]*)\)", re.S)
+# Spring listeners that name the queue in an attribute: annotation -> (broker, attribute).
+_SPRING_LISTENERS = {"RabbitListener": ("rabbitmq", "queues"), "JmsListener": ("jms", "destination")}
+_SPRING_LISTENER = re.compile(r"@(?:org\.springframework\.(?:amqp\.rabbit|jms)\.annotation\.)?(RabbitListener|JmsListener)\s*\(([^)]*)\)", re.S)
+_ANNOTATION_STRING = re.compile(r"""(['"])([^'"]*)\1""")
+# A string, or a {...} or [...] list of strings: a closing bracket inside a string does not end the list.
+_ANNOTATION_VALUE = re.compile(r"""\{(?:"[^"]*"|'[^']*'|[^}"'])*\}|\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|"[^"]*"|'[^']*'""")
 
 
 _JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
@@ -495,6 +501,16 @@ def _destinations(broker, role, method, args, receiver, source, constants: dict[
     return [_literal_topic(args[0], source, constants)]
 
 
+def _spring_listener_destinations(arguments: str, attribute: str) -> list[str]:
+    """The literal names in `attribute = "a"` or `attribute = {"a", "b"}`; placeholders are not names."""
+    match = re.search(rf"\b{attribute}\s*=\s*", arguments)
+    value = _ANNOTATION_VALUE.match(arguments, match.end()) if match else None
+    if value is None:
+        return []
+    names = (name for _, name in _ANNOTATION_STRING.findall(value.group(0)))
+    return [name for name in names if name and "${" not in name and "#{" not in name]
+
+
 def _link(producers, consumers):
     grouped = defaultdict(lambda: {"producers": [], "consumers": []})
     for row in producers:
@@ -586,7 +602,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             continue
         broker_names.update(brokers)
         checked_files += 1
-        call_brokers = [broker for broker in brokers if broker != "bullmq"]
+        call_brokers = [broker for broker in brokers if broker not in {"bullmq", "jms"}]
         if len(call_brokers) > 1:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
             if not bullmq_constructors:
@@ -659,6 +675,22 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                                           and not any(token in receiver.lower() for token in ("producer", "consumer", "template", "writer", "kafka", "subscriber"))
                                           else "matched")}
                     (producers if role == "producer" else consumers).append(row)
+        if language in {"java", "kotlin"} and ("rabbitmq" in brokers or "jms" in brokers):
+            for node in _walk_nodes(tree.root_node):
+                if node.type != "annotation":
+                    continue
+                match = _SPRING_LISTENER.fullmatch(_text(node, source))
+                if not match:
+                    continue
+                broker, attribute = _SPRING_LISTENERS[match.group(1)]
+                for destination in _spring_listener_destinations(match.group(2), attribute):
+                    if len(producers) + len(consumers) >= _MAX_SITES:
+                        omitted_sites += 1
+                        continue
+                    consumers.append({"broker": broker, "destination": destination, "file": rel,
+                                      "line": node.start_point.row + 1, "symbol": None,
+                                      "destination_type": "queue", "operation": match.group(1),
+                                      "evidence_type": "static", "source": "tree-sitter", "confidence": "matched"})
         if language in {"java", "kotlin"} and "kafka" in brokers:
             for node in _walk_nodes(tree.root_node):
                 if node.type != "annotation":

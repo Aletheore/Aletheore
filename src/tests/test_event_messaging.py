@@ -81,6 +81,86 @@ func f(ctx context.Context, ch *amqp.Channel) {
     assert prod == [("task_queue", "PublishWithContext")]
 
 
+def test_spring_rabbit_and_jms_listeners_are_consumers_of_the_named_queue(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders")
+  void onOrder(String body) {}
+
+  @JmsListener(destination = "invoices")
+  void onInvoice(String body) {}
+}
+''')
+    assert sorted(cons) == [("invoices", "JmsListener"), ("orders", "RabbitListener")]
+
+
+def test_a_rabbit_listener_with_several_queues_gives_one_consumer_per_queue(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''import org.springframework.amqp.rabbit.annotation.RabbitListener;
+class Listeners {
+  @RabbitListener(queues = {"a", "b"}, concurrency = "2")
+  void onMessage(String body) {}
+}
+''')
+    assert sorted(cons) == [("a", "RabbitListener"), ("b", "RabbitListener")]
+
+
+def test_spring_listener_placeholders_are_not_destinations(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = {"${app.queue}", "fixed"})
+  void onMessage(String body) {}
+
+  @JmsListener(destination = "${app.destination}")
+  void onJms(String body) {}
+}
+''')
+    assert cons == [("fixed", "RabbitListener")]
+
+
+def test_kotlin_spring_listeners_are_found(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["a", "b"])
+  fun onMessage(body: String) {}
+
+  @JmsListener(destination = "c")
+  fun onJms(body: String) {}
+}
+''')
+    assert sorted(cons) == [("a", "RabbitListener"), ("b", "RabbitListener"), ("c", "JmsListener")]
+
+
+def test_a_spring_listener_consumer_links_to_a_producer_of_the_same_queue(tmp_path):
+    (tmp_path / "Send.java").write_text('''import com.rabbitmq.client.Channel;
+class Send {
+  void f(Channel channel) throws Exception {
+    channel.basicQos(1);
+    channel.queueDeclare("orders", false, false, false, null);
+    channel.sendToQueue("orders", "x".getBytes());
+  }
+}
+''')
+    (tmp_path / "Receive.java").write_text('''class Receive {
+  @RabbitListener(queues = "orders")
+  void onOrder(String body) {}
+}
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(link["broker"], link["destination"]) for link in result["links"]] == [("rabbitmq", "orders")]
+
+
+def test_other_annotations_and_attributes_are_not_spring_listeners(tmp_path):
+    _, cons = scan(tmp_path, "Other.java", '''class Other {
+  @RabbitListener(id = "queues", containerFactory = "orders")
+  void a(String body) {}
+
+  @JmsListener(selector = "x")
+  void b(String body) {}
+
+  @Listener(queues = "orders")
+  void c(String body) {}
+}
+''')
+    assert cons == []
+
+
 def test_a_consumer_tag_or_stream_name_is_not_a_destination(tmp_path):
     _, cons = scan(tmp_path, "receive.rs", '''use rabbitmq_stream_client::Environment;
 async fn f(environment: Environment) {
