@@ -87,9 +87,13 @@ def _added(repo: Path, path: str) -> dict | None:
     out = _git(repo, "log", "--diff-filter=A", "--relative", "--pretty=format:%H %ct", "--", path)
     if not out or not out.strip():
         return None
-    sha, time = [line for line in out.splitlines() if line.strip()][-1].split()
+    try:
+        sha, raw_time = [line for line in out.splitlines() if line.strip()][-1].split()
+        commit_time = int(raw_time)
+    except (ValueError, IndexError):
+        return None
     names = _git(repo, "show", "--relative", "--name-only", "--pretty=format:", sha) or ""
-    return {"sha": sha, "time": int(time), "files": [line for line in names.splitlines() if line]}
+    return {"sha": sha, "time": commit_time, "files": [line for line in names.splitlines() if line]}
 
 
 def _adr_link(repo: Path, adr: dict, history: list[dict], target: str) -> tuple[str, tuple[str, int] | None] | None:
@@ -122,7 +126,10 @@ def _blame(repo: Path, target: str, shallow: bool) -> dict[int, tuple[str, int]]
             sha = header.group(1)
             lines[int(header.group(2))] = sha
         elif row.startswith("committer-time "):
-            times[sha] = int(row.split()[1])
+            try:
+                times[sha] = int(row.split()[1])
+            except (ValueError, IndexError):
+                pass
         elif row == "boundary":
             boundary.add(sha)
     # in a shallow clone the oldest commit present takes the blame for everything older: its date means nothing
