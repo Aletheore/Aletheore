@@ -61,7 +61,9 @@ _PATTERNS = {
     "rust": [("call_expression", rf'''(?:std::)?env::(?:var|var_os)\(\s*"({_ENV})"\s*\)''', "environment"),
              ("call_expression", rf'''dotenvy::var\(\s*"({_ENV})"\s*,?\s*\)''', "environment"),
              # env!/option_env! are read at compile time. Cargo sets CARGO_* itself, so those are not configuration.
-             ("macro_invocation", rf'''(?:(?:std|core)::)?(?:env|option_env)\s*!\s*[(\[{{]\s*(?:r#*)?"(?!CARGO_)({_ENV})"#*\s*[,)\]}}]''',
+             # The name is captured in a lookahead so it stays group 1; group 2 holds a raw string's hashes,
+             # and the closing quote must be followed by the same hashes, so r#"A",b"# is not read as A.
+             ("macro_invocation", rf'''(?:(?:std|core)::)?(?:env|option_env)\s*!\s*[(\[{{]\s*(?:r|(?="))(?=#*"(?!CARGO_)({_ENV})")(#*)"[^"]*"\2\s*[,)\]}}]''',
               "environment")],
     "ruby": [("element_reference", rf'''ENV\[\s*['"]({_ENV})['"]\s*\]''', "environment"),
              ("call", rf'''ENV\.(?:fetch|key\?|include\?)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment")],

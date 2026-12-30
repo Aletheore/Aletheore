@@ -370,6 +370,7 @@ def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_pa
         ' let j = option_env ! ("SPACED_OPTION");\n'
         ' let k = env!(r"RAW");\n'
         ' let l = option_env!(r#"RAW_HASHED"#);\n'
+        ' let m = env!(r##"RAW_DOUBLE"##);\n'
         '}\n'
     )
     result = detect_env_reads(tmp_path)
@@ -379,7 +380,8 @@ def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_pa
         (6, "CORE_PATH", "environment", "run"), (7, "BRACES", "environment", "run"),
         (8, "RUNTIME", "environment", "run"), (9, "TRAILING_COMMA", "environment", "run"),
         (12, "SPACED", "environment", "run"), (13, "SPACED_OPTION", "environment", "run"),
-        (14, "RAW", "environment", "run"), (15, "RAW_HASHED", "environment", "run")]
+        (14, "RAW", "environment", "run"), (15, "RAW_HASHED", "environment", "run"),
+        (16, "RAW_DOUBLE", "environment", "run")]
     assert "secret-default" not in str(result)
     assert not result["read_coverage"]["skipped_files"]
 
@@ -397,6 +399,8 @@ def test_rust_cargo_variables_lookalikes_and_dynamic_names_are_not_reported(tmp_
         ' let h = env!(concat!("PRE", "FIX"));\n'
         ' let i = env!(r#"CARGO_MANIFEST_DIR"#);\n'
         ' let j = env !("CARGO_PKG_AUTHORS");\n'
+        ' let k = option_env!(r#"PREFIX",suffix"#);\n'
+        ' let l = env!(r"NOT HASHED");\n'
         '}\n'
     )
     result = detect_env_reads(tmp_path)
