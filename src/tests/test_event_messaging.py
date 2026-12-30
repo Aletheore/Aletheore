@@ -1160,3 +1160,124 @@ def test_bullmq_wrapped_commonjs_imports_preserve_require_verification(tmp_path,
     result = extract_event_messaging(tmp_path)
     assert result["producers"] == result["consumers"] == result["links"] == []
     assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("body", [
+    'if (true) { function Queue() {} }',
+    'switch (1) { case 1: function Queue() {} }',
+    '{ { function Queue() {} } }',
+    'try { throw 0; } catch (Queue) { { function Queue() {} } }',
+])
+def test_bullmq_sloppy_block_function_replaces_var_import(tmp_path, suffix, body):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        'var { Queue } = require("bullmq");\n' + body + '\nnew Queue("wrong");'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+def test_bullmq_sloppy_block_function_in_function_shadows_locally(tmp_path, suffix):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        'var { Queue } = require("bullmq");\n'
+        'function f() { if (true) { function Queue() {} } new Queue("wrong"); }\n'
+        'new Queue("orders");'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts"])
+@pytest.mark.parametrize("code", [
+    '"use strict";\nvar { Queue } = require("bullmq");\nif (true) { function Queue() {} }\nnew Queue("orders");',
+    'import { Queue } from "bullmq";\nif (true) { function Queue() {} }\nnew Queue("orders");',
+    'let { Queue } = require("bullmq");\nif (true) { function Queue() {} }\nnew Queue("orders");',
+    'var { Queue } = require("bullmq");\nif (true) { async function Queue() {} }\nnew Queue("orders");',
+    'var { Queue } = require("bullmq");\nif (true) { function* Queue() {} }\nnew Queue("orders");',
+    'var { Queue } = require("bullmq");\n{ let Queue = Other; { function Queue() {} } }\nnew Queue("orders");',
+    'var { Queue } = require("bullmq");\nfunction g() { "use strict"; if (true) { function Queue() {} } new Queue("orders"); }',
+    'var { Queue } = require("bullmq");\nlog(import.meta.url);\nif (true) { function Queue() {} }\nnew Queue("orders");',
+])
+def test_bullmq_block_function_does_not_replace_import_when_strict_blocked_or_non_plain(tmp_path, suffix, code):
+    (tmp_path / f"jobs.{suffix}").write_text(code)
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("suffix", ["mjs", "mts"])
+def test_bullmq_module_extension_block_function_does_not_replace_import(tmp_path, suffix):
+    (tmp_path / f"jobs.{suffix}").write_text(
+        'var { Queue } = require("bullmq"); if (true) { function Queue() {} } new Queue("orders");'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("code", [
+    'var { Queue } = require("bullmq"); namespace N { function Queue() {} } new Queue("orders");',
+    'var { Queue } = require("bullmq"); module N { function Queue() {} } new Queue("orders");',
+    'var { Queue } = require("bullmq"); abstract class A { m() { if (1) { function Queue() {} } new Queue("orders"); } }',
+    'var { Queue } = require("bullmq"); { abstract class Queue {} { function Queue() {} } } new Queue("orders");',
+])
+def test_bullmq_block_function_does_not_replace_import_in_ts_namespace_or_abstract_class(tmp_path, code):
+    (tmp_path / "jobs.ts").write_text(code)
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("write", [
+    '(jobs as any).Queue = X;',
+    '(jobs satisfies any).Queue = X;',
+    '(<any>jobs).Queue = X;',
+    'jobs!.Queue = X;',
+    '(jobs as any)["Queue"] = X;',
+    'jobs[("Queue" as const)] = X;',
+])
+def test_bullmq_typescript_wrapped_namespace_writes(tmp_path, write):
+    (tmp_path / "jobs.ts").write_text(
+        'const jobs = require("bullmq");\n' + write + '\n'
+        'new jobs.Queue("wrong");\nnew jobs.Worker("orders", async () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["links"] == []
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+@pytest.mark.parametrize("producer", [
+    'new Queue("orders" as const);',
+    'new Queue(("orders"));',
+    'new Queue("orders" satisfies string);',
+    'new Queue(<const>"orders");',
+    'const NAME = ("orders"); new Queue(NAME);',
+    'const NAME = "orders" as const; new Queue((NAME));',
+])
+def test_bullmq_typescript_wrapped_destinations_resolve(tmp_path, producer):
+    (tmp_path / "jobs.ts").write_text(
+        'import { Queue, Worker } from "bullmq";\n' + producer + '\n'
+        'new Worker("orders", async () => {});'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert [(p["broker"], p["operation"], p["destination"]) for p in result["producers"]] == [("bullmq", "Queue", "orders")]
+    assert [(c["broker"], c["operation"], c["destination"]) for c in result["consumers"]] == [("bullmq", "Worker", "orders")]
+    assert [link["destination"] for link in result["links"]] == ["orders"]
+    assert result["coverage"]["unresolved_sites"] == []
+
+
+def test_bullmq_typescript_wrapped_template_substitution_stays_unresolved(tmp_path):
+    (tmp_path / "jobs.ts").write_text(
+        'import { Queue } from "bullmq";\nnew Queue(`${x}` as string);'
+    )
+    result = extract_event_messaging(tmp_path)
+    assert result["producers"] == result["consumers"] == result["links"] == []
+    assert result["coverage"]["unresolved_site_count"] == 1
