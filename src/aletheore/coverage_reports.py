@@ -51,19 +51,20 @@ def _has_go_coverprofile_header(report_path: Path) -> bool:
 
 
 def infer_coverage_format(report_path: str | Path) -> str:
-    """Infer a supported report format from its suffix or Go coverprofile header."""
+    """Infer a supported report format from its suffix, XML root element or Go coverprofile header."""
     path = Path(report_path)
     suffix = path.suffix.lower()
     if suffix in (".info", ".lcov"):
         return "lcov"
     if suffix == ".xml":
-        return "cobertura"
+        return _infer_xml_coverage_format(path)
     if suffix == ".json":
         return "coverage.py-json"
     if _has_go_coverprofile_header(path):
         return "go-coverprofile"
     raise CoverageReportError(
-        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, .json, or a Go coverprofile"
+        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .json, "
+        "Cobertura, Clover, or JaCoCo .xml, or a Go coverprofile"
     )
 
 
@@ -75,7 +76,11 @@ def discover_coverage_reports(repo_root: str | Path) -> list[tuple[Path, str]]:
         candidate = root / relative_path
         # Many tools write .out files; only Go's coverprofile is a coverage report.
         if candidate.is_file() and (candidate.suffix != ".out" or _has_go_coverprofile_header(candidate)):
-            reports.append((candidate, infer_coverage_format(candidate)))
+            try:
+                report_format = infer_coverage_format(candidate)
+            except CoverageReportError:
+                report_format = "cobertura"  # an unknown root element: that parser says what is wrong with the file
+            reports.append((candidate, report_format))
     return reports
 
 
@@ -322,6 +327,35 @@ class _BoundedReader:
                 f"coverage report {self.path} exceeds the {self.limit} byte limit"
             )
         return data
+
+
+def _infer_xml_coverage_format(path: Path) -> str:
+    """Tell JaCoCo, Clover and Cobertura apart by the root element and its first child."""
+    try:
+        with path.open("rb") as stream:
+            reader = _BoundedReader(stream, path, DEFAULT_MAX_REPORT_BYTES)
+            events = ET.iterparse(
+                reader,
+                events=("start",),
+                forbid_dtd=False,  # JaCoCo reports declare a DOCTYPE.
+                forbid_entities=True,
+                forbid_external=True,
+            )
+            _, root = next(events)
+            tag = root.tag.rsplit("}", 1)[-1]
+            if tag == "report":
+                return "jacoco"
+            if tag == "coverage":
+                child = next(events, None)
+                if child is not None and child[1].tag.rsplit("}", 1)[-1] == "project":
+                    return "clover"
+                return "cobertura"
+    except (OSError, ET.ParseError, ValueError, LookupError, StopIteration):
+        # Let the Cobertura parser report I/O, XML, and size errors as before.
+        return "cobertura"
+    raise CoverageReportError(
+        f"{path} has unsupported coverage XML root element {tag!r}; expected Cobertura, Clover, or JaCoCo XML"
+    )
 
 
 def _absolute_parts(path: str) -> tuple[bool, tuple[str, ...]]:
@@ -1296,27 +1330,26 @@ def parse_clover(
             reported_branches_total = count_i
             reported_branches_covered = covered_i
 
-    for file_element in project.findall("file"):
-        source_path = file_element.get("name")
+    # Files can sit in a package. Istanbul's name is only the base name; the whole path is in `path`.
+    for file_element in project.iter("file"):
+        source_path = file_element.get("path") or file_element.get("name")
         if not source_path:
             raise CoverageReportError(f"{path}: Clover file is missing name")
         normalized, data = builder.file(source_path)
-        seen_lines: set[int] = set()
         for line_element in file_element.findall("line"):
             num_text = line_element.get("num")
             count_text = line_element.get("count")
             line_type = line_element.get("type")
+            if line_type not in ("stmt", "cond"):
+                continue  # a method has an entry of its own, often on the line of a statement
             try:
                 number = int(num_text) if num_text is not None else 0
             except (ValueError, TypeError) as exc:
                 raise CoverageReportError(
                     f"{path}: {source_path}: Clover line number must be an integer"
                 ) from exc
-            if number <= 0 or number in seen_lines:
-                raise CoverageReportError(
-                    f"{path}: {source_path}: invalid or duplicate Clover line entry"
-                )
-            seen_lines.add(number)
+            if number <= 0:
+                raise CoverageReportError(f"{path}: {source_path}: invalid Clover line entry")
             try:
                 count = int(count_text) if count_text is not None else 0
             except (ValueError, TypeError) as exc:
@@ -1331,7 +1364,11 @@ def parse_clover(
                 builder.add_line(normalized, data, number, count > 0)
                 raw_total += 1
                 raw_covered += count > 0
-            elif line_type == "cond":
+            else:
+                if count_text is not None:
+                    builder.add_line(normalized, data, number, count > 0)
+                    raw_total += 1
+                    raw_covered += count > 0
                 branches_available = True
                 true_count_text = line_element.get("truecount")
                 false_count_text = line_element.get("falsecount")
@@ -1346,13 +1383,15 @@ def parse_clover(
                     raise CoverageReportError(
                         f"{path}: {source_path}: invalid Clover conditional counts"
                     )
-                covered_branches = true_count + false_count
-                # Each conditional has two branches; count covered as those taken
-                builder.add_branch_counts(
-                    normalized, data, covered_branches, 2
-                )
+                if count_text is not None:
+                    # Only Istanbul gives a conditional a count, and these are its covered and missed branches.
+                    covered_branches, line_branches = true_count, true_count + false_count
+                else:
+                    # How often the condition was true and false: two branches
+                    covered_branches, line_branches = (true_count > 0) + (false_count > 0), 2
+                builder.add_branch_counts(normalized, data, covered_branches, line_branches)
                 raw_branches_covered += covered_branches
-                raw_branches_total += 2
+                raw_branches_total += line_branches
 
     totals = CoverageTotals(
         covered_lines=reported_lines_covered,
