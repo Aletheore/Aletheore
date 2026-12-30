@@ -168,3 +168,27 @@ def test_untracked_paths_stay_relative_to_the_directory_for_other_callers(repo):
 
     _write(repo / "pkg/new.py", "x = 1\n")
     assert [c.path for c in git_changes(repo / "pkg", None)] == ["new.py"]
+
+
+def test_patch_coverage_tolerates_source_stat_oserror(repo, monkeypatch):
+    from pathlib import Path
+    from aletheore.coverage_reports import CoverageFile, CoverageReport
+    from aletheore.diff_symbols import FileChange, Hunk
+    from aletheore.patch_coverage import patch_coverage
+
+    report_path = repo / "coverage.json"
+    report_path.write_text("{}", encoding="utf-8")
+    target = repo / "pkg/a.py"
+    _write(target, "x = 1\n")
+    orig_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self == target:
+            raise OSError("vanished")
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    report = CoverageReport(format="coverage.py-json", files=(CoverageFile("pkg/a.py", (1,), ()),))
+    changes = [FileChange("pkg/a.py", None, "modified", [Hunk(1, 1, 1, 1)])]
+    out = patch_coverage(repo, report, report_path, changes)
+    assert out["changed_after_report"] == []

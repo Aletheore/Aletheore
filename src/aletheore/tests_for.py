@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from aletheore.fuzzy import close_matches
@@ -49,6 +49,9 @@ _TEST_PATH = re.compile(
     # The directory that IS the test project, where the file name alone does not say it.
     r"|(?:^|/)[\w.\-]*Tests?/"  # .NET and Xcode test projects: AutoMapper.UnitTests/, IntegrationTests/
     r"|(?:^|/)__tests__/.*\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$"  # Jest's default testMatch: any depth under __tests__/
+    r"|(?:^|/)cypress/e2e/.*\.cy\.(?:js|jsx|ts|tsx)$"  # Cypress E2E tests
+    r"|(?:^|/)e2e/.*\.e2e\.(?:js|jsx|ts|tsx)$"  # Generic E2E tests
+    r"|(?:^|/)test/.*\.e2e-spec\.(?:js|jsx|ts|tsx)$"  # NestJS E2E tests
     r"|(?:^|/)tests/[^/]*\.rs$"  # Cargo compiles each file directly under tests/ as its own test crate
 )
 # Maven Failsafe's FooIT.java: the short IT suffix needs a lower-case letter or digit immediately before it.
@@ -271,7 +274,10 @@ def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: obj
     """Files whose mtime is later than the scan, so a stale answer can say so. None when the scan time is missing
     or unreadable: "nothing changed" and "could not check" must never look the same."""
     try:
-        scan_time = datetime.fromisoformat(str(scanned_at)).timestamp()
+        parsed = datetime.fromisoformat(str(scanned_at))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        scan_time = parsed.timestamp()
     except ValueError:
         return None
     changed = []

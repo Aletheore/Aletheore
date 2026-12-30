@@ -3173,3 +3173,72 @@ def test_parse_pip_pins_survives_a_file_rewritten_while_it_is_read(tmp_path, mon
     monkeypatch.setattr(io, "open", open_then_rewrite)
 
     assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI")]
+
+
+def test_parse_pip_pins_reads_install_requires_and_extras_from_setup_cfg(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "setup.cfg").write_text(
+        "[metadata]\n"
+        "name = demo\n"
+        "\n"
+        "[options]\n"
+        "install_requires =\n"
+        "    requests==2.31.0\n"
+        "    # a comment\n"
+        '    typing_extensions>=4.0; python_version < "3.10"\n'
+        "\n"
+        "[options.extras_require]\n"
+        "test =\n"
+        "    pytest==7.0.0\n"
+        "docs = sphinx==7.2.0\n"
+    )
+
+    assert _parse_pip_pins(tmp_path) == [
+        ("requests", "2.31.0", "PyPI"),
+        ("typing-extensions", "4.0", "PyPI"),
+        ("pytest", "7.0.0", "PyPI"),
+        ("sphinx", "7.2.0", "PyPI"),
+    ]
+
+
+def test_parse_pip_pins_combines_setup_cfg_with_the_other_manifests(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "requirements.txt").write_text("flask==3.0.0\n")
+    (tmp_path / "setup.cfg").write_text("[options]\ninstall_requires = requests==2.31.0\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\ndependencies = ["click==8.1.7"]\n')
+
+    assert _parse_pip_pins(tmp_path) == [
+        ("flask", "3.0.0", "PyPI"),
+        ("requests", "2.31.0", "PyPI"),
+        ("click", "8.1.7", "PyPI"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "install_requires = requests==2.31.0\n",  # no section header
+        "[options]\ninstall_requires = a==1\ninstall_requires = b==2\n",  # duplicate option
+        "[options]\ninstall_requires = file: requirements.txt\n",
+        "[options]\ninstall_requires = attr: demo.REQUIRES\n",
+        "[metadata]\nname = demo\n",
+    ],
+)
+def test_parse_pip_pins_skips_a_setup_cfg_without_a_readable_dependency_list(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "setup.cfg").write_text(content)
+
+    assert _parse_pip_pins(tmp_path) == []
+
+
+def test_a_folder_holding_only_a_setup_cfg_is_a_manifest_folder(tmp_path):
+    from aletheore.manifests import discover_manifests
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "setup.cfg").write_text("[options]\ninstall_requires = requests==2.31.0\n")
+
+    assert discover_manifests(tmp_path, [])["files"] == {"app": ["setup.cfg"]}

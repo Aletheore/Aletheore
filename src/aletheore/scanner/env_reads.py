@@ -62,6 +62,8 @@ _PATTERNS = {
         ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
         ("subscript_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
         ("call_expression", rf'''Deno\s*\.\s*env\s*\.\s*get\s*\(\s*(?="{_ENV}"|'{_ENV}')['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
+        # Vite sets the excluded names itself.
+        ("member_expression", rf'''import\s*\.\s*meta\s*\.\s*env\s*\.\s*(?!(?:MODE|DEV|PROD|SSR|BASE_URL)$)({_ENV})$''', "environment"),
     ],
     "go": [
         ("call_expression", rf'''os\.(?:Getenv|LookupEnv)\(\s*"({_ENV})"\s*\)''', "environment"),

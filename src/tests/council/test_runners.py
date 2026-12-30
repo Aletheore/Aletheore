@@ -379,3 +379,21 @@ def test_codex_read_skips_malformed_item_completed_events(tmp_path, monkeypatch)
     ])
     res = _run_with_output(tmp_path, monkeypatch, out, code=0, kind="codex")
     assert res.ok and res.final_text == "good"
+
+
+def test_codex_runner_tolerates_missing_or_malformed_mcp_config(tmp_path, monkeypatch):
+    from aletheore.council import runners
+
+    def fake_resolve(name):
+        raise runners.AgentLaunchError("codex not installed")
+
+    monkeypatch.setattr(runners, "_resolve", fake_resolve)
+    runner = runners.CodexRunner()
+    for content in (None, "{not json", "[]"):
+        cfg = tmp_path / "mcp.json"
+        if content is None:
+            cfg.unlink(missing_ok=True)
+        else:
+            cfg.write_text(content, encoding="utf-8")
+        res = runner.run("hello", tmp_path, cfg, {}, 10)
+        assert not res.ok and "codex not installed" in res.final_text

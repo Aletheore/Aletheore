@@ -194,3 +194,16 @@ def test_outbox_handles_null_or_non_list_json_fields(tmp_path):
         box = Outbox(p)
         assert box.pending() == []
         assert box.rejected == []
+
+
+def test_outbox_ignores_malformed_queued_entries(tmp_path):
+    from aletheore.council.protocol import EventDraft, EventType
+
+    p = tmp_path / "outbox.json"
+    p.write_text('{"queued": [null, "bad", {}, {"draft": "nope"}], "rejected": []}', encoding="utf-8")
+    box = Outbox(p)
+    assert box.pending() == []
+    assert box.first() is None
+    draft = EventDraft("r1", "c1", "room", EventType.QUESTION, "alice", None, None, {"text": "hello", "kind": "chat"})
+    box.add(draft, 1.0)
+    assert [d.client_event_id for d in box.pending()] == ["c1"]

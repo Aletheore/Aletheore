@@ -104,12 +104,15 @@ def download(home: Path, http: httpx.Client | None = None, system: str = sys.pla
 def _unpack(data: bytes, asset: str, system: str) -> bytes:
     if not asset.endswith(".tgz"):
         return data  # the Windows and Linux files are the program itself
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        for member in tar.getmembers():
-            if member.isfile() and Path(member.name).name == "cloudflared" and "/" not in member.name.strip("./"):
-                extracted = tar.extractfile(member)
-                if extracted is not None:
-                    return extracted.read()  # read only that one entry's bytes: nothing is ever extracted by path
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for member in tar.getmembers():
+                if member.isfile() and Path(member.name).name == "cloudflared" and "/" not in member.name.strip("./"):
+                    extracted = tar.extractfile(member)
+                    if extracted is not None:
+                        return extracted.read()  # read only that one entry's bytes: nothing is ever extracted by path
+    except (tarfile.TarError, EOFError, OSError):
+        raise ValueError("the cloudflared download was corrupt") from None
     raise ValueError("the cloudflared download did not contain the program")
 
 

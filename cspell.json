@@ -20,6 +20,8 @@
     "docs/**/*.md"
   ],
   "words": [
+    "envrc",
+    "direnv",
     "coverprofile",
     "coverprofiles",
     "Huma",

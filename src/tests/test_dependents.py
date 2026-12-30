@@ -157,3 +157,16 @@ def test_packages_mode_counts_left_out_packages_not_files(tmp_path: Path):
     out = dependents_report(_ev(g), tmp_path, "pkg/a.go", under=["x"], packages=True)
     assert out.startswith("1 package (directory) imports pkg/a.go")
     assert "(2 more left out" in out  # packages y and z, counted as packages
+
+
+def test_files_changed_since_scan_treats_naive_scanned_at_as_utc(tmp_path: Path):
+    import os
+    from datetime import datetime, timezone
+    from aletheore.dependents import _files_changed_since_scan
+
+    f = tmp_path / "a.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    ts = datetime(2026, 1, 2, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    os.utime(f, (ts, ts))
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T12:00:00") == []
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T11:59:59") == ["a.py"]

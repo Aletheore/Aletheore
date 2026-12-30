@@ -151,3 +151,13 @@ def test_clicking_a_pin_in_the_left_panel_scrolls_to_it_and_the_strip_is_drawn(t
             assert "▼" in str(app.query_one("#strip").render())
 
     asyncio.run(go())
+
+
+def test_first_item_on_or_after_treats_naive_timestamp_as_utc():
+    from types import SimpleNamespace
+
+    items = [
+        SimpleNamespace(seq=1, created_at="2026-01-01T23:30:00"),
+        SimpleNamespace(seq=2, created_at="2026-01-02T00:00:00"),
+    ]
+    assert tui_nav.first_item_on_or_after(items, date(2026, 1, 2)) == 2

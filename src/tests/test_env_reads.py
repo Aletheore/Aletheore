@@ -408,3 +408,23 @@ def test_rust_cargo_variables_lookalikes_and_dynamic_names_are_not_reported(tmp_
     result = detect_env_reads(tmp_path)
     assert result["reads"] == []
     assert not result["read_coverage"]["skipped_files"]
+
+
+def test_vite_env_reads_skip_built_ins_and_unrelated_objects(tmp_path):
+    code = '''// import.meta.env.COMMENT
+const url = import.meta.env.VITE_API_URL;
+const mode = import.meta.env.VITE_MODE ?? "secret-default";
+const builtIns = [import.meta.env.MODE, import.meta.env.DEV, import.meta.env.PROD, import.meta.env.SSR, import.meta.env.BASE_URL];
+const other = config.meta.env.VITE_OTHER;
+const upper = import.meta.env.VITE_NAME.toUpperCase();
+import.meta.env.VITE_WRITE = "secret";
+'''
+    for name in ("app.js", "app.ts", "app.tsx"):
+        (tmp_path / name).write_text(code)
+    result = detect_env_reads(tmp_path)
+    assert [(x["source"], x["name"], x["line"]) for x in result["reads"]] == [
+        (source, name, line)
+        for source in ("app.js", "app.ts", "app.tsx")
+        for name, line in (("VITE_API_URL", 2), ("VITE_MODE", 3), ("VITE_NAME", 6))
+    ]
+    assert "secret" not in str(result)
