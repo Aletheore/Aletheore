@@ -274,3 +274,43 @@ def test_mixed_quotes_are_not_a_name_and_a_deleted_call_is_still_a_read(tmp_path
     assert [(r["line"], r["name"], r["kind"]) for r in result["reads"]] == [
         (4, "DELETED_CALL", "environment"), (5, "DELETED_WRAPPED_CALL", "environment"), (6, "deleted-flag", "flag")]
     assert not result["read_coverage"]["skipped_files"]
+
+
+def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_path):
+    (tmp_path / "main.rs").write_text(
+        'fn run() {\n'
+        ' let a = env!("API_URL");\n'
+        ' let b = option_env!("API_KEY").unwrap_or("secret-default");\n'
+        ' let c = dotenvy::var("API_HOST").unwrap();\n'
+        ' let d = std::env!("STD_PATH");\n'
+        ' let e = core::option_env!["CORE_PATH"];\n'
+        ' let f = env! { "BRACES", "error message" };\n'
+        ' let g = std::env::var("RUNTIME").map(|v| v.len());\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"], r["kind"], r["symbol"]) for r in result["reads"]] == [
+        (2, "API_URL", "environment", "run"), (3, "API_KEY", "environment", "run"),
+        (4, "API_HOST", "environment", "run"), (5, "STD_PATH", "environment", "run"),
+        (6, "CORE_PATH", "environment", "run"), (7, "BRACES", "environment", "run"),
+        (8, "RUNTIME", "environment", "run")]
+    assert "secret-default" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_rust_cargo_variables_lookalikes_and_dynamic_names_are_not_reported(tmp_path):
+    (tmp_path / "main.rs").write_text(
+        'fn run() {\n'
+        ' let a = env!("CARGO_PKG_NAME");\n'
+        ' let b = option_env!("CARGO_PKG_VERSION");\n'
+        ' let c = config.var("NOT_ENV");\n'
+        ' let d = my_dotenvy::var("NOT_DOTENVY");\n'
+        ' let e = other::env!("NOT_STD");\n'
+        ' let f = my_env!("NOT_MACRO");\n'
+        ' let g = dotenvy::var(name);\n'
+        ' let h = env!(concat!("PRE", "FIX"));\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == []
+    assert not result["read_coverage"]["skipped_files"]
