@@ -361,9 +361,91 @@ def j():
     from other import Client as C
     c = C()
     return c.get('/other-import', None)
+def k():
+    class C:
+        pass
+    c = C()
+    return c.get('/local-class', None)
+def m():
+    def C():
+        pass
+    c = C()
+    return c.get('/local-def', None)
+def n(C):
+    def inner():
+        global C
+        c = C(base_url='https://example.test/api/')
+        return c.get('/global-ref')
+def p():
+    return [c.get('/comp-target', None) for c in [C()]]
 def unfinished(
 ''')
-    assert paths(result) == [(11, '/api/real'), (15, '/api/comp-ok'), (20, '/api/inner-import')]
+    assert paths(result) == [
+        (11, '/api/real'),
+        (15, '/api/comp-ok'),
+        (20, '/api/inner-import'),
+        (39, '/api/global-ref'),
+    ]
+
+
+def test_python_fallback_wildcard_import_is_ambiguous(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+from other import *
+c = C(base_url='https://example.test/api/')
+c.get('/wildcard', None)
+def unfinished(
+''')
+    assert result['calls'] == []
+
+
+def test_python_fallback_module_global_write_invalidates_import(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+def reset():
+    global C
+    C = object()
+def f():
+    c = C(base_url='https://example.test/api/')
+    return c.get('/rebound', None)
+def unfinished(
+''')
+    assert result['calls'] == []
+
+
+def test_python_fallback_def_at_byte_zero_does_not_collide_with_module(tmp_path):
+    result = scan(tmp_path, '''def f():
+    c = C(base_url='https://example.test/api/')
+    return c.get('/late-import')
+from httpx import Client as C
+def unfinished(
+''')
+    assert paths(result) == [(3, '/api/late-import')]
+
+
+def test_python_fallback_class_header_and_module_class_shadow(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+class Base:
+    C = dict
+    class Sub(object):
+        c = C()
+class C:
+    pass
+def f():
+    c = C()
+    return c.get('/shadowed-by-module-class', None)
+def unfinished(
+''')
+    assert result['calls'] == []
+
+
+def test_python_fallback_global_read_without_write_keeps_import(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+def read():
+    global C
+    c = C(base_url='https://example.test/api/')
+    return c.get('/ok')
+def unfinished(
+''')
+    assert paths(result) == [(5, '/api/ok')]
 
 
 def test_python_comments_are_not_positional_arguments(tmp_path):

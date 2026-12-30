@@ -242,14 +242,20 @@ def _names(node):
         yield from _names(child)
 
 
-def _local_names(function):
-    names, shared = set(), set()
-    stack = [(function.child_by_field_name('parameters'), False),
-             (function.child_by_field_name('body'), False)]
-    if function.type == 'module':
-        stack = [(function, False)]
+def _scope_key(node):
+    """Cache key distinguishing scopes that share a start byte (e.g. module and first def)."""
+    return (node.type, node.start_byte, node.end_byte)
+
+
+def _scope_decls(scope):
+    """Collect (raw_names, globals_set, nonlocals_set) directly bound in `scope`."""
+    names, globals_set, nonlocals_set = set(), set(), set()
+    stack = [scope] if scope.type == 'module' else [
+        scope.child_by_field_name('parameters'),
+        scope.child_by_field_name('body'),
+    ]
     while stack:
-        node, in_comp = stack.pop()
+        node = stack.pop()
         if node is None:
             continue
         if node.type in {'parameters', 'lambda_parameters'}:
@@ -259,21 +265,27 @@ def _local_names(function):
                     target = param.named_children[0] if param.type == 'typed_parameter' else param
                 names.update(_names(target))
             continue
-        if node.type in {'global_statement', 'nonlocal_statement'}:
-            shared.update(n.text.decode('utf-8', 'replace') for n in node.named_children)
-        if node.type == 'named_expression':
+        if node.type == 'global_statement':
+            globals_set.update(n.text.decode('utf-8', 'replace') for n in node.named_children)
+        elif node.type == 'nonlocal_statement':
+            nonlocals_set.update(n.text.decode('utf-8', 'replace') for n in node.named_children)
+        if node.type in {'function_definition', 'class_definition'}:
             names.update(_names(node.child_by_field_name('name')))
-        elif not in_comp and node.type in _BINDERS:
+        if node.type in _BINDERS:
             names.update(_names(node.child_by_field_name(_BINDERS[node.type])))
         if node.type not in _FUNCTIONS | {'class_definition'}:
-            child_comp = in_comp or node.type in _COMPREHENSIONS
-            stack.extend((child, child_comp) for child in node.named_children)
-    return names - shared
+            stack.extend(node.named_children)
+    return names, globals_set, nonlocals_set
+
+
+def _local_names(function):
+    names, globals_set, nonlocals_set = _scope_decls(function)
+    return names - (globals_set | nonlocals_set)
 
 
 def _scope_imports(scope):
-    """Map imported bare names directly in `scope` to a set of (library, name) or None."""
-    bindings = defaultdict(set)
+    """Return (bindings, has_star) for imports directly in `scope`."""
+    bindings, has_star = defaultdict(set), False
     start = scope if scope.type == 'module' else scope.child_by_field_name('body')
     stack = [start]
     while stack:
@@ -298,6 +310,9 @@ def _scope_imports(scope):
             for item in node.named_children:
                 if item == module_node:
                     continue
+                if item.type == 'wildcard_import':
+                    has_star = True
+                    continue
                 if item.type == 'aliased_import':
                     original = item.child_by_field_name('name')
                     alias = item.child_by_field_name('alias')
@@ -314,7 +329,22 @@ def _scope_imports(scope):
             continue
         if node.type not in _FUNCTIONS | {'class_definition'}:
             stack.extend(node.named_children)
-    return bindings
+    return bindings, has_star
+
+
+def _module_global_writes(module):
+    """Names declared `global` and assigned or imported in any nested scope."""
+    written = set()
+    stack = list(module.named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in _FUNCTIONS | {'class_definition'}:
+            raw_names, globals_set, _ = _scope_decls(node)
+            if globals_set:
+                imports, _ = _scope_imports(node)
+                written.update(globals_set & (raw_names | imports.keys()))
+        stack.extend(node.named_children)
+    return written
 
 
 def fallback_constructor(node, name, cache, import_cache):
@@ -322,25 +352,50 @@ def fallback_constructor(node, name, cache, import_cache):
     in_function = False
     child = grandchild = None
     while node is not None:
-        is_class = node.type == 'class_definition' and not in_function
+        key = _scope_key(node)
+        is_class = node.type == 'class_definition' and not in_function and child == node.child_by_field_name('body')
         is_func = node.type in _FUNCTIONS and child == node.child_by_field_name('body')
         is_module = node.type == 'module'
         if is_class or is_func or is_module:
-            if node.start_byte not in cache:
-                cache[node.start_byte] = _local_names(node)
-            if name in cache[node.start_byte]:
+            if key not in cache:
+                cache[key] = _local_names(node)
+            if name in cache[key]:
                 return None
-            if node.start_byte not in import_cache:
-                import_cache[node.start_byte] = _scope_imports(node)
-            candidates = import_cache[node.start_byte].get(name)
+            if not is_module:
+                glob_key = ('globals', key)
+                if glob_key not in import_cache:
+                    _, import_cache[glob_key], _ = _scope_decls(node)
+                if name in import_cache[glob_key]:
+                    while node.parent is not None:
+                        node = node.parent
+                    child = grandchild = None
+                    in_function = False
+                    continue
+            imp_key = ('imports', key)
+            if imp_key not in import_cache:
+                import_cache[imp_key] = _scope_imports(node)
+            imports, has_star = import_cache[imp_key]
+            if has_star:
+                return None
+            candidates = imports.get(name)
             if candidates:
+                if is_module:
+                    gw_key = ('global_writes', key)
+                    if gw_key not in import_cache:
+                        import_cache[gw_key] = _module_global_writes(node)
+                    if name in import_cache[gw_key]:
+                        return None
                 return next(iter(candidates)) if len(candidates) == 1 else None
             if is_class or is_func:
                 in_function = True
         if node.type in _COMPREHENSIONS:
-            first = next((c for c in node.named_children if c.type == 'for_in_clause'), None)
-            if not (child == first and grandchild == first.child_by_field_name('right')):
+            clauses = [c for c in node.named_children if c.type == 'for_in_clause']
+            if not (clauses and child == clauses[0] and grandchild == clauses[0].child_by_field_name('right')):
                 in_function = True
+                if key not in cache:
+                    cache[key] = {n for c in clauses for n in _names(c.child_by_field_name('left'))}
+                if name in cache[key]:
+                    return None
         grandchild, child = child, node
         node = node.parent
     return None
@@ -351,18 +406,19 @@ def binding_scope(node, name, cache):
     in_function = False
     child = grandchild = None
     while node is not None:
+        key = _scope_key(node)
         # A class namespace is visible to its own body, never to its methods.
         if node.type == 'class_definition' and not in_function and child == node.child_by_field_name('body'):
-            if node.start_byte not in cache:
-                cache[node.start_byte] = _local_names(node)
-            if name in cache[node.start_byte]:
+            if key not in cache:
+                cache[key] = _local_names(node)
+            if name in cache[key]:
                 return node.start_byte
             in_function = True
         if node.type in _FUNCTIONS and child == node.child_by_field_name('body'):
             in_function = True
-            if node.start_byte not in cache:
-                cache[node.start_byte] = _local_names(node)
-            if name in cache[node.start_byte]:
+            if key not in cache:
+                cache[key] = _local_names(node)
+            if name in cache[key]:
                 return node.start_byte
         # A comprehension has its own variables and cannot see a class namespace either, except
         # from its outermost iterable, which the surrounding scope evaluates.
@@ -370,9 +426,9 @@ def binding_scope(node, name, cache):
             clauses = [c for c in node.named_children if c.type == 'for_in_clause']
             if not (clauses and child == clauses[0] and grandchild == clauses[0].child_by_field_name('right')):
                 in_function = True
-                if node.start_byte not in cache:
-                    cache[node.start_byte] = {n for c in clauses for n in _names(c.child_by_field_name('left'))}
-                if name in cache[node.start_byte]:
+                if key not in cache:
+                    cache[key] = {n for c in clauses for n in _names(c.child_by_field_name('left'))}
+                if name in cache[key]:
                     return node.start_byte
         grandchild, child = child, node
         node = node.parent
