@@ -271,6 +271,11 @@ Aletheore's own call analysis for the files that index covers; every other file 
 own edges. Use it when you already generated an index file outside the scan — the same list can
 be set as `exact_edges.index` in `.aletheore.json` (see [Configuration](#configuration)).
 
+For .NET projects, the vulnerability check reads NuGet `PackageReference` entries
+from C# (`.csproj`), F# (`.fsproj`), and Visual Basic (`.vbproj`) project files,
+including versions managed centrally through `Directory.Packages.props`.
+Resolved versions from `packages.lock.json` take precedence.
+
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
 field falling back to its OSI classifiers; npm's `license` field) and categorizes it as
 `permissive`, `copyleft-weak` (LGPL, MPL, EPL), `copyleft-strong` (GPL, AGPL), or `unknown` —

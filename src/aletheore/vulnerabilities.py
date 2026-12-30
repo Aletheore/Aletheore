@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
+from aletheore.manifests import NUGET_PROJECT_SUFFIXES
 from aletheore.safe_io import decode_requirements, dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 
@@ -1139,7 +1140,11 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
     central_versions = _parse_directory_package_versions(repo_path)
     pins = []
-    for project_file in sorted(repo_path.rglob("*.csproj")):
+    project_files = (
+        path for path in repo_path.rglob("*proj")
+        if path.suffix in NUGET_PROJECT_SUFFIXES and path.is_file()
+    )
+    for project_file in sorted(project_files):
         try:
             root = ElementTree.fromstring(project_file.read_text(encoding="utf-8", errors="ignore"))
         except ElementTree.ParseError:

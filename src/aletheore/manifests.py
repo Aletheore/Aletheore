@@ -42,7 +42,8 @@ MANIFEST_FILENAMES = frozenset(
         "cabal.project.freeze",
     }
 )
-MANIFEST_SUFFIXES = (".csproj", ".gemspec")
+NUGET_PROJECT_SUFFIXES = (".csproj", ".fsproj", ".vbproj")
+MANIFEST_SUFFIXES = (*NUGET_PROJECT_SUFFIXES, ".gemspec")
 
 # "Project" manifests: ones that declare a package/project of their own (a
 # lock file or a settings file alone does not make a package root).
@@ -169,7 +170,7 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
     seen: list[str] = []
     for name in file_names:
         eco = _ECOSYSTEM_BY_MANIFEST.get(name)
-        if eco is None and name.endswith(".csproj"):
+        if eco is None and name.endswith(NUGET_PROJECT_SUFFIXES):
             eco = "NuGet"
         if eco is None and name.endswith(".gemspec"):
             eco = "RubyGems"
@@ -179,7 +180,7 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
 
 
 def is_project_manifest(name: str) -> bool:
-    return name in _PROJECT_MANIFESTS or name.endswith((".csproj", ".gemspec"))
+    return name in _PROJECT_MANIFESTS or name.endswith(MANIFEST_SUFFIXES)
 
 
 def is_dependency_file(path: Path) -> bool:
