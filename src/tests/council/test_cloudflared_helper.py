@@ -124,3 +124,8 @@ def test_download_handles_invalid_json_and_closes_own_client(tmp_path, monkeypat
     with pytest.raises(ValueError, match="could not download cloudflared"):
         h.download(tmp_path, None, "darwin", "arm64")
     assert closed == [True]
+
+
+def test_unpack_raises_value_error_on_corrupt_tarball():
+    with pytest.raises(ValueError, match="corrupt"):
+        h._unpack(b"not-a-valid-gzip-tar", "cloudflared-darwin-arm64.tgz", "darwin")
