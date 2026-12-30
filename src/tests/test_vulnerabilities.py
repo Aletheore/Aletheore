@@ -302,6 +302,290 @@ def test_parse_go_pins_empty_when_no_go_mod(tmp_path):
     assert _parse_go_pins(repo) == []
 
 
+def test_parse_go_pins_follows_replace_directive(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net => golang.org/x/net v0.20.0\n"
+    )
+
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_replace_by_different_module(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net => example.com/fork/net v0.20.0\n"
+    )
+
+    assert _parse_go_pins(repo) == [("example.com/fork/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_replace_by_local_path_is_left_out(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\tgolang.org/x/net v0.1.0\n"
+        "\tgithub.com/gin-gonic/gin v1.9.0\n"
+        ")\n\n"
+        "replace golang.org/x/net => ../net\n"
+    )
+
+    assert _parse_go_pins(repo) == [("github.com/gin-gonic/gin", "v1.9.0", "Go")]
+
+
+def test_parse_go_pins_remote_revision_replace_is_unpinned_not_dropped(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Go resolves a branch revision at build time; it is not a local
+    # directory replacement. Dropping it would report a clean scan for
+    # a dependency that was never checked, so it is kept unpinned ("*"
+    # queries OSV without a version).
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require example.com/dep v0.1.0\n\n"
+        "replace example.com/dep => example.com/dep master\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/dep", "*", "Go")]
+
+    # Same for a commit revision and for a fork replaced by branch.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require example.com/dep v0.1.0\n\n"
+        "replace example.com/dep => example.com/fork/dep 0123456789abcdef\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/fork/dep", "*", "Go")]
+
+    # Directory replacements in their other spellings are still left out.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/a v0.1.0\n"
+        "\texample.com/b v0.1.0\n"
+        "\texample.com/c v0.1.0\n"
+        ")\n\n"
+        "replace example.com/a => ./a\n"
+        "replace example.com/b => /opt/b\n"
+        "replace example.com/c => ../c\n"
+    )
+    assert _parse_go_pins(repo) == []
+
+
+def test_parse_go_pins_replace_block_form(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\tgolang.org/x/net v0.1.0\n"
+        "\tgithub.com/gin-gonic/gin v1.9.0\n"
+        ")\n\n"
+        "replace (\n"
+        "\tgolang.org/x/net => golang.org/x/net v0.20.0\n"
+        "\tgithub.com/gin-gonic/gin => ../gin\n"
+        ")\n"
+    )
+
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_version_specific_replace_only_applies_to_that_version(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net v0.1.0 => golang.org/x/net v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.2.0\n\n"
+        "replace golang.org/x/net v0.1.0 => golang.org/x/net v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.2.0", "Go")]
+
+
+
+def test_parse_go_pins_comments_do_not_keep_block_open(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\tgolang.org/x/net v0.1.0 // indirect\n"
+        ") // end of requires\n\n"
+        "replace (\n"
+        "\tgolang.org/x/net => golang.org/x/net v0.20.0 // pinned for CVE fix\n"
+        ") // note\n\n"
+        "require github.com/gin-gonic/gin v1.9.0 // later dependency\n"
+    )
+
+    assert _parse_go_pins(repo) == [
+        ("golang.org/x/net", "v0.20.0", "Go"),
+        ("github.com/gin-gonic/gin", "v1.9.0", "Go"),
+    ]
+
+
+def test_parse_go_pins_decodes_quoted_tokens(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        'require "golang.org/x/net" "v0.1.0"\n\n'
+        'replace "golang.org/x/net" => "example.com/fork/net" "v0.20.0"\n'
+    )
+
+    assert _parse_go_pins(repo) == [("example.com/fork/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_replace_spacing_variants(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require(\n"
+        "\tgolang.org/x/net\tv0.1.0\n"
+        "\tgithub.com/gin-gonic/gin v1.9.0\n"
+        ")\n\n"
+        "replace\tgolang.org/x/net=>golang.org/x/net\tv0.20.0\n"
+        "replace(\n"
+        "\tgithub.com/gin-gonic/gin=>../gin\n"
+        ")\n"
+    )
+
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+
+def test_parse_go_pins_canonicalises_versions_for_replace_matching(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Go canonicalises the selector v0.1 to v0.1.0, so it must match
+    # the requirement spelled v0.1.0.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1.0\n\n"
+        "replace golang.org/x/net v0.1 => golang.org/x/net v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+    # And the other way round: a short requirement is reported in
+    # canonical form and matched by a full selector.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require golang.org/x/net v0.1\n\n"
+        "replace golang.org/x/net v0.1.0 => golang.org/x/net v0.20\n"
+    )
+    assert _parse_go_pins(repo) == [("golang.org/x/net", "v0.20.0", "Go")]
+
+    # The meaningful +incompatible suffix survives canonicalisation.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require example.com/legacy v2+incompatible\n"
+    )
+    assert _parse_go_pins(repo) == [
+        ("example.com/legacy", "v2.0.0+incompatible", "Go")
+    ]
+
+
+def test_parse_go_pins_huge_version_component(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # A component longer than Python's int digit limit (4300) is valid
+    # for Go and must not raise ValueError during canonicalisation.
+    huge = "1" * 5000
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        f"require example.com/dep v0.0.{huge}\n\n"
+        f"replace example.com/dep v0.0.{huge} => example.com/dep v0.20.0\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/dep", "v0.20.0", "Go")]
+
+    # Leading zeroes still canonicalise away without int().
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\nrequire example.com/dep v01.02\n"
+    )
+    assert _parse_go_pins(repo) == [("example.com/dep", "v1.2.0", "Go")]
+
+
+def test_parse_go_pins_hyphenated_prerelease_versions(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Prerelease identifiers may contain hyphens, and pseudo-versions
+    # always do; neither may fall through to the unpinned ("*") case.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/a v1.0.0-beta-1\n"
+        "\texample.com/b v0.0.0-20230101000000-abcdef123456\n"
+        "\texample.com/c v0.1.0\n"
+        ")\n\n"
+        "replace example.com/c => example.com/c v2.0.0-rc-1\n"
+    )
+    assert _parse_go_pins(repo) == [
+        ("example.com/a", "v1.0.0-beta-1", "Go"),
+        ("example.com/b", "v0.0.0-20230101000000-abcdef123456", "Go"),
+        ("example.com/c", "v2.0.0-rc-1", "Go"),
+    ]
+
+
+def test_parse_go_pins_windows_directory_replaces_are_left_out(tmp_path):
+    from aletheore.vulnerabilities import _parse_go_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Backslash spellings of local directory replacements are local
+    # code, not remote revisions to keep unpinned.
+    (repo / "go.mod").write_text(
+        "module example.com/thing\n\n"
+        "require (\n"
+        "\texample.com/a v0.1.0\n"
+        "\texample.com/b v0.1.0\n"
+        "\texample.com/c v0.1.0\n"
+        "\texample.com/d v0.1.0\n"
+        "\texample.com/e v0.1.0\n"
+        ")\n\n"
+        "replace example.com/a => .\\a\n"
+        "replace example.com/b => ..\\b\n"
+        "replace example.com/c => C:\\local\\c\n"
+        "replace example.com/d => \\\\server\\share\\d\n"
+        'replace example.com/e => "C:\\\\local dep"\n'
+    )
+    assert _parse_go_pins(repo) == []
+
+
 def test_check_vulnerabilities_includes_go_pins(tmp_path):
     from aletheore.vulnerabilities import check_vulnerabilities
 

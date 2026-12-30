@@ -1,3 +1,4 @@
+import ast
 import json
 import math
 import re
@@ -675,30 +676,240 @@ def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _strip_go_mod_comments(text: str) -> str:
+    """Remove // and /* */ comments, leaving quoted strings untouched.
+
+    A comment must not be read as syntax: ``) // note`` still closes a
+    block, and a trailing ``// indirect`` is not a token. A ``//`` inside
+    a quoted path is part of that path, not a comment.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in ('"', "`"):
+            quote = char
+            out.append(char)
+            i += 1
+            while i < len(text):
+                out.append(text[i])
+                if quote == '"' and text[i] == "\\" and i + 1 < len(text):
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if text[i - 1] == quote:
+                    break
+        elif text.startswith("//", i):
+            while i < len(text) and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            segment = text[i:] if end == -1 else text[i:end + 2]
+            out.append("\n" * segment.count("\n"))
+            i = len(text) if end == -1 else end + 2
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
+_GO_MOD_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`|=>|\(|\)|[^\s()]+')
+
+
+def _decode_go_mod_token(token: str) -> str:
+    """Decode a quoted go.mod token; bare tokens pass through unchanged."""
+    if len(token) >= 2 and token[0] == token[-1] == "`":
+        return token[1:-1]
+    if len(token) >= 2 and token[0] == token[-1] == '"':
+        try:
+            # Go and Python string escapes agree for the sequences that
+            # can appear in a module path or version (\\, \", \x.., \u....).
+            decoded = ast.literal_eval(token)
+            return decoded if isinstance(decoded, str) else token[1:-1]
+        except (SyntaxError, ValueError):
+            return token[1:-1]
+    return token
+
+
+def _go_mod_tokens(line: str) -> list[str]:
+    # Tokenising (rather than splitting on literal "replace " / "=>")
+    # makes spacing irrelevant: tabs, "replace(", and "a=>b" all parse.
+    # "=>" attached to a quoted token still splits, since the quoted
+    # alternative is tried first and stops at the closing quote.
+    tokens = []
+    for raw in _GO_MOD_TOKEN_RE.findall(line):
+        # A bare token may still carry an attached arrow, e.g. a=>b.
+        parts = raw.split("=>") if not raw.startswith(('"', "`")) else [raw]
+        for index, part in enumerate(parts):
+            if index:
+                tokens.append("=>")
+            if part:
+                tokens.append(_decode_go_mod_token(part))
+    return tokens
+
+
+_GO_VERSION_RE = re.compile(
+    r"^v(\d+)(?:\.(\d+))?(?:\.(\d+))?"
+    # Prerelease/build identifiers may themselves contain hyphens
+    # (v1.0.0-beta-1, and pseudo-versions such as
+    # v0.0.0-20230101000000-abcdef123456); without them such a version
+    # was not recognised at all and a replace to it fell through to
+    # the unpinned-revision case.
+    r"(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+
+
+def _canonical_go_version(version: str) -> str:
+    """Return the canonical form of a Go module version.
+
+    Go canonicalises short versions (``v1`` and ``v1.2`` become
+    ``v1.0.0`` and ``v1.2.0``), so a requirement and a replace selector
+    spelled differently can still be the same version. Build metadata
+    is dropped, except the meaningful ``+incompatible`` suffix, which
+    is preserved. Anything that is not a recognisable version is
+    returned unchanged.
+    """
+    match = _GO_VERSION_RE.match(version)
+    if match is None:
+        return version
+    major, minor, patch, prerelease, build = match.groups()
+    suffix = "+incompatible" if build == "+incompatible" else ""
+
+    def component(value: str | None) -> str:
+        # Keep components as strings: int() would raise ValueError on a
+        # component longer than Python's int digit limit (4300 digits),
+        # even though Go accepts it. Stripping leading zeroes gives the
+        # same canonical form int() did.
+        return (value or "0").lstrip("0") or "0"
+
+    return (
+        f"v{component(major)}.{component(minor)}.{component(patch)}"
+        f"{prerelease or ''}{suffix}"
+    )
+
+
+def _is_go_directory_path(path: str) -> bool:
+    """Whether a replace target is a local directory rather than a module.
+
+    Go treats a replacement as a filesystem path when it begins with
+    ``./``, ``../``, or ``/``; on Windows the backslash spellings
+    (``.\\``, ``..\\``, a drive path such as ``C:\\local``, and UNC
+    ``\\\\server\\share``) are filesystem paths too. Anything else is
+    a module path, whose version may be a revision query.
+    """
+    return (
+        path in (".", "..")
+        or path.startswith(("./", "../", ".\\", "..\\", "/", "\\"))
+        or (len(path) >= 2 and path[1] == ":" and path[0].isalpha())
+    )
+
+
 def _parse_go_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     go_mod = repo_path / "go.mod"
     if not go_mod.exists():
         return []
     pins = []
-    in_require_block = False
-    for line in go_mod.read_text(encoding="utf-8", errors="ignore").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("require ("):
-            in_require_block = True
-            continue
-        if in_require_block and stripped == ")":
-            in_require_block = False
-            continue
-        if in_require_block:
-            parts = stripped.split()
-        elif stripped.startswith("require "):
-            parts = stripped[len("require "):].split()
-        else:
-            continue
-        if len(parts) >= 2 and parts[1].startswith("v"):
-            pins.append((parts[0], parts[1], "Go"))
-    return pins
+    # A replace changes the version that is actually built, so the required
+    # version is not the one to check. Keyed by (module, version), where a
+    # version of None means the replace applies to every version of that
+    # module; a value of None means the replacement is a local directory,
+    # which has no published version to check and is left out. A remote
+    # replacement whose version cannot be determined statically (a branch
+    # or commit revision such as "master") is kept as an unpinned "*"
+    # pin instead, so it is queried without a version rather than
+    # silently dropped and reported clean.
+    replaces: dict[tuple[str, str | None], tuple[str, str] | None] = {}
+    block: str | None = None  # "require", "replace", or None
 
+    def record_replace(parts: list[str]) -> None:
+        if "=>" not in parts:
+            return
+        arrow = parts.index("=>")
+        old, new = parts[:arrow], parts[arrow + 1:]
+        if len(old) not in (1, 2) or not new:
+            return
+        # `replace module v1.2.3 => ...` applies only to that
+        # one version; without a version it applies to all. Both the
+        # selector and the replacement are canonicalised, so `v0.1`
+        # as a selector matches a `v0.1.0` requirement.
+        old_version = _canonical_go_version(old[1]) if len(old) == 2 else None
+        if len(new) >= 2 and _GO_VERSION_RE.match(new[1]):
+            replaces[(old[0], old_version)] = (
+                new[0],
+                _canonical_go_version(new[1]),
+            )
+        elif len(new) == 1 and _is_go_directory_path(new[0]):
+            # Only a directory replacement (no version) is left out: it
+            # is local code with no published version to check.
+            replaces[(old[0], old_version)] = None
+        else:
+            # A remote revision Go resolves at build time (a branch such
+            # as "master", a commit, or any other non-version query) is
+            # not a local replacement. Its effective version cannot be
+            # determined from go.mod alone, so retain it unpinned ("*"
+            # queries OSV without a version) instead of omitting it and
+            # returning a clean scan for code that was never checked.
+            replaces[(old[0], old_version)] = (new[0], "*")
+
+    def record_require(parts: list[str]) -> None:
+        if len(parts) >= 2 and parts[1].startswith("v"):
+            pins.append((parts[0], _canonical_go_version(parts[1]), "Go"))
+
+    text = _strip_go_mod_comments(
+        go_mod.read_text(encoding="utf-8", errors="ignore")
+    )
+    for line in text.splitlines():
+        tokens = _go_mod_tokens(line)
+        if not tokens:
+            continue
+        if block is not None:
+            if tokens[0] == ")":
+                block = None
+                continue
+            # An entry may carry the closing paren on the same line.
+            closes = tokens[-1] == ")"
+            entry = tokens[:-1] if closes else tokens
+            if block == "replace":
+                record_replace(entry)
+            else:
+                record_require(entry)
+            if closes:
+                block = None
+            continue
+        if tokens[0] not in ("require", "replace"):
+            continue
+        directive, rest = tokens[0], tokens[1:]
+        if rest[:1] == ["("]:
+            block = directive
+            rest = rest[1:]
+            if not rest:
+                continue
+            closes = rest[-1] == ")"
+            entry = rest[:-1] if closes else rest
+            if entry:
+                if directive == "replace":
+                    record_replace(entry)
+                else:
+                    record_require(entry)
+            if closes:
+                block = None
+        elif directive == "replace":
+            record_replace(rest)
+        else:
+            record_require(rest)
+    resolved = []
+    for name, version, ecosystem in pins:
+        # A version-specific replace wins over a blanket one for the module.
+        key = (name, version) if (name, version) in replaces else (name, None)
+        if key not in replaces:
+            resolved.append((name, version, ecosystem))
+            continue
+        replacement = replaces[key]
+        if replacement is not None:
+            resolved.append((replacement[0], replacement[1], ecosystem))
+    return resolved
 
 _CRATES_IO_SOURCES = frozenset({
     "registry+https://github.com/rust-lang/crates.io-index",
