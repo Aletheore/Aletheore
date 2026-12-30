@@ -18,6 +18,43 @@ _LIMIT = 2 * 1024 * 1024
 _MAX_ENTRIES_PER_FILE = 20_000  # a YAML alias can make one mapping appear under many parents: the output is bounded, not the input
 
 
+def _closes(text, quote):
+    escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == quote:
+            return True
+    return False
+
+
+def _dotenv_names(text):
+    """Yield (line, name) for each assignment in a .env file.
+
+    python-dotenv, dotenv and dotenvy let a quoted value span lines (a PEM key, for example). The lines
+    inside it are part of the value, not assignments, and reporting them would put the value in the
+    output. A quote that never closes is read as part of its own line, as before.
+    """
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        match = _DOTENV.match(line)
+        if not match:
+            continue
+        yield index, match.group(1)
+        value = line[match.end():].lstrip()
+        if value[:1] not in {'"', "'"} or _closes(value[1:], value[0]):
+            continue
+        for end in range(index, len(lines)):
+            if _closes(lines[end], value[0]):
+                index = end + 1
+                break
+
+
 def _unique(entries):
     """One entry per (name, line, format): an aliased node is one declaration however many places refer to it."""
     seen, out = set(), []
@@ -169,11 +206,9 @@ def detect_declarations(repo_path, ignored_paths=None):
             skipped.append({"path": rel, "reason": "unreadable"})
             continue
         if fmt == "dotenv":
-            for line_no, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-                match = _DOTENV.match(line)
-                if match:
-                    found.append({"name": match.group(1), "source": rel, "line": line_no,
-                                  "format": fmt, "evidence_type": "declared-config", "confidence": "exact"})
+            for line_no, name in _dotenv_names(data.decode("utf-8", "replace")):
+                found.append({"name": name, "source": rel, "line": line_no,
+                              "format": fmt, "evidence_type": "declared-config", "confidence": "exact"})
             continue
         try:
             docs = yaml.compose_all(data, Loader=yaml.SafeLoader)

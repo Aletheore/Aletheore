@@ -42,3 +42,34 @@ spec:
     names = [site["name"] for site in out["declaration_sites"]]
     assert names == ["HOST"]
     assert out["declaration_coverage"]["unresolved_env_from"] == []
+
+
+def test_dotenv_lines_inside_a_multiline_quoted_value_are_not_declarations(tmp_path):
+    from aletheore.scanner.config_declarations import detect_declarations
+
+    key_line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj=="
+    (tmp_path / ".env").write_text(
+        "API_URL=https://example.test\n"
+        'PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n'
+        f"{key_line}\n"
+        "INSIDE_DOUBLE=part-of-the-key\n"
+        '-----END PRIVATE KEY-----"\n'
+        "NOTE='first line\n"
+        "INSIDE_SINGLE=still quoted'\n"
+        'export ESCAPED="say \\"hi\\"\n'
+        'INSIDE_ESCAPED=still quoted"\n'
+        'ONE_LINE="a" # "comment\n'
+        "AFTER=1\n"
+    )
+    out = detect_declarations(tmp_path)
+    assert [(d["line"], d["name"]) for d in out["declaration_sites"]] == [
+        (1, "API_URL"), (2, "PRIVATE_KEY"), (6, "NOTE"), (8, "ESCAPED"), (10, "ONE_LINE"), (11, "AFTER")]
+    assert key_line.rstrip("=") not in str(out)
+
+
+def test_dotenv_unclosed_quote_does_not_hide_the_next_assignments(tmp_path):
+    from aletheore.scanner.config_declarations import detect_declarations
+
+    (tmp_path / ".env").write_text('BROKEN="no closing quote\nNEXT=1\nLAST=2\n')
+    out = detect_declarations(tmp_path)
+    assert [(d["line"], d["name"]) for d in out["declaration_sites"]] == [(1, "BROKEN"), (2, "NEXT"), (3, "LAST")]
