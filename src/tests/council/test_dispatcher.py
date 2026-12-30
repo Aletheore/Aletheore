@@ -218,3 +218,8 @@ def test_dispatcher_ts_and_asks_in_window_handle_non_string_created_at(world):
     assert d._ts(12345) == 0.0
     bad_ev = SimpleNamespace(type=EventType.QUESTION, body={"kind": "ask"}, sender_participant="bob", created_at=None)
     assert asks_in_window([bad_ev], "bob", 1000.0) == 0
+
+
+def test_dispatcher_ts_treats_naive_iso_as_utc(world):
+    d = dispatcher(world, ScriptedRunner(final_text="ok"))
+    assert d._ts("2026-01-02T03:04:05") == d._ts("2026-01-02T03:04:05Z")
