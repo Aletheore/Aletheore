@@ -206,3 +206,26 @@ def test_only_the_admin_can_block_a_host(web):
     assert web.http.post(f"/v1/admin/ban/{target}", headers={"authorization": "Bearer wrong"}).status_code == 403
     assert web.http.post(f"/v1/admin/ban/{target}", headers={"authorization": "Bearer adm"}).status_code == 200
     assert host.claim()["status"] == "banned"
+
+
+def test_verify_answer_rejects_bool_and_nonfinite_expires(tmp_path):
+    import json
+    from aletheore.council import crypto
+    from aletheore.council.identity import Keystore
+    from aletheore.council.tunnel_registry import verify_answer
+
+    reg_sk, reg_vk = crypto.generate_signing_keypair()
+    host = Keystore(tmp_path / "ids").load_or_create("host").public()
+    for bad_expires in (True, False, float("nan"), float("inf"), float("-inf")):
+        payload = {
+            "host": host.device_id,
+            "sign_vk": host.sign_vk.hex(),
+            "box_pk": host.box_pk.hex(),
+            "address": "https://slot-01.example.test",
+            "issued": 100.0,
+            "expires": bad_expires,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        sig = crypto.sign(reg_sk, b"council-registry-answer-v1" + body).hex()
+        with pytest.raises(ValueError, match="malformed"):
+            verify_answer({"payload": payload, "signature": sig}, reg_vk, host.device_id, 150.0)
