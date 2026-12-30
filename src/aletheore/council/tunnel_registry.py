@@ -11,6 +11,7 @@ This module has no network code of its own: the provider (Cloudflare in producti
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from contextlib import closing
@@ -230,7 +231,13 @@ def verify_answer(answer: dict, registry_vk: bytes, expected_host: str, now: flo
         payload, signature = answer["payload"], bytes.fromhex(answer["signature"])
         body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         public = PublicIdentity(bytes.fromhex(payload["sign_vk"]), bytes.fromhex(payload["box_pk"]))
-        expires, host, address = float(payload["expires"]), payload["host"], str(payload["address"])
+        raw_expires = payload["expires"]
+        if isinstance(raw_expires, bool):
+            raise ValueError("bool expiry")
+        expires = float(raw_expires)
+        if not math.isfinite(expires):
+            raise ValueError("non-finite expiry")
+        host, address = payload["host"], str(payload["address"])
     except (KeyError, TypeError, ValueError):
         raise ValueError("the registry's answer is malformed") from None
     if not crypto.verify(registry_vk, b"council-registry-answer-v1" + body, signature):
