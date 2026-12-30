@@ -186,6 +186,61 @@ def test_a_spring_listener_destination_must_be_one_whole_string(tmp_path):
                             ("orders", "JmsListener"), ("plain", "RabbitListener")]
 
 
+def test_a_spring_listener_with_an_empty_value_is_skipped_without_an_error(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = )
+  void a(String body) {}
+
+  @JmsListener(destination = )
+  void b(String body) {}
+
+  @RabbitListener(queues = {})
+  void c(String body) {}
+
+  @RabbitListener(queues = "kept")
+  void d(String body) {}
+}
+''')
+    assert cons == [("kept", "RabbitListener")]
+
+
+def test_comments_inside_a_spring_listener_are_ignored(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = {"a", /* secondary queue */ "b"})
+  void a(String body) {}
+
+  @RabbitListener(/* queue */ queues = "orders")
+  void b(String body) {}
+
+  @JmsListener(
+      // the destination
+      destination = "invoices")
+  void c(String body) {}
+
+  @RabbitListener(queues = "http://not-a-comment/*x*/")
+  void d(String body) {}
+}
+''')
+    assert sorted(cons) == [("a", "RabbitListener"), ("b", "RabbitListener"), ("http://not-a-comment/*x*/", "RabbitListener"),
+                            ("invoices", "JmsListener"), ("orders", "RabbitListener")]
+
+
+def test_a_dollar_sign_is_part_of_a_java_name_but_a_template_in_kotlin(tmp_path):
+    _, java = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders$archive")
+  void a(String body) {}
+}
+''')
+    (tmp_path / "Listeners.java").unlink()
+    _, kotlin = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["orders$archive", "plain"])
+  fun a(body: String) {}
+}
+''')
+    assert java == [("orders$archive", "RabbitListener")]
+    assert kotlin == [("plain", "RabbitListener")]
+
+
 def test_a_file_with_rabbit_and_kafka_listeners_still_gives_both_consumers(tmp_path):
     _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
   @RabbitListener(queues = "orders")

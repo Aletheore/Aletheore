@@ -522,22 +522,54 @@ def _split_top_level(text: str) -> list[str]:
     return parts
 
 
-def _spring_listener_destinations(arguments: str, attribute: str) -> list[str]:
+def _strip_comments(text: str) -> str:
+    """`text` with the `/* */` and `//` comments outside strings turned into spaces."""
+    out, index, quote = [], 0, False
+    while index < len(text):
+        char, pair = text[index], text[index:index + 2]
+        if quote:
+            out.append(text[index:index + 2] if char == "\\" else char)
+            index += 2 if char == "\\" else 1
+            quote = char != '"'
+        elif pair == "/*":
+            end = text.find("*/", index + 2)
+            index = len(text) if end < 0 else end + 2
+            out.append(" ")
+        elif pair == "//":
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end
+            out.append(" ")
+        else:
+            quote = char == '"'
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def _is_placeholder(name: str, language: str) -> bool:
+    """`${...}` and `#{...}` are resolved by Spring at run time; in Kotlin `$name` and `${...}` are string templates.
+    A `$` in a Java name is an ordinary character."""
+    if "#{" in name or "${" in name:
+        return True
+    return language == "kotlin" and re.search(r"\$[A-Za-z_]", name) is not None
+
+
+def _spring_listener_destinations(arguments: str, attribute: str, language: str = "java") -> list[str]:
     """The literal names in `attribute = "a"` or `attribute = {"a", "b"}` (Kotlin: `["a", "b"]`). An element that is
     not one whole string (`"a." + SUFFIX`, a constant) or that holds a placeholder is not a name."""
     names = []
-    for part in _split_top_level(arguments):
+    for part in _split_top_level(_strip_comments(arguments)):
         pair = re.fullmatch(r"\s*(\w+)\s*=\s*(.*?)\s*", part, re.S)
         if pair is None or pair.group(1) != attribute:
             continue
         value = pair.group(2)
-        if value[:1] in "{[" and value[-1:] == {"{": "}", "[": "]"}[value[:1]]:
+        if value.startswith("{") and value.endswith("}") or value.startswith("[") and value.endswith("]"):
             elements = _split_top_level(value[1:-1])
         else:
             elements = [value]
         for element in elements:
             literal = _ANNOTATION_STRING.fullmatch(element.strip())
-            if literal and literal.group(1) and "$" not in literal.group(1) and "#{" not in literal.group(1):
+            if literal and literal.group(1) and not _is_placeholder(literal.group(1), language):
                 names.append(literal.group(1))
     return names
 
@@ -715,7 +747,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                 if not match:
                     continue
                 broker, attribute = _SPRING_LISTENERS[match.group(1)]
-                for destination in _spring_listener_destinations(match.group(2), attribute):
+                for destination in _spring_listener_destinations(match.group(2), attribute, language):
                     if len(producers) + len(consumers) >= _MAX_SITES:
                         omitted_sites += 1
                         continue
