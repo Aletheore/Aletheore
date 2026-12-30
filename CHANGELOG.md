@@ -7,7 +7,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 - Added: Shield reports when a change weakens the checks that judge it: tests removed or now always skipped, `.only`, tests with fewer assertions, new comments that silence a type checker, linter or coverage tool, CI steps allowed to fail and a lower coverage minimum. It covers ten languages, needs no scan and calls no model. See `benchmarks/weakened-checks/`.
 - Added: `aletheore baseline -- <test command>` says which failing tests a change caused, which already failed and which are new. It runs the command here and on the base commit in a temporary worktree, with dependency folders linked in. It keeps both full outputs, and says when it does not know. Shield tells the agent about it once per session.
-- Added: environment reads in Rust include `env!`, `option_env!` and `dotenvy::var`. `CARGO_*` names, which Cargo sets itself, are not reported (#2572).
+- Added: environment reads in Rust include `env!`, `option_env!` and `dotenvy::var`. `CARGO_*` names in `env!` and `option_env!`, which Cargo sets at build time, are not reported (#2572).
 
 ## 0.21.0 - 2026-12-29
 
