@@ -73,3 +73,17 @@ def test_dotenv_unclosed_quote_does_not_hide_the_next_assignments(tmp_path):
     (tmp_path / ".env").write_text('BROKEN="no closing quote\nNEXT=1\nLAST=2\n')
     out = detect_declarations(tmp_path)
     assert [(d["line"], d["name"]) for d in out["declaration_sites"]] == [(1, "BROKEN"), (2, "NEXT"), (3, "LAST")]
+
+
+def test_dotenv_quote_of_a_later_assignment_does_not_close_an_unclosed_value(tmp_path):
+    from aletheore.scanner.config_declarations import detect_declarations
+
+    (tmp_path / ".env").write_text(
+        'BROKEN="x\nNEXT=1\nLAST="y"\n'
+        'EMPTY=""\n'
+        'KEY="-----BEGIN-----\nINSIDE=1\n-----END-----"  # trailing comment\n'
+        "AFTER=1\n"
+    )
+    out = detect_declarations(tmp_path)
+    assert [(d["line"], d["name"]) for d in out["declaration_sites"]] == [
+        (1, "BROKEN"), (2, "NEXT"), (3, "LAST"), (4, "EMPTY"), (5, "KEY"), (8, "AFTER")]

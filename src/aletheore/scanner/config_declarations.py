@@ -18,16 +18,17 @@ _LIMIT = 2 * 1024 * 1024
 _MAX_ENTRIES_PER_FILE = 20_000  # a YAML alias can make one mapping appear under many parents: the output is bounded, not the input
 
 
-def _closes(text, quote):
+def _closing(text, quote):
+    """Index after the first unescaped ``quote`` in ``text``, or -1."""
     escaped = False
-    for char in text:
+    for position, char in enumerate(text):
         if escaped:
             escaped = False
         elif char == "\\":
             escaped = True
         elif char == quote:
-            return True
-    return False
+            return position + 1
+    return -1
 
 
 def _dotenv_names(text):
@@ -35,7 +36,9 @@ def _dotenv_names(text):
 
     python-dotenv, dotenv and dotenvy let a quoted value span lines (a PEM key, for example). The lines
     inside it are part of the value, not assignments, and reporting them would put the value in the
-    output. A quote that never closes is read as part of its own line, as before.
+    output. The value ends at the next line whose first unescaped quote is followed only by spaces or
+    a comment. If that line has more after the quote (``LAST="y"`` after an unclosed ``BROKEN="x``),
+    the quote is read as part of its own line, as before, so it cannot hide the next assignments.
     """
     lines = text.splitlines()
     index = 0
@@ -47,12 +50,16 @@ def _dotenv_names(text):
             continue
         yield index, match.group(1)
         value = line[match.end():].lstrip()
-        if value[:1] not in {'"', "'"} or _closes(value[1:], value[0]):
+        if value[:1] not in {'"', "'"} or _closing(value[1:], value[0]) >= 0:
             continue
         for end in range(index, len(lines)):
-            if _closes(lines[end], value[0]):
+            position = _closing(lines[end], value[0])
+            if position < 0:
+                continue
+            rest = lines[end][position:].strip()
+            if not rest or rest.startswith("#"):
                 index = end + 1
-                break
+            break
 
 
 def _unique(entries):
