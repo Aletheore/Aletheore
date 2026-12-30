@@ -463,6 +463,55 @@ def test_detect_ai_usage_reads_package_json(tmp_path):
     assert {p["name"] for p in result["mcp"]} == {"@modelcontextprotocol/sdk"}
 
 
+def test_detect_ai_usage_finds_more_javascript_ai_packages(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps(
+            {
+                "dependencies": {
+                    "@google/genai": "^1.0.0",
+                    "@mistralai/mistralai": "^1.0.0",
+                    "cohere-ai": "^7.0.0",
+                    "groq-sdk": "^0.5.0",
+                    "ai": "^4.0.0",
+                    "@langchain/core": "^0.3.0",
+                    "@pinecone-database/pinecone": "^3.0.0",
+                    "chromadb": "^1.8.0",
+                    "ollama": "^0.5.0",
+                }
+            }
+        )
+    )
+
+    result = detect_ai_usage(repo)
+
+    assert {p["name"] for p in result["providers"]} == {
+        "@google/genai", "@mistralai/mistralai", "cohere-ai", "groq-sdk",
+    }
+    assert {p["name"] for p in result["orchestration"]} == {"ai", "@langchain/core"}
+    assert {p["name"] for p in result["vector_stores"]} == {"@pinecone-database/pinecone", "chromadb"}
+    assert {p["name"] for p in result["local_inference"]} == {"ollama"}
+    ai = next(p for p in result["orchestration"] if p["name"] == "ai")
+    assert ai["evidence"] == "package.json:ai@^4.0.0"
+
+
+def test_detect_ai_usage_matches_ai_only_as_the_whole_package_name(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps(
+            {"dependencies": {"ai-sdk-foo": "1.0.0", "@scope/ai": "1.0.0", "openai-edge": "1.0.0", "ollama-ai-provider": "1.0.0"}}
+        )
+    )
+
+    result = detect_ai_usage(repo)
+
+    assert result["providers"] == []
+    assert result["orchestration"] == []
+    assert result["local_inference"] == []
+
+
 def test_detect_ai_usage_empty_lists_when_nothing_matches(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

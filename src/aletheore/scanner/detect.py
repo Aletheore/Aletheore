@@ -102,6 +102,10 @@ AI_PROVIDER_MARKERS_JS = {
     "openai": "openai",
     "@anthropic-ai/sdk": "@anthropic-ai/sdk",
     "@google/generative-ai": "@google/generative-ai",
+    "@google/genai": "@google/genai",
+    "@mistralai/mistralai": "@mistralai/mistralai",
+    "cohere-ai": "cohere-ai",
+    "groq-sdk": "groq-sdk",
 }
 
 AI_ORCHESTRATION_MARKERS_PY = {
@@ -114,6 +118,9 @@ AI_ORCHESTRATION_MARKERS_PY = {
 
 AI_ORCHESTRATION_MARKERS_JS = {
     "langchain": "langchain",
+    "@langchain/core": "@langchain/core",
+    # the Vercel AI SDK; matched on the whole name, so "ai-sdk-foo" or "@scope/ai" are not it
+    "ai": "ai",
 }
 
 AI_VECTOR_STORE_MARKERS_PY = {
@@ -125,11 +132,20 @@ AI_VECTOR_STORE_MARKERS_PY = {
     "faiss-cpu": "faiss",
 }
 
+AI_VECTOR_STORE_MARKERS_JS = {
+    "@pinecone-database/pinecone": "@pinecone-database/pinecone",
+    "chromadb": "chromadb",
+}
+
 AI_LOCAL_INFERENCE_MARKERS_PY = {
     "transformers": "transformers",
     "ollama": "ollama",
     "llama-cpp-python": "llama-cpp-python",
     "vllm": "vllm",
+}
+
+AI_LOCAL_INFERENCE_MARKERS_JS = {
+    "ollama": "ollama",
 }
 
 AI_MCP_MARKERS_PY = {
@@ -612,10 +628,10 @@ def detect_ai_usage(repo_path: Path) -> dict:
             AI_ORCHESTRATION_MARKERS_PY, AI_ORCHESTRATION_MARKERS_JS, pip_lines, npm_lines
         ),
         "vector_stores": _match_dependency_markers(
-            AI_VECTOR_STORE_MARKERS_PY, {}, pip_lines, npm_lines
+            AI_VECTOR_STORE_MARKERS_PY, AI_VECTOR_STORE_MARKERS_JS, pip_lines, npm_lines
         ),
         "local_inference": _match_dependency_markers(
-            AI_LOCAL_INFERENCE_MARKERS_PY, {}, pip_lines, npm_lines
+            AI_LOCAL_INFERENCE_MARKERS_PY, AI_LOCAL_INFERENCE_MARKERS_JS, pip_lines, npm_lines
         ),
         "mcp": _match_dependency_markers(
             AI_MCP_MARKERS_PY, AI_MCP_MARKERS_JS, pip_lines, npm_lines
