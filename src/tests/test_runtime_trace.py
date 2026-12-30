@@ -86,6 +86,90 @@ def test_go_panic():
     assert innermost["function"] == "main.lookup"
 
 
+def test_rust_backtrace_pairs_functions_with_locations():
+    text = """thread 'main' panicked at src/main.rs:10:5:
+index out of bounds
+stack backtrace:
+   1: app::run::h1a2b3c4d
+             at ./src/main.rs:10:5
+   2: app::main
+             at ./src/main.rs:4:3
+"""
+
+    assert parse_stack_trace(text) == {
+        "exception_type": "Error",
+        "exception_value": "",
+        "frames": [
+            {"file": "./src/main.rs", "line": 4, "function": "app::main", "in_app": True},
+            {"file": "./src/main.rs", "line": 10, "function": "app::run", "in_app": True},
+        ],
+    }
+
+
+def test_full_rust_backtrace_keeps_inline_trait_and_closure_names():
+    text = """stack backtrace:
+   1:     0x55d5c8a1b2c3 - <app::Foo as app::Bar>::run::h0123456789abcdef
+                               at ./src/main.rs:10:5
+                            app::main::{{closure}}
+                               at ./src/main.rs:9:5
+                            app[d28d9deb04fda6f8]::inlined
+                               at ./src/main.rs:7:1
+                            core::ops::function::FnOnce::call_once{{vtable.shim}}
+                               at ./src/main.rs:8
+                            enum2$<core::option::Option<i32> >::map
+                               at ./src/main.rs:6:1
+   2:     0x55d5c8a1b2c4 - app::no_location
+                            app::inlined_into_it
+                               at ./src/main.rs:5:1
+   3:     0x55d5c8a1b2c5 - app::head
+                               at ./src/main.rs:4:3
+   4:     0x55d5c8a1b2c6 - app::hface::<dyn Fn() -> Vec<u8>, Output = i32>
+                               at ./src/main.rs:3:2
+   5:     0x55d5c8a1b2c7 - <unknown>
+                               at ./src/main.rs:2:1
+                            <fn(&str) .> ! as app::Q>::q
+                               at ./src/main.rs:1:1
+"""
+
+    assert [(f["function"], f["line"]) for f in parse_stack_trace(text)["frames"]] == [
+        ("<fn(&str) .> ! as app::Q>::q", 1),
+        (None, 2),
+        ("app::hface::<dyn Fn() -> Vec<u8>, Output = i32>", 3),
+        ("app::head", 4),
+        ("app::inlined_into_it", 5),
+        ("enum2$<core::option::Option<i32> >::map", 6),
+        ("core::ops::function::FnOnce::call_once{{vtable.shim}}", 8),
+        ("app[d28d9deb04fda6f8]::inlined", 7),
+        ("app::main::{{closure}}", 9),
+        ("<app::Foo as app::Bar>::run", 10),
+    ]
+
+
+def test_rust_function_applies_only_to_the_next_bare_rust_location():
+    text = ("   1: app::first\n\n    at ./src/main.rs:1:2\n"
+            f"   2: app::second\n{'x' * 2_001}\n    at ./src/main.rs:2:3\n"
+            "   3: app::third\n    at own_name (./src/main.rs:3:4)\n"
+            "   4: app::fourth\n    unrelated text\n    at ./src/main.rs:4:5\n"
+            "   5: failed to open config\n    at ./src/main.rs:5:6\n"
+            "   6: io::Error while reading\n    at ./src/main.rs:6:7\n"
+            '   7: app::login with token="secret"\n    at ./src/main.rs:7\n'
+            "   8: token=secret\n    at ./src/main.rs:8\n"
+            "   9: app::login< token=secret\n    at ./src/main.rs:9\n"
+            "  10: app::login<token=secret>\n    at ./src/main.rs:10\n"
+            "  11: app::login><\n    at ./src/main.rs:11\n")
+
+    frames = parse_stack_trace(text)["frames"]
+    assert [f["function"] for f in frames] == [None] * 8 + ["own_name", None, None]
+
+
+def test_bare_node_frame_ignores_a_preceding_numbered_line():
+    text = "TypeError: bad\n   1: app::run\n    at file.js:1:2\n"
+
+    assert parse_stack_trace(text)["frames"] == [
+        {"file": "file.js", "line": 1, "function": None, "in_app": True},
+    ]
+
+
 def test_no_frames_returns_none():
     assert parse_stack_trace("") is None
     assert parse_stack_trace("something went wrong, no details") is None
