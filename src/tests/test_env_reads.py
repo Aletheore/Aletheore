@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.scanner.env_reads import detect_env_reads
 from aletheore.scanner.config_declarations import detect_declarations, join_configuration
 
@@ -274,3 +276,80 @@ def test_mixed_quotes_are_not_a_name_and_a_deleted_call_is_still_a_read(tmp_path
     assert [(r["line"], r["name"], r["kind"]) for r in result["reads"]] == [
         (4, "DELETED_CALL", "environment"), (5, "DELETED_WRAPPED_CALL", "environment"), (6, "deleted-flag", "flag")]
     assert not result["read_coverage"]["skipped_files"]
+
+
+@pytest.mark.parametrize("suffix", [".js", ".ts"])
+def test_destructured_environment_reads_report_each_key_and_its_line(tmp_path, suffix):
+    path = tmp_path / ("app" + suffix)
+    path.write_text(
+        'function run() {\n'
+        ' const { API_URL, API_KEY: key } = process.env;\n'
+        ' let {\n'
+        '   DEFAULTED = "secret-default",\n'
+        '   "QUOTED": quoted = "secret-default",\n'
+        '   A: { length },\n'
+        '   [process.env.COMPUTED]: computed,\n'
+        ' } = (process\n'
+        '      . env);\n'
+        ' var { BUN_KEY } = Bun.env;\n'
+        ' ({ ASSIGNED = process.env.FALLBACK } = process.env);\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == [
+        {"name": name, "source": path.name, "line": line, "symbol": "run", "kind": "environment",
+         "evidence_type": "static", "parser": "tree-sitter", "confidence": "matched"}
+        for line, name in [
+            (2, "API_KEY"), (2, "API_URL"), (4, "DEFAULTED"), (5, "QUOTED"), (6, "A"),
+            (7, "COMPUTED"), (10, "BUN_KEY"), (11, "ASSIGNED"), (11, "FALLBACK"),
+        ]
+    ]
+    assert "secret-default" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_destructured_environment_reads_unwrap_typescript_sources(tmp_path):
+    (tmp_path / "app.ts").write_text(
+        'const { AS_KEY } = (process.env as Env);\n'
+        'const { SATISFIES_KEY } = Bun.env satisfies Env;\n'
+        'const { ASSERTED_KEY } = (<Env> process.env)!;\n'
+        'const { NON_NULL_KEY } = Bun.env!;\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [
+        (1, "AS_KEY"), (2, "SATISFIES_KEY"), (3, "ASSERTED_KEY"), (4, "NON_NULL_KEY"),
+    ]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+@pytest.mark.parametrize("suffix", [".js", ".ts"])
+def test_destructured_environment_reads_skip_lookalikes_and_dynamic_keys(tmp_path, suffix):
+    (tmp_path / ("app" + suffix)).write_text(
+        'const { OTHER } = config.env;\n'
+        'const { QUALIFIED } = app.process.env;\n'
+        'const { PREFIXED } = myprocess.env;\n'
+        'const { LONGER } = process.environment;\n'
+        'const { BARE } = process;\n'
+        'const { NESTED_KEY } = process.env.NESTED;\n'
+        'const { CALL } = getEnv(process.env);\n'
+        'const { [key]: computed, ["LITERAL"]: literal, ...rest } = process.env;\n'
+        'const { BAD$: bad, "BAD-NAME": invalid } = Bun.env;\n'
+        'const env = process.env;\n'
+        'const { ALIASED } = env;\n'
+        'function run({ PARAM } = process.env) {}\n'
+        'target = { WRITTEN: value };\n'
+        '// const { COMMENT } = process.env;\n'
+        'const text = "const { STRING } = process.env;";\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [(6, "NESTED")]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_a_variable_taken_twice_by_one_pattern_is_one_read(tmp_path):
+    (tmp_path / "app.js").write_text(
+        'const { API_URL, API_URL: backup, "API_URL": other } = process.env;\n'
+        'const { API_URL: again } = process.env;\n'
+    )
+    reads = detect_env_reads(tmp_path)["reads"]
+    assert [(r["line"], r["name"]) for r in reads] == [(1, "API_URL"), (2, "API_URL")]
