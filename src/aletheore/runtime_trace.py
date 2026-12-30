@@ -30,6 +30,7 @@ _NODE = _NodeMatcher()
 _RUST_FUNC = re.compile(r"^ *\d+: +(?:0x[0-9a-fA-F]+ +- +)?(?P<fn>\S.*)$")
 _RUST_INLINE_FUNC = re.compile(r"^ +(?P<fn>\S.*)$")
 _RUST_HASH = re.compile(r"::h[0-9a-fA-F]{8,16}$")
+_RUST_CRATE_ID = re.compile(r"\w\[[0-9a-fA-F]+\]")
 _JAVA = re.compile(r"^\s*at (?P<fn>[\w$.<>/-]+)\((?P<file>[\w$.\-]+\.(?:java|kt|scala|groovy)):(?P<line>\d+)\)")
 _GO_FILE = re.compile(r"^\s+(?P<file>(?:[A-Za-z]:)?[^\s:]+\.go):(?P<line>\d+)")
 _GO_FUNC = re.compile(r"^[^\s\[].*\)$")
@@ -117,12 +118,14 @@ def _rust_symbol(text: str) -> str | None:
             depth += 1
         elif char == ">" and previous not in ("-", "."):  # older compilers print `->` as `.>`
             depth -= 1
-        elif depth == 0 and not (char.isalnum() or char in "_$:&{}[]#."):
+        elif depth == 0 and not (char.isalnum() or char in "_$:&{}[]#." or ("a" + char).isidentifier()):
             return None
         if depth < 0 or (char == "=" and previous != " "):  # `Fn<(), Output = i32>` is a type, `<token=secret>` is not
             return None
         previous = char
-    return _RUST_HASH.sub("", text) if depth == 0 else None
+    if depth != 0:
+        return None
+    return text if _RUST_CRATE_ID.search(text) else _RUST_HASH.sub("", text)
 
 
 def _frame_lines(text: str) -> int:

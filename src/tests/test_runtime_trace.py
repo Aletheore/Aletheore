@@ -106,6 +106,28 @@ stack backtrace:
     }
 
 
+def test_rust_backtrace_keeps_identifier_continuation_characters():
+    text = "   1: app::x\u0301\n    at ./src/main.rs:1:2\n"
+
+    assert parse_stack_trace(text)["frames"][0]["function"] == "app::x\u0301"
+
+
+def test_rust_backtrace_strips_hashes_only_from_legacy_symbols():
+    text = """   1: app[1]::hdeadbeef
+    at ./src/main.rs:3:1
+   2: <[u8] as app::T>::run::h1a2b3c4d
+    at ./src/main.rs:2:1
+   3: <[abc] as app::T>::run::h1a2b3c4d
+    at ./src/main.rs:1:1
+"""
+
+    assert [f["function"] for f in parse_stack_trace(text)["frames"]] == [
+        "<[abc] as app::T>::run",
+        "<[u8] as app::T>::run",
+        "app[1]::hdeadbeef",
+    ]
+
+
 def test_full_rust_backtrace_keeps_inline_trait_and_closure_names():
     text = """stack backtrace:
    1:     0x55d5c8a1b2c3 - <app::Foo as app::Bar>::run::h0123456789abcdef
