@@ -982,6 +982,8 @@ pytest --cov --cov-report=lcov:lcov.info
 aletheore coverage-diff --base main --fail-under 80
 ```
 
+- Reads LCOV, Cobertura, Clover, coverage.py JSON and Go coverprofile reports. The format of an `.xml` file is taken from
+  its root element. JaCoCo files are recognised, but reports as JaCoCo writes them cannot be read yet.
 - Only lines the report measured count, so comments and blank lines never count against a change.
 - Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
   so read that list.
