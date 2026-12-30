@@ -559,10 +559,11 @@ def _spring_listener_destinations(arguments: str, attribute: str, language: str 
     not one whole string (`"a." + SUFFIX`, a constant) or that holds a placeholder is not a name."""
     names = []
     for part in _split_top_level(_strip_comments(arguments)):
-        pair = re.fullmatch(r"\s*(\w+)\s*=\s*(.*?)\s*", part, re.S)
-        if pair is None or pair.group(1) != attribute:
+        # split once and strip: a `\s*(.*?)\s*` pattern backtracks quadratically over a long run of spaces
+        name, equals, value = part.partition("=")
+        if not equals or name.strip() != attribute:
             continue
-        value = pair.group(2)
+        value = value.strip()
         if value.startswith("{") and value.endswith("}") or value.startswith("[") and value.endswith("]"):
             elements = _split_top_level(value[1:-1])
         else:
