@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from aletheore.scanner.detect import (
@@ -512,6 +513,84 @@ def test_detect_policy_docs_empty_when_nothing_present(tmp_path):
     result = detect_policy_docs(repo)
 
     assert result == []
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "expected_category"),
+    [
+        (".github/SECURITY.md", "security_policy"),
+        ("docs/SECURITY.md", "security_policy"),
+        (".github/CONTRIBUTING.md", "contributing_guide"),
+        ("docs/CONTRIBUTING.md", "contributing_guide"),
+        (".github/CODE_OF_CONDUCT.md", "code_of_conduct"),
+        ("docs/CODE_OF_CONDUCT.md", "code_of_conduct"),
+        (".github/GOVERNANCE.md", "governance_policy"),
+        ("docs/GOVERNANCE.md", "governance_policy"),
+        ("LICENSE.txt", "license"),
+        ("LICENSE.rst", "license"),
+        ("COPYING", "license"),
+        ("COPYING.md", "license"),
+        ("COPYING.txt", "license"),
+        ("README.rst", "readme"),
+        ("README.txt", "readme"),
+        ("README", "readme"),
+    ],
+)
+def test_detect_policy_docs_finds_github_docs_and_alternate_extensions(
+    tmp_path, rel_path, expected_category
+):
+    repo = tmp_path / "repo"
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("policy content\n")
+
+    assert detect_policy_docs(repo) == [{"name": expected_category, "evidence": rel_path}]
+
+
+def test_detect_policy_docs_reports_each_policy_category_once(tmp_path):
+    repo = tmp_path / "repo"
+    _write(
+        repo,
+        {
+            "SECURITY.md": "# Security\n",
+            ".github/SECURITY.md": "# Security in .github\n",
+            "docs/SECURITY.md": "# Security in docs\n",
+            ".github/CONTRIBUTING.md": "# Contributing in .github\n",
+            "docs/CONTRIBUTING.md": "# Contributing in docs\n",
+            "LICENSE": "MIT\n",
+            "LICENSE.txt": "MIT\n",
+            "COPYING": "GPL\n",
+            "README.md": "# Readme\n",
+            "README.rst": "Readme\n",
+        },
+    )
+    (repo / "docs" / "security").mkdir(parents=True, exist_ok=True)
+
+    result = detect_policy_docs(repo)
+
+    assert result == [
+        {"name": "license", "evidence": "LICENSE"},
+        {"name": "readme", "evidence": "README.md"},
+        {"name": "security_policy", "evidence": "SECURITY.md"},
+        {"name": "contributing_guide", "evidence": ".github/CONTRIBUTING.md"},
+    ]
+
+
+def test_detect_policy_docs_ignores_directories_named_like_file_markers(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "LICENSE").mkdir(parents=True)
+    (repo / "LICENSE.md").write_text("MIT\n")
+    (repo / "README").mkdir()
+    (repo / "COPYING").mkdir()
+
+    assert detect_policy_docs(repo) == [{"name": "license", "evidence": "LICENSE.md"}]
+
+
+def test_detect_policy_docs_ignores_empty_file_named_directory_with_no_fallback(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "COPYING").mkdir(parents=True)
+
+    assert detect_policy_docs(repo) == []
 
 
 def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
