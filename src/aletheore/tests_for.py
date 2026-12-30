@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from aletheore.fuzzy import close_matches
@@ -271,7 +271,10 @@ def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: obj
     """Files whose mtime is later than the scan, so a stale answer can say so. None when the scan time is missing
     or unreadable: "nothing changed" and "could not check" must never look the same."""
     try:
-        scan_time = datetime.fromisoformat(str(scanned_at)).timestamp()
+        parsed = datetime.fromisoformat(str(scanned_at))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        scan_time = parsed.timestamp()
     except ValueError:
         return None
     changed = []
