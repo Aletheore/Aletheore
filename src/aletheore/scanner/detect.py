@@ -210,15 +210,31 @@ BUILD_TOOL_MARKERS = {
 POLICY_DOC_MARKERS = {
     "LICENSE": "license",
     "LICENSE.md": "license",
+    "LICENSE.txt": "license",
+    "LICENSE.rst": "license",
+    "COPYING": "license",
+    "COPYING.md": "license",
+    "COPYING.txt": "license",
     "README.md": "readme",
+    "README.rst": "readme",
+    "README.txt": "readme",
+    "README": "readme",
     "SECURITY.md": "security_policy",
+    ".github/SECURITY.md": "security_policy",
+    "docs/SECURITY.md": "security_policy",
     "PRIVACY.md": "privacy_policy",
     "PRIVACY_POLICY.md": "privacy_policy",
     "CODE_OF_CONDUCT.md": "code_of_conduct",
+    ".github/CODE_OF_CONDUCT.md": "code_of_conduct",
+    "docs/CODE_OF_CONDUCT.md": "code_of_conduct",
     "CONTRIBUTING.md": "contributing_guide",
+    ".github/CONTRIBUTING.md": "contributing_guide",
+    "docs/CONTRIBUTING.md": "contributing_guide",
     "TERMS.md": "terms_of_service",
     "TERMS_OF_SERVICE.md": "terms_of_service",
     "GOVERNANCE.md": "governance_policy",
+    ".github/GOVERNANCE.md": "governance_policy",
+    "docs/GOVERNANCE.md": "governance_policy",
     "docs/security": "security_policy",
     "docs/privacy": "privacy_policy",
     "docs/compliance": "compliance_docs",
@@ -653,9 +669,13 @@ def detect_build_tools(repo_path: Path, pruned_tree=None) -> list[dict]:
 
 def detect_policy_docs(repo_path: Path) -> list[dict]:
     docs = []
+    seen: set[str] = set()
     for marker, category in POLICY_DOC_MARKERS.items():
+        if category in seen:
+            continue
         candidate = repo_path / marker
         if candidate.exists():
+            seen.add(category)
             docs.append({"name": category, "evidence": marker})
     return docs
 
