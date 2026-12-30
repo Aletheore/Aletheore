@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from aletheore.council.daemon import SILENT_AFTER_S, UNCLAIMED_AFTER_S
 from aletheore.council.protocol import Event, EventType, clip_text
@@ -29,7 +29,10 @@ class BoardRow:
 
 def _ts(e: Event) -> float:
     try:
-        return datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
+        parsed = datetime.fromisoformat(e.created_at.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
     except (ValueError, AttributeError, TypeError):
         return 0.0
 
