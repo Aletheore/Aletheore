@@ -322,7 +322,8 @@ class _Resolver:
         if symbol is None:
             method = _method_name(frame.get("function"))
             in_class = _innermost(line, symbols, "class") if isinstance(line, int) else None
-            if method and in_class and not _is_compiler_name(frame, method):
+            # A Rust struct, enum or trait does not hold its methods: those are in `impl` blocks.
+            if method and in_class and not path.endswith(".rs") and not _is_compiler_name(frame, method):
                 # The scanner records the class but not this language's methods: the name comes from the trace,
                 # so it must still be there. A renamed or removed method is the code having changed.
                 body = self._file_lines(path)
