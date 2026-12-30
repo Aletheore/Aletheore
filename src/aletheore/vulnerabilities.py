@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
-from aletheore.manifests import NUGET_PROJECT_SUFFIXES, discover_manifests, nuget_props_dir
+from aletheore.manifests import NUGET_PROJECT_SUFFIXES, PYLOCK_NAME, discover_manifests, nuget_props_dir
 from aletheore.safe_io import decode_requirements, dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 
@@ -306,6 +306,43 @@ def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_pylock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Pins of PEP 751 lock files (`pylock.toml`, `pylock.dev.toml`), which list their packages as `[[packages]]`.
+    A package with no version, or one from a VCS checkout, a local directory or a non-PyPI index, is skipped.
+    Each name and version is returned once, however many files or markers repeat it."""
+    try:
+        names = sorted(
+            (f.name for f in repo_path.iterdir() if PYLOCK_NAME.fullmatch(f.name) and f.is_file()),
+            key=lambda name: (name != "pylock.toml", name),
+        )
+    except OSError:
+        return []
+    pins: list[tuple[str, str, str]] = []
+    for name in names:
+        try:
+            data = tomllib.loads((repo_path / name).read_text(encoding="utf-8", errors="ignore"))
+        except (tomllib.TOMLDecodeError, OSError):
+            continue
+        packages = data.get("packages", [])
+        if not isinstance(packages, list):
+            continue
+        for pkg in packages:
+            if not isinstance(pkg, dict):
+                continue
+            pkg_name, version = pkg.get("name"), pkg.get("version")
+            if not isinstance(pkg_name, str) or not isinstance(version, str) or not pkg_name or not version:
+                continue
+            if "vcs" in pkg or "directory" in pkg:
+                continue
+            index = pkg.get("index")
+            if index is not None and not _is_pypi_lock_source({"registry": index}):
+                continue
+            pin = (pkg_name.lower().replace("_", "-"), version, "PyPI")
+            if pin not in pins:
+                pins.append(pin)
+    return pins
+
+
 # Direct references and VCS checkouts. Pipenv usually omits `version` for these,
 # but a lock can set one anyway. They are not PyPI packages.
 _PIPFILE_NON_INDEX_KEYS = frozenset({"git", "path", "file", "hg", "svn", "bzr"})
@@ -389,6 +426,9 @@ def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             pins = parse(lock_file)
             if pins:
                 return pins
+    pins = _parse_pylock_pins(repo_path)
+    if pins:
+        return pins
     return _parse_pip_pins(repo_path)
 
 

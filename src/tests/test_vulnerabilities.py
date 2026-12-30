@@ -3173,3 +3173,95 @@ def test_parse_pip_pins_survives_a_file_rewritten_while_it_is_read(tmp_path, mon
     monkeypatch.setattr(io, "open", open_then_rewrite)
 
     assert _parse_pip_pins(tmp_path) == [("flask", "2.0.0", "PyPI")]
+
+
+_PYLOCK = (
+    'lock-version = "1.0"\n'
+    'created-by = "pip"\n'
+    "\n"
+    "[[packages]]\n"
+    'name = "requests"\n'
+    'version = "2.31.0"\n'
+    "\n"
+    "[[packages]]\n"
+    'name = "Charset_Normalizer"\n'
+    'version = "3.3.2"\n'
+    'index = "https://pypi.org/simple/"\n'
+    "\n"
+    "[[packages]]\n"
+    'name = "localpkg"\n'
+    "[packages.directory]\n"
+    'path = "."\n'
+    "\n"
+    "[[packages]]\n"
+    'name = "vcspkg"\n'
+    'version = "1.0.0"\n'
+    "[packages.vcs]\n"
+    'type = "git"\n'
+    'url = "https://example.com/vcspkg.git"\n'
+    "\n"
+    "[[packages]]\n"
+    'name = "internal"\n'
+    'version = "9.9.9"\n'
+    'index = "https://pypi.example.com/simple"\n'
+    "\n"
+    "[[packages]]\n"
+    'name = "requests"\n'
+    'version = "2.31.0"\n'
+)
+
+
+def test_parse_python_pins_reads_pylock_toml(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    (tmp_path / "pylock.toml").write_text(_PYLOCK)
+
+    assert _parse_python_pins(tmp_path) == [
+        ("requests", "2.31.0", "PyPI"),
+        ("charset-normalizer", "3.3.2", "PyPI"),
+    ]
+
+
+def test_parse_python_pins_reads_a_named_pylock_file_and_merges_them(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    (tmp_path / "pylock.toml").write_text('[[packages]]\nname = "requests"\nversion = "2.31.0"\n')
+    (tmp_path / "pylock.dev.toml").write_text(
+        '[[packages]]\nname = "pytest"\nversion = "7.0.0"\n\n[[packages]]\nname = "requests"\nversion = "2.31.0"\n'
+    )
+    (tmp_path / "pylock.a.b.toml").write_text('[[packages]]\nname = "ignored"\nversion = "1.0.0"\n')
+
+    assert _parse_python_pins(tmp_path) == [("requests", "2.31.0", "PyPI"), ("pytest", "7.0.0", "PyPI")]
+
+
+def test_parse_python_pins_skips_a_pylock_it_cannot_parse(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    (tmp_path / "pylock.toml").write_text("this is [not toml")
+    (tmp_path / "pylock.dev.toml").write_text('packages = "nope"\n')
+    (tmp_path / "requirements.txt").write_text("flask==3.0.0\n")
+
+    assert _parse_python_pins(tmp_path) == [("flask", "3.0.0", "PyPI")]
+
+
+def test_a_native_lock_file_is_preferred_over_pylock_toml(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    (tmp_path / "uv.lock").write_text(
+        '[[package]]\nname = "requests"\nversion = "2.32.3"\nsource = { registry = "https://pypi.org/simple" }\n'
+    )
+    (tmp_path / "pylock.toml").write_text('[[packages]]\nname = "flask"\nversion = "3.0.0"\n')
+
+    assert _parse_python_pins(tmp_path) == [("requests", "2.32.3", "PyPI")]
+
+
+@pytest.mark.parametrize("name", ["pylock.toml", "pylock.dev.toml"])
+def test_a_folder_holding_only_a_pylock_file_is_a_manifest_folder(tmp_path, name):
+    from aletheore.manifests import discover_manifests
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / name).write_text(_PYLOCK)
+    (app / "pylock.a.b.toml").write_text(_PYLOCK)
+
+    assert discover_manifests(tmp_path, [])["files"] == {"app": [name]}
