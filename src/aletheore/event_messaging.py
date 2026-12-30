@@ -33,10 +33,8 @@ _BROKER_METHODS = {
 _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?KafkaListener\s*\(([^)]*)\)", re.S)
 # Spring listeners that name the queue in an attribute: annotation -> (broker, attribute).
 _SPRING_LISTENERS = {"RabbitListener": ("rabbitmq", "queues"), "JmsListener": ("jms", "destination")}
-_SPRING_LISTENER = re.compile(r"@(?:org\.springframework\.(?:amqp\.rabbit|jms)\.annotation\.)?(RabbitListener|JmsListener)\s*\(([^)]*)\)", re.S)
-_ANNOTATION_STRING = re.compile(r"""(['"])([^'"]*)\1""")
-# A string, or a {...} or [...] list of strings: a closing bracket inside a string does not end the list.
-_ANNOTATION_VALUE = re.compile(r"""\{(?:"[^"]*"|'[^']*'|[^}"'])*\}|\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|"[^"]*"|'[^']*'""")
+_SPRING_LISTENER = re.compile(r"@(?:org\.springframework\.(?:amqp\.rabbit|jms)\.annotation\.)?(RabbitListener|JmsListener)\s*\((.*)\)", re.S)
+_ANNOTATION_STRING = re.compile(r'"([^"\\]*)"')
 
 
 _JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
@@ -501,14 +499,47 @@ def _destinations(broker, role, method, args, receiver, source, constants: dict[
     return [_literal_topic(args[0], source, constants)]
 
 
+def _split_top_level(text: str) -> list[str]:
+    """`text` cut at the commas outside strings and brackets: `a = "x", b = {"y", "z"}` is two parts."""
+    parts, depth, start, quote, index = [], 0, 0, False, 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            index += 2 if char == "\\" else 1
+            quote = quote and not (char == '"')
+            continue
+        if char == '"':
+            quote = True
+        elif char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+        index += 1
+    parts.append(text[start:])
+    return parts
+
+
 def _spring_listener_destinations(arguments: str, attribute: str) -> list[str]:
-    """The literal names in `attribute = "a"` or `attribute = {"a", "b"}`; placeholders are not names."""
-    match = re.search(rf"\b{attribute}\s*=\s*", arguments)
-    value = _ANNOTATION_VALUE.match(arguments, match.end()) if match else None
-    if value is None:
-        return []
-    names = (name for _, name in _ANNOTATION_STRING.findall(value.group(0)))
-    return [name for name in names if name and "${" not in name and "#{" not in name]
+    """The literal names in `attribute = "a"` or `attribute = {"a", "b"}` (Kotlin: `["a", "b"]`). An element that is
+    not one whole string (`"a." + SUFFIX`, a constant) or that holds a placeholder is not a name."""
+    names = []
+    for part in _split_top_level(arguments):
+        pair = re.fullmatch(r"\s*(\w+)\s*=\s*(.*?)\s*", part, re.S)
+        if pair is None or pair.group(1) != attribute:
+            continue
+        value = pair.group(2)
+        if value[:1] in "{[" and value[-1:] == {"{": "}", "[": "]"}[value[:1]]:
+            elements = _split_top_level(value[1:-1])
+        else:
+            elements = [value]
+        for element in elements:
+            literal = _ANNOTATION_STRING.fullmatch(element.strip())
+            if literal and literal.group(1) and "$" not in literal.group(1) and "#{" not in literal.group(1):
+                names.append(literal.group(1))
+    return names
 
 
 def _link(producers, consumers):
@@ -605,7 +636,8 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
         call_brokers = [broker for broker in brokers if broker not in {"bullmq", "jms"}]
         if len(call_brokers) > 1:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
-            if not bullmq_constructors:
+            # a listener annotation names its own broker, so a Java or Kotlin file is still read for those
+            if not bullmq_constructors and language not in {"java", "kotlin"}:
                 continue
             call_brokers = []
         tree = tree if tree is not None else Parser(grammar).parse(source)

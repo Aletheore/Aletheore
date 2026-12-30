@@ -161,6 +161,43 @@ def test_other_annotations_and_attributes_are_not_spring_listeners(tmp_path):
     assert cons == []
 
 
+def test_a_spring_listener_destination_must_be_one_whole_string(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders." + "created")
+  void a(String body) {}
+
+  @RabbitListener(queues = {"orders." + "created", "fixed"})
+  void b(String body) {}
+
+  @RabbitListener(queues = "#{'orders'}")
+  void c(String body) {}
+
+  @RabbitListener(queues = {"#{queue.name()}", "plain"})
+  void d(String body) {}
+
+  @RabbitListener(queues = "customer's-orders")
+  void e(String body) {}
+
+  @JmsListener(destination = "orders", selector = "(priority > 5)")
+  void f(String body) {}
+}
+''')
+    assert sorted(cons) == [("customer's-orders", "RabbitListener"), ("fixed", "RabbitListener"),
+                            ("orders", "JmsListener"), ("plain", "RabbitListener")]
+
+
+def test_a_file_with_rabbit_and_kafka_listeners_still_gives_both_consumers(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders")
+  void a(String body) {}
+
+  @KafkaListener(topics = "events")
+  void b(String body) {}
+}
+''')
+    assert sorted(cons) == [("events", "KafkaListener"), ("orders", "RabbitListener")]
+
+
 def test_a_consumer_tag_or_stream_name_is_not_a_destination(tmp_path):
     _, cons = scan(tmp_path, "receive.rs", '''use rabbitmq_stream_client::Environment;
 async fn f(environment: Environment) {
