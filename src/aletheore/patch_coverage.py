@@ -37,8 +37,11 @@ def patch_coverage(repo: Path, report: CoverageReport, report_path: Path, change
         if repo / path == report_path:
             continue
         source = repo / path
-        if source.is_file() and source.stat().st_mtime > written:
-            stale.append(path)
+        try:
+            if source.is_file() and source.stat().st_mtime > written:
+                stale.append(path)
+        except OSError:
+            pass
         # An untracked file has no hunks: all of it is new.
         added = None if change.status == "added" and not change.hunks else {
             line for hunk in change.hunks for line in range(hunk.new_start, hunk.new_start + hunk.new_len)
