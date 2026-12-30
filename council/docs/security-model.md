@@ -4,7 +4,7 @@ Status: written 2026-11-11 for stage 3. **No independent human security review h
 
 ## 1. What Council protects, and from whom
 
-Council is a shared room where people and their coding agents talk, plan and hand work to each other. A room is run by its **host**, on the host's own machine. Other people (**members**) connect to it, usually over the internet through a free tunnel we provide.
+Council is a shared room where people and their coding agents talk, plan and hand work to each other. A room is run by its **host**, on the host's own machine. Other people (**members**) connect to it, over the host's own network, or over the internet through a tunnel the host runs. (Until December 2026 Aletheore also ran a free tunnel service; the registry parts below apply only to someone running a registry of their own.)
 
 The goal: **the people we run infrastructure for, and the infrastructure itself, learn as little as possible about what is said in a room**, and a person who is not (or is no longer) in a room cannot read it or speak in it.
 
@@ -14,7 +14,7 @@ The goal: **the people we run infrastructure for, and the infrastructure itself,
 | Member | A person admitted by the host | Everything said in the room while they are in it. A member can copy anything they can read. |
 | Agent | A coding agent a person runs (Claude Code, Codex and so on) | Only what its person's broker token allows (section 9). |
 | Tunnel provider (Cloudflare) | Carries traffic between a guest and the host | Nothing readable. It sees ciphertext, sizes, timing and network addresses. |
-| Tunnel registry (ours) | Hands out the free tunnel slots | Which host device holds which slot. It never carries room traffic. |
+| Tunnel registry (optional, run by you or someone you choose) | Hands out tunnel slots | Which host device holds which slot. It never carries room traffic. |
 | Network observers | Anyone on the path | Nothing readable beyond what the tunnel provider sees. |
 | A person with a link | Anyone who sees an invitation link | Nothing, until the host approves them (section 5). |
 
@@ -92,9 +92,11 @@ A recycled tunnel address (a stranger who now holds a slot name) cannot imperson
 
 ## 7. The tunnel and the registry
 
+This section applies only when `COUNCIL_REGISTRY` and `COUNCIL_REGISTRY_KEY` are set. Without them Council contacts no registry and starts no tunnel. "Our" below is the registry's operator.
+
 - The host's machine runs `cloudflared` as a child process with a run token in the `TUNNEL_TOKEN` environment variable (never on the command line, where other local users could read it). The tunnel's ingress is set by the registry to the fixed local Council port, so a host cannot use our domain to publish anything else.
 - A slot is leased, not owned. On release the tunnel's secret is changed and connections are dropped, so the previous holder's token stops working the moment the next host can claim it.
-- The registry holds **one Cloudflare API token** limited to tunnel and DNS edits on one zone. If it leaks, an attacker can create and delete tunnels and DNS records on `aletheorecouncil.com` (taking down or redirecting free rooms), but cannot read room traffic (it is end to end encrypted and does not pass through the registry). The token should have an expiry and be rotated. The registry's own signing key (for lookup answers) is backed up off the machine; if it is lost, clients must be given a new public key.
+- The registry holds **one Cloudflare API token** limited to tunnel and DNS edits on one zone. If it leaks, an attacker can create and delete tunnels and DNS records on the operator's configured zone (taking down or redirecting rooms that use it), but cannot read room traffic (it is end to end encrypted and does not pass through the registry). The token should have an expiry and be rotated. The registry's own signing key (for lookup answers) is backed up off the machine; if it is lost, clients must be given a new public key.
 - The registry's answers are signed and short-lived (5 minutes) and are only believed for the exact host id asked about.
 - **Cloudflare dependence and terms:** all free rooms depend on Cloudflare tunnels. Their terms may treat large non-web traffic through the free service as a problem; our traffic is small encrypted JSON plus capped attachments, which is why the daily transfer cap exists. An open question to Cloudflare should be posted before a public launch. If Cloudflare refuses free tunnels, the room protocol does not care what carries it; a relay or LAN/Tailscale path can replace it.
 - **Sponsor line:** the registry status response and `council serve` print a short sponsor message; this is text only.
@@ -106,7 +108,7 @@ A recycled tunnel address (a stranger who now holds a slot name) cannot imperson
 - **Files at rest on a person's machine:** the device key file and the room key store are readable only by the owner (mode 0600 on macOS and Linux). The room key store is encrypted under a key derived from the device key, so **it protects nothing if the device key file is stolen**. On Windows the files rely on the user profile's own permissions. Full-disk encryption on the machine is the real protection.
 - **Unencrypted local files:** the outbox of messages waiting to send (readable text, because they have not been sealed yet) and the resume file (last room, read position, unsent drafts) live in the person's Council folder, readable only by the owner but not encrypted. The host's room database holds only ciphertext for a sealed room (and plain text for a plain room). Anyone with access to the machine's files, or a backup of them, can read the outbox and resume files.
 - **The registry** is a single process. If it is down, running rooms keep working; new hosts cannot claim a slot and a guest with an out-of-date link cannot be redirected.
-- **Cloudflare** is a dependency for all internet rooms.
+- **Cloudflare** is a dependency for rooms that use a Cloudflare tunnel.
 
 ## 9. Agents
 

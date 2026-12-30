@@ -1,4 +1,4 @@
-// Hallbook wording shared by the /hallbook page and the website assistant, so the two cannot drift apart.
+// Hallbook wording for the /hallbook page.
 import { receipts as r } from "./hallbook";
 
 const [deltaLo, deltaHi] = r.agentBenchmark.passRateDeltaPoints;

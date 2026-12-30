@@ -16,6 +16,7 @@ files instead of the whole suite. Combines three independent signals as one comp
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -42,17 +43,38 @@ _TEST_PATH = re.compile(
     r"|_spec\.(?:rb|exs?|dart|js|ts|py)$"  # rspec, Dart; a source extension, so openapi_spec.json is not a test
     r"|\.(?:test|spec)\.[A-Za-z0-9]+$"  # Jest, Vitest, Mocha: foo.test.ts, foo.spec.mjs
     r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
+    r"|(?:^|/)[\w.\-]*TestCase\.java$"  # JUnit's FooTestCase.java
+    r"|^(?!.*(?:^|/)src/main/)(?:.*/)?[\w.\-]*Spec\.kt$"  # Kotlin Kotest/Spek's FooSpec.kt, outside production src/main/
     r"|(?:^|/)Test[A-Z][^/]*\.(?:java|kt|kts)$"  # Maven Surefire's **/Test*.java
     # The directory that IS the test project, where the file name alone does not say it.
     r"|(?:^|/)[\w.\-]*Tests?/"  # .NET and Xcode test projects: AutoMapper.UnitTests/, IntegrationTests/
     r"|(?:^|/)__tests__/.*\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$"  # Jest's default testMatch: any depth under __tests__/
     r"|(?:^|/)tests/[^/]*\.rs$"  # Cargo compiles each file directly under tests/ as its own test crate
 )
+# Maven Failsafe's FooIT.java: the short IT suffix needs a lower-case letter or digit immediately before it.
+_JAVA_IT_TEST = re.compile(r"[\w.\-]*([\w.\-])IT\.java$")
+_JAVA_TESTCASE_TEST = re.compile(r"[\w.\-]*TestCase\.java$")
+_KOTLIN_SPEC_TEST = re.compile(r"[\w.\-]*Spec\.kt$")
+_PRODUCTION_SRC_MAIN = re.compile(r"(?:^|/)src/main/")
 # A pytest plugin file that supplies fixtures to the tests; the runner imports it, never collects it as a test.
 _PYTEST_PLUGIN_FILES = {"conftest.py"}
 # Fixture trees `go test` skips but other runners collect from; only the Go branch of _is_test_path uses this.
 _GO_FIXTURE_DIRS = {"testdata"}
 _EXT = re.compile(r"\.[A-Za-z0-9]+$")
+
+
+def _is_java_it_test(name: str) -> bool:
+    match = _JAVA_IT_TEST.fullmatch(name)
+    if match is None:
+        return False
+    boundary = match.group(1)
+    return unicodedata.category(boundary) == "Ll" or boundary in "0123456789"
+
+
+def _is_kotlin_spec_test(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    name = normalized.rsplit("/", 1)[-1]
+    return _PRODUCTION_SRC_MAIN.search(normalized) is None and _KOTLIN_SPEC_TEST.fullmatch(name) is not None
 
 
 class TestsForError(Exception):
@@ -77,6 +99,8 @@ def _is_test_path(path: str) -> bool:
         # `go test` skips testdata outright. pytest and Jest do not: they collect test_*.py and *.test.ts there,
         # so this exclusion stays scoped to Go paths.
         return False
+    if _is_java_it_test(name):
+        return True
     # The regex's separators are "/", so the normalized path is what it sees: a Windows scan path is spelled with "\".
     return bool(_TEST_PATH.search("/".join(parts)))
 
@@ -227,11 +251,20 @@ def _matches_naming_convention(target: str, path: str) -> bool:
     if without_ext == stem and "__tests__" in test_path.parts and {target_path.suffix, test_path.suffix} <= _JS_SUFFIXES:  # Jest: src/__tests__/foo.ts tests src/foo.ts
         return True
     family = _CLASS_NAMED_TESTS.get(target_path.suffix)
-    return (
-        family is not None
-        and _CLASS_NAMED_TESTS.get(test_path.suffix) == family
-        and without_ext in (f"{stem}Test", f"{stem}Tests", f"Test{stem}")
-    )
+    if family is None or _CLASS_NAMED_TESTS.get(test_path.suffix) != family:
+        return False
+    if without_ext in (f"{stem}Test", f"{stem}Tests", f"Test{stem}"):
+        return True
+    if family != "jvm":
+        return False
+    if test_path.suffix == ".java":
+        if without_ext == f"{stem}TestCase":
+            return _JAVA_TESTCASE_TEST.fullmatch(test_path.name) is not None
+        if without_ext == f"{stem}IT":
+            return _is_java_it_test(test_path.name)
+    if test_path.suffix == ".kt" and without_ext == f"{stem}Spec":
+        return _is_kotlin_spec_test(path)
+    return False
 
 
 def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: object) -> list[str] | None:

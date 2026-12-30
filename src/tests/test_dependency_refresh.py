@@ -170,3 +170,11 @@ def test_a_dependency_edit_is_not_lost_when_the_rebuild_after_it_fails(tmp_path)
             stop.set()
             thread.join(timeout=6)
     assert rebuilt.call_count == 2
+
+
+def test_refresh_dependency_checks_skips_missing_security_sections(tmp_path, monkeypatch):
+    from aletheore import dependency_refresh, evidence, repo_config
+
+    monkeypatch.setattr(repo_config, "load_repo_config", lambda _p: {"disabled_checks": []})
+    monkeypatch.setattr(evidence, "load_evidence", lambda _p: {"security": {}})
+    assert dependency_refresh.refresh_dependency_checks(tmp_path, allow_network=False) is True

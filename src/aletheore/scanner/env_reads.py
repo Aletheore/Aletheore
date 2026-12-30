@@ -50,8 +50,9 @@ _PATTERNS = {
         ("call", rf'''os\.(?:getenv|environ\.get)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "javascript": [
-        ("member_expression", rf'''process\.env\.({_ENV})$''', "environment"),
-        ("subscript_expression", rf'''process\.env\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
+        ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
+        ("subscript_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\[\s*['"]({_ENV})['"]\s*\]$''', "environment"),
+        ("call_expression", rf'''Deno\s*\.\s*env\s*\.\s*get\s*\(\s*(?="{_ENV}"|'{_ENV}')['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
     ],
     "go": [
         ("call_expression", rf'''os\.(?:Getenv|LookupEnv)\(\s*"({_ENV})"\s*\)''', "environment"),
@@ -99,16 +100,77 @@ def _symbol(node, source):
     return None
 
 
+# Nodes that can sit between a name and the assignment it is the target of.
+_TARGET_WRAPPERS = {"parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression",
+                    "type_assertion", "array_pattern", "object_pattern", "rest_pattern"}
+_TARGET_FIELDS = {"pair_pattern": "value", "assignment_pattern": "left"}
+_DESTRUCTURE_FIELDS = {"variable_declarator": ("name", "value"), "assignment_expression": ("left", "right")}
+_ENV_SOURCE_WRAPPERS = {"parenthesized_expression", "as_expression", "satisfies_expression",
+                        "non_null_expression", "type_assertion"}
+
+
 def _is_write(node):
-    parent = node.parent
+    origin, parent = node, node.parent
+    while parent is not None:
+        field = _TARGET_FIELDS.get(parent.type)
+        if field:
+            target = parent.child_by_field_name(field)
+            if target is None or target.id != node.id:
+                return False
+        elif parent.type not in _TARGET_WRAPPERS:
+            break
+        node, parent = parent, parent.parent
     if parent is None:
         return False
     if parent.type in {"update_expression", "delete_statement"}:
         return True
-    if parent.type in {"assignment", "assignment_expression", "augmented_assignment", "augmented_assignment_expression"}:
+    if parent.type == "unary_expression":
+        # delete removes a property; a call inside its operand still runs.
+        operator = parent.child_by_field_name("operator")
+        return bool(operator and operator.type == "delete"
+                    and origin.type in {"member_expression", "subscript_expression"})
+    if parent.type in {"assignment", "assignment_expression", "augmented_assignment", "augmented_assignment_expression",
+                       "for_in_statement"}:
         left = parent.child_by_field_name("left")
         return bool(left and left.start_byte <= node.start_byte and left.end_byte >= node.end_byte)
     return False
+
+
+def _env_destructured_names(node, source):
+    """Yield (name, key node) once for each variable a pattern takes from process.env or Bun.env."""
+    target_field, source_field = _DESTRUCTURE_FIELDS[node.type]
+    target = node.child_by_field_name(target_field)
+    if target is None or target.type != "object_pattern":
+        return
+    value = node.child_by_field_name(source_field)
+    while value and value.type in _ENV_SOURCE_WRAPPERS:
+        children = [child for child in value.named_children if not child.is_extra]
+        if not children:
+            return
+        value = children[-1] if value.type == "type_assertion" else children[0]
+    if value is None or value.type != "member_expression":
+        return
+    if not re.fullmatch(r"(?:process|Bun)\s*\.\s*env", source[value.start_byte:value.end_byte].decode("utf-8", "replace")):
+        return
+    seen = set()
+    for key in target.named_children:
+        if key.type == "pair_pattern":
+            key = key.child_by_field_name("key")
+        elif key.type == "object_assignment_pattern":
+            key = key.child_by_field_name("left")
+        if key and not key.has_error and key.type in {"shorthand_property_identifier_pattern", "property_identifier", "string"}:
+            name = source[key.start_byte:key.end_byte].decode("utf-8", "replace")
+            if key.type == "string":
+                name = name[1:-1]
+            if name not in seen and re.fullmatch(_ENV, name):
+                seen.add(name)
+                yield name, key
+
+
+def _read_record(name, node, source, rel, kind):
+    return {"name": name, "source": rel, "line": node.start_point.row + 1,
+            "symbol": _symbol(node, source), "kind": kind, "evidence_type": "static",
+            "parser": "tree-sitter", "confidence": "matched"}
 
 
 def detect_env_reads(repo_path, ignored_paths=None):
@@ -137,6 +199,9 @@ def detect_env_reads(repo_path, ignored_paths=None):
         while stack:
             node = stack.pop()
             stack.extend(reversed(node.named_children))
+            if lang in {"javascript", "typescript"} and node.type in _DESTRUCTURE_FIELDS:
+                for name, key in _env_destructured_names(node, source):
+                    reads.append(_read_record(name, key, source, rel, "environment"))
             patterns = [(p, k) for typ, p, k in _PATTERNS[lang] if typ == node.type]
             if node.type in {"call", "call_expression", "method_invocation", "invocation_expression", "function_call_expression", "member_call_expression", "scoped_call_expression"}:
                 patterns.append((_FLAG, "flag"))
@@ -153,9 +218,7 @@ def detect_env_reads(repo_path, ignored_paths=None):
             for pattern, kind in patterns:
                 match = pattern.match(text)
                 if match:
-                    reads.append({"name": match.group(1), "source": rel, "line": node.start_point.row + 1,
-                                  "symbol": _symbol(node, source), "kind": kind, "evidence_type": "static",
-                                  "parser": "tree-sitter", "confidence": "matched"})
+                    reads.append(_read_record(match.group(1), node, source, rel, kind))
                     break
     reads.sort(key=lambda item: (item["source"], item["line"], item["name"], item["kind"]))
     skipped.sort(key=lambda item: (item["path"], item["reason"]))

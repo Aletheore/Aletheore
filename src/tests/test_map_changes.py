@@ -251,3 +251,16 @@ def test_incompatible_snapshot_skipped_with_reason(tmp_path):
     assert old is None and why
     old, why = load_snapshot_for_compare(tmp_path, "../air.json")
     assert old is None and "snapshot" in why
+
+
+def test_overlay_for_diff_handles_truncated_name_status(tmp_path, monkeypatch):
+    from aletheore import map_changes
+
+    def fake_git(_repo, *args):
+        if "--name-status" in args:
+            return "M\x00a.py\x00R100\x00old.py\x00"
+        return ""
+
+    monkeypatch.setattr(map_changes, "_git", fake_git)
+    out = map_changes.overlay_for_diff(tmp_path, {"repository": {"modules": []}}, "main", "HEAD")
+    assert out["files"] == {"a.py": "modified"}

@@ -24,6 +24,8 @@ def _age_days(iso: str, now: float) -> float | None:
 
 def remove_room_files(bundle_dir: Path, room_id: str) -> int:
     """Delete a room's bundles and images. Returns how many files went. The room id is checked so it cannot point outside the folder."""
+    if not isinstance(room_id, str) or not room_id or "\x00" in room_id:
+        return 0
     target = (Path(bundle_dir) / room_id).resolve()
     root = Path(bundle_dir).resolve()
     if root not in target.parents or not target.is_dir():

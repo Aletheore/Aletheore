@@ -11,6 +11,7 @@ per-directory parsers on each of them.
 from __future__ import annotations
 
 import os
+from collections.abc import Collection, Mapping
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,11 +24,11 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock",
-        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
+        "requirements.txt", "pyproject.toml", "setup.cfg", "poetry.lock", "uv.lock", "Pipfile.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
-        "Gemfile", "Gemfile.lock",
+        "Gemfile", "Gemfile.lock", "gems.locked",
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
@@ -42,7 +43,8 @@ MANIFEST_FILENAMES = frozenset(
         "cabal.project.freeze",
     }
 )
-MANIFEST_SUFFIXES = (".csproj", ".gemspec")
+NUGET_PROJECT_SUFFIXES = (".csproj", ".fsproj", ".vbproj")
+MANIFEST_SUFFIXES = (*NUGET_PROJECT_SUFFIXES, ".gemspec")
 
 # "Project" manifests: ones that declare a package/project of their own (a
 # lock file or a settings file alone does not make a package root).
@@ -73,6 +75,18 @@ EXTRA_SKIPPED_DIRS = frozenset(
 # hundreds of packages, a generated tree) is capped: the shallowest ones are
 # kept and the cap is reported, rather than parsing thousands of manifests.
 MAX_MANIFEST_DIRS = 200
+
+
+def nuget_props_dir(folder: str, files: Mapping[str, Collection[str]]) -> str | None:
+    """Find the closest visible central package file within this repository snapshot."""
+    if not any(name.endswith(NUGET_PROJECT_SUFFIXES) for name in files.get(folder, ())):
+        return None
+    while True:
+        if "Directory.Packages.props" in files.get(folder, ()):
+            return folder
+        if folder == ".":
+            return None
+        folder = folder.rpartition("/")[0] or "."
 
 
 def _is_manifest_name(name: str) -> bool:
@@ -169,7 +183,7 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
     seen: list[str] = []
     for name in file_names:
         eco = _ECOSYSTEM_BY_MANIFEST.get(name)
-        if eco is None and name.endswith(".csproj"):
+        if eco is None and name.endswith(NUGET_PROJECT_SUFFIXES):
             eco = "NuGet"
         if eco is None and name.endswith(".gemspec"):
             eco = "RubyGems"
@@ -179,7 +193,7 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
 
 
 def is_project_manifest(name: str) -> bool:
-    return name in _PROJECT_MANIFESTS or name.endswith((".csproj", ".gemspec"))
+    return name in _PROJECT_MANIFESTS or name.endswith(MANIFEST_SUFFIXES)
 
 
 def is_dependency_file(path: Path) -> bool:

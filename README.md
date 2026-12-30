@@ -94,8 +94,8 @@ For a virtual environment or source installation, see the [setup guide](src/READ
 https://github.com/user-attachments/assets/91b58344-d5b7-4be5-b71f-32f1da8499ed
 
 With background music and on-screen explanations. Follow a scan of Aletheore's own CLI source, inspect dependencies and related tests,
-then see how the evidence connects to MCP and PR review. The walkthrough separates
-captured local output from explanations of hosted features.
+then see how the evidence connects to MCP. It was recorded while Aletheore also ran a hosted
+service; that service has ended.
 
 ## See the evidence
 
@@ -106,21 +106,6 @@ captured local output from explanations of hosted features.
 A real local scan of Aletheore's CLI source. Hover modules in the dashboard to explore
 resolved imports. Security checks were disabled for this capture; graph nodes do not
 represent a clean security verdict.
-
-### Read a finding where you review code
-
-[![Aletheore bot finding on GitHub PR 1128, describing a count-parsing behavior regression](assets/readme-pr-finding.png)](https://github.com/Aletheore/Aletheore/pull/1128)
-
-An actual bot comment on [PR #1128](https://github.com/Aletheore/Aletheore/pull/1128).
-The screenshot shows the review surface; a finding remains something to investigate.
-
-### Explore AIRview
-
-[![AIRview public demo showing connected Aletheore modules and their import relationships](assets/readme-airview.png)](https://www.aletheore.com/#live-title)
-
-The public AIRview demo, captured from the website using Aletheore's own module graph.
-[Try the interactive version](https://www.aletheore.com/#live-title) to drag modules and
-trace imports. This is the public demo rather than an authenticated hosted workspace.
 
 ## Start with a question
 
@@ -291,8 +276,7 @@ context profiles are optional and change which tools that agent can access.
 
 The free GitHub Action below reports what a pull request changes, in your own workflow.
 
-The hosted GitHub App is closed to new installs and new plans. PR reviews for people who
-already use it end on 15 January 2027.
+Aletheore no longer runs a hosted GitHub App: its PR reviews, dashboard and paid plans have ended.
 
 ### Run in GitHub Actions
 
@@ -313,7 +297,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.20.2
+      - uses: Aletheore/Aletheore@v0.21.0
         with:
           fail-on-new-secrets: true
 ```
@@ -328,7 +312,7 @@ To use the diff in a later step, give the Action an `id` and read its `diff-json
 
 ```yaml
 steps:
-  - uses: Aletheore/Aletheore@v0.20.2
+  - uses: Aletheore/Aletheore@v0.21.0
     id: evidence
     with:
       fail-on-new-vulnerabilities: true
@@ -408,7 +392,7 @@ on enabled checks and integrations:
 - CLI startup can check PyPI for updates. Set `ALETHEORE_NO_UPDATE_CHECK=1` to disable that check.
 - Crash reporting is enabled by default and can be disabled with
   `aletheore config crash-reporting off` or `ALETHEORE_CRASH_REPORTING=0`.
-- AI audits, hosted features, and configured semantic services send the context required
+- AI audits and configured semantic services send the context required
   by the selected workflow to their configured services. Local evidence can contain
   sensitive metadata or source excerpts; review it before sharing.
 
@@ -486,8 +470,6 @@ and sample; they do not guarantee the same result on your code.
 | [`docs/operations/`](docs/operations/) | Operational baselines and runbooks |
 | [`benchmarks/`](benchmarks/) | Repository benchmark material |
 
-The hosted application is maintained separately from this public repository.
-
 </details>
 
 ## Project health
@@ -528,7 +510,7 @@ for internal tooling, as long as you follow the AGPL. The part that matters most
 
 Aletheore is available under the AGPL only. If you want to embed it in a closed-source
 product or run a modified version as a service without publishing it, those uses are not
-permitted under these terms. The hosted, paid tier is [Aletheore AIR](https://aletheore.com).
+permitted under these terms. There is no paid tier and no hosted service.
 
 Copyright (C) 2026 Arihant Kaul. See [NOTICE](NOTICE).
 

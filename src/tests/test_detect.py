@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from aletheore.scanner.detect import (
@@ -198,6 +199,39 @@ def test_detect_frameworks_names_each_javascript_framework(tmp_path):
 def test_detect_frameworks_ignores_packages_that_only_contain_a_framework_name(tmp_path):
     lookalikes = ["fastify-plugin", "koa-router", "svelte-check", "@angular/cli", "@nestjs/common", "astro-icon"]
     (tmp_path / "package.json").write_text(json.dumps({"dependencies": dict.fromkeys(lookalikes, "1.0.0")}))
+
+    assert detect_frameworks(tmp_path) == []
+
+
+def test_detect_frameworks_names_each_python_framework(tmp_path):
+    frameworks = [
+        "starlette", "sanic", "tornado", "litestar", "aiohttp",
+        "quart", "bottle", "pyramid", "streamlit",
+    ]
+    (tmp_path / "requirements.txt").write_text("".join(f"{name}==1.0\n" for name in frameworks))
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": name, "evidence": f"requirements.txt:{name}==1.0"} for name in frameworks
+    ]
+
+
+def test_detect_frameworks_normalizes_python_names_with_extras_and_constraints(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "Starlette[full]>=0.37\n"
+        "AIOHTTP==3.9\n"
+        "sanic~=23.12\n"
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "starlette", "evidence": "requirements.txt:Starlette[full]>=0.37"},
+        {"name": "aiohttp", "evidence": "requirements.txt:AIOHTTP==3.9"},
+        {"name": "sanic", "evidence": "requirements.txt:sanic~=23.12"},
+    ]
+
+
+def test_detect_frameworks_ignores_python_plugins_that_only_contain_a_framework_name(tmp_path):
+    lookalikes = ["pytest-aiohttp", "pytest_aiohttp", "aiohttp-cors", "pytest-sanic", "starlette-context"]
+    (tmp_path / "requirements.txt").write_text("".join(f"{name}==1.0\n" for name in lookalikes))
 
     assert detect_frameworks(tmp_path) == []
 
@@ -430,6 +464,55 @@ def test_detect_ai_usage_reads_package_json(tmp_path):
     assert {p["name"] for p in result["mcp"]} == {"@modelcontextprotocol/sdk"}
 
 
+def test_detect_ai_usage_finds_more_javascript_ai_packages(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps(
+            {
+                "dependencies": {
+                    "@google/genai": "^1.0.0",
+                    "@mistralai/mistralai": "^1.0.0",
+                    "cohere-ai": "^7.0.0",
+                    "groq-sdk": "^0.5.0",
+                    "ai": "^4.0.0",
+                    "@langchain/core": "^0.3.0",
+                    "@pinecone-database/pinecone": "^3.0.0",
+                    "chromadb": "^1.8.0",
+                    "ollama": "^0.5.0",
+                }
+            }
+        )
+    )
+
+    result = detect_ai_usage(repo)
+
+    assert {p["name"] for p in result["providers"]} == {
+        "@google/genai", "@mistralai/mistralai", "cohere-ai", "groq-sdk",
+    }
+    assert {p["name"] for p in result["orchestration"]} == {"ai", "@langchain/core"}
+    assert {p["name"] for p in result["vector_stores"]} == {"@pinecone-database/pinecone", "chromadb"}
+    assert {p["name"] for p in result["local_inference"]} == {"ollama"}
+    ai = next(p for p in result["orchestration"] if p["name"] == "ai")
+    assert ai["evidence"] == "package.json:ai@^4.0.0"
+
+
+def test_detect_ai_usage_matches_ai_only_as_the_whole_package_name(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps(
+            {"dependencies": {"ai-sdk-foo": "1.0.0", "@scope/ai": "1.0.0", "openai-edge": "1.0.0", "ollama-ai-provider": "1.0.0"}}
+        )
+    )
+
+    result = detect_ai_usage(repo)
+
+    assert result["providers"] == []
+    assert result["orchestration"] == []
+    assert result["local_inference"] == []
+
+
 def test_detect_ai_usage_empty_lists_when_nothing_matches(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -481,6 +564,84 @@ def test_detect_policy_docs_empty_when_nothing_present(tmp_path):
     assert result == []
 
 
+@pytest.mark.parametrize(
+    ("rel_path", "expected_category"),
+    [
+        (".github/SECURITY.md", "security_policy"),
+        ("docs/SECURITY.md", "security_policy"),
+        (".github/CONTRIBUTING.md", "contributing_guide"),
+        ("docs/CONTRIBUTING.md", "contributing_guide"),
+        (".github/CODE_OF_CONDUCT.md", "code_of_conduct"),
+        ("docs/CODE_OF_CONDUCT.md", "code_of_conduct"),
+        (".github/GOVERNANCE.md", "governance_policy"),
+        ("docs/GOVERNANCE.md", "governance_policy"),
+        ("LICENSE.txt", "license"),
+        ("LICENSE.rst", "license"),
+        ("COPYING", "license"),
+        ("COPYING.md", "license"),
+        ("COPYING.txt", "license"),
+        ("README.rst", "readme"),
+        ("README.txt", "readme"),
+        ("README", "readme"),
+    ],
+)
+def test_detect_policy_docs_finds_github_docs_and_alternate_extensions(
+    tmp_path, rel_path, expected_category
+):
+    repo = tmp_path / "repo"
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("policy content\n")
+
+    assert detect_policy_docs(repo) == [{"name": expected_category, "evidence": rel_path}]
+
+
+def test_detect_policy_docs_reports_each_policy_category_once(tmp_path):
+    repo = tmp_path / "repo"
+    _write(
+        repo,
+        {
+            "SECURITY.md": "# Security\n",
+            ".github/SECURITY.md": "# Security in .github\n",
+            "docs/SECURITY.md": "# Security in docs\n",
+            ".github/CONTRIBUTING.md": "# Contributing in .github\n",
+            "docs/CONTRIBUTING.md": "# Contributing in docs\n",
+            "LICENSE": "MIT\n",
+            "LICENSE.txt": "MIT\n",
+            "COPYING": "GPL\n",
+            "README.md": "# Readme\n",
+            "README.rst": "Readme\n",
+        },
+    )
+    (repo / "docs" / "security").mkdir(parents=True, exist_ok=True)
+
+    result = detect_policy_docs(repo)
+
+    assert result == [
+        {"name": "license", "evidence": "LICENSE"},
+        {"name": "readme", "evidence": "README.md"},
+        {"name": "security_policy", "evidence": "SECURITY.md"},
+        {"name": "contributing_guide", "evidence": ".github/CONTRIBUTING.md"},
+    ]
+
+
+def test_detect_policy_docs_ignores_directories_named_like_file_markers(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "LICENSE").mkdir(parents=True)
+    (repo / "LICENSE.md").write_text("MIT\n")
+    (repo / "README").mkdir()
+    (repo / "COPYING").mkdir()
+
+    assert detect_policy_docs(repo) == [{"name": "license", "evidence": "LICENSE.md"}]
+
+
+def test_detect_policy_docs_ignores_empty_file_named_directory_with_no_fallback(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "COPYING").mkdir(parents=True)
+
+    assert detect_policy_docs(repo) == []
+
+
 def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -492,6 +653,28 @@ def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
     assert "fastapi" in names
     entry = next(f for f in frameworks if f["name"] == "fastapi")
     assert entry["evidence"] == "pyproject.toml:fastapi>=0.110.0,<0.136.3"
+
+
+def test_detect_frameworks_reads_pep621_dependency_for_new_framework(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["Litestar>=2.0"]\n'
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "litestar", "evidence": "pyproject.toml:Litestar>=2.0"}
+    ]
+
+
+def test_detect_frameworks_reads_poetry_dependency_for_new_framework(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.poetry.dependencies]\n'
+        'python = "^3.11"\n'
+        'streamlit = "^1.30.0"\n'
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "streamlit", "evidence": "pyproject.toml:streamlit ^1.30.0"}
+    ]
 
 
 def test_detect_ai_usage_reads_pyproject_poetry_dependencies(tmp_path):

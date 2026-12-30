@@ -396,12 +396,11 @@ if __name__ == "__main__":
 p = subprocess.run([sys.executable, "-c", CRED], env=env(), capture_output=True, text=True)
 check("credentials: concurrent saves, backup, permissions", p.returncode == 0 and "ok" in p.stdout, p.stdout + p.stderr)
 
-# ---------------------------------------------------------------- status / login / managed audit offline
+# ---------------------------------------------------------------- status / logout / audit offline
 rc, out = run(["status"], **NO_NET)
 check("status offline", rc == 0 and "Aletheore v" in out and "Traceback" not in out, out)
-out = clean_error("login offline", ["login"], **NO_NET)
-(HOME / ".config" / "aletheore").mkdir(parents=True, exist_ok=True)
-out = clean_error("audit --managed offline", ["audit", str(repo), "--managed", "--token", "x", *SCAN], **NO_NET)
+rc, out = run(["logout"], **NO_NET)
+check("logout offline", rc == 0 and "Traceback" not in out, f"rc={rc}\n{out}")
 rc, out = run(["audit", str(repo), "--agent", "openai", *SCAN], stdin="", OPENAI_API_KEY="sk-x", **NO_NET)
 check("audit consent prompt on closed stdin", "Traceback" not in out and rc in (0, 1), f"rc={rc}\n{out}")
 

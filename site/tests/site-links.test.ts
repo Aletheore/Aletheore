@@ -37,14 +37,14 @@ describe("site links", () => {
 import { prefetchFor } from "@/data/site-links";
 describe("closed PR reviews", () => {
   it("offers no app install, dashboard, checkout or plans link in the navigation", () => {
-    for (const l of all) expect(l.href).not.toMatch(/apps\/aletheore|app\.aletheore|subscribe|\/pricing|\/pr-reviews/);
+    for (const l of all) expect(l.href).not.toMatch(/apps\/aletheore|app\.aletheore|subscribe|\/pricing|\/pr-reviews|\/status/);
   });
 });
 describe("prefetchFor", () => {
   it("prefetches pages that exist and skips ones that do not yet", () => {
     expect(prefetchFor("/pricing")).toBe(false);
     expect(prefetchFor("/benchmarks#pr-review-head-to-head")).toBeUndefined();
-    expect(prefetchFor("/status")).toBeUndefined();
+    expect(prefetchFor("/status")).toBe(false);
     expect(prefetchFor("/not-a-page")).toBe(false);
   });
 });

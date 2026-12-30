@@ -35,7 +35,7 @@ def _ranked_files(repo: Path, question: str) -> list[str]:
     # De-duplicated by path, matching run_retrieval_matrix.py: several
     # chunks of one file can each hit, and a file that answers the question
     # answers it once.
-    hits = search_index(repo, question, k=TOP_K, allow_hosted=False)
+    hits = search_index(repo, question, k=TOP_K)
     files: list[str] = []
     seen: set[str] = set()
     for hit in hits:

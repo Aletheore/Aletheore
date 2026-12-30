@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in the CLI, hosted app, or GitHub Action isn't working as expected
+about: Something in the CLI, MCP server, Council, or GitHub Action isn't working as expected
 labels: bug
 ---
 

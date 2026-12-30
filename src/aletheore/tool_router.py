@@ -361,6 +361,8 @@ def _load_bank() -> dict:
         # process, so say so once instead of degrading silently.
         _LOG.warning("router phrasing bank unavailable (%s); falling back to keyword matching only", exc)
         raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
     for intent, phrases in raw.items():
         if intent not in _INTENTS_BY_NAME or not isinstance(phrases, list):
             continue
@@ -631,12 +633,11 @@ def _quiet_io():
             sys.stdin = saved_stdin
 
 
-def _semantic_answer(question: str, repo_path: Path, search, allow_hosted: bool) -> tuple[list[dict] | None, str | None]:
+def _semantic_answer(question: str, repo_path: Path, search) -> tuple[list[dict] | None, str | None]:
     """Top semantic hits for an open-ended question, or (None, why) when the index or embedder is unavailable."""
     from aletheore.answer import DEFAULT_CONFIDENCE_THRESHOLD
     from aletheore.search_index import (
         EmbeddingProviderUnavailableError,
-        HostedEmbeddingUnavailableError,
         IndexDimensionMismatchError,
         IndexNotFoundError,
         search_index,
@@ -644,10 +645,10 @@ def _semantic_answer(question: str, repo_path: Path, search, allow_hosted: bool)
 
     try:
         with _quiet_io():
-            hits = (search or search_index)(repo_path, question, k=SEMANTIC_RESULTS, allow_hosted=allow_hosted)
+            hits = (search or search_index)(repo_path, question, k=SEMANTIC_RESULTS)
     except IndexNotFoundError:
         return None, "no semantic index yet: run `aletheore index` to enable open-ended questions"
-    except (IndexDimensionMismatchError, EmbeddingProviderUnavailableError, HostedEmbeddingUnavailableError) as exc:
+    except (IndexDimensionMismatchError, EmbeddingProviderUnavailableError) as exc:
         return None, f"semantic search unavailable: {exc}"
     except Exception as exc:  # noqa: BLE001 - a timeout, HTTP error or corrupt index must degrade to "no clear match", never fail the call
         return None, f"semantic search failed: {type(exc).__name__}"
@@ -699,7 +700,6 @@ def answer(
     repo_path: Path,
     *,
     semantic: bool = False,
-    allow_hosted: bool = False,
     search=None,
 ) -> dict:
     """Route `question` and run the chosen query. Returns a dict describing what happened.
@@ -733,7 +733,7 @@ def answer(
         return facts_memo[0]
 
     if semantic and open_ended and not target_dropped:
-        hits, unavailable = _semantic_answer(question, repo_path, search, allow_hosted)
+        hits, unavailable = _semantic_answer(question, repo_path, search)
         if hits:
             keyword_only = any(hit.get("keyword_only") for hit in hits)
             for hit in hits:

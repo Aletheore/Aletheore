@@ -295,6 +295,28 @@ def test_since_selects_the_tests_for_every_changed_file(tmp_path: Path):
     assert "direct-import" in data["tests"][0]["signals"]
 
 
+def test_since_selects_the_test_covering_a_production_kotlin_spec(tmp_path: Path):
+    from aletheore.tests_for import tests_for_since_data
+
+    (tmp_path / "src/main/kotlin").mkdir(parents=True)
+    (tmp_path / "src/test/kotlin").mkdir(parents=True)
+    (tmp_path / "src/main/kotlin/ChainSpec.kt").write_text("class ChainSpec\n")
+    (tmp_path / "src/test/kotlin/FooSpec.kt").write_text("class FooSpec\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    (tmp_path / "src/main/kotlin/ChainSpec.kt").write_text("class ChainSpec {\n}\n")
+
+    graph = {
+        "src/main/kotlin/ChainSpec.kt": ["src/test/kotlin/FooSpec.kt"],
+        "src/test/kotlin/FooSpec.kt": [],
+    }
+    data = tests_for_since_data(_ev(graph), tmp_path, "HEAD")
+    assert data["files"] == ["src/main/kotlin/ChainSpec.kt"]
+    assert [t["path"] for t in data["tests"]] == ["src/test/kotlin/FooSpec.kt"]
+    assert data["tests"][0]["signals"] == ["direct-import"]
+
+
 def test_since_reports_a_source_file_the_scan_does_not_know(tmp_path: Path):
     from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
@@ -562,6 +584,14 @@ def test_a_go_test_file_in_an_ignored_directory_is_not_listed_as_a_test(tmp_path
     "Tests/FooTests.swift",
     "src/main/java/FooTest.java",
     "src/main/java/TestParser.java",
+    "src/test/java/FooIT.java",
+    "src/test/java/Foo1IT.java",
+    "src/test/java/MünchenIT.java",
+    "src/test/java/CaféIT.java",
+    "src/test/java/FooTestCase.java",
+    "src/test/java/CaféTestCase.java",
+    "src/test/kotlin/FooSpec.kt",
+    "src/test/kotlin/CaféSpec.kt",
     "spec/a_spec.rb",
     "test/a_test.exs",
     "tests/a_test.dart",
@@ -588,6 +618,11 @@ def test_a_test_file_the_runner_collects_is_recognised(path: str):
     "src/greatest.py",
     "src/Contests/Entry.cs",
     "src/Foo/Bar.cs",
+    "src/main/java/Audit.java",
+    "src/main/java/EXIT.java",
+    "src/test/java/CAFÉIT.java",
+    "src/main/kotlin/ChainSpec.kt",
+    "src/main/kotlin/CaféSpec.kt",
     "docs/openapi_spec.json",  # a _spec/_test suffix on data, not code, is not a test
     "fixtures/foo_test.json",
     "fixtures/foo_tests.yaml",
@@ -780,6 +815,9 @@ def test_affected_tests_counts_a_mocha_test_as_a_test(tmp_path: Path):
     ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTests.java"),
     ("src/main/java/a/UserService.java", "src/test/java/a/TestUserService.java"),
     ("src/main/java/a/UserService.java", "src/test/kotlin/a/UserServiceTest.kt"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceIT.java"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTestCase.java"),
+    ("src/main/kotlin/a/UserService.kt", "src/test/kotlin/a/UserServiceSpec.kt"),
     ("Shop/Cart.cs", "Shop.Tests/CartTests.cs"),
     ("src/Cart.php", "tests/CartTest.php"),
     ("Sources/Cart.swift", "Tests/CartTests.swift"),
@@ -804,6 +842,29 @@ def test_a_similar_name_is_not_a_naming_match(tmp_path, source, test):
     from aletheore.tests_for import _matches_naming_convention
 
     assert _matches_naming_convention(source, test) is False
+
+
+@pytest.mark.parametrize(("source", "test", "expected"), [
+    ("src/main/java/Foo.java", "src/test/java/FooIT.java", True),
+    ("src/main/java/Foo1.java", "src/test/java/Foo1IT.java", True),
+    ("src/main/java/Café.java", "src/test/java/CaféIT.java", True),
+    ("src/main/kotlin/Foo.kt", "src/test/java/FooIT.java", True),
+    ("src/main/java/Foo.java", "src/test/kotlin/FooSpec.kt", True),
+    ("src/main/java/CAFÉ.java", "src/test/java/CAFÉIT.java", False),
+    ("src/main/java/EX.java", "src/test/java/EXIT.java", False),
+    ("src/main/java/Foo.java", "src/test/java/FooTestCase.java", True),
+    ("src/main/kotlin/Foo.kt", "src/test/kotlin/FooSpec.kt", True),
+    ("src/main/kotlin/Foo.kt", "src/main/kotlin/FooSpec.kt", False),
+    ("src/main/Cart.cs", "Tests/CartSpec.cs", False),
+    ("src/main/java/Foo.java", "Tests/FooSpec.java", False),
+    ("src/main/kotlin/Foo.kt", "Tests/FooIT.kt", False),
+    ("src/main/java/CAFÉ.java", "Tests/CAFÉIT.java", False),
+    ("src/main/java/EX.java", "Tests/EXIT.java", False),
+])
+def test_new_jvm_naming_conventions_respect_suffix_constraints(source, test, expected):
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention(source, test) is expected
 
 
 @pytest.mark.parametrize("path", [

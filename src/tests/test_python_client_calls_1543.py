@@ -468,3 +468,66 @@ class A:
         (10, '/module/second'),
         (11, '/module/cond'),
     ]
+
+
+@pytest.mark.parametrize('comprehension', ['[client for client in items]', '{client for client in items}',
+                                           '{client: 1 for client in items}', 'list(client for client in items)'])
+def test_python_comprehension_variable_does_not_hide_the_module_client(tmp_path, comprehension):
+    result = scan(tmp_path, f'''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+def f(items):
+    {comprehension}
+    return client.get('/a')
+''')
+    assert paths(result) == [(5, '/module/a')]
+
+
+def test_python_comprehension_variable_is_not_the_module_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+[client.get('/a') for client in items]
+def f(items):
+    return [client.get('/b') for client in items]
+''')
+    assert not {path for _, path in paths(result)} & {'/module/a', '/module/b'}
+
+
+def test_python_first_comprehension_iterable_sees_the_outer_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+def f():
+    return [client for client in client.get('/a')]
+''')
+    assert paths(result) == [(4, '/module/a')]
+
+
+def test_python_walrus_in_a_comprehension_still_binds_in_the_function(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+def f(items):
+    [client := item for item in items]
+    return client.get('/a')
+''')
+    assert '/module/a' not in {path for _, path in paths(result)}
+
+
+def test_python_class_base_uses_the_enclosing_client(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(type(client.get('/base'))):
+    client = httpx.Client(base_url='https://example.test/inside')
+''')
+    assert paths(result) == [(3, '/module/base')]
+
+
+def test_python_class_header_and_nested_class_bases_use_enclosing_scope(tmp_path):
+    result = scan(tmp_path, '''import httpx
+client = httpx.Client(base_url='https://example.test/module')
+class A(metaclass=client.get('/meta')):
+    client = httpx.Client(base_url='https://example.test/inside')
+class Outer:
+    client = httpx.Client(base_url='https://example.test/outer')
+    class Inner(client.get('/nested')):
+        client = httpx.Client(base_url='https://example.test/inner')
+''')
+    assert paths(result) == [(3, '/module/meta'), (7, '/outer/nested')]

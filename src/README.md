@@ -15,8 +15,7 @@ comments, the MCP server, the dashboard) is built on top of that same evidence a
 anything it can't cite back to a specific field in it.
 
 This is the real, working CLI package — the same code that runs in CI (a real test suite,
-1,600+ tests across this package and the hosted service) and in production behind the hosted
-GitHub App, which is maintained separately. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
+1,600+ tests) and on your machine. Aletheore runs no hosted service. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
 
 ## Quickstart
 
@@ -272,6 +271,11 @@ Aletheore's own call analysis for the files that index covers; every other file 
 own edges. Use it when you already generated an index file outside the scan — the same list can
 be set as `exact_edges.index` in `.aletheore.json` (see [Configuration](#configuration)).
 
+For .NET projects, the vulnerability check reads NuGet `PackageReference` entries
+from C# (`.csproj`), F# (`.fsproj`), and Visual Basic (`.vbproj`) project files,
+including versions from the nearest ancestor or local `Directory.Packages.props`.
+Resolved versions from `packages.lock.json` take precedence within the same directory.
+
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
 field falling back to its OSI classifiers; npm's `license` field) and categorizes it as
 `permissive`, `copyleft-weak` (LGPL, MPL, EPL), `copyleft-strong` (GPL, AGPL), or `unknown` —
@@ -341,8 +345,8 @@ out-of-memory history walk apart from an ordinary failure).
 
 Builds a local LanceDB vector index over the repository's code chunks from an existing scan.
 This is explicit and never runs as a side effect of `scan`. Embeddings use local Ollama's
-OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (the same model Aletheore's
-hosted tier uses, served locally via its official int8 GGUF quantization).
+OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (served locally via its
+official int8 GGUF quantization).
 
 If Ollama is unreachable and `OPENAI_API_KEY` is configured (same lookup `audit` already uses -
 environment variable first, then a saved credential), Aletheore asks for explicit confirmation
@@ -453,55 +457,24 @@ aletheore audit . --agent ollama
 
 **Exit codes.** `audit` exits 0 when the report was written, and also 0 when you decline the
 consent prompt for a remote API provider (nothing was sent, but nothing went wrong). It exits 1
-when the path does not exist or is not a directory, the scan phase failed, no usable agent or
-managed-audit token was available, or the report could not be written; declining a broad-folder
+when the path does not exist or is not a directory, the scan phase failed, no usable agent was
+available, or the report could not be written; declining a broad-folder
 prompt on a terminal is also 1. It exits 2 for a bad invocation: an unknown `--agent`, a
 non-interactive broad folder without `--yes`, or a positional PATH and `--path` naming different
 folders, plus the scan phase's own exit-2 cases (an invalid path, or a git analysis that ran out
 of resources) carried through unchanged.
 
-#### `--managed`: BYOK vs. Aletheore's own key
-
-Everything above is **BYOK** (bring your own key) - `audit` uses whichever provider/CLI *you*
-already have configured, and the reasoning cost is yours. `aletheore audit . --managed` is the
-alternative: it runs the identical report against Aletheore's own hosted reasoning service
-instead, using a token tied to a paid GitHub App installation rather than any of your own
-provider credentials.
-
-```bash
-aletheore login             # GitHub device-flow auth, saves a managed-audit token
-aletheore audit . --managed
-aletheore status             # confirm login state and installed version
-aletheore logout             # clear the saved token
-```
-
-`--managed` reads the token from `ALETHEORE_API_TOKEN` first, then the credential
-`aletheore login` saved to `~/.config/aletheore/credentials.json` (`--token` overrides both,
-and only has any effect together with `--managed`). `--agent` is BYOK-only and has no effect
-with `--managed`, since there's no local/API provider selection to make.
-
-### `aletheore login`
-
-Authenticates with GitHub via device flow (prints a one-time code and a URL to enter it at),
-resolves which of your paid GitHub App installations to attach to (prompting if you have more
-than one), and saves a managed-audit API token locally. Replaces any previously saved token.
+`audit` is **BYOK** (bring your own key): it uses whichever provider or agent CLI you already have
+configured, and the reasoning cost is yours.
 
 ### `aletheore logout`
 
-Clears the locally saved managed-audit token. Safe to run even if not currently logged in.
-Pass `--all-devices` to also revoke every Hallbook personal token on the server instead of only
-this machine's (if revocation fails, the local token is kept so you can retry; if no personal
-token is saved, any managed-audit login is left alone). Use it after losing a device or when you
-want to sign out of every session at once.
-One exception: if the server rejects the saved token itself (HTTP 401), it is removed from this
-machine and nothing is revoked for other devices; log in again and re-run with `--all-devices`.
-If that token came from `ALETHEORE_PERSONAL_TOKEN`, unset or replace the variable first, since it
-takes precedence over the saved token.
+Removes tokens that Aletheore 0.20.2 or earlier saved on this machine for the hosted service, which
+has ended. It contacts nothing, and is safe to run when there is nothing to remove.
 
 ### `aletheore status`
 
-Prints the installed version, whether a newer one is available on PyPI, and - if a
-managed-audit token is saved - who it's logged in as and which plan that installation is on.
+Prints the installed version, and whether a newer one is available on PyPI.
 
 ### `aletheore doctor`
 
@@ -702,7 +675,13 @@ tracked and untracked files minus ignored files, secret-looking files (such as `
 `.env.sample`, `.env.template` and source code such as `credentials.py` are kept), Shield's own
 folder and files over the size caps. Receipts are Markdown files in `.aletheore/shield/receipts/`.
 
-**What the guard checks.** New dependencies from manifest additions and new imports (PyPI and npm
+**What the guard checks.** Weakened checks: a test removed (its name is nowhere else in the code, and no
+changed file holds much the same test), a test that ran and is now always skipped, `.only`, a test with fewer
+assertions, more comments that silence a type checker, linter or coverage tool, more CI steps allowed to
+fail, and a lower coverage minimum. Python, JavaScript/TypeScript, Go, Rust, Java, Kotlin, C#, Ruby, PHP
+and Swift; no scan is needed. The agent is told about skips, `.only`, silenced checks and CI changes right
+after the edit; removed tests and dropped assertions wait for turn end, commit and `shield check`, because
+a test being moved looks removed halfway. New dependencies from manifest additions and new imports (PyPI and npm
 only; each is checked for existence, age and a near match to a popular package); files that import
 the changed files and candidate tests; changed function signatures, stated per file that imports the
 module; and new secret and import-cycle findings against the session's base evidence. Vulnerability and
@@ -744,6 +723,9 @@ The setup screen prints the active network plan.
   also shows the name does not exist or is recent. The line says whether the registry was not asked or
   the lookup failed.
 - Only PyPI and npm are checked; other ecosystems are reported as not checked.
+- A weakened check is a fact, not an accusation: removing a feature removes its tests. A test replaced by a
+  different one is reported as removed. Conditional skips (`skipif`) are not reported, assertions made in a
+  helper are not counted, and the change is compared with `HEAD`, so what was already committed is not seen.
 - JS/TS imports are read with the tree-sitter TSX parser. A file it cannot parse within 1 s (hostile or
   badly broken text) is listed as not checked. Git-ignored registry configs (`.npmrc`, `pip.conf`, ...)
   are read too, so a private registry is respected even when its config is not committed.
@@ -1000,12 +982,55 @@ pytest --cov --cov-report=lcov:lcov.info
 aletheore coverage-diff --base main --fail-under 80
 ```
 
+- Reads LCOV, Cobertura, Clover, coverage.py JSON and Go coverprofile reports. The format of an `.xml` file is taken from
+  its root element. JaCoCo files are recognised, but reports as JaCoCo writes them cannot be read yet.
 - Only lines the report measured count, so comments and blank lines never count against a change.
 - Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
   so read that list.
 - With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
 - A file edited after the report was written is listed too: its line numbers may no longer match.
 - Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
+### `aletheore baseline [--base REF] [--path DIR] [--confirm] [--timeout SECONDS] [--json] -- COMMAND...`
+
+Were these tests failing before my change? Runs the test command here and, if it fails, on the base commit in a
+temporary worktree, then names each failing test: caused by the change, in a test the base does not have, or already
+failing. It needs no scan.
+
+```bash
+aletheore baseline -- pytest tests -q
+aletheore baseline --base main -- go test ./...
+```
+
+```text
+Caused by the change (pass at the base, fail here): 1
+  tests/test_calc.py::test_add
+Already failing at the base: 1
+  tests/test_calc.py::test_sub
+Base: 34dac209ff, where this branch left origin/main.
+Full output: /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/here.log
+             /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/base.log
+```
+
+- The base is where the branch left the default branch, or `HEAD` when it has no commits of its own. Name another with `--base`.
+- Exit code 0: the change broke nothing (old failures may remain). 1: it broke a test, or a new test fails. 2: it could
+  not start. 3: no answer, for example because the base run skipped the
+  failing test or never got to it (a file there did not import or build); the report says why.
+- Give the runner directly, without `| tail`: a pipe hides the exit code, and the full output is kept in the two files
+  named at the end (the last 10 runs are kept, under the git dir).
+- Ignored dependency folders (`node_modules`, `.venv`, `vendor` and similar) are linked into the worktree, not installed
+  again. If the change also changed a dependency, the base runs with the new version. Workspace packages and editable
+  Python installs are pointed at the base. With pnpm or Bun, an installed package that imports one of your own packages
+  still gets the working tree's; the report notes it, since such a failure can be listed as already failing.
+- Other ignored files, such as `.env` or build output, are not there at the base, and submodules are not checked out.
+- Failing tests are read from the output of pytest, unittest, Go, Cargo, Jest, Vitest, node:test, RSpec, PHPUnit, Gradle,
+  Maven, dotnet and Swift. With another runner the two exit codes are all that is compared.
+- The base run, and the one of `--confirm`, ask pytest (`-rfEp`), unittest and `go test` (`-v`) to name the tests that pass.
+  Other runners often do not, and then a test they do not name as failing counts as passed, unless that run skipped more
+  tests or was told on the command line to stop at the first failure.
+- Tests that use the same port, database or file outside the repository see what the first run left. `--confirm` runs
+  new failures once more here and sets apart those that then pass.
+- Shield names this command to the agent once per session, after an edit with nothing else to report in a repository with tests.
 
 ### `aletheore watch [path] [--debounce SECONDS] [--yes]`
 
@@ -1099,8 +1124,8 @@ positional PATH and `--path` name different folders, or the path is invalid.
 
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
-Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
-repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
+Resolves a pasted stack trace (Python, Node, Java, Go, Rust, Ruby, PHP, .NET, and pytest output) to the functions it names in
+this repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
 function and (when the trace prints it) the source line of each frame are read. A trace pasted from a log with a timestamp
 prefix on every line, or JSON-escaped on one line, is read too. A chained exception prints the exception finally raised,
 then `caused by:` and the earlier ones.
@@ -1119,7 +1144,7 @@ aletheore runtime-error . --file crash.txt --json              # machine-readabl
 
 **A trace from older code than the scan.** A line number points at whatever is there now, so the answer is checked three ways
 and each check can only lower the confidence, with the reason printed under the frame: the function name the trace printed
-against the function now at that line; the source line the trace printed (Python, Ruby, pytest, and the first frame of an
+against the function now at that line (not for Rust yet); the source line the trace printed (Python, Ruby, pytest, and the first frame of an
 uncaught Node error) against the file; and whether the file was modified after the scan. Pass `--commit` when you know which
 commit crashed: files that differ from it are downgraded, which also covers the languages whose traces carry nothing else to
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
@@ -1443,10 +1468,6 @@ when started with `--agent`:
   persists the result under `.aletheore/healthchecks/`.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
-- `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full
-  managed audit report via Aletheore's hosted service, resolving the token the same way
-  `aletheore login` does: an explicit `token` argument, then `ALETHEORE_API_TOKEN`, then the
-  credential saved by `aletheore login`.
 - Optional: `aletheore_answer(question, k=5)` — available only when the MCP server is started
   with `--agent`, answers from the semantic index using the selected provider.
 
@@ -1523,11 +1544,13 @@ does not appear in the tool list and cannot be called.
 | `external` | Transmits this repository's evidence to a third-party service. | **off** |
 | `exec` | Starts a language server on this repository (`aletheore_lsp_references`). | **off** |
 
-`external` is the class that matters most to keep off by default. Scanning and indexing are what the tool is *for*, and
-their effects stay on this machine; the genuinely surprising action is your repository's evidence
-leaving it. That could previously happen with no consent step at all, because
-`aletheore_managed_audit` silently resolves a token from the OS keychain — anyone who had once run
-`aletheore login` had an agent that could upload without being asked.
+`external` stays off by default because your repository's evidence leaving your machine should never
+be a surprise. Two tools need it, and only in these cases; without it they are not registered:
+
+- `aletheore_answer`, when `--agent` names a provider that asks for consent because it sends code to
+  a remote API (such as `openai`).
+- `aletheore_scan`, when SonarQube is set up (`SONARQUBE_HOST_URL` is set and `sonar-scanner` is
+  installed), because that scan uploads your source to the server you named.
 
 ### Language-server references (`exec`)
 
@@ -1567,13 +1590,13 @@ Override a command with `ALETHEORE_LSP_<LANG>` (for example
   proof of completeness. Windows has not been run.
 
 ```bash
-# Default: everything except evidence upload.
+# Default: no language servers, and nothing that sends code to a remote service.
 aletheore mcp .
 
-# Allow the managed-audit tool to upload evidence.
-ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp .
+# Also allow answers from a remote provider.
+ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp . --agent openai
 
-# Also allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
+# Allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
 ALETHEORE_MCP_ALLOW=write,network,exec aletheore mcp .
 
 # Read-only server: evidence queries only, no scans, writes, or network.
@@ -1584,8 +1607,8 @@ An explicit value **replaces** the default rather than adding to it, so `read` r
 read-only. An unrecognized effect name is a startup error rather than a silent no-op. When tools
 are withheld, the server prints one line to stderr naming them and the variable to set.
 
-`aletheore_answer` reaches an LLM provider but is not gated, because it is registered only when
-you pass `aletheore mcp --agent` — that flag is already the consent step.
+`aletheore_answer` is registered only when you pass `aletheore mcp --agent`. A provider that sends code
+to a remote API also needs `external`, as above.
 
 `aletheore_search_codebase` (and the query side of `aletheore_answer`) always embeds through a
 local Ollama instance and can fall back to OpenAI, which is why it might look like it belongs
@@ -1594,13 +1617,7 @@ outright when stdin isn't a TTY, and an MCP server is always spawned with piped 
 this tool reaches Ollama on localhost or fails — it cannot send code to OpenAI. If Ollama isn't
 running, expect an "embedding provider unavailable" error rather than a silent upload.
 
-`aletheore_index` embeds the same way by default, but it has a second path `aletheore_search_codebase`
-doesn't: when `external` is permitted, it prefers Aletheore's own hosted embedding endpoint over
-the local instance, uploading this repository's code chunks there instead of embedding on your
-machine. With `external` withheld (the default posture), `aletheore_index` never reaches that
-hosted endpoint either — it falls through to the local Ollama/OpenAI-fallback path above, for the
-same reason `aletheore_managed_audit` doesn't upload evidence without being asked. Set
-`ALETHEORE_MCP_ALLOW=write,network,external` to opt in.
+`aletheore_index` embeds the same way.
 
 `aletheore mcp --profile nav` starts a smaller server with only `aletheore_locate`,
 `aletheore_symbol_source` and `aletheore_search`: about a tenth of the tool-definition text of the
@@ -1629,7 +1646,7 @@ every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`),
 (`opencode.json`), Antigravity (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI
 (`.gemini/settings.json`), Qwen Code (`.qwen/settings.json`), JetBrains Junie
 (`.junie/mcp/mcp.json`), Kilo Code (`.kilo/kilo.json`, or `kilo.json` if one already exists),
-Factory Droid (`.factory/mcp.json`), and OpenAI Codex CLI (`.codex/config.toml`).
+Factory Droid (`.factory/mcp.json`), Augment (`.augment/settings.json`), and OpenAI Codex CLI (`.codex/config.toml`).
 Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
 created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into
@@ -1703,7 +1720,7 @@ It only ever calls `aletheore scan` and `aletheore diff`, matching the reasoning
 something fast and deterministic, not a full agent-driven audit.
 
 ```yaml
-- uses: Aletheore/Aletheore@v0.20.2   # pin to a tagged release, not @master
+- uses: Aletheore/Aletheore@v0.21.0   # pin to a tagged release, not @master
   with:
     fail-on-new-secrets: true              # exit 1 if a new real (non-placeholder) secret appears
     fail-on-new-vulnerabilities: true      # exit 1 if a new dependency vulnerability appears

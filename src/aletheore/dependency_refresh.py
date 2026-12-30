@@ -49,7 +49,11 @@ def refresh_dependency_checks(
 
     disabled = load_repo_config(repo_path)["disabled_checks"]
     security = load_evidence(repo_path)["security"]
-    wanted = [name for name, check in _CHECKS.items() if security[name].get("checked") and check not in disabled]
+    wanted = [
+        name
+        for name, check in _CHECKS.items()
+        if isinstance(security.get(name), dict) and security[name].get("checked") and check not in disabled
+    ]
     if not wanted:
         return True
     run = {"dependency_vulnerabilities": vulnerabilities.check_vulnerabilities,

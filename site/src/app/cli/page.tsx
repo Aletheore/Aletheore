@@ -11,7 +11,7 @@ import { siteMetadata } from "@/lib/site-metadata";
 
 // The product page keeps the title and description the GitHub repository uses (tests/metadata.test.ts).
 export const metadata: Metadata = {
-  title: { absolute: "Aletheore CLI | Open-Source Code Intelligence for AI Agents and PR Review" },
+  title: { absolute: "Aletheore CLI | Open-Source Code Intelligence for AI Agents" },
   description: siteMetadata.description,
   alternates: { canonical: "/cli" },
 };

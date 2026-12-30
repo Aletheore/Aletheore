@@ -1,6 +1,6 @@
 {
   "source": "aletheore package build_server() and cli.QUERY_KIND_GROUPS",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "default": [
     "aletheore_add_custom_skill",
     "aletheore_ask",
@@ -57,8 +57,7 @@
     "aletheore_vulnerabilities"
   ],
   "optional": [
-    "aletheore_answer",
-    "aletheore_managed_audit"
+    "aletheore_answer"
   ],
   "queryGroups": {
     "Structure": [
@@ -294,11 +293,6 @@
       "description": "Find where something is defined and see the code, in one call."
     },
     {
-      "name": "aletheore_managed_audit",
-      "group": "Run",
-      "description": "Run a full audit report using Aletheore's managed audit service."
-    },
-    {
       "name": "aletheore_neighborhood",
       "group": "Navigate",
       "description": "A module's imports, dependents, and cluster in one call."
@@ -321,12 +315,12 @@
     {
       "name": "aletheore_remove_custom_skill",
       "group": "Hallbook",
-      "description": "Deletes a custom skill by name: the local file (a <name>.md.deleted-<time>.bak copy is kept next to it) and, when signed in, the copy on your account, which is removed for every machine."
+      "description": "Deletes a custom skill by name (a <name>.md.deleted-<time>.bak copy is kept next to it)."
     },
     {
       "name": "aletheore_runtime_error",
       "group": "Other",
-      "description": "Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."
+      "description": "Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, pytest): maps frames to repo functions, with confidence."
     },
     {
       "name": "aletheore_scan",
