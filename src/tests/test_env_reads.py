@@ -353,3 +353,79 @@ def test_a_variable_taken_twice_by_one_pattern_is_one_read(tmp_path):
     )
     reads = detect_env_reads(tmp_path)["reads"]
     assert [(r["line"], r["name"]) for r in reads] == [(1, "API_URL"), (2, "API_URL")]
+
+
+def test_python_environ_mutations_and_membership_are_reads(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run():\n'
+        '    os.environ.setdefault("API_URL", "default-url")\n'
+        '    a = os.environ.pop("API_KEY", "default-key")\n'
+        '    if "API_HOST" in os.environ:\n'
+        '        pass\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"], r["kind"], r["symbol"]) for r in result["reads"]] == [
+        (3, "API_URL", "environment", "run"),
+        (4, "API_KEY", "environment", "run"),
+        (5, "API_HOST", "environment", "run"),
+    ]
+    assert "default-url" not in str(result)
+    assert "default-key" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_lookalikes_and_dynamic_names_are_not_reads(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run():\n'
+        '    settings.setdefault("LOOKALIKE", "value")\n'
+        '    config.pop("LOOKALIKE_TWO", None)\n'
+        '    if "LOOKALIKE_THREE" in settings:\n'
+        '        pass\n'
+        '    os.environ.setdefault(key, "value")\n'
+        '    if "LOOKALIKE_FOUR" in os.environ.get("OTHER"):\n'
+        '        pass\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [(8, "OTHER")]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_reads_require_matching_quotes(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run(key, settings):\n'
+        '    os.environ.setdefault("PREFIX\',suffix" + key, "default")\n'
+        "    os.environ.pop('PREFIX\",suffix' + key, None)\n"
+        '    if "TOKEN\' in os.environ" in settings:\n'
+        '        pass\n'
+        '    os.environ["SUB\'" + key]\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == []
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_membership_handles_chains_and_requires_direct_environ(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run(candidate):\n'
+        '    candidate == "TOKEN" in os.environ\n'
+        '    "A" in os.environ == "B" in os.environ\n'
+        '    "SUB" in os.environ["MESSAGE"]\n'
+        '    "LOOK" in os.environ.get("OTHER")\n'
+        '    "STR" in os.environ and "NEXT" in os.environ\n'
+        '    candidate == "FIRST" in os.environ \\\n'
+        '        == "SECOND" in os.environ\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [
+        (3, "TOKEN"),
+        (4, "A"), (4, "B"),
+        (5, "MESSAGE"),
+        (6, "OTHER"),
+        (7, "NEXT"), (7, "STR"),
+        (8, "FIRST"), (9, "SECOND"),
+    ]
+    assert not result["read_coverage"]["skipped_files"]

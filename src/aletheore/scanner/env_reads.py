@@ -46,8 +46,9 @@ _KEY = r"[A-Za-z0-9_][A-Za-z0-9_.:/-]*"
 # Names are matched in syntactic nodes only; defaults are never returned.
 _PATTERNS = {
     "python": [
-        ("subscript", rf'''os\.environ\[\s*['"]({_ENV})['"]\s*\]''', "environment"),
-        ("call", rf'''os\.(?:getenv|environ\.get)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
+        ("subscript", rf'''os\.environ\[\s*(?P<q>['"])(?P<name>{_ENV})(?P=q)\s*\]''', "environment"),
+        ("call", rf'''os\.(?:getenv|environ\.(?:get|setdefault|pop))\(\s*(?P<q>['"])(?P<name>{_ENV})(?P=q)\s*(?:,|\))''', "environment"),
+        ("comparison_operator", rf'''(?<![A-Za-z0-9_])(?P<q>['"])(?P<name>{_ENV})(?P=q)\s+in\s+os\.environ(?![.\[\w(])''', "environment"),
     ],
     "javascript": [
         ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
@@ -167,8 +168,13 @@ def _env_destructured_names(node, source):
                 yield name, key
 
 
-def _read_record(name, node, source, rel, kind):
-    return {"name": name, "source": rel, "line": node.start_point.row + 1,
+def _matched_name(match):
+    groups = match.groupdict()
+    return groups["name"] if groups.get("name") is not None else match.group(1)
+
+
+def _read_record(name, node, source, rel, kind, line=None):
+    return {"name": name, "source": rel, "line": node.start_point.row + 1 if line is None else line,
             "symbol": _symbol(node, source), "kind": kind, "evidence_type": "static",
             "parser": "tree-sitter", "confidence": "matched"}
 
@@ -215,10 +221,16 @@ def detect_env_reads(repo_path, ignored_paths=None):
             if any(part and b"(" in source[part.start_byte:part.end_byte] for part in (function, receiver, obj)):
                 continue
             text = source[node.start_byte:min(node.end_byte, node.start_byte + 512)].decode("utf-8", "replace")
+            if node.type == "comparison_operator":
+                for pattern, kind in patterns:
+                    for match in pattern.finditer(text):
+                        line = node.start_point.row + 1 + text[:match.start()].count("\n")
+                        reads.append(_read_record(_matched_name(match), node, source, rel, kind, line=line))
+                continue
             for pattern, kind in patterns:
                 match = pattern.match(text)
                 if match:
-                    reads.append(_read_record(match.group(1), node, source, rel, kind))
+                    reads.append(_read_record(_matched_name(match), node, source, rel, kind))
                     break
     reads.sort(key=lambda item: (item["source"], item["line"], item["name"], item["kind"]))
     skipped.sort(key=lambda item: (item["path"], item["reason"]))
