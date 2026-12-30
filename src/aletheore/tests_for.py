@@ -49,6 +49,9 @@ _TEST_PATH = re.compile(
     # The directory that IS the test project, where the file name alone does not say it.
     r"|(?:^|/)[\w.\-]*Tests?/"  # .NET and Xcode test projects: AutoMapper.UnitTests/, IntegrationTests/
     r"|(?:^|/)__tests__/.*\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$"  # Jest's default testMatch: any depth under __tests__/
+    r"|(?:^|/)cypress/e2e/.*\.cy\.(?:js|jsx|ts|tsx)$"  # Cypress E2E tests
+    r"|(?:^|/)e2e/.*\.e2e\.(?:js|jsx|ts|tsx)$"  # Generic E2E tests
+    r"|(?:^|/)test/.*\.e2e-spec\.(?:js|jsx|ts|tsx)$"  # NestJS E2E tests
     r"|(?:^|/)tests/[^/]*\.rs$"  # Cargo compiles each file directly under tests/ as its own test crate
 )
 # Maven Failsafe's FooIT.java: the short IT suffix needs a lower-case letter or digit immediately before it.

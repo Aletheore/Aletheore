@@ -599,6 +599,23 @@ def test_a_go_test_file_in_an_ignored_directory_is_not_listed_as_a_test(tmp_path
     "src/AutoMapper.UnitTests/Mappers.cs",
     "src/IntegrationTests/Setup.cs",
     "src/Foo/BarTests/Helper.cs",
+    # Cypress E2E tests
+    "cypress/e2e/login.cy.js",
+    "cypress/e2e/login.cy.jsx",
+    "cypress/e2e/login.cy.ts",
+    "cypress/e2e/login.cy.tsx",
+
+    # Generic E2E tests
+    "e2e/login.e2e.js",
+    "e2e/login.e2e.jsx",
+    "e2e/login.e2e.ts",
+    "e2e/login.e2e.tsx",
+
+    # NestJS E2E tests
+    "test/app.e2e-spec.js",
+    "test/app.e2e-spec.jsx",
+    "test/app.e2e-spec.ts",
+    "test/app.e2e-spec.tsx",
 ])
 def test_a_test_file_the_runner_collects_is_recognised(path: str):
     from aletheore.tests_for import _is_test_path
@@ -627,6 +644,7 @@ def test_a_test_file_the_runner_collects_is_recognised(path: str):
     "fixtures/foo_test.json",
     "fixtures/foo_tests.yaml",
     "testdata/golden_spec.txt",
+    "src/e2e.ts",
 ])
 def test_a_file_the_runner_does_not_collect_is_not_a_test(path: str):
     from aletheore.tests_for import _is_test_path
