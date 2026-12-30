@@ -3265,3 +3265,48 @@ def test_a_folder_holding_only_a_pylock_file_is_a_manifest_folder(tmp_path, name
     (app / "pylock.a.b.toml").write_text(_PYLOCK)
 
     assert discover_manifests(tmp_path, [])["files"] == {"app": [name]}
+
+
+def test_parse_python_pins_skips_a_pylock_archive_package(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    (tmp_path / "pylock.toml").write_text(
+        "[[packages]]\n"
+        'name = "forked"\n'
+        'version = "1.0.0"\n'
+        "[packages.archive]\n"
+        'url = "https://example.com/forked-1.0.0.tar.gz"\n'
+        "\n"
+        "[[packages]]\n"
+        'name = "requests"\n'
+        'version = "2.31.0"\n'
+        "[[packages.wheels]]\n"
+        'url = "https://files.pythonhosted.org/requests-2.31.0-py3-none-any.whl"\n'
+    )
+
+    assert _parse_python_pins(tmp_path) == [("requests", "2.31.0", "PyPI")]
+
+
+@pytest.mark.parametrize("ignored", ["pylock.dev.toml", "pylock.toml", "uv.lock"])
+def test_an_ignored_lock_file_is_not_read_and_does_not_hide_requirements_txt(tmp_path, ignored):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / ".aletheore.json").write_text(json.dumps({"ignored_paths": [ignored]}))
+    (tmp_path / "requirements.txt").write_text("requests==2.31.0\n")
+    (tmp_path / ignored).write_text(
+        '[[package]]\nname = "flask"\nversion = "3.0.0"\n' if ignored.endswith(".lock")
+        else '[[packages]]\nname = "flask"\nversion = "3.0.0"\n'
+    )
+
+    assert collect_pins(tmp_path)[0] == [("requests", "2.31.0", "PyPI")]
+
+
+def test_a_lock_file_that_is_not_ignored_is_still_read_by_collect_pins(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / ".aletheore.json").write_text(json.dumps({"ignored_paths": ["pylock.dev.toml"]}))
+    (tmp_path / "requirements.txt").write_text("requests==2.31.0\n")
+    (tmp_path / "pylock.toml").write_text('[[packages]]\nname = "flask"\nversion = "3.0.0"\n')
+    (tmp_path / "pylock.dev.toml").write_text('[[packages]]\nname = "pytest"\nversion = "7.0.0"\n')
+
+    assert collect_pins(tmp_path)[0] == [("flask", "3.0.0", "PyPI")]
