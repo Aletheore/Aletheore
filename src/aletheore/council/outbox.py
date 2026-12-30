@@ -39,7 +39,7 @@ class Outbox:
             if isinstance(data, dict):
                 queued = data.get("queued", [])
                 rejected = data.get("rejected", [])
-                self._items = list(queued) if isinstance(queued, list) else []
+                self._items = [i for i in queued if isinstance(i, dict) and isinstance(i.get("draft"), dict)] if isinstance(queued, list) else []
                 self.rejected = list(rejected) if isinstance(rejected, list) else []
         except (OSError, ValueError, AttributeError, TypeError):
             pass  # no file, or a damaged one: start empty rather than refuse to run
