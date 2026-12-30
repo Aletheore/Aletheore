@@ -273,8 +273,8 @@ be set as `exact_edges.index` in `.aletheore.json` (see [Configuration](#configu
 
 For .NET projects, the vulnerability check reads NuGet `PackageReference` entries
 from C# (`.csproj`), F# (`.fsproj`), and Visual Basic (`.vbproj`) project files,
-including versions managed centrally through `Directory.Packages.props`.
-Resolved versions from `packages.lock.json` take precedence.
+including versions from the nearest ancestor or local `Directory.Packages.props`.
+Resolved versions from `packages.lock.json` take precedence within the same directory.
 
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
 field falling back to its OSI classifiers; npm's `license` field) and categorizes it as

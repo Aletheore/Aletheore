@@ -11,6 +11,7 @@ per-directory parsers on each of them.
 from __future__ import annotations
 
 import os
+from collections.abc import Collection, Mapping
 from functools import lru_cache
 from pathlib import Path
 
@@ -74,6 +75,18 @@ EXTRA_SKIPPED_DIRS = frozenset(
 # hundreds of packages, a generated tree) is capped: the shallowest ones are
 # kept and the cap is reported, rather than parsing thousands of manifests.
 MAX_MANIFEST_DIRS = 200
+
+
+def nuget_props_dir(folder: str, files: Mapping[str, Collection[str]]) -> str | None:
+    """Find the closest visible central package file within this repository snapshot."""
+    if not any(name.endswith(NUGET_PROJECT_SUFFIXES) for name in files.get(folder, ())):
+        return None
+    while True:
+        if "Directory.Packages.props" in files.get(folder, ()):
+            return folder
+        if folder == ".":
+            return None
+        folder = folder.rpartition("/")[0] or "."
 
 
 def _is_manifest_name(name: str) -> bool:

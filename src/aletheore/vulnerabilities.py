@@ -7,12 +7,13 @@ import tomllib
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from functools import partial
 from pathlib import Path
 from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
-from aletheore.manifests import NUGET_PROJECT_SUFFIXES
+from aletheore.manifests import NUGET_PROJECT_SUFFIXES, discover_manifests, nuget_props_dir
 from aletheore.safe_io import decode_requirements, dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 
@@ -1122,9 +1123,22 @@ def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
     return versions
 
 
-def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_nuget_pins(
+    repo_path: Path, *, names: list[str] | None = None, props_dir: Path | None = None
+) -> list[tuple[str, str, str]]:
+    """Discover projects once, or parse a single pre-filtered manifest directory."""
+    if names is None:
+        files = discover_manifests(repo_path)["files"]
+        pins = []
+        for folder, manifests in files.items():
+            parent = nuget_props_dir(folder, files)
+            pins.extend(_parse_nuget_pins(
+                repo_path / folder, names=manifests, props_dir=repo_path / parent if parent else None
+            ))
+        return pins
+
     lock_file = repo_path / "packages.lock.json"
-    if lock_file.exists():
+    if lock_file.name in names:
         try:
             data = json.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
         except json.JSONDecodeError:
@@ -1138,13 +1152,12 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             return pins
 
-    central_versions = _parse_directory_package_versions(repo_path)
+    central_versions = _parse_directory_package_versions(props_dir) if props_dir is not None else {}
     pins = []
-    project_files = (
-        path for path in repo_path.rglob("*proj")
-        if path.suffix in NUGET_PROJECT_SUFFIXES and path.is_file()
-    )
-    for project_file in sorted(project_files):
+    for filename in names:
+        if not filename.endswith(NUGET_PROJECT_SUFFIXES):
+            continue
+        project_file = repo_path / filename
         try:
             root = ElementTree.fromstring(project_file.read_text(encoding="utf-8", errors="ignore"))
         except ElementTree.ParseError:
@@ -1675,10 +1688,10 @@ def _parse_gleam_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _pin_parsers():
+def _pin_parsers(nuget_parser):
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
-        _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
+        _parse_gemfile_lock_pins, _parse_composer_pins, nuget_parser, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
         _parse_pubspec_lock_pins,
         _parse_julia_manifest_pins,
@@ -1703,10 +1716,15 @@ def _pin_info_fields(info: dict) -> dict:
     return fields
 
 
-def directory_pins(directory: Path) -> list[tuple[str, str, str]]:
-    """The pins every parser finds in one manifest directory, in parser order (duplicates kept, as collect_pins
-    sees them). Raises OSError when a manifest there cannot be read."""
-    return [pin for parser in _pin_parsers() for pin in parser(directory)]
+def directory_pins(
+    directory: Path, *, names: list[str] | None = None, props_dir: Path | None = None
+) -> list[tuple[str, str, str]]:
+    """Parse one manifest directory. Shield supplies a flat, already filtered snapshot."""
+    if names is None:
+        names = sorted(path.name for path in directory.iterdir() if path.is_file())
+        props_dir = directory if "Directory.Packages.props" in names else None
+    nuget_parser = partial(_parse_nuget_pins, names=names, props_dir=props_dir)
+    return [pin for parser in _pin_parsers(nuget_parser) for pin in parser(directory)]
 
 
 def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tuple[str, str, str], list[str]], dict]:
@@ -1723,7 +1741,7 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
     repository ROOT cannot be read at all the OSError propagates, keeping the
     callers' existing "could not read a dependency manifest" behaviour.
     """
-    from aletheore.manifests import discover_manifests, manifest_dir_paths
+    from aletheore.manifests import manifest_dir_paths
 
     discovery = discover_manifests(repo_path)
     pins: list[tuple[str, str, str]] = []
@@ -1731,7 +1749,11 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
     unreadable: list[str] = []
     for rel_dir, directory in manifest_dir_paths(repo_path):
         try:
-            dir_pins = directory_pins(directory)
+            files = discovery["files"]
+            parent = nuget_props_dir(rel_dir, files)
+            dir_pins = directory_pins(
+                directory, names=files.get(rel_dir, []), props_dir=repo_path / parent if parent else None
+            )
         except OSError:
             if rel_dir == ".":
                 raise

@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aletheore.manifests import EXTRA_SKIPPED_DIRS, MANIFEST_FILENAMES, MANIFEST_SUFFIXES
+from aletheore.manifests import EXTRA_SKIPPED_DIRS, MANIFEST_FILENAMES, MANIFEST_SUFFIXES, nuget_props_dir
 from aletheore.safe_io import decode_requirements
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.shield import changes as _changes
@@ -297,6 +297,11 @@ def _base_units(repo: Path, base_commit: str, patterns: list[str], budget: Budge
         if _counted_manifest(rel, patterns):
             folder, name = _unit_of(rel)
             units.setdefault(folder, {})[name] = fields[2].decode("ascii", "replace")
+    # Include inherited props before hashing the unit so its cache key covers both inputs.
+    for folder, files in units.items():
+        parent = nuget_props_dir(folder, units)
+        if parent is not None and parent != folder:
+            files["Directory.Packages.props"] = units[parent]["Directory.Packages.props"]
     return units
 
 
@@ -364,6 +369,11 @@ def _working_unit_pins(
                     if os.path.islink(repo / rel):
                         continue  # as on the base side: a linked manifest belongs to its target's folder
                     shutil.copyfile(repo / rel, unit / name)
+                parent = nuget_props_dir(folder, names_by_folder)
+                if parent is not None and parent != folder:
+                    props = repo / parent / "Directory.Packages.props"
+                    if not props.is_symlink():
+                        shutil.copyfile(props, unit / props.name)
                 found[folder] = pins_in_directory(unit)
             except Exception as error:  # noqa: BLE001
                 debug_note("could not parse the manifests of a folder", error)
