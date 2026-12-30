@@ -56,6 +56,16 @@ def test_only_added_executable_lines_count(repo):
     assert (data["covered"], data["total"], data["percent"]) == (1, 2, 50.0)
 
 
+def test_an_explicit_jacoco_report_reaches_its_parser(repo):
+    _write(repo / "pkg/a.py", ADDED)
+    _write(repo / "jacoco.xml",
+           '<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">'
+           '<report><sourcefiles><sourcefile name="pkg/a.py">'
+           '<line nr="5" ci="2" mi="0"/><line nr="6" ci="0" mi="1"/></sourcefile></sourcefiles></report>')
+    data = _json(repo, "--coverage", "jacoco.xml")
+    assert data["files"] == [{"path": "pkg/a.py", "covered_lines": [5], "uncovered_lines": [6]}]
+
+
 def test_base_compares_commits_and_follows_a_rename(repo):
     before = "def f():\n    return 1\n\ndef h():\n    return 'long enough for git to see a rename'\n"
     _write(repo / "pkg/a.py", before)

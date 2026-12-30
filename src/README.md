@@ -982,6 +982,8 @@ pytest --cov --cov-report=lcov:lcov.info
 aletheore coverage-diff --base main --fail-under 80
 ```
 
+- Reads LCOV, Cobertura, Clover, coverage.py JSON and Go coverprofile reports. The format of an `.xml` file is taken from
+  its root element. JaCoCo files are recognised, but reports as JaCoCo writes them cannot be read yet.
 - Only lines the report measured count, so comments and blank lines never count against a change.
 - Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
   so read that list.
@@ -1122,7 +1124,7 @@ positional PATH and `--path` name different folders, or the path is invalid.
 
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
-Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, and pytest output) to the functions it names in
+Resolves a pasted stack trace (Python, Node, Java, Go, Rust, Ruby, PHP, .NET, and pytest output) to the functions it names in
 this repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
 function and (when the trace prints it) the source line of each frame are read. A trace pasted from a log with a timestamp
 prefix on every line, or JSON-escaped on one line, is read too. A chained exception prints the exception finally raised,
@@ -1142,7 +1144,7 @@ aletheore runtime-error . --file crash.txt --json              # machine-readabl
 
 **A trace from older code than the scan.** A line number points at whatever is there now, so the answer is checked three ways
 and each check can only lower the confidence, with the reason printed under the frame: the function name the trace printed
-against the function now at that line; the source line the trace printed (Python, Ruby, pytest, and the first frame of an
+against the function now at that line (not for Rust yet); the source line the trace printed (Python, Ruby, pytest, and the first frame of an
 uncaught Node error) against the file; and whether the file was modified after the scan. Pass `--commit` when you know which
 commit crashed: files that differ from it are downgraded, which also covers the languages whose traces carry nothing else to
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
@@ -1644,7 +1646,7 @@ every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`),
 (`opencode.json`), Antigravity (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI
 (`.gemini/settings.json`), Qwen Code (`.qwen/settings.json`), JetBrains Junie
 (`.junie/mcp/mcp.json`), Kilo Code (`.kilo/kilo.json`, or `kilo.json` if one already exists),
-Factory Droid (`.factory/mcp.json`), and OpenAI Codex CLI (`.codex/config.toml`).
+Factory Droid (`.factory/mcp.json`), Augment (`.augment/settings.json`), and OpenAI Codex CLI (`.codex/config.toml`).
 Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
 created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into

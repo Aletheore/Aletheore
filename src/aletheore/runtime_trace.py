@@ -1,4 +1,4 @@
-"""Parse a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, pytest) into frames.
+"""Parse a pasted stack trace (Python, Node, Java, Go, Rust, Ruby, PHP, .NET, pytest) into frames.
 
 Only the exception type, message and frames (file, line, function) are kept;
 everything else in the input is dropped. Frames come back outermost first and
@@ -27,6 +27,10 @@ class _NodeMatcher:
 
 
 _NODE = _NodeMatcher()
+_RUST_FUNC = re.compile(r"^ *\d+: +(?:0x[0-9a-fA-F]+ +- +)?(?P<fn>\S.*)$")
+_RUST_INLINE_FUNC = re.compile(r"^ +(?P<fn>\S.*)$")
+_RUST_HASH = re.compile(r"::h[0-9a-fA-F]{8,16}$")
+_RUST_CRATE_ID = re.compile(r"\w\[[0-9a-fA-F]+\]")
 _JAVA = re.compile(r"^\s*at (?P<fn>[\w$.<>/-]+)\((?P<file>[\w$.\-]+\.(?:java|kt|scala|groovy)):(?P<line>\d+)\)")
 _GO_FILE = re.compile(r"^\s+(?P<file>(?:[A-Za-z]:)?[^\s:]+\.go):(?P<line>\d+)")
 _GO_FUNC = re.compile(r"^[^\s\[].*\)$")
@@ -103,6 +107,25 @@ _LOG_PREFIX = re.compile(
 
 _ESCAPE = re.compile(r'\\(n|r|t|"|\\)')
 _ESCAPED = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+
+
+def _rust_symbol(text: str) -> str | None:
+    """`app::run`, `<app::Foo as app::Bar>::run`; None for other text. Only `<...>` can hold spaces and other punctuation,
+    unlike an error message or a tracing span, which prints the logged values after its name."""
+    depth, previous = 0, ""
+    for char in text:
+        if char == "<":
+            depth += 1
+        elif char == ">" and previous not in ("-", "."):  # older compilers print `->` as `.>`
+            depth -= 1
+        elif depth == 0 and not (char.isalnum() or char in "_$:&{}[]#." or ("a" + char).isidentifier()):
+            return None
+        if depth < 0 or (char == "=" and previous != " "):  # `Fn<(), Output = i32>` is a type, `<token=secret>` is not
+            return None
+        previous = char
+    if depth != 0:
+        return None
+    return text if _RUST_CRATE_ID.search(text) else _RUST_HASH.sub("", text)
 
 
 def _frame_lines(text: str) -> int:
@@ -400,6 +423,8 @@ def parse_stack_trace(text: str) -> dict | None:
     cause_segments: set[int] = set()  # segments introduced by a Java/Node "cause" line
     candidates: list[tuple[int, int, str, str]] = []  # (segment, frames in segment when seen, type, value)
     pytest_error: tuple[str, str] | None = None
+    rust_function: str | None = None
+    rust_location = False
     go_function: str | None = None
     go_group = -1
     go_running: set[int] = set()
@@ -416,6 +441,8 @@ def parse_stack_trace(text: str) -> dict | None:
     for number, line in enumerate(prepared):
         if number >= _MAX_LINES:
             break
+        previous_rust_function, rust_function = rust_function, None
+        after_rust_location, rust_location = rust_location, False
         if len(line) > _MAX_LINE_CHARS:
             continue
         boxed = _PREFIXED.match(line)
@@ -478,6 +505,9 @@ def parse_stack_trace(text: str) -> dict | None:
             if match:
                 function = match.groupdict().get("fn") or None
                 file = _clean_node_path(match["file"]) if name == "node" else match["file"]
+                if name == "node" and function is None and file.endswith(".rs"):
+                    rust_location = True  # an unnumbered inline symbol can follow this location
+                    function = None if previous_rust_function == "<unknown>" else previous_rust_function
                 style = style or name
                 frames.append(
                     {"file": file, "line": int(match["line"]), "function": function,
@@ -487,6 +517,11 @@ def parse_stack_trace(text: str) -> dict | None:
                     awaiting_source, awaiting_blank_ok = frames[-1], False
                 break
         else:
+            rust = _RUST_FUNC.match(line.rstrip())
+            if rust is None and (after_rust_location or previous_rust_function):  # an inlined symbol has no number
+                rust = _RUST_INLINE_FUNC.match(line.rstrip())
+            if rust:
+                rust_function = _rust_symbol(rust["fn"])
             go = _GO_FILE.match(line)
             pytest = _PYTEST_FRAME.match(line)
             e_line = _PYTEST_E.match(line)
