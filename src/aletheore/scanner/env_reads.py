@@ -43,6 +43,15 @@ _LANGUAGES = {
 _MAX_BYTES = 2 * 1024 * 1024
 _ENV = r"[A-Za-z_][A-Za-z0-9_]*"
 _KEY = r"[A-Za-z0-9_][A-Za-z0-9_.:/-]*"
+
+
+def _rust_name(skip=""):
+    # A Rust string literal, plain "X" or raw r"X", r#"X"#. The name is captured in a lookahead so it stays
+    # group 1; group 2 holds a raw string's hashes, and the closing quote must be followed by the same hashes,
+    # so r#"A",b"# is not read as A.
+    return rf'''(?:r|(?="))(?=#*"{skip}({_ENV})")(#*)"[^"]*"\2'''
+
+
 # Names are matched in syntactic nodes only; defaults are never returned.
 _PATTERNS = {
     "python": [
@@ -59,11 +68,9 @@ _PATTERNS = {
         ("call_expression", rf'''viper\.Get(?:String|Bool|Int|Int64|Float64|Duration|StringSlice|StringMap|StringMapString)?\(\s*"({_KEY})"\s*\)''', "setting"),
     ],
     "rust": [("call_expression", rf'''(?:std::)?env::(?:var|var_os)\(\s*"({_ENV})"\s*\)''', "environment"),
-             ("call_expression", rf'''dotenvy::var\(\s*"({_ENV})"\s*,?\s*\)''', "environment"),
+             ("call_expression", rf'''dotenvy::var\(\s*{_rust_name()}\s*,?\s*\)''', "environment"),
              # env!/option_env! are read at compile time. Cargo sets CARGO_* itself, so those are not configuration.
-             # The name is captured in a lookahead so it stays group 1; group 2 holds a raw string's hashes,
-             # and the closing quote must be followed by the same hashes, so r#"A",b"# is not read as A.
-             ("macro_invocation", rf'''(?:(?:std|core)::)?(?:env|option_env)\s*!\s*[(\[{{]\s*(?:r|(?="))(?=#*"(?!CARGO_)({_ENV})")(#*)"[^"]*"\2\s*[,)\]}}]''',
+             ("macro_invocation", rf'''(?:(?:std|core)::)?(?:env|option_env)\s*!\s*[(\[{{]\s*{_rust_name("(?!CARGO_)")}\s*[,)\]}}]''',
               "environment")],
     "ruby": [("element_reference", rf'''ENV\[\s*['"]({_ENV})['"]\s*\]''', "environment"),
              ("call", rf'''ENV\.(?:fetch|key\?|include\?)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment")],
