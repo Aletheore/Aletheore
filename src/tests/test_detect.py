@@ -576,6 +576,23 @@ def test_detect_policy_docs_reports_each_policy_category_once(tmp_path):
     ]
 
 
+def test_detect_policy_docs_ignores_directories_named_like_file_markers(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "LICENSE").mkdir(parents=True)
+    (repo / "LICENSE.md").write_text("MIT\n")
+    (repo / "README").mkdir()
+    (repo / "COPYING").mkdir()
+
+    assert detect_policy_docs(repo) == [{"name": "license", "evidence": "LICENSE.md"}]
+
+
+def test_detect_policy_docs_ignores_empty_file_named_directory_with_no_fallback(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "COPYING").mkdir(parents=True)
+
+    assert detect_policy_docs(repo) == []
+
+
 def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

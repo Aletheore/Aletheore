@@ -241,6 +241,15 @@ POLICY_DOC_MARKERS = {
     "docs/governance": "governance_policy",
 }
 
+_POLICY_DOC_DIR_MARKERS = frozenset(
+    {
+        "docs/security",
+        "docs/privacy",
+        "docs/compliance",
+        "docs/governance",
+    }
+)
+
 
 _REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
                                r"(?=\s*(?:$|[\[<>=!~;@(#,\\])|\s+-)")
@@ -674,7 +683,8 @@ def detect_policy_docs(repo_path: Path) -> list[dict]:
         if category in seen:
             continue
         candidate = repo_path / marker
-        if candidate.exists():
+        matched = candidate.is_dir() if marker in _POLICY_DOC_DIR_MARKERS else candidate.is_file()
+        if matched:
             seen.add(category)
             docs.append({"name": category, "evidence": marker})
     return docs
