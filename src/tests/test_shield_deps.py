@@ -130,6 +130,24 @@ def test_unsupported_ecosystem_yields_not_checked(tmp_path):
     assert isinstance(not_checked[0], NotChecked)
 
 
+@pytest.mark.parametrize("extension", ["fsproj", "vbproj"])
+def test_nuget_inherits_central_versions_on_both_sides(tmp_path, extension):
+    project = f"app/src/App.{extension}"
+    xml = '<Project><ItemGroup><PackageReference Include="Example" /></ItemGroup></Project>'
+    repo = _init(tmp_path / "r", {
+        "Directory.Packages.props": '<Project><ItemGroup><PackageVersion Include="Example" Version="1.0.0" />'
+                                    '<PackageVersion Include="Other" Version="2.0.0" /></ItemGroup></Project>',
+        project: xml,
+    })
+    _write(repo, project, xml + "\n")
+    assert added_dependencies(repo) == ([], [])
+
+    _write(repo, project, xml.replace("Example", "Other"))
+    refs, not_checked = added_dependencies(repo)
+    assert refs == []
+    assert len(not_checked) == 1 and "NuGet" in not_checked[0].reason
+
+
 def test_private_index_config_yields_not_checked(tmp_path):
     repo = _init(tmp_path / "r", {"requirements.txt": "requests==2.0\n", "package.json": json.dumps({"name": "p"})})
     _write(repo, "requirements.txt", "requests==2.0\ninternalthing==1.0\n")

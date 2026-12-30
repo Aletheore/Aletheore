@@ -1573,13 +1573,14 @@ def test_parse_maven_pins_modules_inherit_versions_and_properties_from_their_par
     ]
 
 
-def test_parse_nuget_pins_falls_back_to_csproj_package_references(tmp_path):
+@pytest.mark.parametrize("extension", ["csproj", "fsproj", "vbproj"])
+def test_parse_nuget_pins_falls_back_to_project_package_references(tmp_path, extension):
     from aletheore.vulnerabilities import _parse_nuget_pins
 
     repo = tmp_path / "repo"
     app = repo / "src" / "App"
     app.mkdir(parents=True)
-    (app / "App.csproj").write_text(
+    (app / f"App.{extension}").write_text(
         "<Project><ItemGroup>"
         '<PackageReference Include="Serilog" Version="4.0.1" />'
         "</ItemGroup></Project>"
@@ -1588,7 +1589,8 @@ def test_parse_nuget_pins_falls_back_to_csproj_package_references(tmp_path):
     assert _parse_nuget_pins(repo) == [("Serilog", "4.0.1", "NuGet")]
 
 
-def test_parse_nuget_pins_reads_central_package_management_versions(tmp_path):
+@pytest.mark.parametrize("extension", ["csproj", "fsproj", "vbproj"])
+def test_parse_nuget_pins_reads_central_package_management_versions(tmp_path, extension):
     from aletheore.vulnerabilities import _parse_nuget_pins
 
     repo = tmp_path / "repo"
@@ -1599,13 +1601,70 @@ def test_parse_nuget_pins_reads_central_package_management_versions(tmp_path):
         '<PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />'
         "</ItemGroup></Project>"
     )
-    (app / "App.csproj").write_text(
+    (app / f"App.{extension}").write_text(
         "<Project><ItemGroup>"
         '<PackageReference Include="Newtonsoft.Json" />'
         "</ItemGroup></Project>"
     )
 
     assert _parse_nuget_pins(repo) == [("Newtonsoft.Json", "13.0.3", "NuGet")]
+
+
+@pytest.mark.parametrize("extension", ["csproj", "fsproj", "vbproj"])
+def test_nuget_project_manifest_discovery(tmp_path, extension):
+    from aletheore.manifests import (
+        discover_manifests,
+        is_project_manifest,
+        manifest_ecosystems,
+    )
+
+    app = tmp_path / "app"
+    app.mkdir()
+    project = f"App.{extension}"
+    (app / project).write_text("<Project />")
+
+    assert discover_manifests(tmp_path, [])["files"] == {"app": [project]}
+    assert is_project_manifest(project)
+    assert manifest_ecosystems([project]) == ["NuGet"]
+
+
+@pytest.mark.parametrize("extension", ["csproj", "fsproj", "vbproj"])
+def test_nuget_nested_projects_use_nearest_props_and_local_lock(tmp_path, extension):
+    from aletheore.vulnerabilities import collect_pins
+
+    app = tmp_path / "apps" / "web"
+    app.mkdir(parents=True)
+    for folder, version in [(tmp_path, "1.0.0"), (app.parent, "2.0.0")]:
+        (folder / "Directory.Packages.props").write_text(
+            f'<Project><ItemGroup><PackageVersion Include="Example" Version="{version}" /></ItemGroup></Project>'
+        )
+    (app / f"App.{extension}").write_text(
+        '<Project><ItemGroup><PackageReference Include="Example" /></ItemGroup></Project>'
+    )
+    (app.parent / f"Locked.{extension}").write_text(
+        '<Project><ItemGroup><PackageReference Include="Other" Version="3.0.0" /></ItemGroup></Project>'
+    )
+    (app.parent / "packages.lock.json").write_text(
+        json.dumps({"dependencies": {"net8.0": {"Other": {"resolved": "3.1.0"}}}})
+    )
+
+    pins, owners, _ = collect_pins(tmp_path)
+    assert set(pins) == {("Example", "2.0.0", "NuGet"), ("Other", "3.1.0", "NuGet")}
+    assert owners[("Example", "2.0.0", "NuGet")] == ["apps/web"]
+
+
+def test_nuget_respects_ignored_files_and_directories(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / ".aletheore.json").write_text('{"ignored_paths": ["skipme", "app/Hidden.fsproj"]}')
+    for rel in ["skipme/App.fsproj", "node_modules/App.vbproj", "app/Hidden.fsproj", "app/Visible.csproj"]:
+        project = tmp_path / rel
+        project.parent.mkdir(exist_ok=True)
+        project.write_text(
+            f'<Project><ItemGroup><PackageReference Include="{project.stem}" Version="1.0.0" /></ItemGroup></Project>'
+        )
+
+    assert collect_pins(tmp_path)[0] == [("Visible", "1.0.0", "NuGet")]
 
 
 def test_parse_nuget_pins_reads_version_elements_and_overrides(tmp_path):
