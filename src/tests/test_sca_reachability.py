@@ -1548,6 +1548,33 @@ def test_npm_dynamic_import_reassignment_keeps_package_reachability_unknown(tmp_
     assert result["findings"][0]["reachability"]["status"] == "unknown"
 
 
+def test_npm_dynamic_import_scope_checks_are_cached_for_many_calls(tmp_path, monkeypatch):
+    from aletheore import sca_reachability
+
+    calls = " ".join(f"parse({index});" for index in range(60))
+    (tmp_path / "handler.js").write_text(
+        'export async function handler() { '
+        'const { parse } = await import("@scope/vuln"); '
+        f"{calls} }}\n",
+        encoding="utf-8",
+    )
+
+    original_walk_nodes = sca_reachability._walk_nodes
+    walk_calls = 0
+
+    def counted_walk_nodes(root):
+        nonlocal walk_calls
+        walk_calls += 1
+        yield from original_walk_nodes(root)
+
+    monkeypatch.setattr(sca_reachability, "_walk_nodes", counted_walk_nodes)
+    imported_calls, skips, _uncertain, _cli = sca_reachability._js_imported_packages(tmp_path)
+
+    assert not skips
+    assert len(imported_calls) == 60
+    assert walk_calls <= 6
+
+
 def test_npm_package_call_follows_internal_cross_file_edge(tmp_path):
     (tmp_path / "handler.js").write_text("export function handler() { run(); }\n", encoding="utf-8")
     (tmp_path / "helper.js").write_text(
