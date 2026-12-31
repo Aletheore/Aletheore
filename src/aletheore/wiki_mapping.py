@@ -45,7 +45,7 @@ def _key_symbols(module: dict) -> list[dict]:
     long definition is where the behaviour lives. Ties break on start_line so
     the ordering is stable across runs.
     """
-    symbols = module.get("symbols", {})
+    symbols = module.get("symbols") or {}
     entries = [
         {
             "name": s["name"], "kind": kind,
@@ -147,7 +147,7 @@ def rank_files_by_importance(evidence: dict) -> list[dict]:
     max_churn = max(churn_by_path.values(), default=0)
 
     def symbol_count(module: dict) -> int:
-        symbols = module.get("symbols", {}) or {}
+        symbols = module.get("symbols") or {} or {}
         return (
             len(symbols.get("functions", []) or [])
             + len(symbols.get("classes", []) or [])

@@ -83,3 +83,19 @@ def test_nullsafe_property_chain_is_typed(tmp_path):
         "    public function run() { $this?->h->go(); $this?->h?->go(); }\n}\n"
     )})
     assert len([e for e in g.edges if e.callee == "go"]) == 2
+
+
+def test_closure_and_arrow_function_do_not_inherit_shadowed_outer_variable_types(tmp_path):
+    g = _graph(tmp_path, {"a.php": (
+        "<?php\n"
+        "class A { public function go() {} }\n"
+        "class B { public function go() {} }\n"
+        "function f(A $x) {\n"
+        "    $g = function (B $x) { $x->go(); };\n"
+        "    $h = function () { $x = new B(); $x->go(); };\n"
+        "    $a = fn (B $x) => $x->go();\n"
+        "    $u = function () use ($x) { $x->go(); };\n"
+        "}\n"
+    )})
+    by_line = {e.line: e.callee_line for e in g.edges if e.callee == "go"}
+    assert by_line == {5: 3, 6: 3, 7: 3, 8: 2}

@@ -226,3 +226,46 @@ def test_check_joern_reports_cpg_build_failure(tmp_path):
 
     assert result["checked"] is False
     assert "CPG build failed" in result["reason"]
+
+
+def test_exclusions_trailing_slash_and_null_path_and_joern_non_list(tmp_path):
+    from pathlib import Path
+    from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings
+    from aletheore.static_analysis.joern_scanner import _store_dataflow_paths
+
+    (tmp_path / ".aletheore.json").write_text(json.dumps({"ignored_paths": ["vendor/"]}))
+    assert "vendor" in excluded_dir_names(tmp_path)
+    assert filter_findings([{"path": None}, "bad", {"path": "ok.go"}], tmp_path) == [{"path": None}, {"path": "ok.go"}]
+
+    df = tmp_path / ".aletheore" / "dataflow.json"
+    df.parent.mkdir(parents=True)
+    df.write_text(json.dumps({"schema_version": 1, "paths": None, "coverage": None}))
+    _store_dataflow_paths(tmp_path, [])
+
+    (tmp_path / "go.mod").write_text("module example\n\ngo 1.21\n")
+    (tmp_path / "main.go").write_text("package main\n")
+
+    def fake_run(cmd, **kwargs):
+        if "gosrc2cpg" in cmd[0]:
+            Path(cmd[cmd.index("-o") + 1]).write_text("fake cpg")
+            return _mock_run(0)
+        for arg in cmd:
+            if arg.startswith("outputPath="):
+                Path(arg.split("=", 1)[1]).write_text("{}")
+        return _mock_run(0)
+
+    with patch("aletheore.static_analysis.joern_scanner.shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
+         patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
+        res = check_joern(tmp_path)
+    assert res["checked"] is False and "non-list" in res["reason"]
+
+
+def test_joern_leaves_a_dataflow_file_it_cannot_read_alone(tmp_path):
+    from aletheore.static_analysis.joern_scanner import _store_dataflow_paths
+
+    stored = tmp_path / ".aletheore" / "dataflow.json"
+    stored.parent.mkdir()
+    stored.write_text('{"schema_version": 99, "paths": [{"tool": "imported"}]}')
+    before = stored.read_text()
+    _store_dataflow_paths(tmp_path, [])
+    assert stored.read_text() == before

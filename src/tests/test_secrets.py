@@ -656,6 +656,54 @@ def test_find_secrets_recognizes_a_key_body_wrapped_in_comment_markup(tmp_path):
     assert result["findings"][0]["likely_placeholder"] is False
 
 
+def test_find_secrets_detects_dsa_encrypted_and_pgp_private_keys(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    body = "MIIBogIBAAJBAMYyESZLdNb8DPh2SXP0h9E5cLXCwd6P8XkYzWuJZR3kV0Cw6R7X"
+    (repo / "dsa.pem").write_text(
+        f"-----BEGIN DSA PRIVATE KEY-----\n{body}\n-----END DSA PRIVATE KEY-----\n"
+    )
+    (repo / "encrypted.pem").write_text(
+        f"-----BEGIN ENCRYPTED PRIVATE KEY-----\n{body}\n-----END ENCRYPTED PRIVATE KEY-----\n"
+    )
+    (repo / "gpg.asc").write_text(
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n"
+        "Version: GnuPG v2\n"
+        "Comment: release key\n"
+        "Charset: UTF-8\n"
+        "Hash: SHA256\n"
+        "\n"
+        f"{body}\n"
+        "-----END PGP PRIVATE KEY BLOCK-----\n"
+    )
+    (repo / "public.asc").write_text(
+        f"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n{body}\n-----END PGP PUBLIC KEY BLOCK-----\n"
+    )
+
+    result = find_secrets(repo)
+    by_file = {f["path"]: f for f in result["findings"]}
+
+    assert set(by_file) == {"dsa.pem", "encrypted.pem", "gpg.asc"}
+    for name in ("dsa.pem", "encrypted.pem", "gpg.asc"):
+        assert by_file[name]["pattern"] == "private_key_header"
+        assert by_file[name]["likely_placeholder"] is False
+
+
+def test_find_secrets_flags_pgp_header_without_body_as_likely_placeholder(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "armor.py").write_text(
+        'HEADER = "-----BEGIN PGP PRIVATE KEY BLOCK-----"\n'
+        'FOOTER = "-----END PGP PRIVATE KEY BLOCK-----"\n'
+    )
+
+    result = find_secrets(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["pattern"] == "private_key_header"
+    assert result["findings"][0]["likely_placeholder"] is True
+
+
 def test_find_secrets_flags_a_property_reference_as_likely_placeholder(tmp_path):
     # Found by running find_secrets() against real open-source repos
     # (security-scanner-benchmark's real-repo validation run), independently
@@ -1343,3 +1391,65 @@ def test_a_failed_secrets_scan_does_not_cache_the_unscanned_file_as_clean(tmp_pa
     assert len(result["findings"]) == 1
     assert result["findings"][0]["path"] == "config.py"
     assert (tmp_path / "repo" / ".aletheore" / "file-cache.db").exists()  # the cache really was in play
+
+
+_ONE_LINE_KEY_BODY = "MIIBogIBAAJBAMYyESZLdNb8DPh2SXP0h9E5cLXCwd6P8XkYzWuJZR3kV0Cw6R7X"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        # A Google service-account file, and a key in an .env file: the whole key is on the header's own line.
+        (
+            "service-account.json",
+            json.dumps({"private_key": f"-----BEGIN PRIVATE KEY-----\n{_ONE_LINE_KEY_BODY}\n-----END PRIVATE KEY-----\n"}, indent=2),
+        ),
+        ("prod.env", f'JWT_KEY="-----BEGIN RSA PRIVATE KEY-----\\n{_ONE_LINE_KEY_BODY}\\n-----END RSA PRIVATE KEY-----"\nPORT=80\n'),
+    ],
+)
+def test_find_secrets_keeps_a_private_key_stored_on_one_line(tmp_path, name, text):
+    (tmp_path / name).write_text(text)
+
+    findings = [f for f in find_secrets(tmp_path)["findings"] if f["pattern"] == "private_key_header"]
+
+    assert [f["likely_placeholder"] for f in findings] == [False]
+
+
+def test_find_secrets_judges_each_one_line_key_by_the_text_after_its_own_header(tmp_path):
+    certificate = f"-----BEGIN CERTIFICATE-----\\n{_ONE_LINE_KEY_BODY}\\n-----END CERTIFICATE-----"
+    empty_key = "-----BEGIN PRIVATE KEY-----\\n-----END PRIVATE KEY-----"
+    real_key = f"-----BEGIN PRIVATE KEY-----\\n{_ONE_LINE_KEY_BODY}\\n-----END PRIVATE KEY-----"
+    (tmp_path / "a.json").write_text(f'{{"cert": "{certificate}", "key": "{empty_key}"}}\n')
+    (tmp_path / "b.json").write_text(f'{{"example": "{empty_key}", "pad": "{"x " * 150}", "key": "{real_key}"}}\n')
+
+    placeholders = {
+        path: [f["likely_placeholder"] for f in find_secrets(tmp_path)["findings"] if f["path"] == path and f["pattern"] == "private_key_header"]
+        for path in ("a.json", "b.json")
+    }
+
+    assert placeholders == {"a.json": [True], "b.json": [True, False]}
+
+
+def test_find_secrets_still_flags_one_line_header_and_footer_with_no_key_between(tmp_path):
+    (tmp_path / "pem.py").write_text('return "-----BEGIN PRIVATE KEY-----\\n" + body + "\\n-----END PRIVATE KEY-----\\n"\n')
+
+    findings = find_secrets(tmp_path)["findings"]
+
+    assert [f["likely_placeholder"] for f in findings] == [True]
+
+
+def test_find_secrets_ignores_unrelated_text_far_along_a_minified_line(tmp_path):
+    # A bundled PEM library: the header is a string constant, and the rest of the file is on the same line.
+    (tmp_path / "bundle.js").write_text(
+        'a="-----BEGIN PRIVATE KEY-----"+n;' + "b(c);" * 60 + f'd="{_ONE_LINE_KEY_BODY}";\n'
+    )
+
+    assert [f["likely_placeholder"] for f in find_secrets(tmp_path)["findings"]] == [True]
+
+
+def test_text_after_an_empty_key_on_one_line_is_not_its_body():
+    from aletheore.secrets import _private_key_header_has_no_body
+
+    header = "-----BEGIN PRIVATE KEY-----"
+    line = '{"key": "' + header + '\\n-----END PRIVATE KEY-----", "checksum": "0123456789abcdef0123456789abcdef"}'
+    assert _private_key_header_has_no_body([line], 1, line.index(header) + len(header))

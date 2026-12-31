@@ -20,7 +20,20 @@
     "docs/**/*.md"
   ],
   "words": [
+    "envrc",
+    "direnv",
+    "coverprofile",
+    "coverprofiles",
+    "Huma",
     "Alamofire",
+    "Serilog",
+    "callees",
+    "dataclasses",
+    "getattr",
+    "haml",
+    "ifdef",
+    "jbuilder",
+    "rescan",
     "clikt",
     "bidi",
     "virtualenv",
@@ -81,6 +94,8 @@
     "pynacl",
     "platformdirs",
     "Sinatra",
+    "Trae",
+    "Streamlit",
     "httprouter",
     "Trendshift",
     "phuryn",
@@ -183,6 +198,7 @@
     "dogfooding",
     "dogfoods",
     "dotenv",
+    "dotenvy",
     "exploitability",
     "expressjs",
     "finditer",
@@ -404,6 +420,13 @@
     "constantize",
     "superglobals",
     "mysqli",
-    "colour"
+    "colour",
+    "renv",
+    "CRAN",
+    "Bioconductor",
+    "callees",
+    "Junie",
+    "rebar",
+    "noprefix"
   ]
 }

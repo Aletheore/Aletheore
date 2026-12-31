@@ -193,3 +193,33 @@ def test_a_debate_cut_short_by_a_restart_is_resumed_once_its_activity_has_gone_q
     late.run_once()
     late.wait_idle()
     assert any(e.type is EventType.DECISION and e.thread_id == "plan-p-1-d1" for e in read_all(world["store"], rid))
+
+
+def test_parse_plan_handles_non_list_tasks_unhashable_areas_and_null_reply():
+    from aletheore.council.dispatcher import parse_plan
+
+    assert parse_plan('{"reply": "No work", "tasks": 42}', {"redis"}) == ("No work", [])
+    assert parse_plan('{"reply": null, "tasks": true}', {"redis"}) == ("", [])
+    reply, tasks = parse_plan(
+        '{"reply": "ok", "tasks": [{"area": ["redis"], "instruction": "bad"}, {"kind": "debate", "a": ["redis"], "b": "docs", "subject": "x"}, {"area": "redis", "instruction": "good"}]}',
+        {"redis", "docs"},
+    )
+    assert reply == "ok"
+    assert tasks == [{"kind": "task", "area": "redis", "instruction": "good"}]
+
+
+def test_dispatcher_ts_and_asks_in_window_handle_non_string_created_at(world):
+    from types import SimpleNamespace
+
+    from aletheore.council.dispatcher import asks_in_window
+
+    d = dispatcher(world, ScriptedRunner(final_text="ok"))
+    assert d._ts(None) == 0.0
+    assert d._ts(12345) == 0.0
+    bad_ev = SimpleNamespace(type=EventType.QUESTION, body={"kind": "ask"}, sender_participant="bob", created_at=None)
+    assert asks_in_window([bad_ev], "bob", 1000.0) == 0
+
+
+def test_dispatcher_ts_treats_naive_iso_as_utc(world):
+    d = dispatcher(world, ScriptedRunner(final_text="ok"))
+    assert d._ts("2026-01-02T03:04:05") == d._ts("2026-01-02T03:04:05Z")

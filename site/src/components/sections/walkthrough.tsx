@@ -7,7 +7,7 @@ export function Walkthrough() {
       id="walkthrough"
       eyebrow="Product walkthrough"
       title="Follow the evidence, from scan to review."
-      intro="See a scan of Aletheore’s own CLI source, inspect dependencies and candidate tests, and learn how the same evidence connects to coding agents and PR reviews."
+      intro="See a scan of Aletheore’s own CLI source, inspect dependencies and candidate tests, and learn how the same evidence connects to coding agents."
     >
       <LiveTerminal />
       <p className="mb-3 mt-10 font-display text-[12px] text-faint">Or watch the same flow narrated:</p>
@@ -27,7 +27,7 @@ export function Walkthrough() {
         </video>
       </div>
       <p id="walkthrough-transcript" className="mt-4 text-sm leading-relaxed text-muted">
-        The walkthrough uses captured local output and explains hosted features separately.{' '}
+        The walkthrough uses captured local output. It was recorded while a hosted service existed; that service has ended.{' '}
         <a href="/media/aletheore-walkthrough-transcript.txt" className="text-ink underline underline-offset-4">Read the transcript</a>
         {' '}or{' '}
         <a href="/developers" className="text-ink underline underline-offset-4">follow the developer quickstart</a>.

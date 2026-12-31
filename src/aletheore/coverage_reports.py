@@ -8,6 +8,7 @@ integrated independently from scan and index changes.
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ CONVENTIONAL_REPORT_PATHS = (
     "coverage/coverage.xml",
     "coverage.json",
     "coverage/coverage.json",
+    "coverage.out",
+    "cover.out",
 )
 
 
@@ -38,17 +41,30 @@ class CoverageReportError(ValueError):
     """A coverage report is malformed, unsupported, or exceeds configured limits."""
 
 
+def _has_go_coverprofile_header(report_path: Path) -> bool:
+    """Return whether the file starts with Go's ``mode:`` coverprofile line."""
+    try:
+        with report_path.open("rb") as stream:
+            return stream.readline(64).startswith(b"mode:")
+    except OSError:
+        return False
+
+
 def infer_coverage_format(report_path: str | Path) -> str:
-    """Infer a supported report format from its conventional filename suffix."""
-    suffix = Path(report_path).suffix.lower()
+    """Infer a supported report format from its suffix, XML root element or Go coverprofile header."""
+    path = Path(report_path)
+    suffix = path.suffix.lower()
     if suffix in (".info", ".lcov"):
         return "lcov"
     if suffix == ".xml":
-        return "cobertura"
+        return _infer_xml_coverage_format(path)
     if suffix == ".json":
         return "coverage.py-json"
+    if _has_go_coverprofile_header(path):
+        return "go-coverprofile"
     raise CoverageReportError(
-        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, or .json"
+        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .json, "
+        "Cobertura, Clover, or JaCoCo .xml, or a Go coverprofile"
     )
 
 
@@ -58,8 +74,13 @@ def discover_coverage_reports(repo_root: str | Path) -> list[tuple[Path, str]]:
     reports = []
     for relative_path in CONVENTIONAL_REPORT_PATHS:
         candidate = root / relative_path
-        if candidate.is_file():
-            reports.append((candidate, infer_coverage_format(candidate)))
+        # Many tools write .out files; only Go's coverprofile is a coverage report.
+        if candidate.is_file() and (candidate.suffix != ".out" or _has_go_coverprofile_header(candidate)):
+            try:
+                report_format = infer_coverage_format(candidate)
+            except CoverageReportError:
+                report_format = "cobertura"  # an unknown root element: that parser says what is wrong with the file
+            reports.append((candidate, report_format))
     return reports
 
 
@@ -308,6 +329,35 @@ class _BoundedReader:
         return data
 
 
+def _infer_xml_coverage_format(path: Path) -> str:
+    """Tell JaCoCo, Clover and Cobertura apart by the root element and its first child."""
+    try:
+        with path.open("rb") as stream:
+            reader = _BoundedReader(stream, path, DEFAULT_MAX_REPORT_BYTES)
+            events = ET.iterparse(
+                reader,
+                events=("start",),
+                forbid_dtd=False,  # JaCoCo reports declare a DOCTYPE.
+                forbid_entities=True,
+                forbid_external=True,
+            )
+            _, root = next(events)
+            tag = root.tag.rsplit("}", 1)[-1]
+            if tag == "report":
+                return "jacoco"
+            if tag == "coverage":
+                child = next(events, None)
+                if child is not None and child[1].tag.rsplit("}", 1)[-1] == "project":
+                    return "clover"
+                return "cobertura"
+    except (OSError, ET.ParseError, ValueError, LookupError, StopIteration):
+        # Let the Cobertura parser report I/O, XML, and size errors as before.
+        return "cobertura"
+    raise CoverageReportError(
+        f"{path} has unsupported coverage XML root element {tag!r}; expected Cobertura, Clover, or JaCoCo XML"
+    )
+
+
 def _absolute_parts(path: str) -> tuple[bool, tuple[str, ...]]:
     value = path.replace("\\", "/")
     is_absolute = value.startswith("/") or bool(_WINDOWS_DRIVE.match(value))
@@ -317,15 +367,35 @@ def _absolute_parts(path: str) -> tuple[bool, tuple[str, ...]]:
     return is_absolute, tuple(part for part in normalized.split("/") if part not in ("", "."))
 
 
-def _root_relative(parts: tuple[str, ...], root_parts: tuple[str, ...]) -> str | None:
-    if len(parts) < len(root_parts):
+# GitHub Actions checks a repository out to <work folder>/<repo>/<repo>: /home/runner/work and /__w on Linux,
+# D:\\a on Windows, _work on a self-hosted runner.
+_ACTIONS_WORK_FOLDERS = frozenset({"work", "__w", "a", "_work"})
+
+
+def _root_relative(parts: tuple[str, ...], root: Path, root_parts: tuple[str, ...], tail: str = "") -> str | None:
+    """`parts`, a path from another machine, relative to the repository root there. `tail` is a file path below it.
+
+    The root is recognised by its folder name. A package can have that name too, so a path may match in more than one
+    place; the checkout then says which one is right."""
+    if not root_parts or not parts:
         return None
     lowered_parts = tuple(part.casefold() for part in parts)
     lowered_root = tuple(part.casefold() for part in root_parts)
-    for start in range(len(parts) - len(root_parts), -1, -1):
-        if lowered_parts[start : start + len(root_parts)] == lowered_root:
-            suffix = parts[start + len(root_parts) :]
-            return posixpath.normpath("/".join(suffix) or ".")
+    starts = [index + 1 for index, part in enumerate(lowered_parts) if part == lowered_root[-1]]
+    if len(starts) > 1:
+        for start in starts:
+            if start >= 3 and lowered_parts[start - 2] == lowered_root[-1] and lowered_parts[start - 3] in _ACTIONS_WORK_FOLDERS:
+                return "/".join(parts[start:]) or "."
+        for start in starts:
+            relative = "/".join(parts[start:]) or "."
+            if (root / relative / tail).is_file():
+                return relative
+    for width in range(min(len(parts), len(root_parts)), 0, -1):
+        suffix_root = lowered_root[-width:]
+        for start in range(len(parts) - width, -1, -1):
+            if lowered_parts[start : start + width] == suffix_root:
+                suffix = parts[start + width :]
+                return posixpath.normpath("/".join(suffix) or ".")
     return None
 
 
@@ -357,13 +427,13 @@ def normalize_source_path(
     raw_absolute, raw_parts = _absolute_parts(raw)
 
     if raw_absolute:
-        if not _WINDOWS_DRIVE.match(raw) and not raw.startswith("//"):  # a UNC path would be fetched over the network
+        if not raw.startswith("//") and (not _WINDOWS_DRIVE.match(raw) or os.name == "nt"):  # a UNC path would be fetched over the network
             try:
                 relative = Path(raw).resolve(strict=False).relative_to(root).as_posix()
                 return relative or "."
             except (OSError, ValueError):
                 pass
-        relative = _root_relative(raw_parts, root_parts[-1:])
+        relative = _root_relative(raw_parts, root, root_parts)
         if relative is not None:
             return relative
 
@@ -377,7 +447,7 @@ def normalize_source_path(
                     raise ValueError("network path")
                 cwd_relative = Path(cwd_text).resolve(strict=False).relative_to(root).as_posix()
             except (OSError, ValueError):
-                cwd_relative = _root_relative(cwd_parts, root_parts[-1:])
+                cwd_relative = _root_relative(cwd_parts, root, root_parts, raw)
                 if cwd_relative is None and cwd_parts and root_parts and cwd_parts[-1].casefold() == root_parts[-1].casefold():
                     cwd_relative = "."
         else:
@@ -400,6 +470,13 @@ def _builder(
     max_locations: int,
 ) -> _ReportBuilder:
     return _ReportBuilder(repo_root, report_cwd, max_files, max_locations)
+
+
+# Function, MC/DC and call-graph records; only line and branch data are used.
+_LCOV_IGNORED_RECORDS = tuple(
+    f"{key}:"
+    for key in ("FN", "FNDA", "FNF", "FNH", "FNL", "FNA", "FNM", "MCDC", "MCF", "MCH", "FNC", "FNCF", "FNCH")
+)
 
 
 def parse_lcov(
@@ -556,7 +633,7 @@ def parse_lcov(
                     if key in target:
                         raise CoverageReportError(f"{path}:{line_number}: duplicate {key} summary")
                     target[key] = number
-                elif line.startswith(("FN:", "FNDA:", "FNF:", "FNH:")):
+                elif line.startswith(_LCOV_IGNORED_RECORDS):
                     continue
                 else:
                     raise CoverageReportError(f"{path}:{line_number}: unsupported LCOV record {line.split(':', 1)[0]}")
@@ -1110,6 +1187,7 @@ def parse_go_coverprofile(
     raw_covered = raw_total = 0
     mode: str | None = None
     file_line_status: dict[str, dict[int, bool]] = {}
+    collected = 0
 
     try:
         with path.open("r", encoding="utf-8") as stream:
@@ -1130,7 +1208,7 @@ def parse_go_coverprofile(
                     continue
                 match = re.match(
                     r"^(?P<source_path>.+):(?P<start>\d+)\.(?P<start_col>\d+),"
-                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<count>\d+)",
+                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<statements>\d+)\s+(?P<count>\d+)\s*$",
                     line,
                 )
                 if not match:
@@ -1149,10 +1227,27 @@ def parse_go_coverprofile(
                     source_path = source_path[len(module_path) + 1:]
                 covered = count > 0
                 line_status = file_line_status.setdefault(source_path, {})
+                # A range is expanded line by line, so the limit is checked before an oversized one is.
+                span = end_line - start_line + 1
+                if span > max_locations - collected + len(line_status):
+                    raise CoverageReportError(
+                        f"coverage report exceeds the {max_locations} line/branch location limit"
+                    )
+                # Repeating a range adds no location but costs as much, so the expanded total is bounded too.
+                if raw_total + span > 10 * max_locations:
+                    raise CoverageReportError(
+                        f"Go coverprofile expands to more than {10 * max_locations} lines"
+                    )
+                before = len(line_status)
                 for ln in range(start_line, end_line + 1):
                     line_status[ln] = line_status.get(ln, False) or covered
                     raw_total += 1
                     raw_covered += covered
+                collected += len(line_status) - before
+                if collected > max_locations:
+                    raise CoverageReportError(
+                        f"coverage report exceeds the {max_locations} line/branch location limit"
+                    )
     except CoverageReportError:
         raise
     except UnicodeDecodeError as exc:
@@ -1235,27 +1330,26 @@ def parse_clover(
             reported_branches_total = count_i
             reported_branches_covered = covered_i
 
-    for file_element in project.findall("file"):
-        source_path = file_element.get("name")
+    # Files can sit in a package. Istanbul's name is only the base name; the whole path is in `path`.
+    for file_element in project.iter("file"):
+        source_path = file_element.get("path") or file_element.get("name")
         if not source_path:
             raise CoverageReportError(f"{path}: Clover file is missing name")
         normalized, data = builder.file(source_path)
-        seen_lines: set[int] = set()
         for line_element in file_element.findall("line"):
             num_text = line_element.get("num")
             count_text = line_element.get("count")
             line_type = line_element.get("type")
+            if line_type not in ("stmt", "cond"):
+                continue  # a method has an entry of its own, often on the line of a statement
             try:
                 number = int(num_text) if num_text is not None else 0
             except (ValueError, TypeError) as exc:
                 raise CoverageReportError(
                     f"{path}: {source_path}: Clover line number must be an integer"
                 ) from exc
-            if number <= 0 or number in seen_lines:
-                raise CoverageReportError(
-                    f"{path}: {source_path}: invalid or duplicate Clover line entry"
-                )
-            seen_lines.add(number)
+            if number <= 0:
+                raise CoverageReportError(f"{path}: {source_path}: invalid Clover line entry")
             try:
                 count = int(count_text) if count_text is not None else 0
             except (ValueError, TypeError) as exc:
@@ -1270,7 +1364,11 @@ def parse_clover(
                 builder.add_line(normalized, data, number, count > 0)
                 raw_total += 1
                 raw_covered += count > 0
-            elif line_type == "cond":
+            else:
+                if count_text is not None:
+                    builder.add_line(normalized, data, number, count > 0)
+                    raw_total += 1
+                    raw_covered += count > 0
                 branches_available = True
                 true_count_text = line_element.get("truecount")
                 false_count_text = line_element.get("falsecount")
@@ -1285,13 +1383,15 @@ def parse_clover(
                     raise CoverageReportError(
                         f"{path}: {source_path}: invalid Clover conditional counts"
                     )
-                covered_branches = true_count + false_count
-                # Each conditional has two branches; count covered as those taken
-                builder.add_branch_counts(
-                    normalized, data, covered_branches, 2
-                )
+                if count_text is not None:
+                    # Only Istanbul gives a conditional a count, and these are its covered and missed branches.
+                    covered_branches, line_branches = true_count, true_count + false_count
+                else:
+                    # How often the condition was true and false: two branches
+                    covered_branches, line_branches = (true_count > 0) + (false_count > 0), 2
+                builder.add_branch_counts(normalized, data, covered_branches, line_branches)
                 raw_branches_covered += covered_branches
-                raw_branches_total += 2
+                raw_branches_total += line_branches
 
     totals = CoverageTotals(
         covered_lines=reported_lines_covered,

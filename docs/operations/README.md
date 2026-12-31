@@ -4,11 +4,11 @@
 **Status:** Active baseline
 **Owner:** Arihant Kaul
 **Related Documents:** [../../SECURITY.md](../../SECURITY.md)
-**Last Updated:** 2026-11-04
+**Last Updated:** 2026-12-28
 
 ## Current Documents
 
 - [BRANCH-PROTECTION.md](BRANCH-PROTECTION.md)
 - [DATA-HANDLING.md](DATA-HANDLING.md)
 
-Security disclosure policy lives in [../../SECURITY.md](../../SECURITY.md). The hosted service is maintained separately from this public repository.
+Security disclosure policy lives in [../../SECURITY.md](../../SECURITY.md). Aletheore runs no hosted service.

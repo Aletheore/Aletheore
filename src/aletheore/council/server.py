@@ -132,6 +132,7 @@ def create_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     metrics = Metrics()
     create_lock = threading.Lock()  # per server process; with several instances the room limit is a soft anti-abuse limit
+    storage_lock = threading.Lock()
     ip_limiter = RateLimiter(settings.rate_limit_ip_per_min, settings.rate_limit_ip_burst, ops_clock) if limits_on else None
     fail_limiter = RateLimiter(settings.auth_fail_per_min, settings.auth_fail_burst, ops_clock) if limits_on else None
     events_limiter = RateLimiter(settings.rate_limit_events_per_min, settings.rate_limit_events_burst, ops_clock) if limits_on else None
@@ -819,20 +820,22 @@ def create_app(
             elif hashlib.sha256(data).hexdigest() != sha:
                 raise HTTPException(status_code=422, detail="bundle does not match its sha-256")
             path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists():
-                existing = list(path.parent.glob("*.bundle"))
-                if len(existing) >= max_bundles_per_room or sum(f.stat().st_size for f in existing) + len(data) > max_room_bundle_bytes:
-                    raise HTTPException(status_code=429, detail="this room has reached its bundle storage limit")
-            fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
-            finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-            purge()
-            budget.add(len(data))
+            with storage_lock:
+                if not path.exists():
+                    existing = list(path.parent.glob("*.bundle"))
+                    if len(existing) >= max_bundles_per_room or sum(f.stat().st_size for f in existing) + len(data) > max_room_bundle_bytes:
+                        raise HTTPException(status_code=429, detail="this room has reached its bundle storage limit")
+                fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    if not budget.try_add(len(data)):
+                        raise over_budget(len(data))
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                purge()
             return {"sha256": sha, "size": len(data)}
 
         return await run_in_threadpool(finish)
@@ -849,9 +852,8 @@ def create_app(
             path.unlink(missing_ok=True)
             raise HTTPException(status_code=404, detail="no such bundle")
         size = path.stat().st_size
-        if not budget.allows(size):
+        if not budget.try_add(size):
             raise over_budget(size)
-        budget.add(size)
         return Response(content=path.read_bytes(), media_type="application/octet-stream")
 
     @app.put("/v1/rooms/{room_id}/blobs/{sha}")
@@ -886,19 +888,21 @@ def create_app(
                     raise HTTPException(status_code=422, detail="not a supported image (png, jpg, gif or webp)")
             path = _stored_path(bundle_dir, room_id, sha, ".blob")
             path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists():
-                existing = list(path.parent.glob("*.blob"))
-                if len(existing) >= MAX_BLOBS_PER_ROOM or sum(f.stat().st_size for f in existing) + len(data) > MAX_ROOM_BLOB_BYTES:
-                    raise HTTPException(status_code=429, detail="this room has reached its image storage limit")
-            fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
-            finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-            budget.add(len(data))
+            with storage_lock:
+                if not path.exists():
+                    existing = list(path.parent.glob("*.blob"))
+                    if len(existing) >= MAX_BLOBS_PER_ROOM or sum(f.stat().st_size for f in existing) + len(data) > MAX_ROOM_BLOB_BYTES:
+                        raise HTTPException(status_code=429, detail="this room has reached its image storage limit")
+                fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    if not budget.try_add(len(data)):
+                        raise over_budget(len(data))
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
             return {"sha256": sha, "size": len(data)}
 
         return await run_in_threadpool(finish)
@@ -917,9 +921,8 @@ def create_app(
             path.unlink(missing_ok=True)
             raise HTTPException(status_code=404, detail="no such image")
         size = path.stat().st_size
-        if not budget.allows(size):
+        if not budget.try_add(size):
             raise over_budget(size)
-        budget.add(size)
         return Response(content=path.read_bytes(), media_type="application/octet-stream")
 
     return app

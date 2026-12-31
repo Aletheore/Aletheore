@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Callable
 
@@ -30,14 +31,18 @@ class RegistryClient:
         resp = self.http.request(method, path, headers=self._signed(method, path))
         if resp.status_code == 401 and "x-registry-time" in resp.headers:
             try:
-                self.offset = float(resp.headers["x-registry-time"]) - self.clock()  # this machine's clock is off: learn by how much, try once more
+                server_time = float(resp.headers["x-registry-time"])
+                if not math.isfinite(server_time):
+                    raise ValueError("non-finite registry time")
+                self.offset = server_time - self.clock()  # this machine's clock is off: learn by how much, try once more
             except ValueError:
                 pass
             else:
                 resp = self.http.request(method, path, headers=self._signed(method, path))
         if resp.status_code >= 400:
             try:
-                detail = resp.json().get("detail", "")
+                payload = resp.json()
+                detail = payload.get("detail", "") if isinstance(payload, dict) else ""
             except ValueError:
                 detail = ""
             raise ConnectionError(detail or f"the registry answered {resp.status_code}")

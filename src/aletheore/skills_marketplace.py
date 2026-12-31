@@ -33,10 +33,13 @@ def _text(value: object, limit: int = 120) -> str:
 def search_external_skills(query: str, limit: int = 5) -> dict:
     """Search skills.sh for a task description; return safe, non-installable metadata."""
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
-    try:
-        limit = int(limit)
-    except (TypeError, ValueError, OverflowError):
+    if isinstance(limit, bool):
         limit = 5
+    else:
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError, OverflowError):
+            limit = 5
     limit = max(1, min(limit, MAX_RESULTS))
     if len(query) < 2:
         return {"status": "skipped", "results": []}

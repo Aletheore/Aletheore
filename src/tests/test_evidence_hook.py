@@ -206,3 +206,18 @@ def test_main_always_exits_zero_and_prints_json_only_with_evidence(tmp_path):
     silent = io.StringIO()
     assert eh.main([], stdin=io.StringIO("not json"), stdout=silent) == 0
     assert silent.getvalue() == ""
+
+
+def test_build_index_and_load_index_guard_malformed_shapes(tmp_path):
+    import json
+    from aletheore import evidence_hook as eh
+
+    idx = eh.build_index({"architecture": {"clusters": [None, "bad", {"id": 1, "modules": ["a.py"]}]}, "repository": {"modules": [{"path": "a.py"}]}})
+    assert idx["files"]["a.py"]["cluster"] == 1
+
+    aletheore_dir = tmp_path / ".aletheore"
+    aletheore_dir.mkdir()
+    (aletheore_dir / "air.json").write_text(json.dumps({"repository": {"modules": []}}), encoding="utf-8")
+    (aletheore_dir / eh.INDEX_NAME).write_text(json.dumps({"version": eh._INDEX_VERSION, "air_stamp": 123, "files": {}}), encoding="utf-8")
+    loaded = eh.load_index(tmp_path)
+    assert isinstance(loaded, dict) and loaded["version"] == eh._INDEX_VERSION

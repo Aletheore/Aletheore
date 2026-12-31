@@ -52,7 +52,7 @@ def _server_bases(*levels: dict) -> list[str]:
         base = '/' + parsed.path.strip('/') if parsed.path.strip('/') else ''
         if base not in bases:
             bases.append(base)
-    return bases
+    return bases or ['']
 
 
 def _local_path_item(document: dict, item: dict, rel_path: str, loader=None) -> tuple[dict, bool, list[str]]:

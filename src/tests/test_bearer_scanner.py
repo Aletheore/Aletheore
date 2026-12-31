@@ -153,3 +153,28 @@ def test_check_bearer_rejects_a_valid_non_object_report(tmp_path):
     assert result["checked"] is False
     assert "non-object report" in result["reason"]
     assert result["findings"] == []
+
+
+def test_check_bearer_skips_non_dict_entries(tmp_path):
+    payload = {
+        "high": [
+            None,
+            "not-a-dict",
+            {
+                "id": "rule_1",
+                "title": "Finding",
+                "filename": "app.py",
+                "line_number": 3,
+            },
+        ]
+    }
+    mock_result = _mock_run(1, stdout=json.dumps(payload))
+
+    with patch("aletheore.static_analysis.bearer_scanner.shutil.which", return_value="/usr/bin/bearer"), \
+         patch("aletheore.static_analysis.bearer_scanner._has_commits", return_value=True), \
+         patch("aletheore.static_analysis.bearer_scanner.subprocess.run", return_value=mock_result):
+        result = check_bearer(tmp_path)
+
+    assert result["checked"] is True
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["rule_id"] == "rule_1"

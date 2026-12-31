@@ -37,6 +37,8 @@ def test_doctor_reports_found_and_missing_tools(only_installed):
     assert lines["codex"].split() == ["codex", "not", "found"]
     assert lines["semgrep"].split() == ["semgrep", "found", os.path.abspath("/fake/bin/semgrep")]
     assert "not found - install: " in lines["trivy"]
+    assert "Semantic index" in result.output
+    assert "not found - install: see https://ollama.com/download" in lines["ollama"]
 
 
 def test_doctor_json_shape(only_installed):
@@ -44,7 +46,11 @@ def test_doctor_json_shape(only_installed):
 
     assert result.exit_code == 0, result.output
     report = json.loads(result.output)
-    assert set(report) == {"python", "git", "agents", "scanners"}
+    assert set(report) == {"python", "git", "agents", "scanners", "semantic_index"}
+    assert report["semantic_index"] == {
+        "name": "ollama", "found": False, "path": None,
+        "install_hint": "see https://ollama.com/download",
+    }
     assert report["python"]["found"] is True
     assert report["git"] == {"name": "git", "found": True, "path": os.path.abspath("/fake/bin/git")}
     assert [a["name"] for a in report["agents"]] == [
@@ -59,6 +65,27 @@ def test_doctor_json_shape(only_installed):
     assert scanners["joern"]["found"] is False
 
 
+@pytest.mark.parametrize("as_json", [False, True])
+def test_doctor_reports_installed_ollama(only_installed, monkeypatch, as_json):
+    which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which",
+        lambda name, *a, **k: "/fake/bin/ollama" if name == "ollama" else which(name, *a, **k),
+    )
+    result = runner.invoke(cli.app, ["doctor", "--json"] if as_json else ["doctor"])
+
+    assert result.exit_code == 0, result.output
+    path = os.path.abspath("/fake/bin/ollama")
+    if as_json:
+        assert json.loads(result.output)["semantic_index"] == {
+            "name": "ollama", "found": True, "path": path,
+        }
+    else:
+        lines = {line.split()[0]: line for line in result.output.splitlines() if line.startswith("  ")}
+        assert lines["ollama"].split() == ["ollama", "found", path]
+        assert "Semantic index" in result.output
+
+
 def test_doctor_exits_zero_when_nothing_is_installed(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda *a, **k: None)
 
@@ -68,6 +95,7 @@ def test_doctor_exits_zero_when_nothing_is_installed(monkeypatch):
     report = json.loads(result.output)
     assert report["git"] == {"name": "git", "found": False, "path": None}
     assert not any(item["found"] for item in report["agents"] + report["scanners"])
+    assert report["semantic_index"]["found"] is False
 
 
 def test_doctor_covers_every_executable_the_scanners_look_up():

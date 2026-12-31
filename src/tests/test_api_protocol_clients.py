@@ -652,3 +652,20 @@ def test_graphql_import_through_a_parent_directory_disambiguates_duplicate_fragm
 
     assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {('QUERY', 'user')}
     assert result['graphql_coverage']['unresolved_imports'] == []
+
+
+def test_graphql_inline_fragments_are_not_reported_as_on_spreads_or_type_fields(tmp_path):
+    schema = 'type Query { user: User } type User { id: ID name: String }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'client.graphql').write_text('''
+query LoadUser {
+  ... on Query {
+    user {
+      ... on User { id name }
+    }
+  }
+}
+''')
+    result = map_graphql_clients(tmp_path, endpoints)
+    assert [(call['operation'], call['field']) for call in result['graphql_calls']] == [('QUERY', 'user')]
+    assert result['graphql_coverage']['unresolved_imports'] == []

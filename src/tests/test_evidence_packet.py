@@ -89,3 +89,14 @@ def test_evidence_packet_toon_round_trips():
     assert decoded["changed_files"] == packet["changed_files"]
     assert decoded["changed_symbols"] == packet["changed_symbols"]
     assert decoded["model_routing_reason"] == packet["model_routing_reason"]
+
+
+def test_build_evidence_packet_handles_none_repository_and_missing_path():
+    from aletheore.evidence_packet import build_evidence_packet
+
+    pkt_none = build_evidence_packet({"repository": None}, {"modules": ["a.py"]}, {}, "reason")
+    assert pkt_none["changed_symbols"] == []
+    assert pkt_none["repository"] is None
+
+    pkt_missing = build_evidence_packet({"repository": {"modules": [{}, "bad"]}}, {"modules": ["a.py"]}, {}, "reason")
+    assert pkt_missing["changed_symbols"] == []

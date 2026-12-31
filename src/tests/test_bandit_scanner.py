@@ -327,3 +327,22 @@ def test_check_bandit_does_not_report_a_crash_as_a_clean_scan(tmp_path):
         assert result["findings"] == []
         assert "without any output" in result["reason"]
         assert "stevedore" in result["reason"]
+
+
+def test_sql_injection_is_plausible_accepts_executed_fstring_and_format_without_keyword_pair():
+    fstring_src = (
+        "def run(cursor, cols, rest):\n"
+        '    cursor.execute(f"SELECT {cols} {rest}")\n'
+    )
+    format_src = (
+        "def run(cursor, cols):\n"
+        '    cursor.execute("SELECT {}".format(cols))\n'
+    )
+    replace_src = (
+        "def run(cursor, table):\n"
+        '    cursor.executemany("DELETE __TBL__".replace("__TBL__", table), [])\n'
+    )
+    assert _sql_injection_is_plausible(fstring_src, 2) is True
+    assert _sql_injection_is_plausible(format_src, 2) is True
+    assert _sql_injection_is_plausible(replace_src, 2) is True
+    assert _sql_injection_is_plausible('msg = "SELECT {}".format(cols)\n', 1) is False

@@ -11,22 +11,46 @@
  */
 import Module from 'node:module';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(here, '..', '..');
 const require = createRequire(import.meta.url);
 
-function parseArgs(argv) {
+class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+const FLAGS = {
+  '--runs': 'runs',
+  '--out': 'out',
+};
+
+export function parseArgs(argv) {
   const args = { runs: 5 };
   for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i].replace(/^--/, '');
+    const [flag] = argv[i].split('=');
+    if (!Object.hasOwn(FLAGS, flag)) {
+      throw new UsageError(`unknown flag ${argv[i]}; the flags are ${Object.keys(FLAGS).join(', ')}`);
+    }
+    if (argv[i] !== flag) {
+      throw new UsageError(`${argv[i]}: pass the value as the next argument (${argv[i].replace('=', ' ')})`);
+    }
     const value = argv[i + 1];
+    if (value === undefined || value.trim() === '' || value.startsWith('--')) {
+      throw new UsageError(`${flag} needs a value`);
+    }
     i += 1;
-    args[key] = key === 'runs' ? Number(value) : value;
+    args[FLAGS[flag]] = flag === '--runs' ? Number(value) : value;
+  }
+  if (!Number.isInteger(args.runs) || args.runs < 1) {
+    throw new UsageError(`--runs must be a whole number of at least 1 (got ${args.runs})`);
   }
   return args;
 }
@@ -145,4 +169,20 @@ function main() {
   console.log(JSON.stringify(result, null, 2));
 }
 
-main();
+function isMainModule(entryArg = process.argv[1], moduleUrl = import.meta.url) {
+  if (!entryArg) return false;
+  try {
+    return realpathSync(resolve(entryArg)) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(resolve(entryArg)).href === moduleUrl;
+  }
+}
+
+if (isMainModule()) {
+  try {
+    main();
+  } catch (error) {
+    console.error('ACTIVATION BENCH FAILED:', error);
+    process.exit(error?.name === 'UsageError' ? 2 : 1);
+  }
+}

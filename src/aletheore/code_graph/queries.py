@@ -139,7 +139,7 @@ def _ref_summary(edges: list[EdgeRow], other: str, limit: int = 20) -> dict:
     for row, e in zip(out["rows"], edges):
         row["kind"] = e.kind
         if other == "src_id":
-            row["name"] = e.src_name
+            row["name"] = e.src_name or _name_of(e.src_id)
     return out
 
 
@@ -169,6 +169,12 @@ def explain(store: CodeGraphStore, symbol: SymbolRow) -> dict:
             "references": _ref_summary(store.edges_from([symbol.id], REF_KINDS), "dst_id")}
 
 
+def _record_confidence(found: dict[str, str], node_id: str, confidence: str) -> None:
+    prev = found.get(node_id)
+    if prev is None or _RANK.get(confidence, 0) > _RANK.get(prev, 0):
+        found[node_id] = confidence
+
+
 def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str, limit: int = 200,
               references: bool = False) -> dict:
     kinds = _kinds(references)
@@ -180,11 +186,11 @@ def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str,
         if direction in ("down", "both"):
             for e in store.edges_from(frontier, kinds):
                 if e.dst_id and e.dst_id not in seen:
-                    found[e.dst_id] = e.confidence
+                    _record_confidence(found, e.dst_id, e.confidence)
         if direction in ("up", "both"):
             for e in store.edges_to(frontier, kinds):
                 if e.src_id not in seen:
-                    found.setdefault(e.src_id, e.confidence)
+                    _record_confidence(found, e.src_id, e.confidence)
         if not found:
             break
         ids = sorted(found)

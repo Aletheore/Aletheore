@@ -26,10 +26,13 @@ _TAINT_SCRIPT = Path(__file__).parent / "joern_queries" / "go_taint_paths.sc"
 
 def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
     """Keep native paths in the same local evidence store as imported SARIF."""
-    from aletheore.dataflow_evidence import FILE_NAME, SCHEMA_VERSION, load_dataflow
+    from aletheore.dataflow_evidence import DataflowError, FILE_NAME, SCHEMA_VERSION, load_dataflow
 
-    data = load_dataflow(repo_path)
-    retained = [item for item in data.get("paths", []) if isinstance(item, dict) and item.get("tool") != "joern"]
+    try:
+        data = load_dataflow(repo_path)
+    except DataflowError:
+        return  # leave a file this version cannot read as it is, rather than replace what was imported into it
+    retained = [item for item in (data.get("paths") or []) if isinstance(item, dict) and item.get("tool") != "joern"]
     target = repo_path / ".aletheore" / FILE_NAME
     target.parent.mkdir(parents=True, exist_ok=True)
     document = {
@@ -38,7 +41,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "format": "Aletheore static data-flow evidence",
         "paths": retained + paths,
         "coverage": {
-            **data.get("coverage", {}),
+            **(data.get("coverage") or {}),
             "joern_paths_imported": len(paths),
             "joern_scope": "Go HTTP input to command execution; Joern graph-reachable flows only",
         },
@@ -150,6 +153,9 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
             findings = json.loads(output_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             return {"checked": False, "reason": "joern query produced unparseable output", "findings": []}
+        if not isinstance(findings, list):
+            return {"checked": False, "reason": "joern query produced non-list output", "findings": []}
+        findings = [item for item in findings if isinstance(item, dict)]
 
         try:
             taint_result = subprocess.run(  # nosec B603 - fixed argv built by Aletheore, no shell

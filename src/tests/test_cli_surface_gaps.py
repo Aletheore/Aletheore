@@ -402,23 +402,40 @@ def test_mcp_install_toml_warns_before_writing_and_keeps_a_backup(tmp_path):
     assert result.output.index("has comments") < result.output.index("codex-cli: wrote")
 
 
+def _isolate_global_mcp_clients(monkeypatch, tmp_path) -> dict[str, Path]:
+    """Point every machine-global client at tmp_path, so a default install never writes to this machine's real configs.
+
+    The table entries are patched, not cli._claude_desktop_config_path: the table keeps its own reference to each path
+    function, so patching the name in cli has no effect."""
+    paths = {}
+    for target, (display_name, _, unsupported_reason) in list(cli._GLOBAL_MCP_CLIENTS.items()):
+        path = tmp_path / "global" / f"{target}.json"
+        entry = (display_name, lambda path=path: path, unsupported_reason)
+        monkeypatch.setitem(cli._GLOBAL_MCP_CLIENTS, target, entry)
+        paths[target] = path
+    return paths
+
+
 def test_mcp_install_asks_before_writing_every_file_in_a_terminal(tmp_path, monkeypatch):
     monkeypatch.setattr("aletheore.ui.is_interactive", lambda: True)
-    monkeypatch.setattr(cli, "_claude_desktop_config_path", lambda: tmp_path / "global" / "claude.json")
+    global_configs = _isolate_global_mcp_clients(monkeypatch, tmp_path)
     declined = runner.invoke(app, ["mcp-install", str(tmp_path)], input="n\n")
     assert declined.exit_code == 1
     assert "Write these? [y/N]" in declined.output
     assert "machine-global" in declined.output
     assert not (tmp_path / ".mcp.json").exists()
+    assert [target for target, path in global_configs.items() if path.exists()] == []
     accepted = runner.invoke(app, ["mcp-install", str(tmp_path)], input="y\n")
     assert accepted.exit_code == 0
     assert (tmp_path / ".mcp.json").exists()
+    assert [target for target, path in global_configs.items() if not path.exists()] == []
 
 
 def test_mcp_install_yes_and_explicit_targets_skip_the_question(tmp_path, monkeypatch):
     monkeypatch.setattr("aletheore.ui.is_interactive", lambda: True)
-    monkeypatch.setattr(cli, "_claude_desktop_config_path", lambda: tmp_path / "global" / "claude.json")
+    global_configs = _isolate_global_mcp_clients(monkeypatch, tmp_path)
     assert runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"]).exit_code == 0
+    assert [target for target, path in global_configs.items() if not path.exists()] == []
     other = tmp_path / "o"
     other.mkdir()
     result = runner.invoke(app, ["mcp-install", str(other), "--target", "cursor"])
@@ -481,7 +498,7 @@ def test_locate_ranks_definitions_above_bodies_that_mention_the_name(tmp_path):
 # --- low items ---------------------------------------------------------------------------------------------------
 
 
-def test_scan_progress_and_promo_go_to_stderr(tmp_path):
+def test_scan_progress_goes_to_stderr_and_nothing_promotes_the_app(tmp_path):
     repo = tmp_path / "p"
     repo.mkdir()
     (repo / "a.py").write_text("x = 1\n")
@@ -489,9 +506,9 @@ def test_scan_progress_and_promo_go_to_stderr(tmp_path):
     assert result.exit_code == 0
     assert "Detecting languages" not in result.stdout
     assert "Scanning" not in result.stdout
-    assert "GitHub App" not in result.stdout
     err = " ".join(result.stderr.split())
-    assert "Detecting languages" in err and "GitHub App" in err
+    assert "Detecting languages" in err
+    assert "GitHub App" not in result.output
     assert "Evidence written to" in result.stdout
 
 
@@ -615,7 +632,7 @@ def test_banner_and_picker_tables_cover_the_new_commands():
     description = dict(cli._COMMAND_SUMMARIES)
     for client in ("Antigravity", "Claude Desktop", "Gemini CLI"):
         assert client in description["mcp-install"]
-    assert "Hallbook" in description["logout"]
+    assert "retired hosted service" in description["logout"]
     assert "locate" in runner.invoke(app, ["query", "--help"], terminal_width=200).output
 
 

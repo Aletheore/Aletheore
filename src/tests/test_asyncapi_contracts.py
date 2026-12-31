@@ -83,3 +83,33 @@ channels:
 
     assert result['operations'] == []
     assert result['coverage']['unresolved_references'] == 1
+
+
+def test_asyncapi_ref_to_oneof_message_and_external_operation_keeps_root_protocols(tmp_path):
+    (tmp_path / 'parts').mkdir()
+    (tmp_path / 'asyncapi.yaml').write_text('''asyncapi: 2.6.0
+servers:
+  production:
+    url: broker.example.com
+    protocol: kafka
+channels:
+  orders:
+    publish:
+      $ref: ./parts/operations.yaml#/publishOrder
+''')
+    (tmp_path / 'parts' / 'operations.yaml').write_text('''publishOrder:
+  operationId: publishOrder
+  message:
+    $ref: '#/messages/AllOrders'
+messages:
+  AllOrders:
+    oneOf:
+      - name: OrderCreated
+      - name: OrderCancelled
+''')
+
+    result = extract_asyncapi_contracts(tmp_path)
+
+    op = result['operations'][0]
+    assert op['messages'] == ['OrderCancelled', 'OrderCreated']
+    assert op['protocols'] == ['kafka']

@@ -5,7 +5,7 @@ const PAGES = "pricing|developers|benchmarks|dogfooding|status|changelog|privacy
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   // Live Hallbook search is a local-review feature: the page only fetches when HALLBOOK_API is set at build time.
-  env: { NEXT_PUBLIC_HALLBOOK_LIVE: process.env.HALLBOOK_API ? "1" : "" },
+  env: { NEXT_PUBLIC_HALLBOOK_LIVE: process.env.HALLBOOK_API ? "1" : "", NEXT_PUBLIC_RELEASE: process.env.VERCEL_GIT_COMMIT_SHA ?? "" },
   poweredByHeader: false,
   // A stray package-lock.json in the home directory (outside this repo) was
   // making Turbopack infer the workspace root as the home directory itself,
@@ -36,6 +36,10 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      // Pages of the hosted service, which has ended; the changelog says why. Temporary, so browsers and search engines do not cache it for good.
+      { source: "/:page(pricing|pr-reviews|status)", destination: "/changelog", permanent: false },
+      // The model's first name was public for a few hours.
+      { source: "/models/tethys", destination: "/models/penteli", permanent: true },
       { source: "/index.html", destination: "/", permanent: true },
       { source: `/:slug(${PAGES}).html`, destination: "/:slug", permanent: true },
     ];

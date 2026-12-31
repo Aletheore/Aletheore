@@ -153,3 +153,11 @@ def test_sort_keys_rank_items_before_truncating_and_paging():
         paged.extend(p["items"])
         off = p["next_offset"]
     assert [r["id"] for r in paged] == [r["id"] for r in sorted(data["findings"], key=sort_by["findings"])]
+
+
+def test_short_list_with_oversized_strings_still_trims_under_budget():
+    data = {"items": ["x" * 15000, "y" * 15000]}
+    out = apply_budget(data, size_of=size_of, budget_chars=20000)
+    assert size_of(out) <= 20000
+    assert all("chars omitted" in item for item in out["items"])
+    assert "_budget" not in out

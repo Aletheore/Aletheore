@@ -1,0 +1,1003 @@
+[
+ {
+  "id": "exr-01",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "In the backend, what is the full URL path, auth requirement, validation behavior, status code and response body of the endpoint that registers a new user?",
+  "gold_facts": [
+   {
+    "fact": "Route is POST /users declared in the auth router, handler is an inline async arrow calling createUser",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:14"
+   },
+   {
+    "fact": "No auth middleware on this route (@auth none)",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:14"
+   },
+   {
+    "fact": "Router is mounted under '/api', so full path is POST /api/users",
+    "evidence": "rw-express/src/app/routes/routes.ts:13"
+   },
+   {
+    "fact": "Controller spreads req.body.user and forces demo:false",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:16"
+   },
+   {
+    "fact": "Responds 201 with {user}",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:17"
+   },
+   {
+    "fact": "createUser trims email/username/password and throws HttpException 422 {errors:{field:[\"can't be blank\"]}} for each blank field in order email, username, password",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:39-54"
+   },
+   {
+    "fact": "Uniqueness check throws 422 with 'has already been taken' under email and/or username",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:28-34"
+   },
+   {
+    "fact": "Password is bcrypt-hashed (cost 10); returned user has id,email,username,bio,image plus a signed JWT token",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:58-81"
+   }
+  ],
+  "answer_summary": "POST /api/users, no auth, validates blank email/username/password and uniqueness with 422 errors, hashes password, returns 201 {user} including token.",
+  "files_needed": [
+   "rw-express/src/app/routes/auth/auth.controller.ts",
+   "rw-express/src/app/routes/auth/auth.service.ts",
+   "rw-express/src/app/routes/routes.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-02",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Describe the backend endpoint that returns the personalised article feed: full path, whether auth is required, how query params are parsed, which articles are returned and the response shape.",
+  "gold_facts": [
+   {
+    "fact": "Route is GET /articles/feed with auth.required, so full path GET /api/articles/feed",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:45-48"
+   },
+   {
+    "fact": "Handler converts offset and limit with Number(req.query.offset/limit) and passes user id from req.auth",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:50-54"
+   },
+   {
+    "fact": "getFeed counts and fetches only articles whose author is followed by the current user (followedBy some id)",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:113-126"
+   },
+   {
+    "fact": "Ordered by createdAt desc; skip=offset||0, take=limit||10",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:128-132"
+   },
+   {
+    "fact": "Returns {articles: mapped via articleMapper, articlesCount}",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:156-159"
+   },
+   {
+    "fact": "Registered before '/articles/:slug' so 'feed' is not captured as a slug",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:45"
+   }
+  ],
+  "answer_summary": "GET /api/articles/feed requires auth; returns paginated articles by followed authors newest first as {articles, articlesCount}; default limit 10.",
+  "files_needed": [
+   "rw-express/src/app/routes/article/article.controller.ts",
+   "rw-express/src/app/routes/article/article.service.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-03",
+  "kind": "route",
+  "difficulty": "hard",
+  "question": "What happens when a client calls PUT /api/articles/:slug on the backend? Cover auth, ownership check, slug handling, tag handling and response.",
+  "gold_facts": [
+   {
+    "fact": "Route PUT /articles/:slug uses auth.required and calls updateArticle(req.body.article, slug, userId)",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:110-115"
+   },
+   {
+    "fact": "Responds 200 {article} with the mapped updated article",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:116"
+   },
+   {
+    "fact": "Missing article throws HttpException 404 with empty body",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:306-308"
+   },
+   {
+    "fact": "If author id differs from caller, throws 403 {message:'You are not authorized to update this article'}",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:310-314"
+   },
+   {
+    "fact": "If title supplied, newSlug = slugify(title)-userId; when it differs from the current slug and exists, throws 422 title must be unique",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:316-333"
+   },
+   {
+    "fact": "All existing tags are disconnected first (set: []) then new tagList is connectOrCreate'd",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:343-357"
+   },
+   {
+    "fact": "Only provided title/body/description are updated; updatedAt set to now",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:350-354"
+   }
+  ],
+  "answer_summary": "Authenticated author-only update: 404 if missing, 403 if not the author, regenerates slug from new title (422 if taken), replaces tag list, returns {article}.",
+  "files_needed": [
+   "rw-express/src/app/routes/article/article.controller.ts",
+   "rw-express/src/app/routes/article/article.service.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-04",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "For DELETE /api/articles/:slug/comments/:id on the backend, which parameters are actually used by the handler, what auth is needed, what are the failure modes and what is returned on success?",
+  "gold_facts": [
+   {
+    "fact": "Route is DELETE /articles/:slug/comments/:id with auth.required",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:190-193"
+   },
+   {
+    "fact": "Handler calls deleteComment(Number(req.params.id), req.auth?.user?.id); the slug param is NOT passed",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:195"
+   },
+   {
+    "fact": "Success responds 200 with empty JSON object {}",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:196"
+   },
+   {
+    "fact": "deleteComment looks up the comment by id AND author id equal to caller; if not found throws 404 (so another user's comment gives 404 not 403)",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:527-548"
+   },
+   {
+    "fact": "A 403 branch exists after the lookup but is effectively unreachable because lookup already filters by author",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:549-553"
+   }
+  ],
+  "answer_summary": "Auth required; only id matters (slug ignored); not-yours or missing returns 404; success is 200 {}.",
+  "files_needed": [
+   "rw-express/src/app/routes/article/article.controller.ts",
+   "rw-express/src/app/routes/article/article.service.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": false
+ },
+ {
+  "id": "exr-05",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What are the path, auth mode and response of the backend endpoint that fetches a user profile by username, and what happens when the user is unknown or the caller is anonymous?",
+  "gold_facts": [
+   {
+    "fact": "Route GET /profiles/:username with auth.optional, full path GET /api/profiles/:username",
+    "evidence": "rw-express/src/app/routes/profile/profile.controller.ts:14-17"
+   },
+   {
+    "fact": "Responds {profile} from getProfile(username, req.auth?.user?.id)",
+    "evidence": "rw-express/src/app/routes/profile/profile.controller.ts:19-20"
+   },
+   {
+    "fact": "Unknown username throws HttpException 404 with empty object",
+    "evidence": "rw-express/src/app/routes/profile/profile.service.ts:15-17"
+   },
+   {
+    "fact": "profileMapper returns {username,bio,image,following}; following is false when no caller id",
+    "evidence": "rw-express/src/app/routes/profile/profile.utils.ts:4-11"
+   }
+  ],
+  "answer_summary": "GET /api/profiles/:username, optional auth; 404 if unknown; returns {profile:{username,bio,image,following}} with following=false for anonymous.",
+  "files_needed": [
+   "rw-express/src/app/routes/profile/profile.controller.ts",
+   "rw-express/src/app/routes/profile/profile.service.ts",
+   "rw-express/src/app/routes/profile/profile.utils.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-06",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Describe the backend tags endpoint: actual full path, auth, which tags it returns, ordering/limit, and note any mismatch between its doc comment and the real route.",
+  "gold_facts": [
+   {
+    "fact": "Route is router.get('/tags', auth.optional), mounted under /api so GET /api/tags",
+    "evidence": "rw-express/src/app/routes/tag/tag.controller.ts:13"
+   },
+   {
+    "fact": "Doc comment says @route {GET} /api/tags but the router path itself is '/tags' (prefix added in routes.ts)",
+    "evidence": "rw-express/src/app/routes/tag/tag.controller.ts:10"
+   },
+   {
+    "fact": "Responds {tags} where tags is array of tag name strings",
+    "evidence": "rw-express/src/app/routes/tag/tag.controller.ts:15-16"
+   },
+   {
+    "fact": "Only tags attached to articles by demo authors or by the current user are counted",
+    "evidence": "rw-express/src/app/routes/tag/tag.service.ts:6-24"
+   },
+   {
+    "fact": "Ordered by number of articles desc, take 10",
+    "evidence": "rw-express/src/app/routes/tag/tag.service.ts:29-34"
+   }
+  ],
+  "answer_summary": "GET /api/tags, optional auth; returns top-10 tag names by article count restricted to demo authors plus the caller's own articles.",
+  "files_needed": [
+   "rw-express/src/app/routes/tag/tag.controller.ts",
+   "rw-express/src/app/routes/tag/tag.service.ts",
+   "rw-express/src/app/routes/routes.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-07",
+  "kind": "cross",
+  "difficulty": "medium",
+  "question": "Which frontend code calls POST /api/articles/{slug}/favorite, which backend handler serves it, and how does the frontend consume the response?",
+  "gold_facts": [
+   {
+    "fact": "agent.js defines Articles.favorite = slug => requests.post(`/articles/${slug}/favorite`)",
+    "evidence": "rw-react/src/agent.js:55-56"
+   },
+   {
+    "fact": "requests.post prefixes API_ROOT, which ends in '/api', giving <host>/api/articles/{slug}/favorite",
+    "evidence": "rw-react/src/agent.js:6,25-26"
+   },
+   {
+    "fact": "Only caller is ArticlePreview.js mapDispatchToProps.favorite, dispatching ARTICLE_FAVORITED with payload agent.Articles.favorite(slug)",
+    "evidence": "rw-react/src/components/ArticlePreview.js:11-14"
+   },
+   {
+    "fact": "Backend route POST /articles/:slug/favorite with auth.required in article.controller, calling favoriteArticle",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:210-215"
+   },
+   {
+    "fact": "The /api prefix comes from Router().use('/api', api) in routes.ts, while the controller path has no /api",
+    "evidence": "rw-express/src/app/routes/routes.ts:13"
+   },
+   {
+    "fact": "Backend responds {article} containing favorited and favoritesCount",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:597-604"
+   },
+   {
+    "fact": "reducers/articleList.js on ARTICLE_FAVORITED/UNFAVORITED copies action.payload.article.favorited and favoritesCount onto the matching slug in state.articles",
+    "evidence": "rw-react/src/reducers/articleList.js:17-31"
+   }
+  ],
+  "answer_summary": "ArticlePreview.js -> agent.Articles.favorite -> POST <API_ROOT>/articles/:slug/favorite -> backend article.controller favorite route (favoriteArticle). articleList reducer merges favorited/favoritesCount from the response.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-react/src/components/ArticlePreview.js",
+   "rw-react/src/reducers/articleList.js",
+   "rw-express/src/app/routes/article/article.controller.ts",
+   "rw-express/src/app/routes/article/article.service.ts",
+   "rw-express/src/app/routes/routes.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-08",
+  "kind": "cross",
+  "difficulty": "hard",
+  "question": "If the backend changes the response shape of GET /api/user (for example renames `user` to `currentUser` or drops `image`), which frontend files, reducers and components are affected?",
+  "gold_facts": [
+   {
+    "fact": "Backend GET /user handler returns res.json({user}) from getCurrentUser (id,email,username,bio,image + token)",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:45-49"
+   },
+   {
+    "fact": "Frontend call is agent.Auth.current = requests.get('/user')",
+    "evidence": "rw-react/src/agent.js:30-31"
+   },
+   {
+    "fact": "Only invoked in App.js componentWillMount when a jwt exists in localStorage: onLoad(token ? agent.Auth.current() : null, token)",
+    "evidence": "rw-react/src/components/App.js:43-48"
+   },
+   {
+    "fact": "common reducer APP_LOAD reads action.payload.user into state.common.currentUser (so renaming `user` breaks it)",
+    "evidence": "rw-react/src/reducers/common.js:28-34"
+   },
+   {
+    "fact": "Note APP_LOAD takes token from localStorage via action.token, not from the response, so the refreshed token returned by backend is ignored",
+    "evidence": "rw-react/src/reducers/common.js:31"
+   },
+   {
+    "fact": "Consumers of currentUser fields: Header.js (username,image), Settings.js (image,username,bio,email), Profile.js (username), Article/index.js (username), CommentInput.js (image,username), Comment.js (username)",
+    "evidence": "rw-react/src/components/Header.js:58-61"
+   },
+   {
+    "fact": "Settings.js initializes form from currentUser.image/username/bio/email",
+    "evidence": "rw-react/src/components/Settings.js:44-47"
+   },
+   {
+    "fact": "Article/index.js canModify and Comment.js show compare currentUser.username",
+    "evidence": "rw-react/src/components/Article/index.js:39-40"
+   }
+  ],
+  "answer_summary": "agent.Auth.current in agent.js feeds APP_LOAD in reducers/common.js, populating currentUser used by Header, Settings, Profile, Article/index, CommentContainer/CommentInput/Comment. Changing the `user` key breaks common.js; changing fields breaks those components.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-react/src/components/App.js",
+   "rw-react/src/reducers/common.js",
+   "rw-react/src/components/Header.js",
+   "rw-react/src/components/Settings.js",
+   "rw-react/src/components/Profile.js",
+   "rw-react/src/components/Article/index.js",
+   "rw-react/src/components/Article/CommentInput.js",
+   "rw-react/src/components/Article/Comment.js",
+   "rw-express/src/app/routes/auth/auth.controller.ts",
+   "rw-express/src/app/routes/auth/auth.service.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-09",
+  "kind": "cross",
+  "difficulty": "medium",
+  "question": "How is the full request URL for a frontend API call built, and does it line up with how the backend mounts its routes? What prefix or host mismatch exists?",
+  "gold_facts": [
+   {
+    "fact": "Frontend hardcodes API_ROOT = 'https://conduit.productionready.io/api' (a remote host, not the local backend)",
+    "evidence": "rw-react/src/agent.js:6"
+   },
+   {
+    "fact": "Each request concatenates `${API_ROOT}${url}`, with agent paths like '/user' having no /api prefix",
+    "evidence": "rw-react/src/agent.js:19-26"
+   },
+   {
+    "fact": "Backend controllers declare paths without /api (e.g. '/users', '/articles')",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:14"
+   },
+   {
+    "fact": "Backend adds the prefix once via Router().use('/api', api) in routes.ts",
+    "evidence": "rw-express/src/app/routes/routes.ts:13"
+   },
+   {
+    "fact": "main.ts mounts routes at app root with app.use(routes), so effective paths are /api/...",
+    "evidence": "rw-express/src/main.ts:16"
+   },
+   {
+    "fact": "Backend listens on process.env.PORT || 3000, so using it locally requires changing API_ROOT (no env config in the client)",
+    "evidence": "rw-express/src/main.ts:53"
+   }
+  ],
+  "answer_summary": "Path prefix /api matches (client puts it in API_ROOT, server in routes.ts), but the client host is hardcoded to conduit.productionready.io, so it never reaches this backend (port 3000) unless API_ROOT is edited.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-express/src/app/routes/routes.ts",
+   "rw-express/src/main.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-10",
+  "kind": "cross",
+  "difficulty": "hard",
+  "question": "Trace how the auth token flows: where the frontend stores and attaches it, and how the backend extracts and verifies it. Are the header schemes compatible?",
+  "gold_facts": [
+   {
+    "fact": "Frontend sets header `authorization: Token ${token}` in tokenPlugin when a token is set",
+    "evidence": "rw-react/src/agent.js:12-16"
+   },
+   {
+    "fact": "agent.setToken updates the module-level token variable",
+    "evidence": "rw-react/src/agent.js:95"
+   },
+   {
+    "fact": "After LOGIN/REGISTER without error, localStorageMiddleware writes jwt to localStorage and calls agent.setToken; LOGOUT clears both",
+    "evidence": "rw-react/src/middleware.js:49-58"
+   },
+   {
+    "fact": "On app load App.js reads localStorage 'jwt' and calls agent.setToken",
+    "evidence": "rw-react/src/components/App.js:43-46"
+   },
+   {
+    "fact": "Backend getTokenFromHeaders accepts scheme 'Token' or 'Bearer' and returns the second part",
+    "evidence": "rw-express/src/app/routes/auth/auth.ts:4-12"
+   },
+   {
+    "fact": "auth.required uses express-jwt with HS256 and secret JWT_SECRET || 'superSecret'; auth.optional is the same with credentialsRequired:false",
+    "evidence": "rw-express/src/app/routes/auth/auth.ts:14-25"
+   },
+   {
+    "fact": "Tokens are signed with the same secret and expire in 60d",
+    "evidence": "rw-express/src/app/routes/auth/token.utils.ts:3-6"
+   },
+   {
+    "fact": "Missing/invalid credentials on required routes yield 401 {status:'error', message:'missing authorization credentials'} in the global error handler",
+    "evidence": "rw-express/src/main.ts:34-38"
+   }
+  ],
+  "answer_summary": "Client sends 'Authorization: Token <jwt>' (stored in localStorage 'jwt'); backend accepts Token or Bearer, verifies HS256 with JWT_SECRET (default superSecret); compatible.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-react/src/middleware.js",
+   "rw-react/src/components/App.js",
+   "rw-express/src/app/routes/auth/auth.ts",
+   "rw-express/src/app/routes/auth/token.utils.ts",
+   "rw-express/src/main.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-11",
+  "kind": "cross",
+  "difficulty": "hard",
+  "question": "Is there any frontend API call without a matching backend route, or any backend route the frontend never calls? Enumerate the method+path pairs.",
+  "gold_facts": [
+   {
+    "fact": "Backend defines 19 method+path routes: auth 4 (POST /users, POST /users/login, GET /user, PUT /user), profile 3, tags 1, articles 11",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:14"
+   },
+   {
+    "fact": "Frontend agent.js covers all of them: Auth (current, login, register, save), Tags.getAll, Articles (all/byAuthor/byTag/favoritedBy all GET /articles with query, del, favorite, feed, get, unfavorite, update, create), Comments (create, delete, forArticle), Profile (follow, get, unfollow)",
+    "evidence": "rw-react/src/agent.js:29-87"
+   },
+   {
+    "fact": "No mismatch: every client call has a backend route and every backend route is reachable through agent.js",
+    "evidence": "rw-react/src/agent.js:89-96"
+   },
+   {
+    "fact": "The four list helpers differ only in query: author, tag, favorited, plus limit/offset, all served by GET /articles",
+    "evidence": "rw-react/src/agent.js:44-58"
+   },
+   {
+    "fact": "Feed helper uses GET /articles/feed?limit=10&offset=0, served by the dedicated feed route",
+    "evidence": "rw-react/src/agent.js:59-60"
+   },
+   {
+    "fact": "The backend GET /articles handler reads query author, tag, favorited, offset, limit",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:27-64"
+   }
+  ],
+  "answer_summary": "All 19 backend routes have exactly one corresponding frontend call path in agent.js; there are no orphan client calls or unused backend routes.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-express/src/app/routes/auth/auth.controller.ts",
+   "rw-express/src/app/routes/profile/profile.controller.ts",
+   "rw-express/src/app/routes/tag/tag.controller.ts",
+   "rw-express/src/app/routes/article/article.controller.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": false
+ },
+ {
+  "id": "exr-12",
+  "kind": "cross",
+  "difficulty": "hard",
+  "question": "What happens end to end when a login fails: what does the backend send (status and body) and how does the frontend turn that into displayed errors?",
+  "gold_facts": [
+   {
+    "fact": "Frontend dispatches LOGIN with payload agent.Auth.login(email,password) -> POST /users/login with {user:{email,password}}",
+    "evidence": "rw-react/src/components/Login.js:20"
+   },
+   {
+    "fact": "Backend login throws HttpException 403 {errors:{'email or password':['is invalid']}} when no user or password mismatch",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:124-128"
+   },
+   {
+    "fact": "Blank email or password throws 422 {errors:{email:[\"can't be blank\"]}} instead",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:88-94"
+   },
+   {
+    "fact": "Global error handler sends res.status(err.errorCode).json(err.message), i.e. the body is {errors:...}",
+    "evidence": "rw-express/src/main.ts:40-42"
+   },
+   {
+    "fact": "promiseMiddleware's rejection handler sets action.error=true and action.payload=error.response.body",
+    "evidence": "rw-react/src/middleware.js:28-35"
+   },
+   {
+    "fact": "auth reducer on LOGIN/REGISTER sets errors = action.payload.errors when action.error",
+    "evidence": "rw-react/src/reducers/auth.js:12-18"
+   },
+   {
+    "fact": "common reducer sets token and currentUser to null on error and does not redirect",
+    "evidence": "rw-react/src/reducers/common.js:48-55"
+   }
+  ],
+  "answer_summary": "Backend returns 403 (or 422) with {errors:{...}}; middleware stores response body as payload; auth reducer exposes errors for display; common reducer leaves user logged out.",
+  "files_needed": [
+   "rw-react/src/components/Login.js",
+   "rw-react/src/middleware.js",
+   "rw-react/src/reducers/auth.js",
+   "rw-react/src/reducers/common.js",
+   "rw-express/src/app/routes/auth/auth.service.ts",
+   "rw-express/src/main.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-13",
+  "kind": "cross",
+  "difficulty": "hard",
+  "question": "When the frontend editor submits a new article, what is the request, which backend route handles it, what validation applies, and how does the frontend use the response to navigate?",
+  "gold_facts": [
+   {
+    "fact": "Editor.js builds {title,description,body,tagList}; with no articleSlug it calls agent.Articles.create(article)",
+    "evidence": "rw-react/src/components/Editor.js:57-67"
+   },
+   {
+    "fact": "agent.Articles.create posts to '/articles' with body {article}",
+    "evidence": "rw-react/src/agent.js:67-68"
+   },
+   {
+    "fact": "Backend POST /articles (auth.required) reads req.body.article and responds 201 {article}",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:71-74"
+   },
+   {
+    "fact": "createArticle throws 422 'can't be blank' for missing title, description, body (in that order)",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:166-176"
+   },
+   {
+    "fact": "Slug is slugify(title)-userId; an existing slug yields 422 title must be unique",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:178-191"
+   },
+   {
+    "fact": "Editor dispatches ARTICLE_SUBMITTED with the promise; common reducer sets redirectTo `/article/${action.payload.article.slug}`",
+    "evidence": "rw-react/src/reducers/common.js:39-41"
+   },
+   {
+    "fact": "Editor reducer records errors from action.payload.errors on failure",
+    "evidence": "rw-react/src/reducers/editor.js:25-30"
+   }
+  ],
+  "answer_summary": "Editor -> agent.Articles.create -> POST /api/articles {article}; backend validates and returns 201 {article} with slug; common reducer redirects to /article/<slug>.",
+  "files_needed": [
+   "rw-react/src/components/Editor.js",
+   "rw-react/src/agent.js",
+   "rw-react/src/reducers/common.js",
+   "rw-react/src/reducers/editor.js",
+   "rw-express/src/app/routes/article/article.controller.ts",
+   "rw-express/src/app/routes/article/article.service.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-14",
+  "kind": "cross",
+  "difficulty": "hard",
+  "question": "How do the frontend's article-list requests (home, tag, author, favorites, feed, pagination) map to backend query handling, and what response fields does the frontend read for paging?",
+  "gold_facts": [
+   {
+    "fact": "Home 'all' tab uses Articles.all(page) -> GET /articles?limit=10&offset=page*10",
+    "evidence": "rw-react/src/agent.js:44,47-48"
+   },
+   {
+    "fact": "byAuthor and favoritedBy use limit 5; byTag uses limit 10; feed is fixed to limit=10&offset=0",
+    "evidence": "rw-react/src/agent.js:49-60"
+   },
+   {
+    "fact": "Backend GET /articles passes req.query to getArticles; skip=Number(offset)||0, take=Number(limit)||10",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:82-83"
+   },
+   {
+    "fact": "Backend filters authors by demo=true OR the caller's own id, plus optional author, tag and favorited filters",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:13-64"
+   },
+   {
+    "fact": "Backend returns {articles, articlesCount}",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:107-110"
+   },
+   {
+    "fact": "Frontend reducers read articles and articlesCount from the payload (e.g. SET_PAGE, CHANGE_TAB)",
+    "evidence": "rw-react/src/reducers/articleList.js:32-38"
+   },
+   {
+    "fact": "ListPagination hides itself when articlesCount <= 10 and assumes 10 per page, even though profile lists request 5",
+    "evidence": "rw-react/src/components/ListPagination.js:11-18"
+   }
+  ],
+  "answer_summary": "All list helpers hit GET /api/articles with limit/offset and filter params (feed uses its own route); backend returns {articles, articlesCount} which reducers store. Pagination assumes page size 10, inconsistent with limit=5 on profile lists.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-react/src/reducers/articleList.js",
+   "rw-react/src/components/ListPagination.js",
+   "rw-express/src/app/routes/article/article.service.ts",
+   "rw-express/src/app/routes/article/article.controller.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": false
+ },
+ {
+  "id": "exr-15",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where in the backend is the '/api' prefix applied and in what order are the four feature controllers registered?",
+  "gold_facts": [
+   {
+    "fact": "routes.ts builds api = Router().use(tagsController).use(articlesController).use(profileController).use(authController)",
+    "evidence": "rw-express/src/app/routes/routes.ts:7-11"
+   },
+   {
+    "fact": "It exports Router().use('/api', api)",
+    "evidence": "rw-express/src/app/routes/routes.ts:13"
+   },
+   {
+    "fact": "main.ts mounts it with app.use(routes) after cors and body parsers",
+    "evidence": "rw-express/src/main.ts:13-16"
+   }
+  ],
+  "answer_summary": "routes/routes.ts applies /api and registers tag, article, profile, then auth controllers in that order; main.ts mounts it.",
+  "files_needed": [
+   "rw-express/src/app/routes/routes.ts",
+   "rw-express/src/main.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-16",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where are JWTs created and where are they verified in the backend, including the secret and lifetime?",
+  "gold_facts": [
+   {
+    "fact": "Creation: generateToken in token.utils.ts signs {user:{id}} with JWT_SECRET || 'superSecret', expiresIn '60d'",
+    "evidence": "rw-express/src/app/routes/auth/token.utils.ts:3-6"
+   },
+   {
+    "fact": "Verification: auth.required / auth.optional via express-jwt, HS256, same default secret",
+    "evidence": "rw-express/src/app/routes/auth/auth.ts:14-25"
+   },
+   {
+    "fact": "User id is later read as req.auth?.user?.id in controllers",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:47"
+   },
+   {
+    "fact": "generateToken is only called from auth.service.ts (createUser, login, getCurrentUser, updateUser)",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:80"
+   }
+  ],
+  "answer_summary": "Signing is in auth/token.utils.ts, verification in auth/auth.ts; both default the secret to 'superSecret'; tokens last 60 days.",
+  "files_needed": [
+   "rw-express/src/app/routes/auth/token.utils.ts",
+   "rw-express/src/app/routes/auth/auth.ts",
+   "rw-express/src/app/routes/auth/auth.service.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-17",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "In the frontend, which files participate in saving user settings, from the form submit to updating the displayed current user?",
+  "gold_facts": [
+   {
+    "fact": "Settings.js mapDispatchToProps.onSubmitForm dispatches SETTINGS_SAVED with payload agent.Auth.save(user)",
+    "evidence": "rw-react/src/components/Settings.js:134-135"
+   },
+   {
+    "fact": "agent.Auth.save does PUT /user with {user}",
+    "evidence": "rw-react/src/agent.js:36-37"
+   },
+   {
+    "fact": "promiseMiddleware resolves the promise and re-dispatches the action with the response body",
+    "evidence": "rw-react/src/middleware.js:17-27"
+   },
+   {
+    "fact": "common reducer on SETTINGS_SAVED sets redirectTo '/' and currentUser = payload.user (null on error)",
+    "evidence": "rw-react/src/reducers/common.js:42-47"
+   },
+   {
+    "fact": "settings reducer on SETTINGS_SAVED sets errors from payload on error and inProgress false",
+    "evidence": "rw-react/src/reducers/settings.js:9-14"
+   }
+  ],
+  "answer_summary": "Settings.js -> agent.Auth.save (PUT /user) -> middleware.js -> reducers/common.js (currentUser, redirect) and reducers/settings.js (errors).",
+  "files_needed": [
+   "rw-react/src/components/Settings.js",
+   "rw-react/src/agent.js",
+   "rw-react/src/middleware.js",
+   "rw-react/src/reducers/common.js",
+   "rw-react/src/reducers/settings.js"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-18",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where does the backend test suite set up its database mock, and which backend service modules have test files?",
+  "gold_facts": [
+   {
+    "fact": "prisma-mock.ts jest.mocks '../prisma/prisma-client' with mockDeep<PrismaClient>() and resets before each test",
+    "evidence": "rw-express/src/tests/prisma-mock.ts:6-15"
+   },
+   {
+    "fact": "Service tests exist for article, auth, profile and tag under src/tests/services",
+    "evidence": "rw-express/src/tests/services/article.service.test.ts:1"
+   },
+   {
+    "fact": "A utils test covers profile.utils",
+    "evidence": "rw-express/src/tests/utils/profile.utils.test.ts:1"
+   },
+   {
+    "fact": "tag.service.test.ts contains a TODO that groupBy mocking does not work",
+    "evidence": "rw-express/src/tests/services/tag.service.test.ts:3"
+   }
+  ],
+  "answer_summary": "src/tests/prisma-mock.ts is the shared prisma mock; tests exist for article, auth, profile, tag services and profile.utils.",
+  "files_needed": [
+   "rw-express/src/tests/prisma-mock.ts",
+   "rw-express/src/tests/services/article.service.test.ts",
+   "rw-express/src/tests/services/tag.service.test.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-19",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the frontend promiseMiddleware do with a dispatched action whose payload is a promise, including what happens if the user navigates to another view before it resolves?",
+  "gold_facts": [
+   {
+    "fact": "If payload is thenable, it dispatches ASYNC_START with subtype=action.type and records viewChangeCounter",
+    "evidence": "rw-react/src/middleware.js:11-14"
+   },
+   {
+    "fact": "On resolve, if skipTracking is false and viewChangeCounter changed, the result is dropped silently",
+    "evidence": "rw-react/src/middleware.js:19-22"
+   },
+   {
+    "fact": "Otherwise it replaces action.payload with the resolved value, dispatches ASYNC_END then the action",
+    "evidence": "rw-react/src/middleware.js:24-26"
+   },
+   {
+    "fact": "On reject it sets action.error=true, payload=error.response.body, dispatches ASYNC_END only if !action.skipTracking, then dispatches the action",
+    "evidence": "rw-react/src/middleware.js:28-39"
+   },
+   {
+    "fact": "The original dispatch returns without calling next (action is re-dispatched later); non-promise actions go straight to next(action)",
+    "evidence": "rw-react/src/middleware.js:43-46"
+   },
+   {
+    "fact": "viewChangeCounter increments on any *_PAGE_UNLOADED action in common reducer",
+    "evidence": "rw-react/src/reducers/common.js:58-66"
+   }
+  ],
+  "answer_summary": "The middleware defers promise actions, dispatching ASYNC_START then, on completion, either drops stale results (view changed) or dispatches ASYNC_END and the action with resolved payload or error body.",
+  "files_needed": [
+   "rw-react/src/middleware.js",
+   "rw-react/src/reducers/common.js"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-20",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does the backend getCommentsByArticle decide which comments to return, what does it return for an unknown article slug, and how does that surface through the route?",
+  "gold_facts": [
+   {
+    "fact": "Comment filter is OR of author.demo=true and, if a caller id exists, author.id=caller",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:416-433"
+   },
+   {
+    "fact": "Looks up the article by slug and includes the filtered comments",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:433-446"
+   },
+   {
+    "fact": "Result is comments?.comments.map(...), so an unknown slug yields undefined (no 404)",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:460-469"
+   },
+   {
+    "fact": "Each author is reduced to {username,bio,image,following} where following is whether caller id is in followedBy",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:461-467"
+   },
+   {
+    "fact": "Controller responds res.json({comments}); with undefined this serializes to {} with HTTP 200",
+    "evidence": "rw-express/src/app/routes/article/article.controller.ts:154-155"
+   }
+  ],
+  "answer_summary": "Visible comments are those by demo users or the caller; unknown slug returns undefined, so the endpoint answers 200 with {} rather than 404.",
+  "files_needed": [
+   "rw-express/src/app/routes/article/article.service.ts",
+   "rw-express/src/app/routes/article/article.controller.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": false
+ },
+ {
+  "id": "exr-21",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How do favoriteArticle/unfavoriteArticle build their response compared with the article mapper used by other article endpoints?",
+  "gold_facts": [
+   {
+    "fact": "Both update the article connecting/disconnecting the caller in favoritedBy and include tagList, author(followedBy), favoritedBy and _count",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:562-596"
+   },
+   {
+    "fact": "They do not use articleMapper; they spread the raw prisma article (minus _count) and override author via profileMapper(article.author,id)",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:597-600"
+   },
+   {
+    "fact": "tagList mapped to names; favorited = favoritedBy.some(id match); favoritesCount from _count.favoritedBy",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:601-603"
+   },
+   {
+    "fact": "articleMapper instead picks explicit fields and uses favoritesCount = favoritedBy.length and authorMapper",
+    "evidence": "rw-express/src/app/routes/article/article.mapper.ts:3-14"
+   },
+   {
+    "fact": "Consequence: favorite responses contain raw extra fields (id, authorId, favoritedBy array) not in the mapped shape",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:597-604"
+   }
+  ],
+  "answer_summary": "favorite/unfavorite hand-roll a response that spreads the raw prisma record (leaking extra fields) instead of using articleMapper, but keep the same favorited/favoritesCount semantics.",
+  "files_needed": [
+   "rw-express/src/app/routes/article/article.service.ts",
+   "rw-express/src/app/routes/article/article.mapper.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-22",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If the signature or return shape of profileMapper in backend profile.utils.ts changes, list every file and call site (callers, importers, tests) affected.",
+  "gold_facts": [
+   {
+    "fact": "Definition and default export in profile.utils.ts",
+    "evidence": "rw-express/src/app/routes/profile/profile.utils.ts:4"
+   },
+   {
+    "fact": "profile.service.ts imports it and calls it in getProfile, followUser, unfollowUser",
+    "evidence": "rw-express/src/app/routes/profile/profile.service.ts:19"
+   },
+   {
+    "fact": "profile.service.ts other call sites",
+    "evidence": "rw-express/src/app/routes/profile/profile.service.ts:39,59"
+   },
+   {
+    "fact": "article.service.ts imports it and calls it in favoriteArticle and unfavoriteArticle",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:599"
+   },
+   {
+    "fact": "article.service.ts second call site",
+    "evidence": "rw-express/src/app/routes/article/article.service.ts:645"
+   },
+   {
+    "fact": "tests/utils/profile.utils.test.ts imports and calls it three times",
+    "evidence": "rw-express/src/tests/utils/profile.utils.test.ts:24,50,76"
+   },
+   {
+    "fact": "No other file imports profile.utils (authorMapper is a separate, similar function used by articleMapper)",
+    "evidence": "rw-express/src/app/routes/article/author.mapper.ts:3"
+   },
+   {
+    "fact": "Indirectly affected routes: GET/POST/DELETE /profiles/:username(/follow) and POST/DELETE /articles/:slug/favorite",
+    "evidence": "rw-express/src/app/routes/profile/profile.controller.ts:19"
+   }
+  ],
+  "answer_summary": "Direct importers: profile.service.ts (3 calls), article.service.ts (2 calls), tests/utils/profile.utils.test.ts (3 calls). Indirectly the profile endpoints and favorite/unfavorite endpoints plus their service tests.",
+  "files_needed": [
+   "rw-express/src/app/routes/profile/profile.utils.ts",
+   "rw-express/src/app/routes/profile/profile.service.ts",
+   "rw-express/src/app/routes/article/article.service.ts",
+   "rw-express/src/tests/utils/profile.utils.test.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-23",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "If agent.js in the frontend changes its default export shape (e.g. renames Articles to Posts), which files must be updated? List every importer and the agent members each uses.",
+  "gold_facts": [
+   {
+    "fact": "17 files import agent: middleware.js, App.js, Profile.js, ProfileFavorites.js, Register.js, Login.js, ArticlePreview.js, Settings.js, Editor.js, ListPagination.js, Home/index.js, Home/MainView.js, Home/Tags.js, Article/ArticleActions.js, Article/index.js, Article/CommentInput.js, Article/DeleteButton.js",
+    "evidence": "rw-react/src/middleware.js:1"
+   },
+   {
+    "fact": "Articles used by: ArticlePreview (favorite, unfavorite), Editor (update, create, get), Home/index (feed, all), MainView (feed, all), ListPagination (all), Tags (byTag), ArticleActions (del), Article/index (get), Profile (byAuthor), ProfileFavorites (favoritedBy)",
+    "evidence": "rw-react/src/components/Editor.js:66-67"
+   },
+   {
+    "fact": "Auth used by: App (current), Login (login), Register (register), Settings (save)",
+    "evidence": "rw-react/src/components/App.js:48"
+   },
+   {
+    "fact": "Profile used by Profile.js (follow, unfollow, get) and ProfileFavorites (get)",
+    "evidence": "rw-react/src/components/Profile.js:67,72,80"
+   },
+   {
+    "fact": "Comments used by Article/index (forArticle), CommentInput (create), DeleteButton (delete)",
+    "evidence": "rw-react/src/components/Article/DeleteButton.js:13"
+   },
+   {
+    "fact": "Tags.getAll used in Home/index; setToken used by App.js and middleware.js",
+    "evidence": "rw-react/src/components/Home/index.js:37"
+   },
+   {
+    "fact": "No frontend test files exist, so no tests import agent",
+    "evidence": "rw-react/src/agent.js:1"
+   }
+  ],
+  "answer_summary": "17 importer files; Articles is the most widely used namespace. No tests in rw-react.",
+  "files_needed": [
+   "rw-react/src/agent.js",
+   "rw-react/src/middleware.js",
+   "rw-react/src/components/App.js",
+   "rw-react/src/components/Profile.js",
+   "rw-react/src/components/ProfileFavorites.js",
+   "rw-react/src/components/Register.js",
+   "rw-react/src/components/Login.js",
+   "rw-react/src/components/ArticlePreview.js",
+   "rw-react/src/components/Settings.js",
+   "rw-react/src/components/Editor.js",
+   "rw-react/src/components/ListPagination.js",
+   "rw-react/src/components/Home/index.js",
+   "rw-react/src/components/Home/MainView.js",
+   "rw-react/src/components/Home/Tags.js",
+   "rw-react/src/components/Article/ArticleActions.js",
+   "rw-react/src/components/Article/index.js",
+   "rw-react/src/components/Article/CommentInput.js",
+   "rw-react/src/components/Article/DeleteButton.js"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ },
+ {
+  "id": "exr-24",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If backend token.utils.ts generateToken changes (e.g. payload shape or expiry), which code and endpoints are affected, and which tests exercise them?",
+  "gold_facts": [
+   {
+    "fact": "generateToken defined with default export in token.utils.ts",
+    "evidence": "rw-express/src/app/routes/auth/token.utils.ts:3-8"
+   },
+   {
+    "fact": "Only importer is auth.service.ts",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:6"
+   },
+   {
+    "fact": "Called in createUser, login, getCurrentUser, updateUser",
+    "evidence": "rw-express/src/app/routes/auth/auth.service.ts:80,119,147,181"
+   },
+   {
+    "fact": "Endpoints affected: POST /api/users, POST /api/users/login, GET /api/user, PUT /api/user",
+    "evidence": "rw-express/src/app/routes/auth/auth.controller.ts:14,30,45,61"
+   },
+   {
+    "fact": "Verification side auth.ts reads user.id from the token payload, so payload shape changes also affect every auth.required/optional route",
+    "evidence": "rw-express/src/app/routes/auth/auth.ts:14-25"
+   },
+   {
+    "fact": "seed.ts imports createUser and so is indirectly affected",
+    "evidence": "rw-express/src/prisma/seed.ts:11"
+   },
+   {
+    "fact": "auth.service.test.ts imports createUser, login, getCurrentUser, updateUser",
+    "evidence": "rw-express/src/tests/services/auth.service.test.ts:2"
+   }
+  ],
+  "answer_summary": "Only auth.service.ts imports generateToken (4 call sites) affecting four auth endpoints, seed.ts indirectly, and the auth service tests; payload changes also impact JWT verification in auth.ts.",
+  "files_needed": [
+   "rw-express/src/app/routes/auth/token.utils.ts",
+   "rw-express/src/app/routes/auth/auth.service.ts",
+   "rw-express/src/app/routes/auth/auth.ts",
+   "rw-express/src/prisma/seed.ts",
+   "rw-express/src/tests/services/auth.service.test.ts"
+  ],
+  "repo": "rw-combined",
+  "verified": true
+ }
+]

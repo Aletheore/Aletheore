@@ -37,6 +37,16 @@ def test_file_is_private_and_a_damaged_file_is_just_forgotten(tmp_path):
     assert ResumeStore(p).last_room() == ""
 
 
+def test_read_seq_and_pins_reject_boolean_values(tmp_path):
+    p = tmp_path / "resume.json"
+    p.write_text('{"rooms": {"r1": {"read_seq": true, "pins": [true, false, 3, "x"]}}}')
+    store = ResumeStore(p)
+    assert type(store.read_seq("r1")) is int and store.read_seq("r1") == 0  # False == 0, so check the type too
+    assert store.pins("r1") == [3]
+    p.write_text('{"rooms": {"r1": {"read_seq": false}}}')
+    assert type(ResumeStore(p).read_seq("r1")) is int
+
+
 def test_unread_shows_in_the_room_list():
     s = [RoomSummary("r1", "Cache", "interactive", "live", [], 0, ""), RoomSummary("r2", "Billing", "interactive", "live", [], 0, "", unread=3)]
     text = tui_rooms.room_list_text(s, "r1").plain
@@ -87,3 +97,14 @@ def test_reopening_restores_the_draft_and_marks_what_is_new_since_you_left(tmp_p
             assert "new" in str(app.query_one("#rooms").render())  # r2 has something unread
 
     asyncio.run(second())
+
+
+def test_resume_store_handles_non_dict_rooms_field(tmp_path):
+    path = tmp_path / "resume.json"
+    for payload in ('{"rooms": null}', '{"rooms": []}', '{"rooms": "bad"}'):
+        path.write_text(payload, encoding="utf-8")
+        store = ResumeStore(path)
+        assert store.read_seq("r1") == 0
+        assert store.draft("r1") == ""
+        store.set_read("r1", 5)
+        assert store.read_seq("r1") == 5

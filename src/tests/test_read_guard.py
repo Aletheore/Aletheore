@@ -257,3 +257,20 @@ def test_meter_record_failure_never_breaks_or_changes_the_hook_decision(tmp_path
     assert read_guard.main_pre(stdin=io.StringIO(json.dumps(payload)), stdout=out,
                                environ={"ALETHEORE_READ_GUARD": "1"}) == 0
     assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_relative_file_path_resolves_against_payload_cwd_not_process_cwd(tmp_path: Path, monkeypatch):
+    (tmp_path / "repo").mkdir()
+    repo = _scanned_repo(tmp_path / "repo")
+    other_dir = tmp_path / "elsewhere"
+    other_dir.mkdir()
+    target = repo / "a.py"
+    target.write_text("x = 1\n")
+
+    monkeypatch.chdir(other_dir)
+    rel_payload = {"session_id": "s1", "cwd": str(repo), "tool_input": {"file_path": "a.py"}}
+    abs_payload = {"session_id": "s1", "cwd": str(repo), "tool_input": {"file_path": str(target)}}
+
+    read_guard.record_read(rel_payload)
+    assert read_guard.pre_read_decision(rel_payload) is not None
+    assert read_guard.pre_read_decision(abs_payload) is not None

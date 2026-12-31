@@ -1,6 +1,5 @@
 // Checks the site against the handoff. Run: node check.mjs   (exits 1 if anything fails)
 import { existsSync, readFileSync } from "node:fs";
-import { parseStatus } from "./api/slots.js";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const failures = [];
@@ -27,15 +26,10 @@ check("links back to aletheore.com with a plain followed link", /<a [^>]*href="h
 check("does not claim the server cannot see who wrote what", !/who wrote what/i.test(html));
 check("says the server can see who posted", /who posted each one/.test(html));
 
-// the capacity statement the handoff requires (section 1b)
-check("states the pool (150 live rooms)", /150 live rooms at a time/.test(html));
-check("states the 5 GB a day public cap", /5 GB of files a day/.test(html));
-check("says local rooms are always available with no limit", /always available, with no registry and no limit/.test(html));
-
-// the counter is live, never a made-up number
-check("the counter is read from /api/slots", /fetch\("\/api\/slots"/.test(html));
-check("the counter starts empty, not at a made-up value", /id="cnt">…</.test(html));
-check("a failed read says so", /could not be read just now/.test(html));
+// Council needs no server of ours: the page must not offer a tunnel, read a counter or link to the old registry
+check("offers no free tunnel and calls no server of ours", !/registry\.aletheorecouncil|slot-\d|\/api\/|150 live rooms|free slots/i.test(html) && !/fetch\(/.test(html));
+check("says the free tunnels have ended", /The free tunnels have ended/.test(html));
+check("says how to reach a room from elsewhere", /COUNCIL_PUBLIC_ADDRESS/.test(html) && /council serve --local/.test(html));
 
 // scene 08 names only agents with recorded runs, and only the six real tools, and no link
 const scene = html.slice(html.indexOf('id="L-agent"'), html.indexOf('id="tagline"'));
@@ -80,18 +74,12 @@ for (const name of ["privacy", "terms"]) {
   check(`the page links /${name}`, html.includes(`href="/${name}"`));
 }
 const privacyPage = readFileSync(new URL("./privacy.html", import.meta.url), "utf8");
-check("privacy says what the registry stores and that it keeps no access log", /device&#x27;s id|device's id/.test(privacyPage) && /does not keep an access log/.test(privacyPage));
-check("privacy says there is no automatic deletion of device ids yet", /no automatic deletion yet/.test(privacyPage));
+check("privacy says what the former registry stored and how to have it removed", /Until December 2026/.test(privacyPage) && /two public keys/.test(privacyPage) && /have a device removed/.test(privacyPage));
 check("privacy discloses the third party fonts and animation library", /Google Fonts/.test(privacyPage) && /cdnjs/.test(privacyPage));
 check("privacy points at the Aletheore policy for the package's crash reporting", /aletheore\.com\/privacy/.test(privacyPage));
-check("privacy says how to delete data and that backups may keep it", /Deleting your data/.test(privacyPage) && /Backups of the registry may keep/.test(privacyPage));
 check("privacy and terms point at the Aletheore policies and security page", /aletheore\.com\/terms/.test(readFileSync(new URL("./terms.html", import.meta.url), "utf8")) && /aletheore\.com\/security/.test(readFileSync(new URL("./terms.html", import.meta.url), "utf8")));
 check("terms say Council has not had an independent security review", /not had an independent security review/.test(readFileSync(new URL("./terms.html", import.meta.url), "utf8")));
 check("the home page says it has not had an independent security review", /not had an independent security review/.test(html));
-
-// the API route
-check("the route accepts the registry's real shape", JSON.stringify(parseStatus({ in_use: 1, total: 150, queued: 0 })) === '{"in_use":1,"total":150}');
-check("the route refuses nonsense", [null, "x", {}, { in_use: -1, total: 150 }, { in_use: 151, total: 150 }, { in_use: 1.5, total: 150 }, { in_use: 1, total: 0 }, { in_use: "1", total: 150 }].every((v) => parseStatus(v) === null));
 
 console.log(failures.length ? `\n${failures.length} check(s) failed` : "\nall checks passed");
 process.exit(failures.length ? 1 : 0);

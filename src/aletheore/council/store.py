@@ -39,8 +39,11 @@ def read_all(store: "RoomStore", room_id: str, after_seq: int = 0) -> list[Event
         page = store.read_after(room_id, after_seq, limit=500)
         if not page:
             return out
-        out.extend(page)
-        after_seq = page[-1].seq
+        last_seq = page[-1].seq
+        if last_seq <= after_seq:
+            return out
+        out.extend(e for e in page if e.seq > after_seq)
+        after_seq = last_seq
 
 
 class RoomStore(Protocol):
