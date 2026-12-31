@@ -35,10 +35,17 @@ class _Syntax(NamedTuple):
 def _index_functions(evidence: dict) -> dict[tuple[str, str], str | None]:
     """(file_path, function_name) -> params string, across the whole repo."""
     index: dict[tuple[str, str], str | None] = {}
-    for module in evidence.get("repository", {}).get("modules", []):
+    repository = evidence.get("repository") if isinstance(evidence, dict) else None
+    modules = repository.get("modules") if isinstance(repository, dict) else None
+    for module in modules if isinstance(modules, list) else ():
+        if not isinstance(module, dict):
+            continue
         path = module.get("path")
-        for fn in module.get("symbols", {}).get("functions", []):
-            index[(path, fn["name"])] = fn.get("params")
+        symbols = module.get("symbols")
+        functions = symbols.get("functions") if isinstance(symbols, dict) else None
+        for fn in functions if isinstance(functions, list) else ():
+            if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+                index[(path, fn["name"])] = fn.get("params")
     return index
 
 
