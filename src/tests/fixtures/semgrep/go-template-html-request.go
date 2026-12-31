@@ -292,3 +292,71 @@ func moreRequestSources(w http.ResponseWriter, r *http.Request) {
 	// ok: go-template-html-request
 	_ = template.HTML(html.EscapeString(r.URL.Path))
 }
+
+// template.URL skips the scheme filter, so request data can send a
+// `javascript:` URL to an href. Escaping does not remove the scheme.
+func urlConversions(w http.ResponseWriter, r *http.Request) {
+	// ruleid: go-template-html-request
+	_ = template.URL(r.FormValue("next"))
+	next := r.URL.Query().Get("next")
+	// ruleid: go-template-html-request
+	_ = template.URL(next)
+	// ruleid: go-template-html-request
+	_ = template.URL(html.EscapeString(r.FormValue("next")))
+	// ruleid: go-template-html-request
+	_ = template.URL(url.PathEscape(r.FormValue("next")))
+	// ruleid: go-template-html-request
+	_ = template.URL(template.JSEscapeString(r.FormValue("next")))
+	// ruleid: go-template-html-request
+	_ = template.URL(r.PathValue("to") + "/home")
+	// ruleid: go-template-html-request
+	_ = template.URL(fmt.Sprintf("%s/home", r.FormValue("to")))
+	// ruleid: go-template-html-request
+	_ = template.URL(strings.TrimSpace(next))
+	// A prefix put into a variable first is not followed.
+	built := "/search?q=" + next
+	// ruleid: go-template-html-request
+	_ = template.URL(built)
+	// A literal that is not a URL start does not fix the scheme.
+	// ruleid: go-template-html-request
+	_ = template.URL("" + next)
+	// ruleid: go-template-html-request
+	_ = template.URL("javascript" + next)
+	// ruleid: go-template-html-request
+	_ = template.URL("//" + next)
+	// ruleid: go-template-html-request
+	page.Execute(w, map[string]any{"Next": template.URL(r.FormValue("next"))})
+}
+
+func urlSafe(w http.ResponseWriter, r *http.Request) {
+	next := r.FormValue("next")
+	// ok: go-template-html-request
+	_ = template.URL("/home")
+	// ok: go-template-html-request
+	_ = template.URL("https://example.com/")
+	// ok: go-template-html-request
+	_ = template.URL(url.QueryEscape(next))
+	// The scheme is fixed by the literal in front.
+	// ok: go-template-html-request
+	_ = template.URL("/search?q=" + next)
+	// ok: go-template-html-request
+	_ = template.URL("/search?q=" + url.QueryEscape(next) + "&page=2")
+	// ok: go-template-html-request
+	_ = template.URL("/users/" + r.PathValue("id") + "/profile")
+	// ok: go-template-html-request
+	_ = template.URL("?page=" + next)
+	// ok: go-template-html-request
+	_ = template.URL("#" + next)
+	// ok: go-template-html-request
+	_ = template.URL("https://example.com/search?q=" + next)
+	// ok: go-template-html-request
+	_ = template.URL(fmt.Sprintf("/search?q=%s", next))
+	// ok: go-template-html-request
+	_ = template.URL(fmt.Sprintf("https://example.com/u/%s", r.PathValue("id")))
+	count, _ := strconv.Atoi(r.FormValue("page"))
+	// ok: go-template-html-request
+	_ = template.URL(fmt.Sprintf("%d", count))
+	host, _ := os.Hostname()
+	// ok: go-template-html-request
+	_ = template.URL(host)
+}

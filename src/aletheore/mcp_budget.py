@@ -169,22 +169,22 @@ def _overview(
     facets = {p: _facets(ordered[p]) for p in shown if shown[p] < len(ordered[p])}
 
     def build() -> Any:
-        replacements = {p: [_trim(i) for i in ordered[p][: shown[p]]] for p in shown if shown[p] < len(ordered[p])}
-        truncated = {
-            # Real audit finding (Flash Review, Possible Bug): facets was
-            # only computed for the paths phase 1 had already decided to
-            # trim, but phase 2's tightening loop below can shrink further
-            # paths phase 1 never touched - facets[p] crashed with KeyError
-            # for one of those. .get(p, {}) degrades to "no breakdown shown"
-            # for a path only trimmed in phase 2, instead of crashing the
-            # whole budgeted result.
-            p: {"total": len(ordered[p]), "shown": shown[p], "next_offset": shown[p], "facets": facets.get(p, {})}
-            for p in replacements
-        }
-        if not truncated:
+        replacements = {}
+        truncated = {}
+        for p, items in ordered.items():
+            kept = shown[p]
+            trimmed_items = [_trim(i) for i in items[:kept]]
+            if kept < len(items):
+                replacements[p] = trimmed_items
+                truncated[p] = {"total": len(items), "shown": kept, "next_offset": kept, "facets": facets.get(p, {})}
+            elif trimmed_items != items:
+                replacements[p] = trimmed_items
+        if not replacements:
             return data
-        marker = {"truncated": truncated, "how_to_get_more": how_to_get_more or HOW_TO_GET_MORE}
         body = _rebuild(data, "", replacements)
+        if not truncated:
+            return body
+        marker = {"truncated": truncated, "how_to_get_more": how_to_get_more or HOW_TO_GET_MORE}
         if isinstance(body, list):
             return {"items": body, "_budget": marker}
         return {**body, "_budget": marker}

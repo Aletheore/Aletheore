@@ -155,6 +155,24 @@ def cat_file_batch(
     return found
 
 
+def object_sizes(repo: Path, objects: list[str], *, timeout: float = 10.0) -> dict[str, int] | None:
+    """Sizes in bytes of the blobs among `objects`, without reading them; None when git failed or timed out."""
+    wanted = [name for name in dict.fromkeys(objects) if "\n" not in name and "\r" not in name]
+    if not wanted:
+        return {}
+    payload = b"".join(name.encode("utf-8", "surrogateescape") + b"\n" for name in wanted)
+    result = run_git(repo, "cat-file", "--batch-check=%(objecttype) %(objectsize)", input=payload, timeout=timeout)
+    lines = result.stdout.split(b"\n")[:-1]
+    if result.returncode != 0 or len(lines) != len(wanted):
+        return None
+    sizes = {}
+    for name, line in zip(wanted, lines, strict=True):  # answers come back in the order asked
+        kind, _, size = line.partition(b" ")
+        if kind == b"blob" and size.isdigit():
+            sizes[name] = int(size)
+    return sizes
+
+
 def run_git_pair(
     repo: Path, first: tuple[str, ...], second: tuple[str, ...], *, env: dict[str, str] | None = None,
     timeout: float = 10.0, runner=None,

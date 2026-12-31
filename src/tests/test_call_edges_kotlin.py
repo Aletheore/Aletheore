@@ -198,3 +198,53 @@ def test_a_primary_constructor_on_its_own_line_is_named_at_that_line(tmp_path):
         "p/Use.kt": "package p\n\nfun use() {\n  Name(\"a\")\n}\n",
     })
     assert [(e.callee, e.callee_line) for e in g.edges if e.caller == "use"] == [("Name.<init>", 4)]
+
+
+_GO = "class T {\n  fun go() {}\n}\n"
+
+
+def _go_lines(tmp_path, body: str) -> list[int]:
+    g = _graph(tmp_path, {"A.kt": _GO + body})
+    return sorted(e.line for e in g.edges if e.callee.endswith(".go"))
+
+
+def test_a_class_type_parameter_with_a_bound_types_its_receiver(tmp_path):
+    body = "class H<V : T>(val v: V) {\n  fun f() {\n    v.go()\n  }\n}\n"
+    assert _go_lines(tmp_path, body) == [6]
+
+
+def test_a_class_type_parameter_without_a_bound_is_not_a_class_of_the_same_name(tmp_path):
+    body = "class H<T>(val v: T) {\n  fun f() {\n    v.go()\n  }\n}\n"
+    assert _go_lines(tmp_path, body) == []
+
+
+def test_a_lazy_property_takes_the_type_its_lambda_returns(tmp_path):
+    body = ("fun make(): T = T()\n"
+            "class H {\n  val a by lazy { T() }\n  val b by lazy<T> { TODO() }\n  val c by lazy {\n    println()\n    make()\n  }\n"
+            "  fun f() {\n    a.go()\n    b.go()\n    c.go()\n  }\n}\n")
+    assert _go_lines(tmp_path, body) == [13, 14, 15]
+
+
+def test_a_repository_function_named_lazy_does_not_type_the_property(tmp_path):
+    body = "class U\nfun lazy(f: () -> T): Lazy<U> = TODO()\nclass H {\n  val a by lazy { T() }\n  fun f() {\n    a.go()\n  }\n}\n"
+    assert _go_lines(tmp_path, body) == []
+
+
+def test_members_of_a_delegated_interface_are_found_on_the_delegating_class(tmp_path):
+    src = ("interface I {\n  fun go()\n}\nclass D(r: I) : I by r\nfun f(d: D) {\n  d.go()\n}\n")
+    g = _graph(tmp_path, {"A.kt": src})
+    assert [(e.line, e.callee) for e in g.edges if e.line == 6] == [(6, "I.go")]
+
+
+_BOX = "class Box<A, B>(val first: A, val second: B) {\n  val kept: B = second\n  fun get(): B = second\n}\n"
+
+
+def test_a_member_of_a_generic_class_takes_the_declared_type_argument(tmp_path):
+    body = (_BOX + "class H(val h: Box<Int, T>) {\n  fun f(p: Box<Int, T>) {\n    val l: Box<Int, T> = p\n"
+            "    p.second.go()\n    l.kept.go()\n    h.get().go()\n    p.first.go()\n  }\n}\n")
+    assert _go_lines(tmp_path, body) == [11, 12, 13]
+
+
+def test_a_shadowing_local_drops_the_outer_type_argument(tmp_path):
+    body = _BOX + "fun make(): Box<Int, Int> = TODO()\nfun f(p: Box<Int, T>) {\n  run {\n    val p = make()\n    p.second.go()\n  }\n}\n"
+    assert _go_lines(tmp_path, body) == []

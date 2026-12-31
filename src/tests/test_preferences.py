@@ -158,3 +158,13 @@ def test_has_shown_crash_reporting_notice_defaults_to_false_when_preferences_pat
 
 def test_mark_crash_reporting_notice_shown_does_not_crash_when_preferences_path_is_none():
     mark_crash_reporting_notice_shown(None)  # must not raise
+
+
+def test_has_shown_crash_reporting_notice_ignores_non_boolean_values(tmp_path):
+    prefs_path = tmp_path / "prefs.json"
+    prefs_path.write_text('{"crash_reporting_notice_shown": "false"}', encoding="utf-8")
+    assert has_shown_crash_reporting_notice(prefs_path) is False
+    prefs_path.write_text('{"crash_reporting_notice_shown": 1}', encoding="utf-8")
+    assert has_shown_crash_reporting_notice(prefs_path) is False
+    prefs_path.write_text('{"crash_reporting_notice_shown": true}', encoding="utf-8")
+    assert has_shown_crash_reporting_notice(prefs_path) is True

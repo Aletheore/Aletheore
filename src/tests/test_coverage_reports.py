@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from aletheore import coverage_reports
 from aletheore.coverage_reports import (
     coverage_report_to_evidence,
     CoverageReportError,
@@ -75,17 +76,23 @@ def test_normalize_source_path_retains_unmatched_absolute_paths_without_escape(t
 
 def test_conventional_report_discovery_uses_documented_priority(tmp_path):
     repo = tmp_path / "repo"
-    (repo / "coverage").mkdir(parents=True)
-    (repo / "lcov.info").write_text("", encoding="utf-8")
-    (repo / "coverage" / "lcov.info").write_text("", encoding="utf-8")
-    (repo / "coverage.xml").write_text("", encoding="utf-8")
+    for name, content in [
+        ("coverage/coverage.xml", "<unrelated/>"),
+        ("coverage.xml", "<coverage><project/></coverage>"),
+        ("lcov.info", ""),
+        ("coverage/lcov.info", ""),
+    ]:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
 
     reports = discover_coverage_reports(repo)
 
     assert [(path.relative_to(repo).as_posix(), kind) for path, kind in reports] == [
         ("coverage/lcov.info", "lcov"),
         ("lcov.info", "lcov"),
-        ("coverage.xml", "cobertura"),
+        ("coverage.xml", "clover"),
+        ("coverage/coverage.xml", "cobertura"),
     ]
 
 
@@ -94,12 +101,105 @@ def test_conventional_report_discovery_uses_documented_priority(tmp_path):
     [
         ("lcov.info", "lcov"),
         ("lcov.lcov", "lcov"),
-        ("coverage.xml", "cobertura"),
         ("coverage.json", "coverage.py-json"),
     ],
 )
 def test_infer_coverage_format(name, expected):
     assert infer_coverage_format(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("xml", "expected"),
+    [
+        (
+            '<?xml version="1.0"?><!-- coverage report -->'
+            '<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report/>',
+            "jacoco",
+        ),
+        ('<c:coverage xmlns:c="urn:coverage"><c:project/></c:coverage>', "clover"),
+        ("<coverage><sources/><project/></coverage>", "cobertura"),
+        ("<coverage/>", "cobertura"),
+    ],
+)
+def test_infer_xml_coverage_format(tmp_path, xml, expected):
+    path = tmp_path / "coverage.xml"
+    path.write_text(xml, encoding="utf-8")
+    assert infer_coverage_format(path) == expected
+
+
+def test_infer_xml_coverage_format_rejects_unknown_root(tmp_path):
+    path = tmp_path / "coverage.xml"
+    path.write_text('<testsuites xmlns="urn:junit"/>', encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="'testsuites'.*Cobertura, Clover, or JaCoCo") as error:
+        infer_coverage_format(path)
+    assert str(path) in str(error.value)
+
+
+@pytest.mark.parametrize("xml", [None, "", "<coverage"])
+def test_infer_xml_coverage_format_falls_back_to_cobertura(tmp_path, xml):
+    path = tmp_path / "coverage.xml"
+    if xml is not None:
+        path.write_text(xml, encoding="utf-8")
+    assert infer_coverage_format(path) == "cobertura"
+
+
+def test_infer_xml_coverage_format_does_not_expand_entities(tmp_path):
+    path = tmp_path / "coverage.xml"
+    path.write_text('<!DOCTYPE coverage [<!ENTITY p "<project/>">]><coverage>&p;</coverage>', encoding="utf-8")
+    assert infer_coverage_format(path) == "cobertura"
+    with pytest.raises(CoverageReportError, match="unsafe Cobertura XML"):
+        parse_coverage_report(path, "cobertura", tmp_path)
+
+
+def test_infer_xml_coverage_format_bounds_the_probe(tmp_path, monkeypatch):
+    path = tmp_path / "jacoco.xml"
+    path.write_text(" " * 128 + "<report/>", encoding="utf-8")
+    monkeypatch.setattr(coverage_reports, "DEFAULT_MAX_REPORT_BYTES", 64)
+    assert infer_coverage_format(path) == "cobertura"
+
+
+def test_infer_xml_coverage_format_only_reads_the_start(tmp_path, monkeypatch):
+    path = tmp_path / "coverage.xml"
+    path.write_text("<coverage><project>" + " " * (1024 * 1024) + "</project></coverage>", encoding="utf-8")
+    bytes_read = 0
+    original_read = coverage_reports._BoundedReader.read
+
+    def count_bytes(reader, size=-1):
+        nonlocal bytes_read
+        data = original_read(reader, size)
+        bytes_read += len(data)
+        return data
+
+    monkeypatch.setattr(coverage_reports._BoundedReader, "read", count_bytes)
+    assert infer_coverage_format(path) == "clover"
+    assert 0 < bytes_read < path.stat().st_size // 10
+
+
+def test_infer_coverage_format_reads_go_coverprofile_header(tmp_path):
+    profile = tmp_path / "coverage.out"
+    profile.write_text("mode: set\n", encoding="utf-8")
+    assert infer_coverage_format(profile) == "go-coverprofile"
+
+
+def test_infer_coverage_format_rejects_other_out_files(tmp_path):
+    other = tmp_path / "output.out"
+    other.write_text("just some output\n", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="cannot infer coverage report format"):
+        infer_coverage_format(other)
+
+
+def test_conventional_report_discovery_finds_go_coverprofiles(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "coverage.out").write_text("mode: set\n", encoding="utf-8")
+    (repo / "cover.out").write_text("mode: atomic\n", encoding="utf-8")
+
+    reports = discover_coverage_reports(repo)
+
+    assert [(path.relative_to(repo).as_posix(), kind) for path, kind in reports] == [
+        ("coverage.out", "go-coverprofile"),
+        ("cover.out", "go-coverprofile"),
+    ]
 
 
 def test_coverage_report_conversion_preserves_normalized_data_and_reported_totals(tmp_path):
@@ -159,6 +259,29 @@ def test_parse_lcov_normalizes_paths_and_checks_line_and_branch_totals(tmp_path)
     assert report.reported_totals.covered_lines == 1
     assert report.reported_totals.total_lines == 2
     assert (report.covered_branches, report.missed_branches) == (1, 1)
+
+
+def test_parse_lcov_skips_function_mcdc_and_call_graph_records(tmp_path):
+    base = "SF:a.c\nDA:1,1\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nBRF:1\nBRH:1\nend_of_record\n"
+    extra = (
+        "SF:a.c\nFNL:0,1,3\nFNA:0,1,main\nFNM:0,main\nFNF:1\nFNH:1\n"
+        "MCDC:1,2,t,1,0,c\nMCF:1\nMCH:1\nFNC:1,0,main\nFNCF:1\nFNCH:1\n"
+        "DA:1,1\nDA:2,0\nBRDA:1,0,0,1\nLF:2\nLH:1\nBRF:1\nBRH:1\nend_of_record\n"
+    )
+    plain = tmp_path / "plain.info"
+    rich = tmp_path / "rich.info"
+    plain.write_text(base, encoding="utf-8")
+    rich.write_text(extra, encoding="utf-8")
+
+    assert parse_lcov(rich, tmp_path).files == parse_lcov(plain, tmp_path).files
+
+
+def test_parse_lcov_still_rejects_unknown_records(tmp_path):
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a.c\nBOGUS:1\nend_of_record\n", encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="unsupported LCOV record BOGUS"):
+        parse_lcov(report, tmp_path)
 
 
 def test_parse_lcov_merges_repeated_source_records_and_keeps_missing_files(tmp_path):
@@ -464,9 +587,9 @@ def test_parse_go_coverprofile_reads_mode_set_and_strips_module(tmp_path):
     path = tmp_path / "coverage.out"
     path.write_text(
         "mode: set\n"
-        "example.com/hello/src/mod.go:1.2,2.1 1\n"
-        "example.com/hello/src/mod.go:3.1,3.1 0\n"
-        "example.com/hello/other.go:1.2,2.1 5\n",
+        "example.com/hello/src/mod.go:1.2,2.1 1 1\n"
+        "example.com/hello/src/mod.go:3.1,3.1 1 0\n"
+        "example.com/hello/other.go:1.2,2.1 2 5\n",
         encoding="utf-8",
     )
     report = parse_go_coverprofile(path, repo)
@@ -517,6 +640,37 @@ def test_parse_clover_reads_lines_conditionals_and_files(tmp_path):
     assert report.files[0].covered_lines == (1, 3)
     assert report.files[0].missed_lines == (2,)
     assert report.reported_totals.total_lines == 3
+
+
+def _clover_files(tmp_path, xml):
+    path = tmp_path / "clover.xml"
+    path.write_text(xml, encoding="utf-8")
+    report = parse_coverage_report(path, infer_coverage_format(path), tmp_path)
+    return [(f.path, f.covered_lines, f.missed_lines, f.covered_branches, f.missed_branches) for f in report.files]
+
+
+def test_parse_clover_reads_an_istanbul_report(tmp_path):
+    # Files sit in packages, `name` is a base name, and a conditional holds covered and missed branches.
+    assert _clover_files(tmp_path, f"""<coverage generated="1" clover="3.2.0"><project timestamp="1" name="All files">
+    <package name="lib"><file name="a.js" path="{tmp_path}/lib/a.js">
+      <line num="1" count="3" type="stmt"/><line num="2" count="0" type="cond" truecount="0" falsecount="2"/>
+    </file></package>
+    <package name="src"><file name="a.js" path="{tmp_path}/src/a.js">
+      <line num="1" count="7" type="cond" truecount="2" falsecount="0"/>
+    </file></package></project></coverage>""") == [
+        ("lib/a.js", (1,), (2,), 0, 2), ("src/a.js", (1,), (), 2, 0)]
+
+
+def test_parse_clover_reads_several_entries_for_a_line_and_hit_counts(tmp_path):
+    # Clover itself counts how often a condition was true and false.
+    assert _clover_files(tmp_path, f"""<coverage clover="4.5.2"><project>
+    <file name="{tmp_path}/helpers.php"><line num="2" type="stmt" count="0"/></file>
+    <package name="app"><file name="A.java" path="{tmp_path}/app/A.java">
+      <line num="3" type="method" count="1"/><line num="3" type="stmt" count="1"/>
+      <line num="4" type="stmt" count="8"/><line num="4" type="cond" truecount="5" falsecount="3"/>
+      <line num="5" type="stmt" count="4"/><line num="5" type="cond" truecount="4" falsecount="0"/>
+    </file></package></project></coverage>""") == [
+        ("app/A.java", (3, 4, 5), (), 3, 1), ("helpers.php", (), (2,), None, None)]
 
 
 def test_parse_clover_rejects_wrong_root(tmp_path):
@@ -579,7 +733,7 @@ def test_parsers_dispatch_new_formats(tmp_path):
     assert parse_coverage_report(path, "jacoco", repo).format == "jacoco"
 
     path = tmp_path / "coverage.out"
-    path.write_text("mode: set\nexample.com/mod.go:1.2,1.1 1\n", encoding="utf-8")
+    path.write_text("mode: set\nexample.com/mod.go:1.2,1.1 1 1\n", encoding="utf-8")
     (repo / "go.mod").write_text("module example.com\n", encoding="utf-8")
     assert parse_coverage_report(path, "go-coverprofile", repo).format == "go-coverprofile"
 
@@ -656,3 +810,87 @@ def test_lcov_record_that_grows_past_the_location_limit_stops_early(tmp_path):
     report.write_text("SF:a.py\n" + "".join(f"DA:{i},1\n" for i in range(1, 50)) + "end_of_record\n")
     with pytest.raises(CoverageReportError, match="location limit"):
         parse_coverage_report(report, "lcov", tmp_path, max_locations=10)
+
+
+def test_normalize_source_path_prefers_longest_root_suffix_over_nested_same_named_dir(tmp_path):
+    root = tmp_path / "acme" / "service"
+    root.mkdir(parents=True)
+    assert (
+        normalize_source_path("/ci/builds/acme/service/packages/service/app.py", root)
+        == "packages/service/app.py"
+    )
+    local_file = root / "packages" / "service" / "app.py"
+    assert normalize_source_path(str(local_file), root) == "packages/service/app.py"
+
+
+@pytest.mark.parametrize(
+    "checkout",
+    ["/home/runner/work/mysite/mysite", "/__w/mysite/mysite", "D:/a/mysite/mysite", "/opt/actions/_work/mysite/mysite", "/builds/group/mysite"],
+)
+def test_normalize_source_path_keeps_a_package_named_like_the_repository(tmp_path, checkout):
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "mysite" / "settings.py").touch()
+    (root / "manage.py").touch()
+
+    assert normalize_source_path(f"{checkout}/mysite/settings.py", root) == "mysite/settings.py"
+    assert normalize_source_path(f"{checkout}/manage.py", root) == "manage.py"
+    assert normalize_source_path("settings.py", root, report_cwd=f"{checkout}/mysite") == "mysite/settings.py"
+    assert normalize_source_path("mysite/settings.py", root, report_cwd=checkout) == "mysite/settings.py"
+
+
+def test_normalize_source_path_knows_the_github_actions_checkout_without_the_file(tmp_path):
+    # The runner checks out to work/<repo>/<repo>, so the root is certain even for a file that is gone,
+    # and for one whose name exists in both places.
+    root = tmp_path / "mysite"
+    (root / "mysite").mkdir(parents=True)
+    (root / "conftest.py").touch()
+    (root / "mysite" / "conftest.py").touch()
+    checkout = "/home/runner/work/mysite/mysite"
+
+    assert normalize_source_path(f"{checkout}/mysite/deleted.py", root) == "mysite/deleted.py"
+    assert normalize_source_path(f"{checkout}/conftest.py", root) == "conftest.py"
+    assert normalize_source_path(f"{checkout}/mysite/conftest.py", root) == "mysite/conftest.py"
+
+
+def test_go_coverprofile_uses_the_execution_count_not_the_statement_count(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\na.go:1.1,1.2 1 0\n", encoding="utf-8")
+
+    report = parse_go_coverprofile(path, repo)
+
+    assert report.files[0].missed_lines == (1,)
+    assert report.files[0].covered_lines == ()
+
+
+@pytest.mark.parametrize("body", [
+    "a.go:1.1,1000000000.2 1 0\n",
+    "a.go:1.1,6.2 1 0\nb.go:1.1,6.2 1 0\n",
+])
+def test_go_coverprofile_stops_at_the_location_limit_before_expanding(tmp_path, body):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\n" + body, encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="location limit"):
+        parse_go_coverprofile(path, repo, max_locations=10)
+
+
+def test_discovery_passes_over_an_out_file_that_is_not_a_coverprofile(tmp_path):
+    (tmp_path / "coverage.xml").write_text("<coverage/>", encoding="utf-8")
+    (tmp_path / "coverage.out").write_text("just some output\n", encoding="utf-8")
+
+    assert [path.name for path, _ in discover_coverage_reports(tmp_path)] == ["coverage.xml"]
+
+
+def test_go_coverprofile_bounds_the_work_of_repeating_one_range(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\n" + "a.go:1.1,8.2 1 0\n" * 20, encoding="utf-8")
+
+    with pytest.raises(CoverageReportError, match="expands to more than 100 lines"):
+        parse_go_coverprofile(path, repo, max_locations=10)

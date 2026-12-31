@@ -20,7 +20,6 @@
 
 <p align="center">
   <a href="src/README.md"><img src="https://img.shields.io/badge/Docs-CLI_reference-3276b8?style=flat-square&amp;logo=readthedocs&amp;logoColor=white" alt="CLI documentation"></a>
-  <a href="https://github.com/apps/aletheore/installations/new"><img src="https://img.shields.io/badge/GitHub_App-Install-dd8034?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Install the GitHub App"></a>
   <a href="https://github.com/marketplace/actions/aletheore"><img src="https://img.shields.io/badge/Marketplace-Action-2088ff?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Marketplace Action"></a>
   <a href="https://github.com/sponsors/ArihantK15"><img src="https://img.shields.io/badge/Sponsor-Support-ea4aaa?style=flat-square&amp;logo=githubsponsors&amp;logoColor=white" alt="Sponsor development"></a>
   <a href="https://discord.gg/GzkurWmFR3"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join the contributor Discord"></a>
@@ -95,8 +94,8 @@ For a virtual environment or source installation, see the [setup guide](src/READ
 https://github.com/user-attachments/assets/91b58344-d5b7-4be5-b71f-32f1da8499ed
 
 With background music and on-screen explanations. Follow a scan of Aletheore's own CLI source, inspect dependencies and related tests,
-then see how the evidence connects to MCP and PR review. The walkthrough separates
-captured local output from explanations of hosted features.
+then see how the evidence connects to MCP. It was recorded while Aletheore also ran a hosted
+service; that service has ended.
 
 ## See the evidence
 
@@ -107,21 +106,6 @@ captured local output from explanations of hosted features.
 A real local scan of Aletheore's CLI source. Hover modules in the dashboard to explore
 resolved imports. Security checks were disabled for this capture; graph nodes do not
 represent a clean security verdict.
-
-### Read a finding where you review code
-
-[![Aletheore bot finding on GitHub PR 1128, describing a count-parsing behavior regression](assets/readme-pr-finding.png)](https://github.com/Aletheore/Aletheore/pull/1128)
-
-An actual bot comment on [PR #1128](https://github.com/Aletheore/Aletheore/pull/1128).
-The screenshot shows the review surface; a finding remains something to investigate.
-
-### Explore AIRview
-
-[![AIRview public demo showing connected Aletheore modules and their import relationships](assets/readme-airview.png)](https://www.aletheore.com/#live-title)
-
-The public AIRview demo, captured from the website using Aletheore's own module graph.
-[Try the interactive version](https://www.aletheore.com/#live-title) to drag modules and
-trace imports. This is the public demo rather than an authenticated hosted workspace.
 
 ## Start with a question
 
@@ -134,6 +118,10 @@ Run a scan first. Replace the example paths and symbol with names from your repo
 | Where is this symbol referenced? | `aletheore usages parse_config` |
 | Which tests are related to this file? | `aletheore tests-for src/example.py` |
 | Which tests should I run for my change? | `aletheore tests-for --since main` |
+| How do I keep the index fresh as files change? | `aletheore watch` |
+| How do I get a quick explanation of a symbol or file? | `aletheore explain src/example.py` |
+| How do two symbols or files connect? | `aletheore path src/a.py src/b.py` |
+| What are a symbol's immediate callers and callees? | `aletheore neighbors parse_config` |
 | Which files change frequently? | `aletheore query hotspots` |
 | Who has contributed to a file? | `aletheore query ownership src/example.py` |
 | Which endpoints are mapped? | `aletheore query endpoints` |
@@ -154,8 +142,8 @@ aletheore mcp-install . --target cursor
 ```
 
 This writes client configuration so Cursor can launch the repository's MCP server.
-Restart or reload the client as needed. Other supported targets include Claude Code,
-VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Codex CLI, Claude Desktop, and Windsurf; list the current
+Restart or reload the client as needed. Other supported targets include Claude Code, Augment,
+VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Qwen Code, JetBrains Junie, Kilo Code, Codex CLI, Claude Desktop, and Windsurf; list the current
 options with `aletheore mcp-install --help`.
 
 An agent can inspect symbols, imports, dependents, owners, endpoints, and related evidence
@@ -274,12 +262,11 @@ Council has not had an independent security review yet, so treat its encryption 
 | Local dashboard | Explore dependency and cluster graphs and scan history | `aletheore dashboard .` |
 | MCP server | Let a coding agent query repository evidence | `aletheore mcp-install --help` |
 | AI audit | Generate a report using a configured coding-agent CLI or API provider | `aletheore audit --help` |
-| Hallbook | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
+| [Hallbook](src/README.md#aletheore-hallbook-subcommand) | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
 | Shield | Check and undo what a coding agent changes in a Git repository | `aletheore shield` |
 | Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
 | GitHub Action | Report new and resolved findings between a PR's base and head | [Action setup](#run-in-github-actions) |
-| Hosted GitHub App | Run PR reviews and use managed repository features | [Install the app](https://github.com/apps/aletheore/installations/new) |
 
 Hallbook skills have individual instructions, dependencies, and licenses; review a skill
 before installing or executing it. Token auditing can invoke your configured agent;
@@ -287,15 +274,9 @@ context profiles are optional and change which tools that agent can access.
 
 ## Review changes in GitHub
 
-The hosted GitHub App adds PR reviews, managed audits, AIRview architecture pages,
-AI-marked symbol documentation, and endpoint monitoring with source context.
-Availability depends on the selected plan. Every installation currently gets up to 20 free
-AI PR reviews a month (each pull request counts once per month, resetting on the 1st, UTC).
-Free reviews also share a global monthly budget, so they can pause for everyone if it runs out. See [current plans and limits](https://www.aletheore.com/pricing)
-rather than relying on a price copied into this README.
+The free GitHub Action below reports what a pull request changes, in your own workflow.
 
-[Install the Aletheore GitHub App](https://github.com/apps/aletheore/installations/new)
-and choose the repositories to connect.
+Aletheore no longer runs a hosted GitHub App: its PR reviews, dashboard and paid plans have ended.
 
 ### Run in GitHub Actions
 
@@ -316,7 +297,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.18.1
+      - uses: Aletheore/Aletheore@v0.21.0
         with:
           fail-on-new-secrets: true
 ```
@@ -331,7 +312,7 @@ To use the diff in a later step, give the Action an `id` and read its `diff-json
 
 ```yaml
 steps:
-  - uses: Aletheore/Aletheore@v0.18.1
+  - uses: Aletheore/Aletheore@v0.21.0
     id: evidence
     with:
       fail-on-new-vulnerabilities: true
@@ -411,7 +392,7 @@ on enabled checks and integrations:
 - CLI startup can check PyPI for updates. Set `ALETHEORE_NO_UPDATE_CHECK=1` to disable that check.
 - Crash reporting is enabled by default and can be disabled with
   `aletheore config crash-reporting off` or `ALETHEORE_CRASH_REPORTING=0`.
-- AI audits, hosted features, and configured semantic services send the context required
+- AI audits and configured semantic services send the context required
   by the selected workflow to their configured services. Local evidence can contain
   sensitive metadata or source excerpts; review it before sharing.
 
@@ -489,8 +470,6 @@ and sample; they do not guarantee the same result on your code.
 | [`docs/operations/`](docs/operations/) | Operational baselines and runbooks |
 | [`benchmarks/`](benchmarks/) | Repository benchmark material |
 
-The hosted application is maintained separately from this public repository.
-
 </details>
 
 ## Project health
@@ -498,7 +477,6 @@ The hosted application is maintained separately from this public repository.
 <p>
   <a href="https://codecov.io/gh/Aletheore/Aletheore"><img src="https://codecov.io/gh/Aletheore/Aletheore/graph/badge.svg" alt="Coverage"></a>
   <a href="https://securityscorecards.dev/viewer/?uri=github.com/Aletheore/Aletheore"><img src="https://api.securityscorecards.dev/projects/github.com/Aletheore/Aletheore/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&amp;utm_medium=referral&amp;utm_campaign=mcp_health_report"><img src="https://mcpvault.io/badge/aletheore.svg" alt="MCPVault status"></a>
   <a href="https://deepwiki.com/Aletheore/Aletheore"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
 </p>
 
@@ -532,7 +510,7 @@ for internal tooling, as long as you follow the AGPL. The part that matters most
 
 Aletheore is available under the AGPL only. If you want to embed it in a closed-source
 product or run a modified version as a service without publishing it, those uses are not
-permitted under these terms. The hosted, paid tier is [Aletheore AIR](https://aletheore.com).
+permitted under these terms. There is no paid tier and no hosted service.
 
 Copyright (C) 2026 Arihant Kaul. See [NOTICE](NOTICE).
 

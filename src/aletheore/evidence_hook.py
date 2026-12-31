@@ -87,6 +87,8 @@ def build_index(evidence: dict) -> dict:
     cluster_of: dict[str, int] = {}
     cluster_sizes: dict[int, int] = {}
     for cluster in architecture.get("clusters") or []:
+        if not isinstance(cluster, dict):
+            continue
         modules_in = cluster.get("modules") or []
         cluster_sizes[cluster.get("id")] = len(modules_in)
         for path in modules_in:
@@ -244,7 +246,8 @@ def load_index(repo_path: Path) -> dict | None:
         if (
             isinstance(index, dict)
             and index.get("version") == _INDEX_VERSION
-            and tuple(index.get("air_stamp") or ()) == stamp
+            and isinstance(index.get("air_stamp"), (list, tuple))
+            and tuple(index.get("air_stamp")) == stamp
         ):
             return index
     except (OSError, ValueError):

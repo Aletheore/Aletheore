@@ -29,7 +29,7 @@ def module_content_hash(module: dict) -> str:
     stable = json.dumps(
         {
             "language": module.get("language"),
-            "imports": sorted(module.get("imports", [])),
+            "imports": sorted(module.get("imports") or []),
             "symbols": module.get("symbols", {}),
         },
         sort_keys=True,

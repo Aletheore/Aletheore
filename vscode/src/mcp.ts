@@ -21,6 +21,9 @@ export class AletheoreNotFoundError extends Error {
 /** Machine-readable error code the server returns when `.aletheore/air.json` is absent. */
 export const NO_SCAN_ERROR_CODE = 'no_scan';
 
+/** Machine-readable error code the server returns when the code graph index is absent or empty. */
+export const NO_INDEX_ERROR_CODE = 'no_index';
+
 /** Exact message prefix from `read_evidence()` for servers predating `code: "no_scan"`. */
 export const NO_SCAN_ERROR_PREFIX = 'no evidence found at ';
 
@@ -128,6 +131,14 @@ export function isNoScanToolError(error: unknown): boolean {
     return error.code === NO_SCAN_ERROR_CODE;
   }
   return error.message.startsWith(NO_SCAN_ERROR_PREFIX);
+}
+
+/** True when the server reported that the repository has no code graph index yet. */
+export function isNoIndexToolError(error: unknown): boolean {
+  if (!(error instanceof McpToolError) || error instanceof McpTransportError) {
+    return false;
+  }
+  return error.code === NO_INDEX_ERROR_CODE;
 }
 
 export interface McpClientLike {
@@ -288,12 +299,16 @@ export class McpClient {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
+    let started = false;
     child.on('error', (error: NodeJS.ErrnoException) => {
+      this.exited = true;
       const missing = error.code === 'ENOENT';
       this.failAll(
         missing
           ? new AletheoreNotFoundError(`aletheore was not found at ${this.options.command}`)
-          : new Error(`could not start aletheore: ${error.message}`),
+          : started
+            ? new McpTransportError(`aletheore mcp process error: ${error.message}`)
+            : new Error(`could not start aletheore: ${error.message}`),
       );
     });
     child.on('exit', (code) => {
@@ -325,6 +340,7 @@ export class McpClient {
     if (init.error) {
       throw new McpToolError(init.error.message || 'MCP initialize failed');
     }
+    started = true;
     this.notify('notifications/initialized');
   }
 
@@ -361,7 +377,7 @@ export class McpClient {
     const id = this.nextId++;
     const timeoutMs = this.options.timeoutMs ?? 120_000;
     return new Promise<JsonRpcResponse>((resolve, reject) => {
-      if (!this.alive || !this.child) {
+      if (!this.alive || !this.child || this.child.stdin.destroyed || this.child.stdin.writableEnded) {
         reject(new McpTransportError('aletheore mcp is not running'));
         return;
       }
@@ -370,7 +386,17 @@ export class McpClient {
         reject(new McpTransportError(`${method} timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      try {
+        this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(
+          new McpTransportError(
+            `aletheore mcp write failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
     });
   }
 

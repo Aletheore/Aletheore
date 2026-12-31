@@ -296,8 +296,9 @@ def extract_ruby(repo: Path, graph: CallGraph) -> None:
             if n.type == "identifier" and ns:
                 par = n.parent
                 nm0 = _t(src, n)
-                if (par is not None and par.type not in ("call", "method", "singleton_method", "method_parameters", "optional_parameter", "keyword_parameter",
+                if (par is not None and par.type not in ("method", "singleton_method", "method_parameters", "optional_parameter", "keyword_parameter",
                                                            "block_parameters", "splat_parameter", "hash_splat_parameter", "block_parameter", "alias", "undef")
+                        and not (par.type == "call" and par.child_by_field_name("method") == n)
                         and not (par.type == "pair" and par.child_by_field_name("key") == n)
                         and not (par.type == "assignment" and par.child_by_field_name("left") == n)
                         and nm0 not in params and nm0 not in assigned and nm0 not in locals_):

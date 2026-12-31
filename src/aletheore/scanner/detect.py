@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import stat
 import sys
 import tomllib
@@ -9,7 +10,9 @@ from pathlib import Path
 import yaml
 
 from aletheore import tree_walk
-from aletheore.safe_io import read_text_lenient
+from aletheore.safe_io import (
+    decode_requirements, dict_or_empty, list_or_empty, read_bytes_or_none, read_text_lenient,
+)
 from aletheore.repo_config import is_ignored
 
 # libyaml's C loader when PyYAML was built with it (same safe constructors,
@@ -59,6 +62,15 @@ FRAMEWORK_MARKERS_PY = {
     "flask": "flask",
     "django": "django",
     "uvicorn": "uvicorn",
+    "starlette": "starlette",
+    "sanic": "sanic",
+    "tornado": "tornado",
+    "litestar": "litestar",
+    "aiohttp": "aiohttp",
+    "quart": "quart",
+    "bottle": "bottle",
+    "pyramid": "pyramid",
+    "streamlit": "streamlit",
 }
 
 FRAMEWORK_MARKERS_JS = {
@@ -66,6 +78,15 @@ FRAMEWORK_MARKERS_JS = {
     "vue": "vue",
     "express": "express",
     "next": "next",
+    "svelte": "svelte",
+    "@angular/core": "angular",
+    "nuxt": "nuxt",
+    "@nestjs/core": "nestjs",
+    "fastify": "fastify",
+    "hono": "hono",
+    "koa": "koa",
+    "astro": "astro",
+    "solid-js": "solidjs",
 }
 
 AI_PROVIDER_MARKERS_PY = {
@@ -81,6 +102,10 @@ AI_PROVIDER_MARKERS_JS = {
     "openai": "openai",
     "@anthropic-ai/sdk": "@anthropic-ai/sdk",
     "@google/generative-ai": "@google/generative-ai",
+    "@google/genai": "@google/genai",
+    "@mistralai/mistralai": "@mistralai/mistralai",
+    "cohere-ai": "cohere-ai",
+    "groq-sdk": "groq-sdk",
 }
 
 AI_ORCHESTRATION_MARKERS_PY = {
@@ -93,6 +118,9 @@ AI_ORCHESTRATION_MARKERS_PY = {
 
 AI_ORCHESTRATION_MARKERS_JS = {
     "langchain": "langchain",
+    "@langchain/core": "@langchain/core",
+    # the Vercel AI SDK; matched on the whole name, so "ai-sdk-foo" or "@scope/ai" are not it
+    "ai": "ai",
 }
 
 AI_VECTOR_STORE_MARKERS_PY = {
@@ -104,11 +132,20 @@ AI_VECTOR_STORE_MARKERS_PY = {
     "faiss-cpu": "faiss",
 }
 
+AI_VECTOR_STORE_MARKERS_JS = {
+    "@pinecone-database/pinecone": "@pinecone-database/pinecone",
+    "chromadb": "chromadb",
+}
+
 AI_LOCAL_INFERENCE_MARKERS_PY = {
     "transformers": "transformers",
     "ollama": "ollama",
     "llama-cpp-python": "llama-cpp-python",
     "vllm": "vllm",
+}
+
+AI_LOCAL_INFERENCE_MARKERS_JS = {
+    "ollama": "ollama",
 }
 
 AI_MCP_MARKERS_PY = {
@@ -189,20 +226,56 @@ BUILD_TOOL_MARKERS = {
 POLICY_DOC_MARKERS = {
     "LICENSE": "license",
     "LICENSE.md": "license",
+    "LICENSE.txt": "license",
+    "LICENSE.rst": "license",
+    "COPYING": "license",
+    "COPYING.md": "license",
+    "COPYING.txt": "license",
     "README.md": "readme",
+    "README.rst": "readme",
+    "README.txt": "readme",
+    "README": "readme",
     "SECURITY.md": "security_policy",
+    ".github/SECURITY.md": "security_policy",
+    "docs/SECURITY.md": "security_policy",
     "PRIVACY.md": "privacy_policy",
     "PRIVACY_POLICY.md": "privacy_policy",
     "CODE_OF_CONDUCT.md": "code_of_conduct",
+    ".github/CODE_OF_CONDUCT.md": "code_of_conduct",
+    "docs/CODE_OF_CONDUCT.md": "code_of_conduct",
     "CONTRIBUTING.md": "contributing_guide",
+    ".github/CONTRIBUTING.md": "contributing_guide",
+    "docs/CONTRIBUTING.md": "contributing_guide",
     "TERMS.md": "terms_of_service",
     "TERMS_OF_SERVICE.md": "terms_of_service",
     "GOVERNANCE.md": "governance_policy",
+    ".github/GOVERNANCE.md": "governance_policy",
+    "docs/GOVERNANCE.md": "governance_policy",
     "docs/security": "security_policy",
     "docs/privacy": "privacy_policy",
     "docs/compliance": "compliance_docs",
     "docs/governance": "governance_policy",
 }
+
+_POLICY_DOC_DIR_MARKERS = frozenset(
+    {
+        "docs/security",
+        "docs/privacy",
+        "docs/compliance",
+        "docs/governance",
+    }
+)
+
+
+_REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
+                               r"(?=\s*(?:$|[\[<>=!~;@(#,\\])|\s+-)")
+
+
+def _requirement_name(requirement: str) -> str | None:
+    """The package a requirement names, normalized as pip does (`Llama_Index[x]~=1` -> `llama-index`), or None for a
+    line that names none (`-r base.txt`, `./local`)."""
+    match = _REQUIREMENT_NAME.match(requirement)
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else None
 
 
 def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
@@ -210,12 +283,13 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
 
     requirements = repo_path / "requirements.txt"
     if requirements.exists():
-        for line in read_text_lenient(requirements).splitlines():
+        for line in decode_requirements(read_bytes_or_none(requirements) or b"").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            package_name = line.split("==")[0].split(">=")[0].split("<=")[0].strip().lower()
-            results.append((package_name, line, "requirements.txt"))
+            package_name = _requirement_name(line)
+            if package_name:
+                results.append((package_name, line, "requirements.txt"))
 
     pyproject = repo_path / "pyproject.toml"
     if pyproject.exists():
@@ -224,19 +298,20 @@ def _iter_pip_package_lines(repo_path: Path) -> list[tuple[str, str, str]]:
         except tomllib.TOMLDecodeError:
             data = {}
 
-        for dep in data.get("project", {}).get("dependencies", []):
-            package_name = (
-                dep.split("==")[0].split(">=")[0].split("<=")[0].split("~=")[0]
-                .split("[")[0].split(";")[0].strip().lower()
-            )
-            results.append((package_name, dep, "pyproject.toml"))
+        for dep in list_or_empty(dict_or_empty(data.get("project")).get("dependencies")):
+            if not isinstance(dep, str):
+                continue
+            package_name = _requirement_name(dep)
+            if package_name:
+                results.append((package_name, dep, "pyproject.toml"))
 
-        poetry_deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
+        poetry = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry"))
+        poetry_deps = dict_or_empty(poetry.get("dependencies"))
         for name, spec in poetry_deps.items():
             if name.lower() == "python":
                 continue
             version = spec.get("version", "") if isinstance(spec, dict) else spec
-            results.append((name.lower(), f"{name} {version}".strip(), "pyproject.toml"))
+            results.append((_requirement_name(name) or name.lower(), f"{name} {version}".strip(), "pyproject.toml"))
 
     return results
 
@@ -249,7 +324,8 @@ def _npm_dependencies(repo_path: Path) -> dict[str, str]:
         data = json.loads(read_text_lenient(package_json))
     except json.JSONDecodeError:
         return {}
-    return {**data.get("dependencies", {}), **data.get("devDependencies", {})}
+    data = dict_or_empty(data)
+    return {**dict_or_empty(data.get("dependencies")), **dict_or_empty(data.get("devDependencies"))}
 
 
 @lru_cache(maxsize=128)
@@ -518,61 +594,72 @@ def detect_languages(repo_path: Path, ignored_paths: list[str] | None = None) ->
     return sorted(counts.values(), key=lambda entry: entry["name"])
 
 
-def detect_frameworks(repo_path: Path) -> list[dict]:
-    frameworks: list[dict] = []
+def _project_dependency_lines(repo_path: Path) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """(pip, npm) dependencies of the root and of every package below it, as (name, line, manifest path), root first and then
+    shallowest first. Manifests under docs/, examples/, tests/ and similar folders are left out: what a sample app uses is not
+    what the project uses. Vendored, build and ignored folders are skipped as in the dependency checks."""
+    from aletheore.manifests import discover_manifests
 
-    for package_name, line, source in _iter_pip_package_lines(repo_path):
-        if package_name in FRAMEWORK_MARKERS_PY:
-            frameworks.append(
-                {"name": FRAMEWORK_MARKERS_PY[package_name], "evidence": f"{source}:{line}"}
-            )
-
-    for name, version in _npm_dependencies(repo_path).items():
-        key = name.lower()
-        if key in FRAMEWORK_MARKERS_JS:
-            frameworks.append(
-                {"name": FRAMEWORK_MARKERS_JS[key], "evidence": f"package.json:{name}@{version}"}
-            )
-
-    return frameworks
+    pip_lines: list[tuple[str, str, str]] = []
+    npm_lines: list[tuple[str, str, str]] = []
+    found = discover_manifests(repo_path, project_only=True)
+    for rel_dir in found["dirs"] if "." in found["dirs"] else [".", *found["dirs"]]:
+        directory = repo_path if rel_dir == "." else repo_path / rel_dir
+        # below the root, read only the files discovery kept: an ignored one beside them stays ignored
+        names = None if rel_dir == "." else set(found["files"][rel_dir])
+        prefix = "" if rel_dir == "." else f"{rel_dir}/"
+        pip_lines += [(name, line, prefix + source) for name, line, source in _iter_pip_package_lines(directory)
+                      if names is None or source in names]
+        npm_lines += [(name.lower(), f"{name}@{version}", f"{prefix}package.json")
+                      for name, version in _npm_dependencies(directory).items()
+                      if names is None or "package.json" in names]
+    return pip_lines, npm_lines
 
 
 def _match_dependency_markers(
     pip_markers: dict[str, str],
     js_markers: dict[str, str],
     pip_lines: list[tuple[str, str, str]],
-    npm_deps: dict[str, str],
+    npm_lines: list[tuple[str, str, str]],
 ) -> list[dict]:
+    """Every match in a root manifest, and one per name for the packages below it: a workspace of fifty React
+    packages says "react" once."""
     matches: list[dict] = []
-    for package_name, line, source in pip_lines:
-        if package_name in pip_markers:
-            matches.append({"name": pip_markers[package_name], "evidence": f"{source}:{line}"})
-    for name, version in npm_deps.items():
-        key = name.lower()
-        if key in js_markers:
-            matches.append({"name": js_markers[key], "evidence": f"package.json:{name}@{version}"})
+    seen: set[str] = set()
+    found = [(markers.get(package_name), line, source)
+             for markers, lines in ((pip_markers, pip_lines), (js_markers, npm_lines))
+             for package_name, line, source in lines]
+    # by depth across both ecosystems, so the shallowest manifest naming something is the one reported
+    for name, line, source in sorted(found, key=lambda f: f[2].count("/")):
+        if name is None or ("/" in source and name in seen):
+            continue
+        seen.add(name)
+        matches.append({"name": name, "evidence": f"{source}:{line}"})
     return matches
 
 
+def detect_frameworks(repo_path: Path) -> list[dict]:
+    return _match_dependency_markers(FRAMEWORK_MARKERS_PY, FRAMEWORK_MARKERS_JS, *_project_dependency_lines(repo_path))
+
+
 def detect_ai_usage(repo_path: Path) -> dict:
-    pip_lines = _iter_pip_package_lines(repo_path)
-    npm_deps = _npm_dependencies(repo_path)
+    pip_lines, npm_lines = _project_dependency_lines(repo_path)
 
     return {
         "providers": _match_dependency_markers(
-            AI_PROVIDER_MARKERS_PY, AI_PROVIDER_MARKERS_JS, pip_lines, npm_deps
+            AI_PROVIDER_MARKERS_PY, AI_PROVIDER_MARKERS_JS, pip_lines, npm_lines
         ),
         "orchestration": _match_dependency_markers(
-            AI_ORCHESTRATION_MARKERS_PY, AI_ORCHESTRATION_MARKERS_JS, pip_lines, npm_deps
+            AI_ORCHESTRATION_MARKERS_PY, AI_ORCHESTRATION_MARKERS_JS, pip_lines, npm_lines
         ),
         "vector_stores": _match_dependency_markers(
-            AI_VECTOR_STORE_MARKERS_PY, {}, pip_lines, npm_deps
+            AI_VECTOR_STORE_MARKERS_PY, AI_VECTOR_STORE_MARKERS_JS, pip_lines, npm_lines
         ),
         "local_inference": _match_dependency_markers(
-            AI_LOCAL_INFERENCE_MARKERS_PY, {}, pip_lines, npm_deps
+            AI_LOCAL_INFERENCE_MARKERS_PY, AI_LOCAL_INFERENCE_MARKERS_JS, pip_lines, npm_lines
         ),
         "mcp": _match_dependency_markers(
-            AI_MCP_MARKERS_PY, AI_MCP_MARKERS_JS, pip_lines, npm_deps
+            AI_MCP_MARKERS_PY, AI_MCP_MARKERS_JS, pip_lines, npm_lines
         ),
     }
 
@@ -607,9 +694,14 @@ def detect_build_tools(repo_path: Path, pruned_tree=None) -> list[dict]:
 
 def detect_policy_docs(repo_path: Path) -> list[dict]:
     docs = []
+    seen: set[str] = set()
     for marker, category in POLICY_DOC_MARKERS.items():
+        if category in seen:
+            continue
         candidate = repo_path / marker
-        if candidate.exists():
+        matched = candidate.is_dir() if marker in _POLICY_DOC_DIR_MARKERS else candidate.is_file()
+        if matched:
+            seen.add(category)
             docs.append({"name": category, "evidence": marker})
     return docs
 
@@ -633,7 +725,10 @@ def _package_name(directory: Path, file_names: list[str]) -> str | None:
             data = tomllib.loads(read_text_lenient(directory / "pyproject.toml"))
         except tomllib.TOMLDecodeError:
             data = {}
-        name = data.get("project", {}).get("name") or data.get("tool", {}).get("poetry", {}).get("name")
+        name = (
+            dict_or_empty(data.get("project")).get("name")
+            or dict_or_empty(dict_or_empty(data.get("tool")).get("poetry")).get("name")
+        )
         if isinstance(name, str) and name:
             return name
     return None
@@ -681,7 +776,7 @@ def detect_monorepo(repo_path: Path) -> dict:
         raw = data.get("workspaces") if isinstance(data, dict) else None
         if isinstance(raw, dict):  # yarn classic: {"packages": [...]}
             raw = raw.get("packages")
-        if raw:
+        if isinstance(raw, list) and raw:
             workspaces = list(raw)
             declared = True
     for marker in ("pnpm-workspace.yaml", "lerna.json", "nx.json", "go.work"):
@@ -746,6 +841,16 @@ def _has_drizzle_marker(directory: Path, repo_path: Path) -> bool:
         directory = directory.parent
 
 
+# A Rails engine's test suite carries a small app of its own, with migrations; so do generators, as templates.
+_NOT_THE_APP = frozenset({"test", "tests", "spec", "specs", "fixtures", "templates", "vendor"})
+
+
+def _is_nested_rails_migrate(path: Path, repo_path: Path) -> bool:
+    folders = path.relative_to(repo_path).parts
+    return (len(folders) > 2 and folders[-2:] == ("db", "migrate") and _NOT_THE_APP.isdisjoint(folders)
+            and any(f.suffix in (".rb", ".sql") for f in path.iterdir()))
+
+
 def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dict]:
     results: list[dict] = []
     # Materialized to a list (not left as a generator) even when the
@@ -804,6 +909,11 @@ def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dic
         file_count = sum(1 for f in rails_migrate.iterdir() if f.is_file() and f.suffix == ".rb")
         results.append({"path": "db/migrate", "file_count": file_count})
 
+    for path, is_dir in pruned_tree:
+        if is_dir and _is_nested_rails_migrate(path, repo_path):
+            file_count = sum(1 for f in path.iterdir() if f.is_file() and f.suffix == ".rb")
+            results.append({"path": path.relative_to(repo_path).as_posix(), "file_count": file_count})
+
     # rglob traversal order is filesystem-dependent (APFS vs ext4 can order
     # the same directory's entries differently) - sorted here so the same
     # repo produces the same evidence bytes regardless of what it's scanned
@@ -832,7 +942,7 @@ def _detect_docker_compose_services(repo_path: Path, pruned_tree=None) -> list[d
             continue
         if not isinstance(data, dict):
             continue
-        services = list(data.get("services", {}).keys())
+        services = list(dict_or_empty(data.get("services")).keys())
         if services:
             results.append(
                 {"file": path.relative_to(repo_path).as_posix(), "services": services}
@@ -919,6 +1029,8 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
             if not stripped or stripped.startswith("#"):
                 continue
             name = stripped.split("=", 1)[0].strip()
+            if name.startswith("export "):  # dotenv files may be written to be sourced by a shell
+                name = name[len("export "):].strip()
             if name and all(c.isalnum() or c == "_" for c in name):
                 results.append({"name": name, "source": source})
     # Stable sort by source only (not name too) - which file gets visited
@@ -930,12 +1042,11 @@ def _detect_declared_env_vars(repo_path: Path, pruned_tree=None) -> list[dict]:
 
 
 def detect_database(repo_path: Path) -> dict:
-    pip_lines = _iter_pip_package_lines(repo_path)
-    npm_deps = _npm_dependencies(repo_path)
+    pip_lines, npm_lines = _project_dependency_lines(repo_path)
     pruned_tree = list(_iter_pruned_tree(repo_path))
     return {
         "orm_frameworks": _match_dependency_markers(
-            DB_ORM_MARKERS_PY, DB_ORM_MARKERS_JS, pip_lines, npm_deps
+            DB_ORM_MARKERS_PY, DB_ORM_MARKERS_JS, pip_lines, npm_lines
         ),
         "migration_directories": _detect_migration_directories(repo_path, pruned_tree),
         "schema_files": _detect_schema_files(repo_path),

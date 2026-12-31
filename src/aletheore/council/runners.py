@@ -249,7 +249,10 @@ class CodexRunner:
 
     def run(self, instruction: str, worktree: Path, mcp_config: Path, identity_env: dict[str, str], timeout_s: int,
             images: tuple[Path, ...] = (), read_only: bool = False) -> RunResult:
-        entry = json.loads(Path(mcp_config).read_text(encoding="utf-8")).get("mcpServers", {}).get("council")
+        try:
+            entry = json.loads(Path(mcp_config).read_text(encoding="utf-8")).get("mcpServers", {}).get("council")
+        except (OSError, ValueError, AttributeError):
+            entry = None
         overrides = []
         if entry and not read_only:  # a read-only run gets no council tools: it cannot post, and everything it needs is in its prompt
             mcp_env = {**entry.get("env", {}), **identity_env}
@@ -294,8 +297,11 @@ class CodexRunner:
         if any(e.get("type") in ("turn.failed", "error") for e in events):
             return RunResult(False, _error_from_events(events) or "codex reported an error", code, events)
         messages = [
-            e["item"]["text"] for e in events
-            if e.get("type") == "item.completed" and e.get("item", {}).get("type") == "agent_message"
+            item["text"] for e in events
+            if e.get("type") == "item.completed"
+            and isinstance((item := e.get("item")), dict)
+            and item.get("type") == "agent_message"
+            and isinstance(item.get("text"), str)
         ]
         if not messages:
             return RunResult(False, "agent produced no final message", code, events)

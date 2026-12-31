@@ -13,6 +13,8 @@ _KINDS = {"component", "api", "system", "domain", "resource"}
 
 
 def normalize_entity_ref(value: str, default_kind: str = "component") -> str | None:
+    if not isinstance(value, str):
+        return None
     raw = value.strip()
     if not raw or len(raw) > 512:
         return None
@@ -79,7 +81,8 @@ def extract_service_catalog(repo_path: Path, ignored_paths: list[str] | None = N
             name = metadata.get("name")
             if not isinstance(name, str) or not name.strip():
                 continue
-            namespace = metadata.get("namespace") if isinstance(metadata.get("namespace"), str) else "default"
+            raw_namespace = metadata.get("namespace")
+            namespace = raw_namespace.strip() if isinstance(raw_namespace, str) and raw_namespace.strip() else "default"
             ref = normalize_entity_ref(f"{kind}:{namespace}/{name}")
             if ref is None:
                 continue

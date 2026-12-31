@@ -38,6 +38,14 @@ def test_pip_compile_output_only_judges_project_declared_names(tmp_path):
     assert "amqp" not in out
 
 
+def test_a_utf16_requirements_txt_is_judged_by_its_real_names(tmp_path):
+    (tmp_path / "requirements.txt").write_bytes("left-pad==1.0\r\n".encode("utf-16"))
+    (tmp_path / "app.py").write_text("x = 1\n")
+    assert _unused(tmp_path) == {("left-pad", None)}
+    (tmp_path / "requirements.txt").write_bytes("left-pad==1.0\r\n    # via kombu\r\n".encode("utf-16"))
+    assert _unused(tmp_path) == set()
+
+
 def test_tool_named_in_a_config_variant_or_mts_config_is_not_unused(tmp_path):
     (tmp_path / "package.json").write_text(json.dumps({
         "devDependencies": {"jsdom": "1.0.0", "vite": "1.0.0", "left-pad": "1.0.0"},

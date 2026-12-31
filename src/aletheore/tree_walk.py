@@ -20,6 +20,7 @@ _depth = 0
 # directory -> (subdirectory names, file names, subdirectory names that are symlinks, subdirectory names as a set),
 # or None if it cannot be listed
 _listings: dict[str, tuple[list[str], list[str], frozenset[str], frozenset[str]] | None] = {}
+_MISSING = object()
 
 
 @contextmanager
@@ -67,17 +68,22 @@ def _read_directory(directory: str) -> tuple[list[str], list[str], frozenset[str
 
 
 def _list(directory: str) -> tuple[list[str], list[str], frozenset[str], frozenset[str]] | None:
-    # Hold the listing locally: another thread's scan may end and clear the cache between the store and the read.
-    if directory in _listings:
-        return _listings[directory]
+    with _lock:
+        cached = _listings.get(directory, _MISSING)
+    if cached is not _MISSING:
+        return cached  # type: ignore[return-value]
     listing = _read_directory(directory)
-    _listings[directory] = listing
+    with _lock:
+        if _depth > 0:
+            _listings[directory] = listing
     return listing
 
 
 def walk(top: str | os.PathLike, followlinks: bool = False) -> Iterator[tuple[str, list[str], list[str]]]:
     """Drop-in for `os.walk(top, followlinks=followlinks)`, top-down, honouring in-place pruning of `dirnames`."""
-    if followlinks or _depth == 0:
+    with _lock:
+        in_scope = _depth > 0
+    if followlinks or not in_scope:
         yield from os.walk(top, followlinks=followlinks)
         return
     stack = [os.fspath(top)]

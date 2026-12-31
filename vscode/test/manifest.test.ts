@@ -27,3 +27,39 @@ test('the extension declares what it does in an untrusted workspace', () => {
     'aletheore.scanOnOpen',
   ]);
 });
+
+test('contributes.commands includes showUsages', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const showUsages = commands.find((item) => item.command === 'aletheore.showUsages');
+  assert.deepEqual(showUsages, {
+    command: 'aletheore.showUsages',
+    title: 'Aletheore: Show Usages of Symbol Under Cursor',
+  });
+});
+
+test('contributes.commands includes explainSymbol', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const explainSymbol = commands.find((item) => item.command === 'aletheore.explainSymbol');
+  assert.deepEqual(explainSymbol, {
+    command: 'aletheore.explainSymbol',
+    title: 'Aletheore: Explain Symbol Under Cursor',
+  });
+});
+
+test('contributes.commands includes showBlastRadius', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const showBlastRadius = commands.find((item) => item.command === 'aletheore.showBlastRadius');
+  assert.deepEqual(showBlastRadius, {
+    command: 'aletheore.showBlastRadius',
+    title: 'Aletheore: Show Blast Radius',
+  });
+});
+
+test('contributes.commands includes showFacts', () => {
+  const commands: Array<{ command?: string; title?: string }> = manifest?.contributes?.commands ?? [];
+  const showFacts = commands.find((item) => item.command === 'aletheore.showFacts');
+  assert.deepEqual(showFacts, {
+    command: 'aletheore.showFacts',
+    title: 'Aletheore: Show Function Facts for This File',
+  });
+});

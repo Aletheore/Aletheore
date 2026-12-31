@@ -4,7 +4,7 @@ import legal from "@/data/legal.json";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
-  description: "Terms of service for the Aletheore CLI and the paid GitHub App plans, Flash and AIR.",
+  description: "Terms for the Aletheore website and its free, open-source tools, which are licensed under the AGPL-3.0.",
   alternates: { canonical: "/terms" },
 };
 

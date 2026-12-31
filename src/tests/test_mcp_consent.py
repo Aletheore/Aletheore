@@ -75,13 +75,6 @@ def test_the_error_names_the_valid_effects():
 
 
 @pytest.mark.asyncio
-async def test_evidence_upload_is_withheld_by_default(tmp_path):
-    names = await tool_names(make_repo(tmp_path))
-
-    assert "aletheore_managed_audit" not in names
-
-
-@pytest.mark.asyncio
 async def test_local_tools_still_work_by_default(tmp_path):
     # The default posture must not break the product's own core loop: a scan
     # writing .aletheore/ is what a tool called "aletheore" is for.
@@ -89,13 +82,6 @@ async def test_local_tools_still_work_by_default(tmp_path):
 
     for expected in ("aletheore_scan", "aletheore_index", "aletheore_healthcheck"):
         assert expected in names
-
-
-@pytest.mark.asyncio
-async def test_opting_in_to_external_registers_the_upload_tool(tmp_path):
-    names = await tool_names(make_repo(tmp_path), allow=ALL_EFFECTS)
-
-    assert "aletheore_managed_audit" in names
 
 
 @pytest.mark.asyncio
@@ -232,11 +218,12 @@ async def test_withholding_notice_names_external_when_sonarqube_is_the_reason(tm
 
 @pytest.mark.asyncio
 async def test_the_env_var_drives_registration_when_allow_is_not_passed(tmp_path, monkeypatch):
-    monkeypatch.setenv("ALETHEORE_MCP_ALLOW", "write,network,external")
+    monkeypatch.setenv("ALETHEORE_MCP_ALLOW", "write")
 
     names = await tool_names(make_repo(tmp_path))
 
-    assert "aletheore_managed_audit" in names
+    assert "aletheore_add_custom_skill" in names
+    assert "aletheore_scan" not in names
 
 
 @pytest.mark.asyncio
@@ -351,21 +338,18 @@ async def test_every_tool_is_either_gated_or_provably_inert(tmp_path):
 
 # --- aletheore_add_custom_skill: write AND network -------------------------
 #
-# Real gap (final Skill Hub review): skill_hub.add_custom_skill also pushes
-# the skill to the user's Skill Hub account whenever a personal token is
-# saved, so the tool reaches the network, not just the local filesystem. An
-# operator permitting writes but not network must not get that call.
+# Saving a skill writes one local file and makes no network call.
 
 
-def test_add_custom_skill_declares_both_write_and_network():
-    assert TOOL_REQUIRED_EFFECTS["aletheore_add_custom_skill"] == frozenset({EFFECT_WRITE, EFFECT_NETWORK})
+def test_add_custom_skill_declares_write_only():
+    assert TOOL_REQUIRED_EFFECTS["aletheore_add_custom_skill"] == frozenset({EFFECT_WRITE})
 
 
 @pytest.mark.asyncio
-async def test_write_only_posture_withholds_add_custom_skill(tmp_path):
+async def test_write_only_posture_offers_add_custom_skill(tmp_path):
     names = await tool_names(make_repo(tmp_path), allow=frozenset({EFFECT_WRITE}))
 
-    assert "aletheore_add_custom_skill" not in names
+    assert "aletheore_add_custom_skill" in names
 
 
 @pytest.mark.asyncio
@@ -377,24 +361,18 @@ async def test_default_posture_still_registers_add_custom_skill(tmp_path, monkey
     assert "aletheore_add_custom_skill" in names
 
 
-# --- aletheore_remove_custom_skill: write AND network -----------------------
-#
-# Same gating as aletheore_add_custom_skill: it writes locally and also makes
-# a best-effort network call (skill_hub_sync.delete_custom_skill_best_effort),
-# so an operator permitting writes but not network must not get it either.
+# --- aletheore_remove_custom_skill: same gating ---
 
 
-def test_remove_custom_skill_declares_both_write_and_network():
-    assert TOOL_REQUIRED_EFFECTS["aletheore_remove_custom_skill"] == frozenset(
-        {EFFECT_WRITE, EFFECT_NETWORK}
-    )
+def test_remove_custom_skill_declares_write_only():
+    assert TOOL_REQUIRED_EFFECTS["aletheore_remove_custom_skill"] == frozenset({EFFECT_WRITE})
 
 
 @pytest.mark.asyncio
-async def test_write_only_posture_withholds_remove_custom_skill(tmp_path):
+async def test_write_only_posture_offers_remove_custom_skill(tmp_path):
     names = await tool_names(make_repo(tmp_path), allow=frozenset({EFFECT_WRITE}))
 
-    assert "aletheore_remove_custom_skill" not in names
+    assert "aletheore_remove_custom_skill" in names
 
 
 @pytest.mark.asyncio

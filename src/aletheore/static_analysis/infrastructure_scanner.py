@@ -54,19 +54,30 @@ def _timeout(repo: Path) -> int:
 
 
 def _finding_path(row: dict, repo: Path) -> str | None:
-    for value in (row.get("file_abs_path"), row.get("file_path"), row.get("repo_file_path")):
+    repo_resolved = repo.resolve()
+    for field in ("file_abs_path", "file_path", "repo_file_path"):
+        value = row.get(field)
         if not isinstance(value, str) or not value:
             continue
         path = Path(value)
+        if field == "file_abs_path":
+            # file_abs_path is always an OS path, never Checkov's `/main.tf` convention.
+            if not path.is_absolute():
+                continue
+            try:
+                return path.resolve().relative_to(repo_resolved).as_posix()
+            except (ValueError, OSError):
+                return None
         candidates = [path] if path.is_absolute() else []
         # Checkov commonly renders its repo-relative file_path with a leading
         # slash (e.g. /main.tf), so try that interpretation after containment.
         # On Windows "/main.tf" is not absolute (no drive), and joining it onto
         # the repo would jump to the drive root, so always strip the slash.
-        candidates.append(repo / value.lstrip("/\\"))
+        if not (path.is_absolute() and path.exists()):
+            candidates.append(repo / value.lstrip("/\\"))
         for candidate in candidates:
             try:
-                return candidate.resolve().relative_to(repo.resolve()).as_posix()
+                return candidate.resolve().relative_to(repo_resolved).as_posix()
             except (ValueError, OSError):
                 continue
     return None
@@ -85,6 +96,7 @@ def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
     if binary is None:
         return {"checked": False, "reason": "infrastructure scanner not installed", "findings": []}
     binary = os.path.abspath(binary)
+    repo_path = repo_path.resolve()
     resolved_timeout = timeout if timeout is not None else _timeout(repo_path)
 
     with tempfile.TemporaryDirectory(prefix="aletheore-iac-") as temp:
@@ -131,7 +143,7 @@ def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
     findings = []
     for report in _reports(document):
         results = report.get("results") or {}
-        failed = results.get("failed_checks", []) if isinstance(results, dict) else []
+        failed = (results.get("failed_checks") or []) if isinstance(results, dict) else []
         for row in failed:
             if not isinstance(row, dict):
                 continue

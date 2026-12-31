@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Aletheore/Aletheore/master/schemas/aletheore-config.schema.json",
+  "title": "Aletheore repository configuration",
+  "description": "Repository-local .aletheore.json configuration read by `aletheore scan` and `aletheore audit`.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor autocomplete and validation."
+    },
+    "layer_markers": {
+      "type": "object",
+      "description": "Custom folder-name to integer layer-rank overrides merged into layer-violation detection.",
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "default": {}
+    },
+    "cluster_resolution": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Modularity clustering resolution (> 0). Higher values favor smaller clusters.",
+      "default": 1.0
+    },
+    "dead_code_entry_points": {
+      "type": "array",
+      "description": "Repository-relative file paths treated as reachable entry points for dead-code detection.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "accepted_secrets": {
+      "type": "array",
+      "description": "Reviewed secret findings suppressed from fail gates and inline PR annotations.",
+      "items": {
+        "type": "object",
+        "required": ["path", "pattern", "match_preview"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "match_preview": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "default": []
+    },
+    "ignored_paths": {
+      "type": "array",
+      "description": "Gitignore-style glob patterns excluded from every scan check.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "disabled_checks": {
+      "type": "array",
+      "description": "Checks skipped by default unless overridden on the CLI.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "endpoints",
+          "licenses",
+          "schema",
+          "secrets_history",
+          "static_analysis",
+          "vulnerabilities"
+        ]
+      },
+      "default": []
+    },
+    "severity_threshold": {
+      "type": ["string", "null"],
+      "description": "Minimum severity shown in PR vulnerability comments, or null for no threshold.",
+      "enum": ["critical", "high", "medium", "low", null],
+      "default": null
+    },
+    "exact_edges": {
+      "type": "object",
+      "description": "Exact call-edge resolution settings for prebuilt SCIP indexes inside the repository.",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "array",
+          "description": "Repository-relative paths to prebuilt SCIP index files.",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "mode": {
+          "type": "string",
+          "description": "Maximum allowed exact-edge resolution mode.",
+          "enum": ["safe", "all", "off"],
+          "default": "all"
+        }
+      },
+      "default": {
+        "index": [],
+        "mode": "all"
+      }
+    }
+  }
+}

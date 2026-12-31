@@ -232,3 +232,33 @@ def test_the_server_notice_sender_cannot_be_registered_as_a_handle(tmp_path):
     service = AccountService(SqliteAccountBackend(tmp_path / "a.db"))
     with pytest.raises(AccountError, match="taken"):
         service.create_registration_code("council-server", can_host=True)
+
+
+def test_wake_lock_release_guards_errors_and_clears_active():
+    class FailingProc:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            raise OSError("already exited")
+
+    mac = WakeLock("darwin", lambda cmd, **k: FailingProc())
+    assert mac.acquire() and mac.active
+    mac.release()
+    assert mac.active is False
+
+    class FailingK32:
+        calls = 0
+
+        class windll:
+            class kernel32:
+                @staticmethod
+                def SetThreadExecutionState(flags):
+                    FailingK32.calls += 1
+                    if FailingK32.calls > 1:
+                        raise AttributeError("missing api")
+
+    win = WakeLock("win32", ctypes_module=FailingK32)
+    assert win.acquire() and win.active
+    win.release()
+    assert win.active is False

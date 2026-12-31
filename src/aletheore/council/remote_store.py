@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from pathlib import Path
@@ -109,7 +110,8 @@ class RemoteRoomStore:
                 if resp.status_code == 429:  # the server is rate-limiting us: wait as long as it asks (within reason), then retry
                     last = ConnectionError("rate limited by the server")
                     try:
-                        wait = min(float(resp.headers.get("retry-after", self._backoff_s)), MAX_RETRY_AFTER_S)
+                        parsed = float(resp.headers.get("retry-after", self._backoff_s))
+                        wait = min(parsed, MAX_RETRY_AFTER_S) if math.isfinite(parsed) and parsed >= 0 else self._backoff_s
                     except ValueError:
                         wait = self._backoff_s
                     if attempt < ATTEMPTS - 1:
@@ -234,8 +236,8 @@ class RemoteRoomStore:
             if line.strip():
                 try:
                     yield event_from_json(_json.loads(line))
-                except (ValueError, RecursionError):  # a hostile or damaged archive line: a plain connection error, not a crash
-                    raise ConnectionError("the server sent an archive line that is not valid JSON") from None
+                except (ValueError, RecursionError, KeyError, TypeError, AttributeError):  # a hostile or damaged archive line: a plain connection error, not a crash
+                    raise ConnectionError("the server sent an archive line that is not a valid event") from None
 
     def last_seq(self, room_id: str) -> int:
         return self._request("GET", f"/v1/rooms/{room_id}/last_seq").json()["last_seq"]
