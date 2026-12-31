@@ -85,7 +85,7 @@ def walk(top: str | os.PathLike, followlinks: bool = False) -> Iterator[tuple[st
     """Drop-in for `os.walk(top, followlinks=followlinks)`, top-down, honouring in-place pruning of `dirnames`."""
     with _lock:
         in_scope = _depth > 0
-    if followlinks or not in_scope:
+    if followlinks:
         yield from os.walk(top, followlinks=followlinks)
         return
     stack = [os.fspath(top)]

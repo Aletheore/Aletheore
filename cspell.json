@@ -7,6 +7,7 @@
     "ntfset_[0-9a-z]+"
   ],
   "ignorePaths": [
+    "docs/deterministic-rules-coverage-audit-2026-12-19.md",
     ".git",
     "**/__pycache__/**",
     "docs/superpowers/**",
@@ -644,6 +645,7 @@
     "iovec",
     "msghdr",
     "JAXP",
+    "gosaml",
     "colour",
     "renv",
     "CRAN",
