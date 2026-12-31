@@ -157,7 +157,7 @@ def _parse_setup_cfg_pins(setup_cfg: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_pip_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
     repo_root = repo_path.resolve()
     requirements = repo_path / "requirements.txt"
     pins: list[tuple[str, str, str]] = []
@@ -190,15 +190,18 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             if pin:
                 pins.append(pin)
 
-    if requirements.exists():
+    def _kept(name: str) -> bool:
+        return names is None or name in names  # `names` is what discovery kept: an ignored file is not read
+
+    if _kept("requirements.txt") and requirements.exists():
         _read_requirements_file(requirements, 0)
 
     setup_cfg = repo_path / "setup.cfg"
-    if setup_cfg.is_file():
+    if _kept("setup.cfg") and setup_cfg.is_file():
         pins += _parse_setup_cfg_pins(setup_cfg)
 
     pyproject = repo_path / "pyproject.toml"
-    if not pyproject.exists():
+    if not _kept("pyproject.toml") or not pyproject.exists():
         return pins
     try:
         data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
@@ -355,8 +358,8 @@ def _parse_pylock_pins(repo_path: Path, names: list[str] | None = None) -> list[
     for name in names:
         try:
             data = tomllib.loads((repo_path / name).read_text(encoding="utf-8", errors="ignore"))
-        except (tomllib.TOMLDecodeError, OSError):
-            continue
+        except tomllib.TOMLDecodeError:
+            continue  # an unreadable file raises, so the caller reports incomplete coverage
         packages = data.get("packages", [])
         if not isinstance(packages, list):
             continue
@@ -464,7 +467,7 @@ def _parse_python_pins(repo_path: Path, names: list[str] | None = None) -> list[
     pins = _parse_pylock_pins(repo_path, names)
     if pins:
         return pins
-    return _parse_pip_pins(repo_path)
+    return _parse_pip_pins(repo_path, names)
 
 
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
