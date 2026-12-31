@@ -262,3 +262,54 @@ def test_override_targets_are_filtered_by_receiver_type_arguments(tmp_path):
         ("useOrder", 17, "OrderRepo.save", "inferred"),
         ("useOrder", 17, "Repo.save", "resolved"),
     ]
+
+
+def test_generic_type_alias_receiver_arguments_are_expanded(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass User {}\nclass Order {}\ninterface Repo<A, B> {\n    fun go()\n}\n"
+                "typealias Swapped<X, Y> = Repo<Y, X>\n"
+                "class Good : Repo<Order, User> {\n    override fun go() {}\n}\n"
+                "class Bad : Repo<User, Order> {\n    override fun go() {}\n}\n"
+                "fun use(r: Swapped<User, Order>) {\n    r.go()\n}\n",
+    })
+    assert _rows(g, "use") == [
+        ("use", 15, "Good.go", "inferred"),
+        ("use", 15, "Repo.go", "resolved"),
+    ]
+
+
+def test_declaration_variance_allows_compatible_specializations(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nopen class Animal {}\nclass Dog : Animal()\nclass Toy {}\n"
+                "interface Producer<out T> {\n    fun go()\n}\n"
+                "class DogRepo : Producer<Dog> {\n    override fun go() {}\n}\n"
+                "class ToyRepo : Producer<Toy> {\n    override fun go() {}\n}\n"
+                "fun useOut(r: Producer<Animal>) {\n    r.go()\n}\n"
+                "open class Base {}\nopen class Mid : Base()\nclass Leaf : Mid()\n"
+                "interface Consumer<in T> {\n    fun put(x: T)\n}\n"
+                "class BaseSink : Consumer<Base> {\n    override fun put(x: Base) {}\n}\n"
+                "class LeafSink : Consumer<Leaf> {\n    override fun put(x: Leaf) {}\n}\n"
+                "fun useIn(s: Consumer<Mid>, m: Mid) {\n    s.put(m)\n}\n",
+    })
+    assert _rows(g, "useOut") == [
+        ("useOut", 15, "DogRepo.go", "inferred"),
+        ("useOut", 15, "Producer.go", "resolved"),
+    ]
+    assert _rows(g, "useIn") == [
+        ("useIn", 30, "BaseSink.put", "inferred"),
+        ("useIn", 30, "Consumer.put", "resolved"),
+    ]
+
+
+def test_use_site_out_projection_allows_subtype_specializations(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nopen class User {}\nclass Dog : User()\nclass Order {}\n"
+                "interface Repo<T> {\n    fun go()\n}\n"
+                "class DogRepo : Repo<Dog> {\n    override fun go() {}\n}\n"
+                "class OrderRepo : Repo<Order> {\n    override fun go() {}\n}\n"
+                "fun use(r: Repo<out User>) {\n    r.go()\n}\n",
+    })
+    assert _rows(g, "use") == [
+        ("use", 15, "DogRepo.go", "inferred"),
+        ("use", 15, "Repo.go", "resolved"),
+    ]

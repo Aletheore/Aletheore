@@ -81,6 +81,7 @@ class _Cls:
     secondary: list = field(default_factory=list)
     tparams: set = field(default_factory=set)
     torder: list = field(default_factory=list)     # type parameters as declared, to match type arguments
+    tvariance: dict = field(default_factory=dict)  # type parameter -> "out" / "in" / "" (invariant)
     tbounds: dict = field(default_factory=dict)    # type parameter -> the node of its declared bound
     ambiguous: bool = False
 
@@ -141,7 +142,7 @@ def _modifier_words(src: bytes, n: Node) -> set[str]:
     return words
 
 
-def _method_tparams(src: bytes, n: Node) -> tuple[str, ...]:
+def _type_param_names(src: bytes, n: Node) -> tuple[str, ...]:
     tps = next((x for x in n.children if x.type == "type_parameters"), None)
     out = []
     for p in (tps.named_children if tps is not None else []):
@@ -151,6 +152,43 @@ def _method_tparams(src: bytes, n: Node) -> tuple[str, ...]:
         if idn is not None:
             out.append(_t(src, idn))
     return tuple(out)
+
+
+def _split_type_identity(text: str) -> tuple[str, list[str]]:
+    """Split a canonical `name<arg,arg>` identity into its base name and top-level arguments."""
+    if "<" not in text or not text.endswith(">"):
+        return text, []
+    base, rest = text.split("<", 1)
+    inner = rest[:-1]
+    args: list[str] = []
+    start = 0
+    angle = paren = 0
+    for i, ch in enumerate(inner):
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+        elif ch == "," and angle == 0 and paren == 0:
+            args.append(inner[start:i])
+            start = i + 1
+    args.append(inner[start:])
+    return base, args
+
+
+def _parse_projection(text: str) -> tuple[str, str]:
+    if text.startswith("out "):
+        return "out", text[4:]
+    if text.startswith("in "):
+        return "in", text[3:]
+    return "", text
+
+
+def _is_unknown_type(text: str) -> bool:
+    return not text or "@" in text or "*" in text or text in ("?", "_")
 
 
 def _arg_count(call: Node) -> int:
@@ -257,6 +295,7 @@ class _Ctx:
         self.exts: dict[str, list[_Fn]] = {}         # name -> extension fns
         self.props_top: dict[str, tuple] = {}
         self.aliases: dict[str, tuple] = {}
+        self.alias_tparams: dict[str, tuple] = {}
 
     def index_container(self, f: _File, container: Node, pkg: str, cls: _Cls | None) -> None:
         src = f.src
@@ -282,11 +321,15 @@ class _Ctx:
                 for p in (tp.named_children if tp is not None else []):
                     pn = next((x for x in p.children if x.type == "identifier"), None)
                     if pn is not None:
-                        c.tparams.add(_t(src, pn))
-                        c.torder.append(_t(src, pn))
+                        name = _t(src, pn)
+                        c.tparams.add(name)
+                        c.torder.append(name)
+                        vmod = next((x for x in p.children if x.type == "type_parameter_modifiers"), None)
+                        vtext = _t(src, vmod).strip() if vmod is not None else ""
+                        c.tvariance[name] = vtext if vtext in ("out", "in") else ""
                         bound = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
                         if bound is not None:
-                            c.tbounds[_t(src, pn)] = bound
+                            c.tbounds[name] = bound
                 pc = next((x for x in n.children if x.type == "primary_constructor"), None)
                 if pc is not None:
                     c.ctor_line = pc.start_point[0] + 1
@@ -316,7 +359,9 @@ class _Ctx:
                 name = next((x for x in n.children if x.type == "identifier"), None)
                 target = next((x for x in n.children if x.type == "user_type"), None)
                 if name is not None and target is not None and cls is None:
-                    self.aliases[(pkg + "." if pkg else "") + _t(src, name)] = (target, f, pkg)
+                    key = (pkg + "." if pkg else "") + _t(src, name)
+                    self.aliases[key] = (target, f, pkg)
+                    self.alias_tparams[key] = _type_param_names(src, n)
             elif t == "function_declaration":
                 self.index_fn(f, n, pkg, cls, False)
             elif t == "property_declaration" and cls is None:
@@ -387,7 +432,7 @@ class _Ctx:
         )
         fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes,
                  private, is_override=is_override, is_final=is_final, overridable=overridable,
-                 mtparams=_method_tparams(src, n))
+                 mtparams=_type_param_names(src, n))
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -497,6 +542,28 @@ class _Walker:
             return f.imports[first] + ("." + rest if rest else "")
         return name
 
+    def _alias_key(self, name: str, f: _File) -> str | None:
+        first, _, rest = name.partition(".")
+        cands = []
+        if first in f.imports:
+            cands.append(f.imports[first] + ("." + rest if rest else ""))
+        cands.append((f.pkg + "." if f.pkg else "") + name)
+        for w in f.wildcards:
+            cands.append(f"{w}.{name}")
+        cands.append(name)
+        for c in cands:
+            if c in self.ctx.aliases:
+                return c
+        return None
+
+    def _expand_alias(self, key: str, args: list[str]) -> str | None:
+        target, af, _apkg = self.ctx.aliases[key]
+        params = self.ctx.alias_tparams.get(key, ())
+        if len(params) != len(args):
+            return None
+        amap = {p: args[i] for i, p in enumerate(params)}
+        return _Walker(self.ctx, af).type_identity(target, af, [], amap)
+
     def type_identity(self, node: Node | None, f: _File, chain: list["_Cls"],
                       mtparams: dict[str, str] | None = None) -> str:
         if node is None:
@@ -510,19 +577,23 @@ class _Walker:
             inner = node.named_children[0] if node.named_children else None
             return "(" + self.type_identity(inner, f, chain, mtparams) + ")"
         if t == "type_projection":
-            marks = [_t(src, x) for x in node.children if x.type in ("out", "in")]
-            inner = next((x for x in node.named_children if x.type not in ("out", "in")), None)
+            vmod = next((x for x in node.children if x.type == "variance_modifier"), None)
+            mark = _t(src, vmod).strip() if vmod is not None else ""
+            inner = next((x for x in node.named_children if x.type != "variance_modifier"), None)
             val = self.type_identity(inner, f, chain, mtparams) if inner is not None else _qname(src, node)
-            return (" ".join(marks) + " " + val) if marks else val
+            return (mark + " " + val) if mark else val
         if t == "user_type":
             ids = [x for x in node.children if x.type == "identifier"]
             name = ".".join(_t(src, x) for x in ids)
-            base = self._type_identity_name(name, f, chain, mtparams) if name else _qname(src, node)
             ta = next((x for x in node.children if x.type == "type_arguments"), None)
-            if ta is not None:
-                args = ",".join(self.type_identity(x, f, chain, mtparams) for x in ta.named_children)
-                base += "<" + args + ">"
-            return base
+            args = [self.type_identity(x, f, chain, mtparams) for x in ta.named_children] if ta is not None else []
+            if name:
+                alias_key = self._alias_key(name, f)
+                if alias_key is not None:
+                    expanded = self._expand_alias(alias_key, args)
+                    return expanded if expanded is not None else _qname(src, node)
+            base = self._type_identity_name(name, f, chain, mtparams) if name else _qname(src, node)
+            return base + ("<" + ",".join(args) + ">" if ta is not None else "")
         if t == "function_type":
             fp = next((x for x in node.children if x.type == "function_type_parameters"), None)
             params = [self.type_identity(x, f, chain, mtparams) for x in (fp.named_children if fp is not None else [])]
@@ -1065,7 +1136,7 @@ class _Walker:
         g.add(CallEdge(self.f.rel, caller, kids[1].start_point[0] + 1, tgt.rel, f"{owner.name}.{tgt.name}" if owner else tgt.name,
                        "inferred" if tgt.inferred else "resolved", tgt.line, kids[1].start_point[1]))
         if tgt.overridable and tgt.owner and rt in self.ctx.classes:
-            self._add_override_edges(rt, kids[1], caller, tgt, self.receiver_type_args(kids[0], env))
+            self._add_override_edges(rt, kids[1], caller, tgt, self.receiver_type_args(kids[0], env, rt))
 
     def hint_lambdas(self, call: Node, env: _Scope) -> None:
         """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
@@ -1614,7 +1685,7 @@ class _Walker:
             self.ctx.__dict__["subclass_map"] = m
         return m
 
-    def receiver_type_args(self, e: Node | None, env: "_Scope") -> list[str] | None:
+    def receiver_type_args(self, e: Node | None, env: "_Scope", expected: str | None = None) -> list[str] | None:
         """Normalized type arguments of the receiver's declared type, when it has an explicit generic type."""
         if e is None:
             return None
@@ -1658,10 +1729,24 @@ class _Walker:
             return None
         w = _Walker(self.ctx, f)
         mtparams = {p: f"@m{i}" for i, p in enumerate(self.fun_tparams)}
-        return [w.type_identity(x, f, chain or [], mtparams) for x in ta.named_children]
+        base, args = _split_type_identity(w.type_identity(node, f, chain or [], mtparams))
+        if expected is not None and base != expected:
+            return None
+        return args or None
+
+    def is_subtype(self, sub: str, sup: str) -> bool | None:
+        if sub == sup:
+            return True
+        sub_base, _ = _split_type_identity(sub)
+        sup_base, _ = _split_type_identity(sup)
+        if sub_base == sup_base:
+            return None   # same generic class with different arguments: relation not resolved here
+        if sub_base in self.ctx.classes and sup_base in self.ctx.classes:
+            return sup_base in self.all_bases(sub_base)
+        return None
 
     def specialization_matches(self, base: str, desc: str, recv_args: list[str] | None) -> bool:
-        """False when a descendant specializes a receiver's generic base class with different concrete arguments."""
+        """False when a descendant specializes a receiver's generic base class with incompatible arguments."""
         if not recv_args:
             return True
         bc = self.ctx.classes.get(base)
@@ -1671,11 +1756,28 @@ class _Walker:
         if subst is None:
             return True
         for i, p in enumerate(bc.torder):
-            recv_arg = recv_args[i]
-            desc_arg = subst.get(_tparam_marker(base, p), _tparam_marker(base, p))
-            if "@" in recv_arg or "@" in desc_arg or "*" in recv_arg or "*" in desc_arg:
-                continue  # generic or projected receiver/descendant: cannot rule this specialization out
-            if recv_arg != desc_arg:
+            recv_var, recv_type = _parse_projection(recv_args[i])
+            desc_var, desc_type = _parse_projection(subst.get(_tparam_marker(base, p), _tparam_marker(base, p)))
+            if desc_var or _is_unknown_type(recv_type) or _is_unknown_type(desc_type):
+                continue  # generic, projected or unknown type: cannot rule this specialization out
+            if recv_var == "out":
+                if self.is_subtype(desc_type, recv_type) is False:
+                    return False
+                continue
+            if recv_var == "in":
+                if self.is_subtype(recv_type, desc_type) is False:
+                    return False
+                continue
+            variance = bc.tvariance.get(p, "")
+            if variance == "out":
+                if self.is_subtype(desc_type, recv_type) is False:
+                    return False
+                continue
+            if variance == "in":
+                if self.is_subtype(recv_type, desc_type) is False:
+                    return False
+                continue
+            if recv_type != desc_type:
                 return False
         return True
 
@@ -1729,7 +1831,7 @@ class _Walker:
                     return None  # Class.member() / object.member() is static
             rt = self.type_of(recv, env, 1)
             if rt is not None and rt in self.ctx.classes and (rt == tgt.owner or tgt.owner in self.all_bases(rt)):
-                return rt, self.receiver_type_args(recv, env)
+                return rt, self.receiver_type_args(recv, env, rt)
             return None
         if c0.type == "identifier":
             name = _t(src, c0)
