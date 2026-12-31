@@ -11,6 +11,7 @@ per-directory parsers on each of them.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Collection, Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -24,7 +25,7 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock",
-        "requirements.txt", "pyproject.toml", "setup.cfg", "poetry.lock", "uv.lock", "Pipfile.lock",
+        "requirements.txt", "pyproject.toml", "setup.cfg", "poetry.lock", "uv.lock", "Pipfile.lock", "pylock.toml",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
@@ -89,8 +90,15 @@ def nuget_props_dir(folder: str, files: Mapping[str, Collection[str]]) -> str | 
         folder = folder.rpartition("/")[0] or "."
 
 
-def _is_manifest_name(name: str) -> bool:
-    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES)
+# PEP 751 lock files are `pylock.toml` or `pylock.<name>.toml` (`pylock.dev.toml`)
+PYLOCK_NAME = re.compile(r"pylock\.(?:[^.]+\.)?toml")
+
+
+def is_manifest_name(name: str) -> bool:
+    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES) or PYLOCK_NAME.fullmatch(name) is not None
+
+
+_is_manifest_name = is_manifest_name
 
 
 def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, set[str]]:

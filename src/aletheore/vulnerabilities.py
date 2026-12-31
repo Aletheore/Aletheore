@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 import yaml
 from tree_sitter import Node
-from aletheore.manifests import NUGET_PROJECT_SUFFIXES, discover_manifests, nuget_props_dir
+from aletheore.manifests import NUGET_PROJECT_SUFFIXES, PYLOCK_NAME, discover_manifests, nuget_props_dir
 from aletheore.safe_io import decode_requirements, dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 
@@ -157,7 +157,7 @@ def _parse_setup_cfg_pins(setup_cfg: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_pip_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
     repo_root = repo_path.resolve()
     requirements = repo_path / "requirements.txt"
     pins: list[tuple[str, str, str]] = []
@@ -190,15 +190,18 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             if pin:
                 pins.append(pin)
 
-    if requirements.exists():
+    def _kept(name: str) -> bool:
+        return names is None or name in names  # `names` is what discovery kept: an ignored file is not read
+
+    if _kept("requirements.txt") and requirements.exists():
         _read_requirements_file(requirements, 0)
 
     setup_cfg = repo_path / "setup.cfg"
-    if setup_cfg.is_file():
+    if _kept("setup.cfg") and setup_cfg.is_file():
         pins += _parse_setup_cfg_pins(setup_cfg)
 
     pyproject = repo_path / "pyproject.toml"
-    if not pyproject.exists():
+    if not _kept("pyproject.toml") or not pyproject.exists():
         return pins
     try:
         data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
@@ -338,6 +341,45 @@ def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_pylock_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
+    """Pins of PEP 751 lock files (`pylock.toml`, `pylock.dev.toml`), which list their packages as `[[packages]]`.
+    A package with no version, or one from a VCS checkout, a local directory, a direct archive URL or a non-PyPI
+    index, is skipped. Each name and version is returned once, however many files or markers repeat it.
+    `names` is the files manifest discovery kept; an ignored lock file is not read."""
+    try:
+        candidates = names if names is not None else [f.name for f in repo_path.iterdir() if f.is_file()]
+    except OSError:
+        return []
+    names = sorted(
+        (name for name in candidates if PYLOCK_NAME.fullmatch(name)),
+        key=lambda name: (name != "pylock.toml", name),
+    )
+    pins: list[tuple[str, str, str]] = []
+    for name in names:
+        try:
+            data = tomllib.loads((repo_path / name).read_text(encoding="utf-8", errors="ignore"))
+        except tomllib.TOMLDecodeError:
+            continue  # an unreadable file raises, so the caller reports incomplete coverage
+        packages = data.get("packages", [])
+        if not isinstance(packages, list):
+            continue
+        for pkg in packages:
+            if not isinstance(pkg, dict):
+                continue
+            pkg_name, version = pkg.get("name"), pkg.get("version")
+            if not isinstance(pkg_name, str) or not isinstance(version, str) or not pkg_name or not version:
+                continue
+            if "vcs" in pkg or "directory" in pkg or "archive" in pkg:
+                continue
+            index = pkg.get("index")
+            if index is not None and not _is_pypi_lock_source({"registry": index}):
+                continue
+            pin = (pkg_name.lower().replace("_", "-"), version, "PyPI")
+            if pin not in pins:
+                pins.append(pin)
+    return pins
+
+
 # Direct references and VCS checkouts. Pipenv usually omits `version` for these,
 # but a lock can set one anyway. They are not PyPI packages.
 _PIPFILE_NON_INDEX_KEYS = frozenset({"git", "path", "file", "hg", "svn", "bzr"})
@@ -405,7 +447,7 @@ def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_python_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
     # Lockfile preferred for vulnerability scanning: it carries the resolved
     # transitive tree, where requirements.txt/pyproject.toml of a Poetry, uv,
     # or Pipenv project only declare ranges. _parse_pip_pins stays declared-only
@@ -417,11 +459,15 @@ def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         ("Pipfile.lock", _parse_pipfile_lock_pins),
     ):
         lock_file = repo_path / lock_name
-        if lock_file.exists():
+        # `names`, when given, is what manifest discovery kept: an ignored lock file is not read
+        if (names is None or lock_name in names) and lock_file.exists():
             pins = parse(lock_file)
             if pins:
                 return pins
-    return _parse_pip_pins(repo_path)
+    pins = _parse_pylock_pins(repo_path, names)
+    if pins:
+        return pins
+    return _parse_pip_pins(repo_path, names)
 
 
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
@@ -1720,9 +1766,9 @@ def _parse_gleam_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _pin_parsers(nuget_parser):
+def _pin_parsers(nuget_parser, python_parser=_parse_python_pins):
     return (
-        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        python_parser, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, nuget_parser, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
         _parse_pubspec_lock_pins,
@@ -1756,7 +1802,8 @@ def directory_pins(
         names = sorted(path.name for path in directory.iterdir() if path.is_file())
         props_dir = directory if "Directory.Packages.props" in names else None
     nuget_parser = partial(_parse_nuget_pins, names=names, props_dir=props_dir)
-    return [pin for parser in _pin_parsers(nuget_parser) for pin in parser(directory)]
+    python_parser = partial(_parse_python_pins, names=names)
+    return [pin for parser in _pin_parsers(nuget_parser, python_parser) for pin in parser(directory)]
 
 
 def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tuple[str, str, str], list[str]], dict]:
