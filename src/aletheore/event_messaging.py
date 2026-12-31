@@ -20,7 +20,7 @@ _MAX_SITES = 50_000
 _MAX_LINKS = 20_000
 _CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation", "new_expression"}
 _BROKER_MARKERS = {
-    "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib", b"rabbitlistener"),
+    "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib"),
     "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",), "jms": (b"jmslistener",),
 }
 _BROKER_METHODS = {
@@ -35,6 +35,7 @@ _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?K
 _SPRING_LISTENERS = {"RabbitListener": ("rabbitmq", "queues"), "JmsListener": ("jms", "destination")}
 _SPRING_LISTENER = re.compile(r"@(?:org\.springframework\.(?:amqp\.rabbit|jms)\.annotation\.)?(RabbitListener|JmsListener)\s*\((.*)\)", re.S)
 _ANNOTATION_STRING = re.compile(r'"([^"\\]*)"')
+_KOTLIN_RAW_STRING = re.compile(r'"{3}((?:(?!"{3}).)*)"{3}', re.S)
 
 
 _JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
@@ -551,7 +552,7 @@ def _is_placeholder(name: str, language: str) -> bool:
     A `$` in a Java name is an ordinary character."""
     if "#{" in name or "${" in name:
         return True
-    return language == "kotlin" and re.search(r"\$[A-Za-z_]", name) is not None
+    return language == "kotlin" and re.search(r"\$[^\W\d]", name) is not None
 
 
 def _spring_listener_destinations(arguments: str, attribute: str, language: str = "java") -> list[str]:
@@ -570,6 +571,8 @@ def _spring_listener_destinations(arguments: str, attribute: str, language: str 
             elements = [value]
         for element in elements:
             literal = _ANNOTATION_STRING.fullmatch(element.strip())
+            if literal is None and language == "kotlin":
+                literal = _KOTLIN_RAW_STRING.fullmatch(element.strip())
             if literal and literal.group(1) and not _is_placeholder(literal.group(1), language):
                 names.append(literal.group(1))
     return names
@@ -649,7 +652,9 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "unreadable"})
             continue
         brokers = [name for name, markers in _BROKER_MARKERS.items() if any(marker in source.lower() for marker in markers)]
-        if not brokers:
+        # a listener annotation is read on its own: its name must not make the file a RabbitMQ one for call sites
+        rabbit_listener = language in {"java", "kotlin"} and b"rabbitlistener" in source.lower()
+        if not brokers and not rabbit_listener:
             continue
         tree = None
         bullmq_constructors = {}
@@ -662,9 +667,11 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                 bullmq_constructors = _bullmq_constructors(tree.root_node, source, bullmq_bindings)
             if not bullmq_constructors:
                 brokers.remove("bullmq")
-        if not brokers:
+        if not brokers and not rabbit_listener:
             continue
         broker_names.update(brokers)
+        if rabbit_listener:
+            broker_names.add("rabbitmq")
         checked_files += 1
         call_brokers = [broker for broker in brokers if broker not in {"bullmq", "jms"}]
         if len(call_brokers) > 1:
@@ -740,7 +747,7 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                                           and not any(token in receiver.lower() for token in ("producer", "consumer", "template", "writer", "kafka", "subscriber"))
                                           else "matched")}
                     (producers if role == "producer" else consumers).append(row)
-        if language in {"java", "kotlin"} and ("rabbitmq" in brokers or "jms" in brokers):
+        if rabbit_listener or language in {"java", "kotlin"} and ("rabbitmq" in brokers or "jms" in brokers):
             for node in _walk_nodes(tree.root_node):
                 if node.type != "annotation":
                     continue

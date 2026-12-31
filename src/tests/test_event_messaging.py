@@ -1453,3 +1453,33 @@ def test_bullmq_typescript_wrapped_template_substitution_stays_unresolved(tmp_pa
     result = extract_event_messaging(tmp_path)
     assert result["producers"] == result["consumers"] == result["links"] == []
     assert result["coverage"]["unresolved_site_count"] == 1
+
+
+def test_a_rabbit_listener_mentioned_in_a_comment_does_not_hide_kafka_calls(tmp_path):
+    prod, _ = scan(tmp_path, "send.py", '''from kafka import KafkaProducer
+# unlike a Java @RabbitListener, this publishes
+producer = KafkaProducer()
+producer.send("orders", b"x")
+''')
+    assert prod == [("orders", "send")]
+
+
+def test_kotlin_raw_string_destinations_are_names(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["""orders""", "fixed"])
+  fun onMessage(body: String) {}
+
+  @JmsListener(destination = """$dynamic""")
+  fun onJms(body: String) {}
+}
+''')
+    assert sorted(cons) == [("fixed", "RabbitListener"), ("orders", "RabbitListener")]
+
+
+def test_kotlin_templates_with_non_ascii_names_are_not_destinations(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["$é"])
+  fun onMessage(body: String) {}
+}
+''')
+    assert cons == []
