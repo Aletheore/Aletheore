@@ -715,7 +715,10 @@ def test_detect_repo_license_prefers_license_over_additional_filenames(tmp_path)
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE Version 3")
-    (repo / "UNLICENSE").write_text("This is free and unencumbered software.")
+    (repo / "UNLICENSE").write_text(
+        "This is free and unencumbered software released into the public domain.\n"
+        "The Unlicense"
+    )
 
     result = detect_repo_license(repo)
 
