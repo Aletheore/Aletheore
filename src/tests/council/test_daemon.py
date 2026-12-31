@@ -262,3 +262,14 @@ def test_turn_with_an_infinite_round_still_posts(world):
     d.run_once()
     got = [e for e in world["store"].read_after(rid, 0, limit=500) if e.client_event_id == "turn:Q3"]
     assert len(got) == 1 and got[0].body["round"] == 1
+
+
+def test_worker_daemon_ts_and_age_handle_naive_and_non_string(world):
+    from types import SimpleNamespace
+
+    d, _ = daemon(world, "bob", ScriptedRunner(final_text="ok"))
+    naive = SimpleNamespace(created_at="2026-01-02T03:04:05")
+    aware = SimpleNamespace(created_at="2026-01-02T03:04:05Z")
+    assert d._ts(naive) == d._ts(aware)
+    assert d._ts(SimpleNamespace(created_at=None)) == 0.0
+    assert d._age_s(SimpleNamespace(created_at=None)) == float("inf")
