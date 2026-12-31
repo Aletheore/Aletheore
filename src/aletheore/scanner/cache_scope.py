@@ -104,7 +104,11 @@ def _unquote_git_path(path: str) -> str:
             out.append(int(body[i + 1 : j], 8) & 0xFF)
             i = j
         else:
-            out.append(_GIT_ESCAPES.get(body[i + 1], ord(body[i + 1])))
+            esc = _GIT_ESCAPES.get(body[i + 1])
+            if esc is not None:
+                out.append(esc)
+            else:
+                out += body[i + 1].encode("utf-8")
             i += 2
     return out.decode("utf-8", errors="replace")
 

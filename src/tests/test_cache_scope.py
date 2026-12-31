@@ -63,3 +63,9 @@ def test_languages_to_reextract(changes, expected):
 def test_a_file_that_decides_what_the_scan_sees_invalidates_everything(name):
     assert languages_to_reextract([("M", name)]) == ALL_LANGUAGES
     assert languages_to_reextract([("M", f"sub/dir/{name}")]) == ALL_LANGUAGES
+
+
+def test_unquote_git_path_handles_escaped_non_ascii():
+    from aletheore.scanner.cache_scope import _unquote_git_path
+
+    assert _unquote_git_path('"caf\\é.py"') == "café.py"
