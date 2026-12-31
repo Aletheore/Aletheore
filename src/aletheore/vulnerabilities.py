@@ -1,3 +1,4 @@
+import configparser
 import json
 import math
 import re
@@ -129,6 +130,33 @@ def _extract_requirements_include(line: str) -> str | None:
     return None
 
 
+def _parse_setup_cfg_pins(setup_cfg: Path) -> list[tuple[str, str, str]]:
+    """`install_requires` under `[options]` and every list under `[options.extras_require]`, one requirement a line.
+    A `file:` or `attr:` value is not a list, and a file configparser cannot read declares nothing."""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(setup_cfg.read_text(encoding="utf-8", errors="ignore"))
+    except (configparser.Error, OSError):
+        return []
+    values = []
+    if parser.has_option("options", "install_requires"):
+        values.append(parser.get("options", "install_requires"))
+    if parser.has_section("options.extras_require"):
+        values.extend(parser.get("options.extras_require", option) for option in parser.options("options.extras_require"))
+    pins = []
+    for value in values:
+        if value.strip().startswith(("file:", "attr:")):
+            continue
+        for line in value.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            pin = _parse_pep508_dependency(line)
+            if pin:
+                pins.append(pin)
+    return pins
+
+
 def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     repo_root = repo_path.resolve()
     requirements = repo_path / "requirements.txt"
@@ -164,6 +192,10 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
     if requirements.exists():
         _read_requirements_file(requirements, 0)
+
+    setup_cfg = repo_path / "setup.cfg"
+    if setup_cfg.is_file():
+        pins += _parse_setup_cfg_pins(setup_cfg)
 
     pyproject = repo_path / "pyproject.toml"
     if not pyproject.exists():

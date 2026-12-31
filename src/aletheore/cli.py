@@ -1771,6 +1771,12 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # entries shaped {"command", "args"} (no "type" field) - same shape as
     # Cursor's entry.
     "factory": (".factory/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Augment's own docs (https://docs.augmentcode.com/cli/integrations):
+    # project-level MCP config lives at .augment/settings.json under "mcpServers",
+    # with stdio entries shaped {"command", "args"} (no "type" field) - same shape
+    # as Cursor's entry. The file also holds Auggie's other settings, which the
+    # merge in _write_json_mcp_client_config keeps.
+    "augment": (".augment/settings.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 

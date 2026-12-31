@@ -56,6 +56,16 @@ def test_only_added_executable_lines_count(repo):
     assert (data["covered"], data["total"], data["percent"]) == (1, 2, 50.0)
 
 
+def test_an_explicit_jacoco_report_reaches_its_parser(repo):
+    _write(repo / "pkg/a.py", ADDED)
+    _write(repo / "jacoco.xml",
+           '<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">'
+           '<report><sourcefiles><sourcefile name="pkg/a.py">'
+           '<line nr="5" ci="2" mi="0"/><line nr="6" ci="0" mi="1"/></sourcefile></sourcefiles></report>')
+    data = _json(repo, "--coverage", "jacoco.xml")
+    assert data["files"] == [{"path": "pkg/a.py", "covered_lines": [5], "uncovered_lines": [6]}]
+
+
 def test_base_compares_commits_and_follows_a_rename(repo):
     before = "def f():\n    return 1\n\ndef h():\n    return 'long enough for git to see a rename'\n"
     _write(repo / "pkg/a.py", before)
@@ -158,3 +168,27 @@ def test_untracked_paths_stay_relative_to_the_directory_for_other_callers(repo):
 
     _write(repo / "pkg/new.py", "x = 1\n")
     assert [c.path for c in git_changes(repo / "pkg", None)] == ["new.py"]
+
+
+def test_patch_coverage_tolerates_source_stat_oserror(repo, monkeypatch):
+    from pathlib import Path
+    from aletheore.coverage_reports import CoverageFile, CoverageReport
+    from aletheore.diff_symbols import FileChange, Hunk
+    from aletheore.patch_coverage import patch_coverage
+
+    report_path = repo / "coverage.json"
+    report_path.write_text("{}", encoding="utf-8")
+    target = repo / "pkg/a.py"
+    _write(target, "x = 1\n")
+    orig_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self == target:
+            raise OSError("vanished")
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    report = CoverageReport(format="coverage.py-json", files=(CoverageFile("pkg/a.py", (1,), ()),))
+    changes = [FileChange("pkg/a.py", None, "modified", [Hunk(1, 1, 1, 1)])]
+    out = patch_coverage(repo, report, report_path, changes)
+    assert out["changed_after_report"] == []

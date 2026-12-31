@@ -102,6 +102,10 @@ AI_PROVIDER_MARKERS_JS = {
     "openai": "openai",
     "@anthropic-ai/sdk": "@anthropic-ai/sdk",
     "@google/generative-ai": "@google/generative-ai",
+    "@google/genai": "@google/genai",
+    "@mistralai/mistralai": "@mistralai/mistralai",
+    "cohere-ai": "cohere-ai",
+    "groq-sdk": "groq-sdk",
 }
 
 AI_ORCHESTRATION_MARKERS_PY = {
@@ -114,6 +118,9 @@ AI_ORCHESTRATION_MARKERS_PY = {
 
 AI_ORCHESTRATION_MARKERS_JS = {
     "langchain": "langchain",
+    "@langchain/core": "@langchain/core",
+    # the Vercel AI SDK; matched on the whole name, so "ai-sdk-foo" or "@scope/ai" are not it
+    "ai": "ai",
 }
 
 AI_VECTOR_STORE_MARKERS_PY = {
@@ -125,11 +132,20 @@ AI_VECTOR_STORE_MARKERS_PY = {
     "faiss-cpu": "faiss",
 }
 
+AI_VECTOR_STORE_MARKERS_JS = {
+    "@pinecone-database/pinecone": "@pinecone-database/pinecone",
+    "chromadb": "chromadb",
+}
+
 AI_LOCAL_INFERENCE_MARKERS_PY = {
     "transformers": "transformers",
     "ollama": "ollama",
     "llama-cpp-python": "llama-cpp-python",
     "vllm": "vllm",
+}
+
+AI_LOCAL_INFERENCE_MARKERS_JS = {
+    "ollama": "ollama",
 }
 
 AI_MCP_MARKERS_PY = {
@@ -210,20 +226,45 @@ BUILD_TOOL_MARKERS = {
 POLICY_DOC_MARKERS = {
     "LICENSE": "license",
     "LICENSE.md": "license",
+    "LICENSE.txt": "license",
+    "LICENSE.rst": "license",
+    "COPYING": "license",
+    "COPYING.md": "license",
+    "COPYING.txt": "license",
     "README.md": "readme",
+    "README.rst": "readme",
+    "README.txt": "readme",
+    "README": "readme",
     "SECURITY.md": "security_policy",
+    ".github/SECURITY.md": "security_policy",
+    "docs/SECURITY.md": "security_policy",
     "PRIVACY.md": "privacy_policy",
     "PRIVACY_POLICY.md": "privacy_policy",
     "CODE_OF_CONDUCT.md": "code_of_conduct",
+    ".github/CODE_OF_CONDUCT.md": "code_of_conduct",
+    "docs/CODE_OF_CONDUCT.md": "code_of_conduct",
     "CONTRIBUTING.md": "contributing_guide",
+    ".github/CONTRIBUTING.md": "contributing_guide",
+    "docs/CONTRIBUTING.md": "contributing_guide",
     "TERMS.md": "terms_of_service",
     "TERMS_OF_SERVICE.md": "terms_of_service",
     "GOVERNANCE.md": "governance_policy",
+    ".github/GOVERNANCE.md": "governance_policy",
+    "docs/GOVERNANCE.md": "governance_policy",
     "docs/security": "security_policy",
     "docs/privacy": "privacy_policy",
     "docs/compliance": "compliance_docs",
     "docs/governance": "governance_policy",
 }
+
+_POLICY_DOC_DIR_MARKERS = frozenset(
+    {
+        "docs/security",
+        "docs/privacy",
+        "docs/compliance",
+        "docs/governance",
+    }
+)
 
 
 _REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
@@ -612,10 +653,10 @@ def detect_ai_usage(repo_path: Path) -> dict:
             AI_ORCHESTRATION_MARKERS_PY, AI_ORCHESTRATION_MARKERS_JS, pip_lines, npm_lines
         ),
         "vector_stores": _match_dependency_markers(
-            AI_VECTOR_STORE_MARKERS_PY, {}, pip_lines, npm_lines
+            AI_VECTOR_STORE_MARKERS_PY, AI_VECTOR_STORE_MARKERS_JS, pip_lines, npm_lines
         ),
         "local_inference": _match_dependency_markers(
-            AI_LOCAL_INFERENCE_MARKERS_PY, {}, pip_lines, npm_lines
+            AI_LOCAL_INFERENCE_MARKERS_PY, AI_LOCAL_INFERENCE_MARKERS_JS, pip_lines, npm_lines
         ),
         "mcp": _match_dependency_markers(
             AI_MCP_MARKERS_PY, AI_MCP_MARKERS_JS, pip_lines, npm_lines
@@ -653,9 +694,14 @@ def detect_build_tools(repo_path: Path, pruned_tree=None) -> list[dict]:
 
 def detect_policy_docs(repo_path: Path) -> list[dict]:
     docs = []
+    seen: set[str] = set()
     for marker, category in POLICY_DOC_MARKERS.items():
+        if category in seen:
+            continue
         candidate = repo_path / marker
-        if candidate.exists():
+        matched = candidate.is_dir() if marker in _POLICY_DOC_DIR_MARKERS else candidate.is_file()
+        if matched:
+            seen.add(category)
             docs.append({"name": category, "evidence": marker})
     return docs
 

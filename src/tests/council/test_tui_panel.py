@@ -86,3 +86,11 @@ def test_files_today_shows_the_allowance_and_says_so_plainly_when_used_up():
     assert "nearly used up" in near
     full = tui_panel.budget_section({"cap_bytes": 100 * MB, "used_bytes": 100 * MB, "resets_in_s": 7200}).plain
     assert "used up, frees in about 2 h" in full and "messages still work" in full
+
+
+def test_last_seen_label_treats_naive_timestamp_as_utc():
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)
+    assert tui_panel.last_seen_label("2026-01-02T11:58:00", now) == "active now"
+    assert tui_panel.last_seen_label("2026-01-02T10:00:00", now) == "last seen 2h ago"

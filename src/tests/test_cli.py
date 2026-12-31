@@ -565,6 +565,7 @@ def test_mcp_client_configs_cover_all_json_targets():
         "junie",
         "kilo-code",
         "factory",
+        "augment",
     }
 
 
@@ -966,6 +967,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".junie" / "mcp" / "mcp.json").exists()
     assert (tmp_path / ".kilo" / "kilo.json").exists()
     assert (tmp_path / ".factory" / "mcp.json").exists()
+    assert (tmp_path / ".augment" / "settings.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -1212,6 +1214,56 @@ def test_mcp_install_qwen_code_refuses_symlink_escape(tmp_path):
     assert "escapes the repo" in result.stdout
     assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
 
+
+
+def test_mcp_install_writes_augment_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "augment"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".augment" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_augment_preserves_existing_settings_and_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    augment_dir = install_target / ".augment"
+    augment_dir.mkdir(parents=True)
+    config_path = augment_dir / "settings.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(
+        json.dumps({"theme": "dark", "mcpServers": {"other-server": existing}}),
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "augment"])
+
+    assert result.exit_code == 0
+    payload = json.loads(config_path.read_text(encoding="utf-8"))
+    assert payload["theme"] == "dark"
+    assert payload["mcpServers"] == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_augment_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".augment").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".augment" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "augment"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
 
 
 def test_mcp_install_writes_roo_target(tmp_path, monkeypatch):
