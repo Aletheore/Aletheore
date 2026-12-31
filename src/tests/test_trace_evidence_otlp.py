@@ -248,3 +248,11 @@ def test_malformed_otlp_structures_and_non_string_code_function_are_safe(tmp_pat
     assert span.method == "GET"
     assert span.status is None
     assert span.code_function == "True"
+
+
+def test_otlp_value_rejects_bool_int_and_non_list_array():
+    from aletheore.trace_evidence.otlp import _value
+
+    assert _value({"intValue": True}) is None
+    assert _value({"int_value": False}) is None
+    assert _value({"arrayValue": {"values": "abc"}}) == []
