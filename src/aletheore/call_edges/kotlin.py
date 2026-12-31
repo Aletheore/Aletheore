@@ -58,6 +58,7 @@ class _Fn:
     is_final: bool = False          # declared `final`: a final override cannot be overridden again
     overridable: bool = False       # open/abstract/interface/override with no final: calls may dispatch to subclass overrides
     sig: tuple | None = None        # resolved parameter identities, filled lazily for override/overload matching
+    mtparams: tuple = ()            # method type parameters, in declaration order
 
 
 @dataclass
@@ -138,6 +139,18 @@ def _modifier_words(src: bytes, n: Node) -> set[str]:
         else:
             stack.extend(c.children)
     return words
+
+
+def _method_tparams(src: bytes, n: Node) -> tuple[str, ...]:
+    tps = next((x for x in n.children if x.type == "type_parameters"), None)
+    out = []
+    for p in (tps.named_children if tps is not None else []):
+        if p.type != "type_parameter":
+            continue
+        idn = next((x for x in p.children if x.type == "identifier"), None)
+        if idn is not None:
+            out.append(_t(src, idn))
+    return tuple(out)
 
 
 def _arg_count(call: Node) -> int:
@@ -373,7 +386,8 @@ class _Ctx:
                  or (cls.kind == "interface" and not is_final))
         )
         fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes,
-                 private, is_override=is_override, is_final=is_final, overridable=overridable)
+                 private, is_override=is_override, is_final=is_final, overridable=overridable,
+                 mtparams=_method_tparams(src, n))
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -465,9 +479,13 @@ class _Walker:
             return None
         return self.resolve_name(name, f or self.f, self.chain if chain is None else chain, self.pkg if pkg is None else pkg)
 
-    def _type_identity_name(self, name: str, f: _File, chain: list["_Cls"]) -> str:
-        """Qualified identity of a written type name in the declaration's own package and imports; class type
-        parameters become markers so they can be substituted down an inheritance path."""
+    def _type_identity_name(self, name: str, f: _File, chain: list["_Cls"],
+                           mtparams: dict[str, str] | None = None) -> str:
+        """Qualified identity of a written type name in the declaration's own package and imports; method type
+        parameters are positional markers that shadow class parameters, and class parameters become markers so
+        they can be substituted down an inheritance path."""
+        if mtparams and name in mtparams:
+            return mtparams[name]
         for i in range(len(chain) - 1, -1, -1):
             if name in chain[i].tparams:
                 return _tparam_marker(chain[i].fqn, name)
@@ -479,39 +497,40 @@ class _Walker:
             return f.imports[first] + ("." + rest if rest else "")
         return name
 
-    def type_identity(self, node: Node | None, f: _File, chain: list["_Cls"]) -> str:
+    def type_identity(self, node: Node | None, f: _File, chain: list["_Cls"],
+                      mtparams: dict[str, str] | None = None) -> str:
         if node is None:
             return ""
         src = f.src
         t = node.type
         if t == "nullable_type":
             inner = node.named_children[0] if node.named_children else None
-            return self.type_identity(inner, f, chain) + "?"
+            return self.type_identity(inner, f, chain, mtparams) + "?"
         if t == "parenthesized_type":
             inner = node.named_children[0] if node.named_children else None
-            return "(" + self.type_identity(inner, f, chain) + ")"
+            return "(" + self.type_identity(inner, f, chain, mtparams) + ")"
         if t == "type_projection":
             marks = [_t(src, x) for x in node.children if x.type in ("out", "in")]
             inner = next((x for x in node.named_children if x.type not in ("out", "in")), None)
-            val = self.type_identity(inner, f, chain) if inner is not None else _qname(src, node)
+            val = self.type_identity(inner, f, chain, mtparams) if inner is not None else _qname(src, node)
             return (" ".join(marks) + " " + val) if marks else val
         if t == "user_type":
             ids = [x for x in node.children if x.type == "identifier"]
             name = ".".join(_t(src, x) for x in ids)
-            base = self._type_identity_name(name, f, chain) if name else _qname(src, node)
+            base = self._type_identity_name(name, f, chain, mtparams) if name else _qname(src, node)
             ta = next((x for x in node.children if x.type == "type_arguments"), None)
             if ta is not None:
-                args = ",".join(self.type_identity(x, f, chain) for x in ta.named_children)
+                args = ",".join(self.type_identity(x, f, chain, mtparams) for x in ta.named_children)
                 base += "<" + args + ">"
             return base
         if t == "function_type":
             fp = next((x for x in node.children if x.type == "function_type_parameters"), None)
-            params = [self.type_identity(x, f, chain) for x in (fp.named_children if fp is not None else [])]
+            params = [self.type_identity(x, f, chain, mtparams) for x in (fp.named_children if fp is not None else [])]
             kids = [x for x in node.named_children if x is not fp]
             ret = kids[-1] if kids else None
             recv = kids[0] if len(kids) > 1 else None
-            val = "(" + ",".join(params) + ")->" + (self.type_identity(ret, f, chain) if ret is not None else "")
-            return (self.type_identity(recv, f, chain) + "." + val) if recv is not None else val
+            val = "(" + ",".join(params) + ")->" + (self.type_identity(ret, f, chain, mtparams) if ret is not None else "")
+            return (self.type_identity(recv, f, chain, mtparams) + "." + val) if recv is not None else val
         return _qname(src, node)
 
     def resolve_name(self, name: str, f: _File, chain, pkg: str, alias_depth: int = 0) -> str | None:
@@ -1046,7 +1065,7 @@ class _Walker:
         g.add(CallEdge(self.f.rel, caller, kids[1].start_point[0] + 1, tgt.rel, f"{owner.name}.{tgt.name}" if owner else tgt.name,
                        "inferred" if tgt.inferred else "resolved", tgt.line, kids[1].start_point[1]))
         if tgt.overridable and tgt.owner and rt in self.ctx.classes:
-            self._add_override_edges(rt, kids[1], caller, tgt)
+            self._add_override_edges(rt, kids[1], caller, tgt, self.receiver_type_args(kids[0], env))
 
     def hint_lambdas(self, call: Node, env: _Scope) -> None:
         """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
@@ -1451,7 +1470,8 @@ class _Walker:
         owner = self.ctx.classes.get(fn.owner) if fn.owner else None
         chain = self.chain_for(owner) if owner is not None else []
         w = _Walker(self.ctx, f)
-        fn.sig = tuple(w.type_identity(ty, f, chain) for ty in fn.ptypes)
+        mtparams = {p: f"@m{i}" for i, p in enumerate(fn.mtparams)}
+        fn.sig = tuple(w.type_identity(ty, f, chain, mtparams) for ty in fn.ptypes)
         return fn.sig
 
     def base_types(self, c: _Cls) -> list[tuple[str, list[str]]]:
@@ -1594,7 +1614,72 @@ class _Walker:
             self.ctx.__dict__["subclass_map"] = m
         return m
 
-    def overrides_of(self, base: str, tgt: _Fn) -> list[_Fn]:
+    def receiver_type_args(self, e: Node | None, env: "_Scope") -> list[str] | None:
+        """Normalized type arguments of the receiver's declared type, when it has an explicit generic type."""
+        if e is None:
+            return None
+        while e.type in ("parenthesized_expression", "non_null_expression", "postfix_expression"):
+            e = e.named_children[0] if e.named_children else None
+            if e is None:
+                return None
+        node = f = chain = None
+        if e.type == "identifier":
+            name = _t(self.src, e)
+            scope = env
+            found = False
+            while scope is not None:
+                if name in scope.vars:
+                    found = True
+                    node = scope.vars.get("<>" + name)
+                    f, chain = self.f, self.chain
+                    break
+                scope = scope.parent
+            if not found:
+                for c in reversed(self.chain):
+                    if name in c.props:
+                        node = c.props[name][0]
+                        f, chain = c.file, self.chain_for(c)
+                        break
+        elif e.type == "navigation_expression":
+            recv, name = self.split_nav(e)
+            rt = self.type_of(recv, env, 1) if recv is not None else None
+            c = self.ctx.classes.get(rt) if rt else None
+            if c is not None and name in c.props:
+                node = c.props[name][0]
+                f, chain = c.file, self.chain_for(c)
+        if node is None or f is None:
+            return None
+        while node is not None and node.type == "nullable_type":
+            node = node.named_children[0] if node.named_children else None
+        if node is None or node.type != "user_type":
+            return None
+        ta = next((x for x in node.children if x.type == "type_arguments"), None)
+        if ta is None:
+            return None
+        w = _Walker(self.ctx, f)
+        mtparams = {p: f"@m{i}" for i, p in enumerate(self.fun_tparams)}
+        return [w.type_identity(x, f, chain or [], mtparams) for x in ta.named_children]
+
+    def specialization_matches(self, base: str, desc: str, recv_args: list[str] | None) -> bool:
+        """False when a descendant specializes a receiver's generic base class with different concrete arguments."""
+        if not recv_args:
+            return True
+        bc = self.ctx.classes.get(base)
+        if bc is None or len(recv_args) != len(bc.torder):
+            return True
+        subst = self.supertype_subst(base, desc)
+        if subst is None:
+            return True
+        for i, p in enumerate(bc.torder):
+            recv_arg = recv_args[i]
+            desc_arg = subst.get(_tparam_marker(base, p), _tparam_marker(base, p))
+            if "@" in recv_arg or "@" in desc_arg or "*" in recv_arg or "*" in desc_arg:
+                continue  # generic or projected receiver/descendant: cannot rule this specialization out
+            if recv_arg != desc_arg:
+                return False
+        return True
+
+    def overrides_of(self, base: str, tgt: _Fn, recv_args: list[str] | None = None) -> list[_Fn]:
         c = self.ctx.classes.get(base)
         if c is None or c.ambiguous:
             return []
@@ -1614,15 +1699,17 @@ class _Walker:
             keys = {(m.owner, m.rel, m.line) for m in cands}
             hit = cands[0] if len(keys) == 1 else None
             if hit is not None:
-                out.append(hit)
+                if self.specialization_matches(base, cfqn, recv_args):
+                    out.append(hit)
                 if hit.is_final:
                     continue
             stack.extend(smap.get(cfqn, ()))
         return out
 
-    def _dispatch_base(self, call: Node, env: "_Scope", tgt: _Fn, nargs: int) -> str | None:
-        """The static receiver class whose subclasses may override `tgt` at this call site, or None for a call that
-        cannot dispatch virtually (super, static/object member, extension, final/private method)."""
+    def _dispatch_base(self, call: Node, env: "_Scope", tgt: _Fn, nargs: int) -> tuple[str, list[str] | None] | None:
+        """The static receiver class whose subclasses may override `tgt` at this call site (plus its explicit
+        generic arguments), or None for a call that cannot dispatch virtually (super, static/object member,
+        extension, final/private method)."""
         if not tgt.overridable or not tgt.owner:
             return None
         src = self.src
@@ -1642,7 +1729,7 @@ class _Walker:
                     return None  # Class.member() / object.member() is static
             rt = self.type_of(recv, env, 1)
             if rt is not None and rt in self.ctx.classes and (rt == tgt.owner or tgt.owner in self.all_bases(rt)):
-                return rt
+                return rt, self.receiver_type_args(recv, env)
             return None
         if c0.type == "identifier":
             name = _t(src, c0)
@@ -1652,17 +1739,18 @@ class _Walker:
             if found_this and tv and tv[1] in self.ctx.classes and (not self.chain or tv[1] != self.chain[-1].fqn):
                 m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
                 if m:
-                    return tv[1] if self.fit_methods(m, nargs) is tgt else None
+                    return (tv[1], None) if self.fit_methods(m, nargs) is tgt else None
             for c in reversed(self.chain):
                 m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
                 if m:
-                    return c.fqn if self.fit_methods(m, nargs) is tgt else None
+                    return (c.fqn, None) if self.fit_methods(m, nargs) is tgt else None
                 if self.implicit_ext(c.fqn, name, nargs) is not None or self.unknown_base(c):
                     return None
         return None
 
-    def _add_override_edges(self, base: str, name_n: Node, caller: str, tgt: _Fn) -> None:
-        for ov in self.overrides_of(base, tgt):
+    def _add_override_edges(self, base: str, name_n: Node, caller: str, tgt: _Fn,
+                            recv_args: list[str] | None = None) -> None:
+        for ov in self.overrides_of(base, tgt, recv_args):
             if ov is tgt:
                 continue
             owner = self.ctx.classes.get(ov.owner) if ov.owner else None
@@ -1740,9 +1828,10 @@ class _Walker:
         qual = f"{owner.name}.{tgt.name}" if owner else tgt.name
         g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))
         nargs = _arg_count(call)
-        base = self._dispatch_base(call, env, tgt, nargs)
-        if base is not None:
-            self._add_override_edges(base, name_n, caller, tgt)
+        dispatch = self._dispatch_base(call, env, tgt, nargs)
+        if dispatch is not None:
+            base, recv_args = dispatch
+            self._add_override_edges(base, name_n, caller, tgt, recv_args)
 
 
 # A class, interface or object named in a type (parameter, return, property, type argument, bound, `is` / `as`, an

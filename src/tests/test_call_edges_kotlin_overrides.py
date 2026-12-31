@@ -230,3 +230,35 @@ def test_generic_type_arguments_carry_through_an_intermediate_supertype(tmp_path
         ("viaMid", 16, "Mid.save", "resolved"),
         ("viaMid", 16, "UserRepo.save", "inferred"),
     ]
+
+
+def test_a_method_type_parameter_shadows_a_class_type_parameter(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass Value {}\ninterface Base<T> {\n    fun <T> go(x: T)\n}\n"
+                "class Impl : Base<Value>() {\n    override fun <T> go(x: T) {}\n}\n"
+                "fun useBase(b: Base<Value>, v: Int) {\n    b.go(v)\n}\n"
+                "fun useImpl(i: Impl, v: Int) {\n    i.go(v)\n}\n",
+    })
+    assert _rows(g, "useBase") == [
+        ("useBase", 10, "Base.go", "resolved"),
+        ("useBase", 10, "Impl.go", "inferred"),
+    ]
+    assert _rows(g, "useImpl") == [("useImpl", 13, "Impl.go", "resolved")]
+
+
+def test_override_targets_are_filtered_by_receiver_type_arguments(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass User {}\nclass Order {}\ninterface Repo<T> {\n    fun save(x: T)\n}\n"
+                "class UserRepo : Repo<User>() {\n    override fun save(x: User) {}\n}\n"
+                "class OrderRepo : Repo<Order>() {\n    override fun save(x: Order) {}\n}\n"
+                "fun use(r: Repo<User>, u: User) {\n    r.save(u)\n}\n"
+                "fun useOrder(r: Repo<Order>, o: Order) {\n    r.save(o)\n}\n",
+    })
+    assert _rows(g, "use") == [
+        ("use", 14, "Repo.save", "resolved"),
+        ("use", 14, "UserRepo.save", "inferred"),
+    ]
+    assert _rows(g, "useOrder") == [
+        ("useOrder", 17, "OrderRepo.save", "inferred"),
+        ("useOrder", 17, "Repo.save", "resolved"),
+    ]
