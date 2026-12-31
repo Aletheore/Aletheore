@@ -54,6 +54,9 @@ class _Fn:
     ptypes: list = field(default_factory=list)
     private: bool = False           # declared `private`: a top-level one is visible only inside its own file
     inferred: bool = False          # chosen by name alone (library-type receiver we cannot type)
+    is_override: bool = False       # declared `override`: a subclass declaration hides the base method it overrides
+    is_final: bool = False          # declared `final`: a final override cannot be overridden again
+    overridable: bool = False       # open/abstract/interface/override with no final: calls may dispatch to subclass overrides
 
 
 @dataclass
@@ -92,6 +95,33 @@ class _File:
 
 def _qname(src: bytes, n: Node | None) -> str:
     return _t(src, n).replace(" ", "").replace("\n", "") if n is not None else ""
+
+
+_MODIFIER_WORDS = {"private", "open", "abstract", "final", "override"}
+
+
+def _modifier_words(src: bytes, n: Node) -> set[str]:
+    """Modifier keywords on a declaration, not annotation text or its arguments."""
+    mods = next((x for x in n.children if x.type == "modifiers"), None)
+    words: set[str] = set()
+    stack = [mods] if mods is not None else []
+    while stack:
+        c = stack.pop()
+        if not c.children:
+            txt = _t(src, c)
+            if txt in _MODIFIER_WORDS:
+                words.add(txt)
+        else:
+            stack.extend(c.children)
+    return words
+
+
+def _arg_count(call: Node) -> int:
+    va = next((x for x in call.children if x.type == "value_arguments"), None)
+    nargs = len(va.named_children) if va is not None else 0
+    if any(x.type == "annotated_lambda" for x in call.children):
+        nargs += 1
+    return nargs
 
 
 def _params(src: bytes, pl: Node | None):
@@ -308,9 +338,18 @@ class _Ctx:
                 ret = ch
         if seen_dot:
             recv = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
-        mods = next((x for x in n.children if x.type == "modifiers"), None)
-        private = mods is not None and any(_t(src, x) == "private" for x in mods.children + [y for c in mods.children for y in c.children])
-        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes, private)
+        mods = _modifier_words(src, n)
+        private = "private" in mods
+        is_override = "override" in mods
+        is_final = "final" in mods
+        overridable = (
+            cls is not None and recv is None and not static and not private
+            and cls.kind in ("class", "interface")
+            and ("open" in mods or "abstract" in mods or (is_override and not is_final)
+                 or (cls.kind == "interface" and not is_final))
+        )
+        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes,
+                 private, is_override=is_override, is_final=is_final, overridable=overridable)
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -926,13 +965,15 @@ class _Walker:
         tgt = None
         if rt in self.ctx.classes:
             methods = self.find_methods(rt, name)
-            tgt = _fit(methods, 1) if methods else self.imported_ext(rt, name, 1)
+            tgt = self.fit_methods(methods, 1) if methods else self.imported_ext(rt, name, 1)
         if tgt is None:
             g.unresolved += 1
             return
         owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
         g.add(CallEdge(self.f.rel, caller, kids[1].start_point[0] + 1, tgt.rel, f"{owner.name}.{tgt.name}" if owner else tgt.name,
                        "inferred" if tgt.inferred else "resolved", tgt.line, kids[1].start_point[1]))
+        if tgt.overridable and tgt.owner and rt in self.ctx.classes:
+            self._add_override_edges(rt, kids[1], caller, tgt, 1)
 
     def hint_lambdas(self, call: Node, env: _Scope) -> None:
         """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
@@ -990,7 +1031,7 @@ class _Walker:
             receiver = e.named_children[0] if e.named_children else None
             rt = self.type_of(receiver, env, depth + 1)
             if rt in self.ctx.classes:   # a repository class: its own `get` says what indexing returns
-                get = _fit(self.find_methods(rt, "get") or [], len(e.named_children) - 1)
+                get = self.fit_methods(self.find_methods(rt, "get") or [], len(e.named_children) - 1)
                 if get is None or get.ret is None:
                     return None
                 owner = self.ctx.classes.get(get.owner) if get.owner else None
@@ -1202,10 +1243,7 @@ class _Walker:
     def callee(self, call: Node, env: _Scope, depth: int = 0):
         src = self.src
         c0 = call.children[0] if call.children else None
-        va = next((x for x in call.children if x.type == "value_arguments"), None)
-        nargs = len(va.named_children) if va is not None else 0
-        if any(x.type == "annotated_lambda" for x in call.children):
-            nargs += 1
+        nargs = _arg_count(call)
         if c0 is None:
             return None
         if c0.type == "identifier":
@@ -1219,7 +1257,7 @@ class _Walker:
             if found_this and tv and tv[1] in self.ctx.classes and (not self.chain or tv[1] != self.chain[-1].fqn):
                 m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
                 if m:
-                    return _fit(m, nargs)
+                    return self.fit_methods(m, nargs)
                 ext = self.implicit_ext(tv[1], name, nargs)
                 if ext is not None:
                     return ext
@@ -1228,7 +1266,7 @@ class _Walker:
             for c in reversed(self.chain):
                 m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
                 if m:
-                    return _fit(m, nargs)
+                    return self.fit_methods(m, nargs)
                 ext = self.implicit_ext(c.fqn, name, nargs)
                 if ext is not None:
                     return ext
@@ -1263,20 +1301,20 @@ class _Walker:
                         continue
                     m = self.find_methods(b, name)
                     if m:
-                        return _fit(m, nargs)
+                        return self.fit_methods(m, nargs)
                 return None
             # Class.member() / object.member()
             if recv.type == "identifier" and not env.lookup(_t(src, recv))[0] and not any(_t(src, recv) in c.props for c in self.chain):
                 cfq = self.resolve_name(_t(src, recv), self.f, self.chain, self.pkg)
                 if cfq is not None:
                     m = self.find_methods(cfq, name, True)
-                    return _fit(m, nargs) if m else None
+                    return self.fit_methods(m, nargs) if m else None
             rt = self.type_of(recv, env, depth + 1)
             if rt is None or rt not in self.ctx.classes:
                 return self.lib_ext_fallback(name, nargs) if rt is None else None
             m = self.find_methods(rt, name)
             if m:
-                return _fit(m, nargs)
+                return self.fit_methods(m, nargs)
             ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)])
             return _fit(ext, nargs) if ext else None
         return None
@@ -1329,6 +1367,119 @@ class _Walker:
             out.add(b)
             out |= self.all_bases(b, depth + 1)
         return out
+
+    def fit_methods(self, fns: list[_Fn], n: int):
+        """_fit, except a subclass `override` hides the same-arity base declaration it overrides."""
+        ok = [m for m in fns if (m.required <= n <= m.total) or (m.vararg and n >= m.required)]
+        if len(ok) > 1:
+            overrides = [m for m in ok if m.is_override and m.owner]
+            if overrides:
+                bases_cache: dict[str, set] = {}
+                kept = []
+                for m in ok:
+                    shadowed = False
+                    if m.owner:
+                        for o in overrides:
+                            if o is m or not o.owner or o.owner == m.owner or not m.overridable:
+                                continue
+                            if o.owner not in bases_cache:
+                                bases_cache[o.owner] = self.all_bases(o.owner)
+                            if m.owner in bases_cache[o.owner]:
+                                shadowed = True
+                                break
+                    if not shadowed:
+                        kept.append(m)
+                ok = kept
+        keys = {(m.owner, m.name, m.required, m.total, m.vararg, m.rel, m.line) for m in ok}
+        return ok[0] if len(keys) == 1 else None
+
+    def subclass_map(self) -> dict[str, list[str]]:
+        m = self.ctx.__dict__.get("subclass_map")
+        if m is None:
+            m = {}
+            for fqn, c in self.ctx.classes.items():
+                if fqn.endswith("#dup"):
+                    continue
+                for b in self.bases_of(c):
+                    if b in self.ctx.classes:
+                        m.setdefault(b, []).append(fqn)
+            self.ctx.__dict__["subclass_map"] = m
+        return m
+
+    def overrides_of(self, base: str, name: str, nargs: int) -> list[_Fn]:
+        c = self.ctx.classes.get(base)
+        if c is None or c.ambiguous:
+            return []
+        smap = self.subclass_map()
+        out: list[_Fn] = []
+        seen: set[str] = set()
+        stack = list(smap.get(base, ()))
+        while stack:
+            cfqn = stack.pop()
+            if cfqn in seen:
+                continue
+            seen.add(cfqn)
+            child = self.ctx.classes.get(cfqn)
+            if child is None:
+                continue
+            cands = [m for m in child.methods.get(name, []) if m.is_override]
+            hit = _fit(cands, nargs) if cands else None
+            if hit is not None:
+                out.append(hit)
+                if hit.is_final:
+                    continue
+            stack.extend(smap.get(cfqn, ()))
+        return out
+
+    def _dispatch_base(self, call: Node, env: "_Scope", tgt: _Fn, nargs: int) -> str | None:
+        """The static receiver class whose subclasses may override `tgt` at this call site, or None for a call that
+        cannot dispatch virtually (super, static/object member, extension, final/private method)."""
+        if not tgt.overridable or not tgt.owner:
+            return None
+        src = self.src
+        c0 = call.children[0] if call.children else None
+        if c0 is None:
+            return None
+        if c0.type == "navigation_expression":
+            recv, name = self.split_nav(c0)
+            if recv is None or name != tgt.name:
+                return None
+            while recv.type == "unary_expression" and recv.children and recv.children[0].type == "!" and recv.child_by_field_name("argument") is not None:
+                recv = recv.child_by_field_name("argument")
+            if recv.type == "super_expression":
+                return None
+            if recv.type == "identifier" and not env.lookup(_t(src, recv))[0] and not any(_t(src, recv) in c.props for c in self.chain):
+                if self.resolve_name(_t(src, recv), self.f, self.chain, self.pkg) is not None:
+                    return None  # Class.member() / object.member() is static
+            rt = self.type_of(recv, env, 1)
+            if rt is not None and rt in self.ctx.classes and (rt == tgt.owner or tgt.owner in self.all_bases(rt)):
+                return rt
+            return None
+        if c0.type == "identifier":
+            name = _t(src, c0)
+            if env.lookup(name)[0]:
+                return None
+            found_this, tv = env.lookup("this")
+            if found_this and tv and tv[1] in self.ctx.classes and (not self.chain or tv[1] != self.chain[-1].fqn):
+                m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
+                if m:
+                    return tv[1] if self.fit_methods(m, nargs) is tgt else None
+            for c in reversed(self.chain):
+                m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
+                if m:
+                    return c.fqn if self.fit_methods(m, nargs) is tgt else None
+                if self.implicit_ext(c.fqn, name, nargs) is not None or self.unknown_base(c):
+                    return None
+        return None
+
+    def _add_override_edges(self, base: str, name_n: Node, caller: str, tgt: _Fn, nargs: int) -> None:
+        for ov in self.overrides_of(base, tgt.name, nargs):
+            if ov is tgt:
+                continue
+            owner = self.ctx.classes.get(ov.owner) if ov.owner else None
+            qual = f"{owner.name}.{ov.name}" if owner else ov.name
+            self.ctx.graph.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, ov.rel, qual, "inferred",
+                                        ov.line, name_n.start_point[1]))
 
     def one_call(self, call: Node, env: _Scope, caller: str) -> None:
         g = self.ctx.graph
@@ -1399,6 +1550,10 @@ class _Walker:
         owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
         qual = f"{owner.name}.{tgt.name}" if owner else tgt.name
         g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))
+        nargs = _arg_count(call)
+        base = self._dispatch_base(call, env, tgt, nargs)
+        if base is not None:
+            self._add_override_edges(base, name_n, caller, tgt, nargs)
 
 
 # A class, interface or object named in a type (parameter, return, property, type argument, bound, `is` / `as`, an
