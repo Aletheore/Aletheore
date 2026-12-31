@@ -100,19 +100,37 @@ def _windows(text: str) -> tuple[list[tuple[int, str]], bool]:
     return [(start, text[start:end]) for start, end in spans], capped
 
 
-def _current_command(prefix: str) -> str:
-    """The simple command a shell line is in the middle of: the text after the last unquoted separator or substitution."""
-    start, quote = 0, ""
-    for index, char in enumerate(prefix):
-        if char == "`" and quote != "'" or prefix.startswith("$(", index) and quote != "'":
-            start, quote = index + (2 if char == "$" else 1), ""
+def _current_command(prefix: str) -> str | None:
+    """The simple command a shell line is in the middle of, or None when the line has turned into a comment."""
+    start, quote, index = 0, "", 0
+    outer: list[tuple[int, str, str]] = []  # the command around each open substitution
+    while index < len(prefix):
+        char = prefix[index]
+        if char == "\\" and quote != "'":
+            index += 2
+            continue
+        if quote != "'" and prefix.startswith("$(", index):
+            outer.append((start, quote, ")"))
+            start, quote, index = index + 2, "", index + 2
+            continue
+        if char == "`" and quote != "'":
+            if outer and outer[-1][2] == "`":
+                start, quote, _ = outer.pop()
+            else:
+                outer.append((start, quote, "`"))
+                start, quote = index + 1, ""
         elif quote:
             if char == quote:
                 quote = ""
         elif char in "\"'":
             quote = char
+        elif char == ")" and outer and outer[-1][2] == ")":
+            start, quote, _ = outer.pop()
         elif char in ";&|":
             start = index + 1
+        elif char == "#" and (index == 0 or prefix[index - 1] in " \t;&|("):
+            return None
+        index += 1
     return prefix[start:].lstrip()
 
 
@@ -128,7 +146,8 @@ def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncate
                 if name == "download-and-run" and _PIPE_SHELL.fullmatch(match.group().strip()):
                     if shell:  # a shell script runs its lines itself, unless the line is a comment or only prints it
                         line = window[window.rfind("\n", 0, match.start()) + 1:match.start()]
-                        if line.lstrip().startswith("#") or _current_command(line).startswith(("echo ", "printf ")):
+                        command = _current_command(line)
+                        if command is None or command.startswith(("echo ", "printf ")):
                             continue
                     elif not _EXEC_CONTEXT.search(window[max(0, match.start() - 160):match.start()]):
                         continue  # `curl | sh` in prose or a data string is not execution

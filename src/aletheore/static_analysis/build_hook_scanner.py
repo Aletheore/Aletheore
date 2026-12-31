@@ -285,6 +285,7 @@ def _python_module_level(path: str, text: str) -> list[Hit]:
     import ast
 
     hits: list[Hit] = []
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # ast counts a bare \r as a line end
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -668,7 +669,8 @@ _MAKE_EXEC = re.compile(r"\$\((?:shell|eval)\b|\$\{(?:shell|eval)\b|!=|\bexport\
 
 
 def _make(path: str, text: str) -> list[Hit]:
-    text = _without_comments(text)
+    # Only make's own comments go. A tab-indented recipe line is expanded by make before the shell sees its `#`.
+    text = "\n".join("" if line.lstrip(" ").startswith("#") and not line.startswith("#!") else line for line in text.split("\n"))
     hits = []
     for match in _hits_for_all(_MAKE_EXEC, text):
         hits.append((_line_of(text, match.start()), "make-parse-exec", "Makefile runs a shell command while it is parsed, before any target", _context(text, match, 4)))
@@ -776,6 +778,8 @@ def _lefthook(path: str, text: str) -> list[Hit]:
         while index < len(lines) and (not lines[index].strip() or len(lines[index]) - len(lines[index].lstrip(" \t")) > indent):
             command.append(lines[index])
             index += 1
+        if command[0].startswith(">"):  # a folded scalar is one line per paragraph
+            command = [" ".join(line.strip() for line in command[1:])]
         hits.append((number, "lefthook-run", "a lefthook hook runs a command on a git event", _without_comments("\n".join(command))))
     return hits
 
