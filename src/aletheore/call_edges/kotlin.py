@@ -57,7 +57,7 @@ class _Fn:
     is_override: bool = False       # declared `override`: a subclass declaration hides the base method it overrides
     is_final: bool = False          # declared `final`: a final override cannot be overridden again
     overridable: bool = False       # open/abstract/interface/override with no final: calls may dispatch to subclass overrides
-    sig: tuple = ()                 # parameter types as written, for matching overrides and overloads
+    sig: tuple | None = None        # resolved parameter identities, filled lazily for override/overload matching
 
 
 @dataclass
@@ -96,6 +96,27 @@ class _File:
 
 def _qname(src: bytes, n: Node | None) -> str:
     return _t(src, n).replace(" ", "").replace("\n", "") if n is not None else ""
+
+
+_TPARAM_RE = re.compile(r"@\{[^}]+\}")
+
+
+def _tparam_marker(owner: str, name: str) -> str:
+    return "@{" + owner + ":" + name + "}"
+
+
+def _subst_type(text: str, mapping: dict[str, str], depth: int = 0) -> str:
+    if not mapping or depth > 6:
+        return text
+
+    def repl(m: re.Match) -> str:
+        key = m.group(0)
+        val = mapping.get(key)
+        if val is None or val == key:
+            return key
+        return _subst_type(val, mapping, depth + 1)
+
+    return _TPARAM_RE.sub(repl, text)
 
 
 _MODIFIER_WORDS = {"private", "open", "abstract", "final", "override"}
@@ -352,8 +373,7 @@ class _Ctx:
                  or (cls.kind == "interface" and not is_final))
         )
         fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes,
-                 private, is_override=is_override, is_final=is_final, overridable=overridable,
-                 sig=tuple(_qname(src, ty) for ty in ptypes))
+                 private, is_override=is_override, is_final=is_final, overridable=overridable)
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -444,6 +464,55 @@ class _Walker:
         if name is None:
             return None
         return self.resolve_name(name, f or self.f, self.chain if chain is None else chain, self.pkg if pkg is None else pkg)
+
+    def _type_identity_name(self, name: str, f: _File, chain: list["_Cls"]) -> str:
+        """Qualified identity of a written type name in the declaration's own package and imports; class type
+        parameters become markers so they can be substituted down an inheritance path."""
+        for i in range(len(chain) - 1, -1, -1):
+            if name in chain[i].tparams:
+                return _tparam_marker(chain[i].fqn, name)
+        resolved = self.resolve_name(name, f, chain, f.pkg)
+        if resolved:
+            return resolved
+        first, rest = name.partition(".")[0], name.partition(".")[2]
+        if first in f.imports:
+            return f.imports[first] + ("." + rest if rest else "")
+        return name
+
+    def type_identity(self, node: Node | None, f: _File, chain: list["_Cls"]) -> str:
+        if node is None:
+            return ""
+        src = f.src
+        t = node.type
+        if t == "nullable_type":
+            inner = node.named_children[0] if node.named_children else None
+            return self.type_identity(inner, f, chain) + "?"
+        if t == "parenthesized_type":
+            inner = node.named_children[0] if node.named_children else None
+            return "(" + self.type_identity(inner, f, chain) + ")"
+        if t == "type_projection":
+            marks = [_t(src, x) for x in node.children if x.type in ("out", "in")]
+            inner = next((x for x in node.named_children if x.type not in ("out", "in")), None)
+            val = self.type_identity(inner, f, chain) if inner is not None else _qname(src, node)
+            return (" ".join(marks) + " " + val) if marks else val
+        if t == "user_type":
+            ids = [x for x in node.children if x.type == "identifier"]
+            name = ".".join(_t(src, x) for x in ids)
+            base = self._type_identity_name(name, f, chain) if name else _qname(src, node)
+            ta = next((x for x in node.children if x.type == "type_arguments"), None)
+            if ta is not None:
+                args = ",".join(self.type_identity(x, f, chain) for x in ta.named_children)
+                base += "<" + args + ">"
+            return base
+        if t == "function_type":
+            fp = next((x for x in node.children if x.type == "function_type_parameters"), None)
+            params = [self.type_identity(x, f, chain) for x in (fp.named_children if fp is not None else [])]
+            kids = [x for x in node.named_children if x is not fp]
+            ret = kids[-1] if kids else None
+            recv = kids[0] if len(kids) > 1 else None
+            val = "(" + ",".join(params) + ")->" + (self.type_identity(ret, f, chain) if ret is not None else "")
+            return (self.type_identity(recv, f, chain) + "." + val) if recv is not None else val
+        return _qname(src, node)
 
     def resolve_name(self, name: str, f: _File, chain, pkg: str, alias_depth: int = 0) -> str | None:
         seen: set = set()
@@ -1372,6 +1441,89 @@ class _Walker:
             out |= self.all_bases(b, depth + 1)
         return out
 
+    def fn_sig(self, fn: _Fn) -> tuple:
+        if fn.sig is not None:
+            return fn.sig
+        f = fn.file
+        if f is None:
+            fn.sig = ()
+            return fn.sig
+        owner = self.ctx.classes.get(fn.owner) if fn.owner else None
+        chain = self.chain_for(owner) if owner is not None else []
+        w = _Walker(self.ctx, f)
+        fn.sig = tuple(w.type_identity(ty, f, chain) for ty in fn.ptypes)
+        return fn.sig
+
+    def base_types(self, c: _Cls) -> list[tuple[str, list[str]]]:
+        """Direct bases of c with their type arguments normalized in c's declaration context."""
+        cache = self.ctx.__dict__.setdefault("base_types_cache", {})
+        if c.fqn in cache:
+            return cache[c.fqn]
+        cache[c.fqn] = []
+        out: list[tuple[str, list[str]]] = []
+        chain = self.chain_for(c)
+        w = _Walker(self.ctx, c.file)
+        for node, f in c.bases:
+            b = w.resolve_type(node, f, [x for x in chain if x is not c], c.pkg)
+            if not b or b not in self.ctx.classes or b == c.fqn:
+                continue
+            ta = next((x for x in node.children if x.type == "type_arguments"), None)
+            args = [w.type_identity(x, f, chain) for x in ta.named_children] if ta is not None else []
+            out.append((b, args))
+        cache[c.fqn] = out
+        return out
+
+    def supertype_subst(self, base: str, desc: str) -> dict[str, str] | None:
+        """Map base's class type parameters to their identities at desc, or None when base is not an ancestor."""
+        cache = self.ctx.__dict__.setdefault("supertype_subst_cache", {})
+        key = (base, desc)
+        if key in cache:
+            return cache[key]
+        result = None
+        if base == desc:
+            result = {}
+        elif base in self.ctx.classes and desc in self.ctx.classes:
+            dc = self.ctx.classes[desc]
+            ident = {_tparam_marker(dc.fqn, p): _tparam_marker(dc.fqn, p) for p in dc.torder}
+            stack = [(desc, ident, 0)]
+            seen: set[tuple] = set()
+            while stack:
+                cur, mapping, depth = stack.pop()
+                if cur == base:
+                    result = mapping
+                    break
+                if depth >= 6:
+                    continue
+                c = self.ctx.classes.get(cur)
+                if c is None:
+                    continue
+                for b, args in self.base_types(c):
+                    bc = self.ctx.classes.get(b)
+                    if bc is None:
+                        continue
+                    bmap = {}
+                    for i, p in enumerate(bc.torder):
+                        arg = args[i] if i < len(args) else _tparam_marker(b, p)
+                        bmap[_tparam_marker(b, p)] = _subst_type(arg, mapping)
+                    state = (b, tuple(sorted(bmap.items())))
+                    if state in seen:
+                        continue
+                    seen.add(state)
+                    stack.append((b, bmap, depth + 1))
+        cache[key] = result
+        return result
+
+    def overrides_match(self, base_fn: _Fn, override_fn: _Fn) -> bool:
+        if base_fn.name != override_fn.name or not base_fn.owner or not override_fn.owner:
+            return False
+        base_sig = self.fn_sig(base_fn)
+        if base_fn.owner == override_fn.owner:
+            return base_sig == self.fn_sig(override_fn)
+        subst = self.supertype_subst(base_fn.owner, override_fn.owner)
+        if subst is None:
+            return False
+        return tuple(_subst_type(t, subst) for t in base_sig) == self.fn_sig(override_fn)
+
     def fit_methods(self, fns: list[_Fn], n: int):
         """_fit, with an override inheriting its base's defaults and hiding only the same-signature declaration
         it overrides. Different overload signatures stay ambiguous when the call cannot pick between them."""
@@ -1387,9 +1539,11 @@ class _Walker:
                 return None
             near = None
             for b in fns:
-                if b is m or b.name != m.name or b.sig != m.sig or not b.owner or not b.overridable:
+                if b is m or b.name != m.name or not b.owner or not b.overridable:
                     continue
                 if b.owner == m.owner or b.owner not in ancestors(m.owner):
+                    continue
+                if not self.overrides_match(b, m):
                     continue
                 if near is None or near.owner in ancestors(b.owner):
                     near = b
@@ -1418,7 +1572,7 @@ class _Walker:
                 for m in ok:
                     shadowed = any(
                         o is not m and o.owner and m.owner and o.owner != m.owner and m.overridable
-                        and m.sig == o.sig and m.owner in ancestors(o.owner)
+                        and m.owner in ancestors(o.owner) and self.overrides_match(m, o)
                         for o in overrides
                     )
                     if not shadowed:
@@ -1454,9 +1608,9 @@ class _Walker:
                 continue
             seen.add(cfqn)
             child = self.ctx.classes.get(cfqn)
-            if child is None:
+            if child is None or child.ambiguous:
                 continue
-            cands = [m for m in child.methods.get(tgt.name, []) if m.is_override and m.sig == tgt.sig]
+            cands = [m for m in child.methods.get(tgt.name, []) if m.is_override and self.overrides_match(tgt, m)]
             keys = {(m.owner, m.rel, m.line) for m in cands}
             hit = cands[0] if len(keys) == 1 else None
             if hit is not None:

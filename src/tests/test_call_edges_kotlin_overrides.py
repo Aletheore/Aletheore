@@ -170,3 +170,63 @@ def test_dispatch_follows_only_the_selected_overload_signature(tmp_path):
         ("use", 15, "I.go", "resolved"),
         ("use", 15, "Mid.go", "inferred"),
     ]
+
+
+def test_parameter_identities_resolve_across_packages_and_imports(tmp_path):
+    g = _graph(tmp_path, {
+        "p/Value.kt": "package p\nclass Value {}\n",
+        "p/Base.kt": "package p\nopen class Base {\n    open fun go(v: p.Value) {}\n}\n",
+        "q/Impl.kt": "package q\nimport p.Base\nimport p.Value\n"
+                     "class Impl : Base() {\n    override fun go(v: Value) {}\n}\n",
+        "q/Use.kt": "package q\nimport p.Base\nimport p.Value\n"
+                    "fun useBase(b: Base, v: Value) {\n    b.go(v)\n}\n"
+                    "fun useImpl(i: Impl, v: Value) {\n    i.go(v)\n}\n",
+    })
+    assert _rows(g, "useBase") == [
+        ("useBase", 5, "Base.go", "resolved"),
+        ("useBase", 5, "Impl.go", "inferred"),
+    ]
+    assert _rows(g, "useImpl") == [("useImpl", 8, "Impl.go", "resolved")]
+
+
+def test_an_ambiguous_descendant_adds_no_override_edge(tmp_path):
+    g = _graph(tmp_path, {
+        "Base.kt": "package p\nopen class Base {\n    open fun go() {}\n}\n"
+                   "fun use(b: Base) {\n    b.go()\n}\n",
+        "android/Impl.kt": "package p\nclass Impl : Base() {\n    override fun go() {}\n}\n",
+        "ios/Impl.kt": "package p\nclass Impl : Base() {\n    override fun go() {}\n}\n",
+    })
+    assert _rows(g, "use") == [("use", 6, "Base.go", "resolved")]
+
+
+def test_generic_supertype_arguments_substitute_in_override_dispatch(tmp_path):
+    g = _graph(tmp_path, {
+        "Repo.kt": "package p\nclass User {}\ninterface Repo<T> {\n    fun save(x: T)\n}\n"
+                   "class UserRepo : Repo<User>() {\n    override fun save(x: User) {}\n}\n"
+                   "fun viaBase(r: Repo<User>, u: User) {\n    r.save(u)\n}\n"
+                   "fun viaImpl(r: UserRepo, u: User) {\n    r.save(u)\n}\n",
+    })
+    assert _rows(g, "viaBase") == [
+        ("viaBase", 10, "Repo.save", "resolved"),
+        ("viaBase", 10, "UserRepo.save", "inferred"),
+    ]
+    assert _rows(g, "viaImpl") == [("viaImpl", 13, "UserRepo.save", "resolved")]
+
+
+def test_generic_type_arguments_carry_through_an_intermediate_supertype(tmp_path):
+    g = _graph(tmp_path, {
+        "Repo.kt": "package p\nclass User {}\ninterface Repo<T> {\n    fun save(x: T)\n}\n"
+                   "open class Mid<U> : Repo<U> {\n    override fun save(x: U) {}\n}\n"
+                   "class UserRepo : Mid<User>() {\n    override fun save(x: User) {}\n}\n"
+                   "fun viaBase(r: Repo<User>, u: User) {\n    r.save(u)\n}\n"
+                   "fun viaMid(r: Mid<User>, u: User) {\n    r.save(u)\n}\n",
+    })
+    assert _rows(g, "viaBase") == [
+        ("viaBase", 13, "Mid.save", "inferred"),
+        ("viaBase", 13, "Repo.save", "resolved"),
+        ("viaBase", 13, "UserRepo.save", "inferred"),
+    ]
+    assert _rows(g, "viaMid") == [
+        ("viaMid", 16, "Mid.save", "resolved"),
+        ("viaMid", 16, "UserRepo.save", "inferred"),
+    ]
