@@ -1,5 +1,7 @@
 # Deterministic scanner coverage audit — 2026-12-19
 
+<!-- markdownlint-disable MD024 -- each dated entry repeats its headings -->
+
 This records the additional coverage concerns raised while extending PR #1942.
 The counts below describe this branch's catalog, not measured production hit
 rates. A rule firing on a fixture proves only that specific pattern matched.

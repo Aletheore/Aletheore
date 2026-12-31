@@ -643,7 +643,7 @@
     "recvmsg",
     "iovec",
     "msghdr",
-    "JAXP"
+    "JAXP",
     "colour",
     "renv",
     "CRAN",

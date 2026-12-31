@@ -420,7 +420,7 @@ def check_jwt_expiry_comments(repo_path: Path, scanned_paths: Iterable[str] | No
                 continue
             if path.is_file():
                 candidates.append(path)
-    unique_candidates = sorted(set(candidates))
+    unique_candidates = sorted(set(candidates), key=lambda path: path.as_posix())  # the same order on Windows
     jobs = [
         (path, path.relative_to(repo).as_posix())
         for path in unique_candidates

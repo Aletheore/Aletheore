@@ -14,7 +14,10 @@ import unittest
 
 
 RULE_ID = "php-sql-user-input"
-from aletheore.static_analysis.taint_models import materialize_semgrep_rules
+try:
+    from .rule_test_utils import materialize_rule
+except ImportError:
+    from rule_test_utils import materialize_rule
 
 SRC = Path(__file__).resolve().parents[2]
 RULE = SRC / "aletheore" / "static_analysis" / "semgrep_rules" / f"{RULE_ID}.yaml"
@@ -46,11 +49,7 @@ class PhpSqlUserInputRuleTests(unittest.TestCase):
         if "SSL_CERT_FILE" not in env:
             import certifi
             env["SSL_CERT_FILE"] = certifi.where()
-        # The rule names shared taint models; expand them the way the scanner does before Semgrep reads it.
-        rules_dir = root / "rules"
-        rules_dir.mkdir()
-        shutil.copyfile(RULE, rules_dir / RULE.name)
-        config = materialize_semgrep_rules(rules_dir, SRC / "aletheore" / "static_analysis" / "taint_models.yaml", root)
+        config = materialize_rule(RULE, root)
         binary = str(Path(shutil.which("semgrep")).absolute())
         result = subprocess.run(
             [binary, "scan", "--config", str(config), "--metrics=off",

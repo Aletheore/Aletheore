@@ -317,7 +317,7 @@ def _parse_pip_pins(repo_path: Path, names: list[str] | None = None) -> list[tup
         return pins
     try:
         data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, RecursionError):
         return pins
 
     project = dict_or_empty(data.get("project"))
@@ -576,7 +576,7 @@ def _parse_pylock_pins(repo_path: Path, names: list[str] | None = None) -> list[
     for name in names:
         try:
             data = tomllib.loads((repo_path / name).read_text(encoding="utf-8", errors="ignore"))
-        except tomllib.TOMLDecodeError:
+        except (tomllib.TOMLDecodeError, RecursionError):
             continue  # an unreadable file raises, so the caller reports incomplete coverage
         packages = data.get("packages", [])
         if not isinstance(packages, list):
@@ -2123,7 +2123,7 @@ def _parse_julia_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         return []
     try:
         data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, RecursionError):
         return []
     if str(data.get("manifest_format", "")).startswith("2"):
         packages = data.get("deps", {})
@@ -2273,7 +2273,7 @@ def _parse_gleam_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         return []
     try:
         data = tomllib.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, RecursionError):
         return []
     packages = data.get("packages")
     if not isinstance(packages, list):

@@ -2255,7 +2255,7 @@ def _java_environment_script_command_flow(
                 scripts.append((script.suffix.casefold(), contents.decode("utf-8", errors="replace")))
     for suffix, script in scripts:
         if suffix in {".sh", ".bash", ".zsh"} and re.search(
-            r"(?im)^\s*eval\b[^\r\n]*\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[^\r\n]*$", script,
+            r"(?im)^\s*eval\b[^\r\n]*\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[^\r\n]*\r?$", script,
         ):
             return True
         if suffix in {".bat", ".cmd"} and re.search(
