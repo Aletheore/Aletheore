@@ -355,6 +355,72 @@ def test_a_variable_taken_twice_by_one_pattern_is_one_read(tmp_path):
     assert [(r["line"], r["name"]) for r in reads] == [(1, "API_URL"), (2, "API_URL")]
 
 
+def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_path):
+    (tmp_path / "main.rs").write_text(
+        'fn run() {\n'
+        ' let a = env!("API_URL");\n'
+        ' let b = option_env!("API_KEY").unwrap_or("secret-default");\n'
+        ' let c = dotenvy::var("API_HOST").unwrap();\n'
+        ' let d = std::env!("STD_PATH");\n'
+        ' let e = core::option_env!["CORE_PATH"];\n'
+        ' let f = env! { "BRACES", "error message" };\n'
+        ' let g = std::env::var("RUNTIME").map(|v| v.len());\n'
+        ' let h = dotenvy::var(\n  "TRAILING_COMMA",\n );\n'
+        ' let i = env !("SPACED");\n'
+        ' let j = option_env ! ("SPACED_OPTION");\n'
+        ' let k = env!(r"RAW");\n'
+        ' let l = option_env!(r#"RAW_HASHED"#);\n'
+        ' let m = env!(r##"RAW_DOUBLE"##);\n'
+        ' let n = dotenvy::var(r#"RAW_DOTENVY"#);\n'
+        ' let o = ::std::env!("ABS_STD");\n'
+        ' let p = ::core::option_env!("ABS_CORE");\n'
+        ' let q = ::dotenvy::var("ABS_DOTENVY");\n'
+        ' let r = ::std::env::var("ABS_RUNTIME");\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"], r["kind"], r["symbol"]) for r in result["reads"]] == [
+        (2, "API_URL", "environment", "run"), (3, "API_KEY", "environment", "run"),
+        (4, "API_HOST", "environment", "run"), (5, "STD_PATH", "environment", "run"),
+        (6, "CORE_PATH", "environment", "run"), (7, "BRACES", "environment", "run"),
+        (8, "RUNTIME", "environment", "run"), (9, "TRAILING_COMMA", "environment", "run"),
+        (12, "SPACED", "environment", "run"), (13, "SPACED_OPTION", "environment", "run"),
+        (14, "RAW", "environment", "run"), (15, "RAW_HASHED", "environment", "run"),
+        (16, "RAW_DOUBLE", "environment", "run"), (17, "RAW_DOTENVY", "environment", "run"),
+        (18, "ABS_STD", "environment", "run"), (19, "ABS_CORE", "environment", "run"),
+        (20, "ABS_DOTENVY", "environment", "run"), (21, "ABS_RUNTIME", "environment", "run")]
+    assert "secret-default" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_rust_cargo_variables_lookalikes_and_dynamic_names_are_not_reported(tmp_path):
+    (tmp_path / "main.rs").write_text(
+        'fn run() {\n'
+        ' let a = env!("CARGO_PKG_NAME");\n'
+        ' let b = option_env!("CARGO_PKG_VERSION");\n'
+        ' let c = config.var("NOT_ENV");\n'
+        ' let d = my_dotenvy::var("NOT_DOTENVY");\n'
+        ' let e = other::env!("NOT_STD");\n'
+        ' let f = my_env!("NOT_MACRO");\n'
+        ' let g = dotenvy::var(name);\n'
+        ' let h = env!(concat!("PRE", "FIX"));\n'
+        ' let i = env!(r#"CARGO_MANIFEST_DIR"#);\n'
+        ' let j = env !("CARGO_PKG_AUTHORS");\n'
+        ' let k = option_env!(r#"PREFIX",suffix"#);\n'
+        ' let l = env!(r"NOT HASHED");\n'
+        ' let m = dotenvy::var(r#"PREFIX",suffix"#);\n'
+        ' let n = ::std::env!("CARGO_PKG_NAME");\n'
+        ' let o = ::other::env!("NOT_STD");\n'
+        ' let p = ::env!("NOT_STD");\n'
+        ' let q = ::my_dotenvy::var("NOT_DOTENVY");\n'
+        ' let r = ::env::var("NOT_STD");\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == []
+    assert not result["read_coverage"]["skipped_files"]
+
+
 def test_python_environ_mutations_and_membership_are_reads(tmp_path):
     (tmp_path / "app.py").write_text(
         'import os\n'
