@@ -4,7 +4,7 @@ from aletheore.event_messaging import extract_event_messaging
 
 
 def scan(tmp_path, name, code):
-    (tmp_path / name).write_text(code)
+    (tmp_path / name).write_text(code, encoding="utf-8")
     r = extract_event_messaging(tmp_path)
     return ([(x["destination"], x["operation"]) for x in r["producers"]],
             [(x["destination"], x["operation"]) for x in r["consumers"]])
@@ -79,6 +79,178 @@ func f(ctx context.Context, ch *amqp.Channel) {
 }
 ''')
     assert prod == [("task_queue", "PublishWithContext")]
+
+
+def test_spring_rabbit_and_jms_listeners_are_consumers_of_the_named_queue(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders")
+  void onOrder(String body) {}
+
+  @JmsListener(destination = "invoices")
+  void onInvoice(String body) {}
+}
+''')
+    assert sorted(cons) == [("invoices", "JmsListener"), ("orders", "RabbitListener")]
+
+
+def test_a_rabbit_listener_with_several_queues_gives_one_consumer_per_queue(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''import org.springframework.amqp.rabbit.annotation.RabbitListener;
+class Listeners {
+  @RabbitListener(queues = {"a", "b"}, concurrency = "2")
+  void onMessage(String body) {}
+}
+''')
+    assert sorted(cons) == [("a", "RabbitListener"), ("b", "RabbitListener")]
+
+
+def test_spring_listener_placeholders_are_not_destinations(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = {"${app.queue}", "fixed"})
+  void onMessage(String body) {}
+
+  @JmsListener(destination = "${app.destination}")
+  void onJms(String body) {}
+}
+''')
+    assert cons == [("fixed", "RabbitListener")]
+
+
+def test_kotlin_spring_listeners_are_found(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["a", "b"])
+  fun onMessage(body: String) {}
+
+  @JmsListener(destination = "c")
+  fun onJms(body: String) {}
+}
+''')
+    assert sorted(cons) == [("a", "RabbitListener"), ("b", "RabbitListener"), ("c", "JmsListener")]
+
+
+def test_a_spring_listener_consumer_links_to_a_producer_of_the_same_queue(tmp_path):
+    (tmp_path / "Send.java").write_text('''import com.rabbitmq.client.Channel;
+class Send {
+  void f(Channel channel) throws Exception {
+    channel.basicQos(1);
+    channel.queueDeclare("orders", false, false, false, null);
+    channel.sendToQueue("orders", "x".getBytes());
+  }
+}
+''')
+    (tmp_path / "Receive.java").write_text('''class Receive {
+  @RabbitListener(queues = "orders")
+  void onOrder(String body) {}
+}
+''')
+    result = extract_event_messaging(tmp_path)
+    assert [(link["broker"], link["destination"]) for link in result["links"]] == [("rabbitmq", "orders")]
+
+
+def test_other_annotations_and_attributes_are_not_spring_listeners(tmp_path):
+    _, cons = scan(tmp_path, "Other.java", '''class Other {
+  @RabbitListener(id = "queues", containerFactory = "orders")
+  void a(String body) {}
+
+  @JmsListener(selector = "x")
+  void b(String body) {}
+
+  @Listener(queues = "orders")
+  void c(String body) {}
+}
+''')
+    assert cons == []
+
+
+def test_a_spring_listener_destination_must_be_one_whole_string(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders." + "created")
+  void a(String body) {}
+
+  @RabbitListener(queues = {"orders." + "created", "fixed"})
+  void b(String body) {}
+
+  @RabbitListener(queues = "#{'orders'}")
+  void c(String body) {}
+
+  @RabbitListener(queues = {"#{queue.name()}", "plain"})
+  void d(String body) {}
+
+  @RabbitListener(queues = "customer's-orders")
+  void e(String body) {}
+
+  @JmsListener(destination = "orders", selector = "(priority > 5)")
+  void f(String body) {}
+}
+''')
+    assert sorted(cons) == [("customer's-orders", "RabbitListener"), ("fixed", "RabbitListener"),
+                            ("orders", "JmsListener"), ("plain", "RabbitListener")]
+
+
+def test_a_spring_listener_with_an_empty_value_is_skipped_without_an_error(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = )
+  void a(String body) {}
+
+  @JmsListener(destination = )
+  void b(String body) {}
+
+  @RabbitListener(queues = {})
+  void c(String body) {}
+
+  @RabbitListener(queues = "kept")
+  void d(String body) {}
+}
+''')
+    assert cons == [("kept", "RabbitListener")]
+
+
+def test_comments_inside_a_spring_listener_are_ignored(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = {"a", /* secondary queue */ "b"})
+  void a(String body) {}
+
+  @RabbitListener(/* queue */ queues = "orders")
+  void b(String body) {}
+
+  @JmsListener(
+      // the destination
+      destination = "invoices")
+  void c(String body) {}
+
+  @RabbitListener(queues = "http://not-a-comment/*x*/")
+  void d(String body) {}
+}
+''')
+    assert sorted(cons) == [("a", "RabbitListener"), ("b", "RabbitListener"), ("http://not-a-comment/*x*/", "RabbitListener"),
+                            ("invoices", "JmsListener"), ("orders", "RabbitListener")]
+
+
+def test_a_dollar_sign_is_part_of_a_java_name_but_a_template_in_kotlin(tmp_path):
+    _, java = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders$archive")
+  void a(String body) {}
+}
+''')
+    (tmp_path / "Listeners.java").unlink()
+    _, kotlin = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["orders$archive", "plain"])
+  fun a(body: String) {}
+}
+''')
+    assert java == [("orders$archive", "RabbitListener")]
+    assert kotlin == [("plain", "RabbitListener")]
+
+
+def test_a_file_with_rabbit_and_kafka_listeners_still_gives_both_consumers(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.java", '''class Listeners {
+  @RabbitListener(queues = "orders")
+  void a(String body) {}
+
+  @KafkaListener(topics = "events")
+  void b(String body) {}
+}
+''')
+    assert sorted(cons) == [("events", "KafkaListener"), ("orders", "RabbitListener")]
 
 
 def test_a_consumer_tag_or_stream_name_is_not_a_destination(tmp_path):
@@ -1281,3 +1453,45 @@ def test_bullmq_typescript_wrapped_template_substitution_stays_unresolved(tmp_pa
     result = extract_event_messaging(tmp_path)
     assert result["producers"] == result["consumers"] == result["links"] == []
     assert result["coverage"]["unresolved_site_count"] == 1
+
+
+def test_a_rabbit_listener_mentioned_in_a_comment_does_not_hide_kafka_calls(tmp_path):
+    prod, _ = scan(tmp_path, "send.py", '''from kafka import KafkaProducer
+# unlike a Java @RabbitListener, this publishes
+producer = KafkaProducer()
+producer.send("orders", b"x")
+''')
+    assert prod == [("orders", "send")]
+
+
+def test_kotlin_raw_string_destinations_are_names(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["""orders""", "fixed"])
+  fun onMessage(body: String) {}
+
+  @JmsListener(destination = """$dynamic""")
+  fun onJms(body: String) {}
+}
+''')
+    assert sorted(cons) == [("fixed", "RabbitListener"), ("orders", "RabbitListener")]
+
+
+def test_kotlin_templates_with_non_ascii_names_are_not_destinations(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @RabbitListener(queues = ["$é"])
+  fun onMessage(body: String) {}
+}
+''')
+    assert cons == []
+
+
+def test_comment_like_text_inside_a_kotlin_raw_string_is_kept(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @JmsListener(destination = """orders"/*archive*/""" /* a real comment */)
+  fun onMessage(body: String) {}
+
+  @RabbitListener(queues = ["""a"//b""", "c"])
+  fun onOther(body: String) {}
+}
+''')
+    assert sorted(cons) == [('a"//b', "RabbitListener"), ("c", "RabbitListener"), ('orders"/*archive*/', "JmsListener")]
