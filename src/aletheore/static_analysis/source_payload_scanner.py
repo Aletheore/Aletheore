@@ -43,10 +43,10 @@ def _line_of(text: str, index: int) -> int:
 
 
 _ANCHOR_WORDS = (
-    "curl", "wget", "iex", "mshta", "regsvr32", "certutil", "powershell", "pwsh", "urlopen", "/dev/tcp", "mkfifo", "pty.spawn", "fernet", ".decrypt(",
+    "curl", "wget", "iex", "mshta", "regsvr32", "certutil", "powershell", "pwsh", "urlopen", "/dev/tcp", "mkfifo", "nc -", "ncat ", "pty.spawn", "fernet", ".decrypt(",
     "oastify", "burpcollab", "interact.sh", "oast.", "dnslog", "canarytoken", "webhook.site", "typedwebhook", "requestbin", "pipedream", "grabify", "iplogger",
 )
-_CALL_WORDS = ("eval(", "exec(")  # a bare call only; `.exec(` and `foo_exec(` are ordinary method and function names
+_BARE_CALL = re.compile(r"(?<![.\w])(?:eval|exec)[ \t]*\(")  # `.exec(` and `foo_exec(` are ordinary names
 _PER_WORD_CAP = 100
 _EXEC_CONTEXT = re.compile(r"exec|system|spawn|popen|subprocess|child_process|shell|\bsh\s+-c|bash\s+-c|\brun\s*\(|\bcall\s*\(|Runtime|`", re.IGNORECASE)
 _PIPE_SHELL = re.compile(r"(?i)\b(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b")
@@ -60,6 +60,8 @@ _MAX_WINDOW = 2400  # a merged window never grows past this, so dense anchors ca
 def _anchors(text: str) -> tuple[list[int], bool]:
     """Positions of anchor words, found with plain substring search (a case-insensitive regex alternation here dominated the scan time)."""
     low = text.lower()
+    if len(low) != len(text):  # a few letters grow when lower-cased, which would shift every later position
+        low = "".join(char.lower() if len(char.lower()) == 1 else char for char in text)
     positions: list[int] = []
     capped = False
     for word in _ANCHOR_WORDS:
@@ -72,17 +74,11 @@ def _anchors(text: str) -> tuple[list[int], bool]:
             positions.append(index)
             taken += 1
             index = low.find(word, index + len(word))
-    for word in _CALL_WORDS:
-        index = low.find(word)
-        taken = 0
-        while index >= 0:
-            if taken >= _PER_WORD_CAP * 4:
-                capped = True
-                break
-            if index == 0 or not (low[index - 1] == "." or low[index - 1].isalnum() or low[index - 1] == "_"):
-                positions.append(index)
-                taken += 1
-            index = low.find(word, index + len(word))
+    for taken, call in enumerate(_BARE_CALL.finditer(low)):
+        if taken >= _PER_WORD_CAP * 4:
+            capped = True
+            break
+        positions.append(call.start())
     if "net" in low and ("require('net')" in low or 'require("net")' in low or "net.socket" in low):
         positions.append(low.find("net"))
     positions.sort()
@@ -107,16 +103,21 @@ def _windows(text: str) -> tuple[list[tuple[int, str]], bool]:
 def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncated: bool = False) -> list[dict]:
     matched: dict[str, int] = {}
     windows, capped = _windows(text)
+    shell = path.lower().endswith((".sh", ".bash", ".zsh"))
     for offset, window in windows:
         for name in _SOURCE_SIGNATURES:
             if name in matched:
                 continue
-            match = _SIGNATURES[name].search(window)
-            if not match:
-                continue
-            if name == "download-and-run" and _PIPE_SHELL.fullmatch(match.group().strip()) and not _EXEC_CONTEXT.search(window[max(0, match.start() - 160):match.start()]):
-                continue  # `curl | sh` in prose or a data string is not execution
-            matched[name] = offset + match.start()
+            for match in _SIGNATURES[name].finditer(window):
+                if name == "download-and-run" and _PIPE_SHELL.fullmatch(match.group().strip()):
+                    if shell:  # a shell script runs its lines itself, unless the line is a comment or only prints it
+                        line = window[window.rfind("\n", 0, match.start()) + 1:match.start()].lstrip()
+                        if line.startswith(("#", "echo ", "printf ")):
+                            continue
+                    elif not _EXEC_CONTEXT.search(window[max(0, match.start() - 160):match.start()]):
+                        continue  # `curl | sh` in prose or a data string is not execution
+                matched[name] = offset + match.start()
+                break
         if "oob-callback" not in matched:
             oob = _OOB_HOST.search(window)
             if oob:

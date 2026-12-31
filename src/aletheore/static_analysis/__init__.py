@@ -198,6 +198,10 @@ def check_static_analysis(
         elif result["checked"]:
             tools_run.append(name)
             findings.extend(result["findings"])
+            for note in result.get("tools_skipped") or []:  # a scanner that ran but hit a limit
+                if isinstance(note, str):
+                    note = {"tool": name, "reason": note.removeprefix(f"{name}: ")}
+                tools_skipped.append(note)
         else:
             tools_skipped.append({"tool": name, "reason": result["reason"]})
 

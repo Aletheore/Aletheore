@@ -43,57 +43,57 @@ _TRUSTED_REGISTRIES = {"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org",
 
 _SIGNATURES: dict[str, re.Pattern[str]] = {
     "download-and-run": re.compile(
-        r"(?is)\b(?:curl|wget|fetch|iwr|invoke-webrequest)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b"
-        r"|\biex\b\s*\(?[^\n]*(?:downloadstring|invoke-webrequest|iwr)\b"
-        r"|\bmshta\b[^\n]*https?://|\bregsvr32\b[^\n]*/i:https?://|\bcertutil\b[^\n]*-urlcache"
-        r"|\b(?:powershell|pwsh)\b[^\n]*\s-(?:e|enc|encodedcommand)\b"
+        r"(?is)\b(?:curl|wget|fetch|iwr|invoke-webrequest)\b[^\n|;]{0,500}\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b"
+        r"|\biex\b\s*\(?[^\n]{0,500}(?:downloadstring|invoke-webrequest|iwr)\b"
+        r"|\bmshta\b[^\n]{0,500}https?://|\bregsvr32\b[^\n]{0,500}/i:https?://|\bcertutil\b[^\n]{0,500}-urlcache"
+        r"|\b(?:powershell|pwsh)\b[^\n]{0,500}\s-(?:e|enc|encodedcommand)\b"
         r"|\b(?:eval|exec)\s*\(\s*(?:[\w.]*urlopen\s*\(|requests\.(?:get|post)\s*\(|urllib\.request\.urlopen|httpx\.get\s*\(|fetch\s*\()"
-        r"|\b(?:curl|wget)\b[^\n]*https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?/"
+        r"|\b(?:curl|wget)\b[^\n]{0,500}https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?/"
         r"|\burlopen\s+as\s+(?P<urlopen_alias>\w+)\b[\s\S]{0,300}?\b(?:eval|exec)\s*\(\s*(?P=urlopen_alias)\s*\("
     ),
     "decode-and-run": re.compile(
-        r"(?is)\bbase64\s+(?:-d|--decode|-D)\b[^\n]*\|\s*(?:ba|z|da)?sh\b"
+        r"(?is)\bbase64\s+(?:-d|--decode|-D)\b[^\n]{0,500}\|\s*(?:ba|z|da)?sh\b"
         r"|\b(?:eval|exec)\s*\(?\s*(?:atob|base64\.|b64decode|zlib\.|marshal\.|codecs\.decode|bytes\.fromhex|binascii)"
         r"|\b(?:eval|exec)\s*\(\s*(?:[\"']{2}\s*\.\s*join\s*\(\s*(?:map\s*\(\s*chr|chr\s*\(|\[\s*chr)|(?:\w+\.)*Fernet\s*\(|[\w.]+\.decrypt\s*\(|"
         r"(?:bytes|bytearray)\s*\(\s*\[[\d\s,x]{30,}|[\w.]*(?:decompress|unhexlify|b85decode|a85decode|b32decode)\s*\()"
         r"|\beval\s*\(\s*Buffer\.from\([^)]*(?:base64|hex)"
         r"|\bfrom\s*\(\s*['\"][A-Za-z0-9+/=]{40,}['\"]\s*,\s*['\"]base64['\"]\s*\)"
-        r"|\b(?:python3?|perl|ruby|php|node)\s+-[ce]\s+['\"][^\n]*(?:b64decode|base64|eval\(|exec\()"
+        r"|\b(?:python3?|perl|ruby|php|node)\s+-[ce]\s+['\"][^\n]{0,500}(?:b64decode|base64|eval\(|exec\()"
     ),
     "reverse-shell": re.compile(
         r"(?is)\b(?:ba|z|da|k)?sh\s+-i\s*>?&?\s*/dev/(?:tcp|udp)/|(?:>&|&>)\s*/dev/(?:tcp|udp)/[^\s]+\s+0>&1"
-        r"|/dev/(?:tcp|udp)/[^\s]+\s+0>&1|\bexec\s+\d+<>\s*\"?/dev/(?:tcp|udp)/[^\n]*\n?[^\n]*(?:\bsh\b|\bbash\b|0<&)"
-        r"|\bnc(?:at)?\b\s+(?:-\w+\s+)*-e\b|\bmkfifo\b[^\n]*\bnc\b|\bsocket\.[^\n]*(?:dup2|subprocess|pty\.spawn)"
-        r"|\bpty\.spawn\b|\bsh\s+-i\s*<&|\bnew\s+java\.net\.Socket\b[^\n]*(?:Runtime|Process)"
+        r"|/dev/(?:tcp|udp)/[^\s]+\s+0>&1|\bexec\s+\d+<>\s*\"?/dev/(?:tcp|udp)/[^\n]{0,500}\n?[^\n]{0,500}(?:\bsh\b|\bbash\b|0<&)"
+        r"|\bnc(?:at)?\b\s+(?:-\w+\s+)*-e\b|\bmkfifo\b[^\n]{0,500}\bnc\b|\bsocket\.[^\n]{0,500}(?:dup2|subprocess|pty\.spawn)"
+        r"|\bpty\.spawn\b|\bsh\s+-i\s*<&|\bnew\s+java\.net\.Socket\b[^\n]{0,500}(?:Runtime|Process)"
         r"|\[aletheore:js-reverse-shell\]"
-        r"|\bTCPSocket\.new\b[^\n]*(?:exec|spawn|popen)|\bnet\.Socket\(\)[^\n]*\.pipe\([^\n]*(?:spawn|sh)"
+        r"|\bTCPSocket\.new\b[^\n]{0,500}(?:exec|spawn|popen)|\bnet\.Socket\(\)[^\n]{0,500}\.pipe\([^\n]{0,500}(?:spawn|sh)"
     ),
     "credential-access": re.compile(
         r"(?is)(?:~|\$HOME|/home/\w+|/Users/\w+)?/?\.ssh/(?:id_|authorized_keys)|\.aws/credentials|\.docker/config\.json"
-        r"|\.kube/config|\.git-credentials|\.netrc\b|/etc/(?:[\w.-]+/\.\./)*(?:shadow|passwd)\b|\.npmrc\b[^\n]*(?:cat|read|curl|send)"
+        r"|\.kube/config|\.git-credentials|\.netrc\b|/etc/(?:[\w.-]+/\.\./)*(?:shadow|passwd)\b|\.npmrc\b[^\n]{0,500}(?:cat|read|curl|send)"
         r"|\b(?:GITHUB_TOKEN|NPM_TOKEN|AWS_SECRET_ACCESS_KEY|CI_JOB_TOKEN|ACTIONS_RUNTIME_TOKEN|ACTIONS_ID_TOKEN_REQUEST_TOKEN)\b"
-        r"|\b(?:printenv|env)\b\s*\|\s*(?:curl|nc|wget|base64)|process\.env\b[^\n]*(?:JSON\.stringify|fetch|https?\.)"
-        r"|os\.environ\b[^\n]*(?:requests\.|urlopen|post\()|\bgetenv\b[^\n]*(?:curl|socket|post)"
+        r"|\b(?:printenv|env)\b\s*\|\s*(?:curl|nc|wget|base64)|process\.env\b[^\n]{0,500}(?:JSON\.stringify|fetch|https?\.)"
+        r"|os\.environ\b[^\n]{0,500}(?:requests\.|urlopen|post\()|\bgetenv\b[^\n]{0,500}(?:curl|socket|post)"
     ),
     "exfiltration": re.compile(
-        r"(?is)\b(?:curl|wget)\b[^\n]*(?:\s-d\b|--data|\s-F\b|--upload-file|\s-T\b|--post-data)"
+        r"(?is)\b(?:curl|wget)\b[^\n]{0,500}(?:\s-d\b|--data|\s-F\b|--upload-file|\s-T\b|--post-data)"
         r"|discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/services|api\.telegram\.org/bot"
         r"|\b(?:pastebin\.com|transfer\.sh|ngrok(?:-free)?\.(?:io|app|dev)|webhook\.site|requestbin|pipedream\.net"
         r"|interact\.sh|oast\.(?:pro|live|site|online|fun|me)|burpcollaborator\.net|dnslog\.cn|canarytokens\.com)\b"
     ),
     "exfil-endpoint": re.compile(
-        r"(?is)discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot\d|\bwebhook\.site\b|typedwebhook\.tools\b|[\w-]+\.oastify\.com\b"
-        r"|\b(?:requestbin\.(?:com|net)|[\w-]+\.pipedream\.net|[\w-]+\.(?:oast\.(?:pro|live|site|online|fun|me)|interact\.sh)|[\w-]+\.burpcollaborator\.net"
-        r"|[\w-]+\.dnslog\.cn|[\w-]+\.canarytokens\.com|[\w-]+\.ngrok(?:-free)?\.(?:io|app|dev))\b"
+        r"(?is)discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot\d|\bwebhook\.site\b|typedwebhook\.tools\b|[\w-]{1,100}\.oastify\.com\b"
+        r"|\b(?:requestbin\.(?:com|net)|[\w-]{1,100}\.pipedream\.net|[\w-]{1,100}\.(?:oast\.(?:pro|live|site|online|fun|me)|interact\.sh)|[\w-]{1,100}\.burpcollaborator\.net"
+        r"|[\w-]{1,100}\.dnslog\.cn|[\w-]{1,100}\.canarytokens\.com|[\w-]{1,100}\.ngrok(?:-free)?\.(?:io|app|dev))\b"
         r"|\b(?:grabify\.link|iplogger\.(?:org|com|ru)|2no\.co|yip\.su|blasze\.com|ps3cfw\.com|leakix\.net)/"
-        r"|(?:curl|wget|requests\.(?:get|post)|urlopen)\b[^\n]*\$\(\s*(?:whoami|hostname|id|uname)\b"
+        r"|(?:curl|wget|requests\.(?:get|post)|urlopen)\b[^\n]{0,500}\$\(\s*(?:whoami|hostname|id|uname)\b"
         r"|\$\(\s*(?:hostname|whoami|id|pwd|uname)\b[^)\n]{0,40}[;&|]+\s*(?:hostname|whoami|id|pwd|uname)\b"
     ),
     "install-script-behavior": re.compile(r"\[aletheore:(?:install-time-exfil|obfuscated-script|js-reverse-shell)\]"),
     "persistence": re.compile(
         r"(?is)\bcrontab\b|\blaunchctl\s+(?:load|bootstrap)|\bsystemctl\s+(?:enable|--user\s+enable)"
         r"|(?:>>|tee\s+-a)\s*~?/?[^\s]*\.(?:bashrc|zshrc|profile|bash_profile)|\bauthorized_keys\b|/etc/cron"
-        r"|\bschtasks\b[^\n]*/create|\breg\s+add\b[^\n]*\\Run\b|\bLaunchAgents\b|\bLaunchDaemons\b"
+        r"|\bschtasks\b[^\n]{0,500}/create|\breg\s+add\b[^\n]{0,500}\\Run\b|\bLaunchAgents\b|\bLaunchDaemons\b"
     ),
     "obfuscation": re.compile(
         r"(?is)[A-Za-z0-9+/]{240,}={0,2}|(?:\\x[0-9a-f]{2}){24,}|String\.fromCharCode\((?:[^)]*,){20,}"
@@ -105,8 +105,12 @@ _SIGNATURES: dict[str, re.Pattern[str]] = {
 _STRONG = {"download-and-run", "decode-and-run", "reverse-shell", "persistence", "exfil-endpoint", "install-script-behavior"}
 
 
-@lru_cache(maxsize=512)
+_PADDING_RUN = re.compile(r"(?<![ \t])[ \t]{8,}+")
+
+
+@lru_cache(maxsize=64)
 def _signatures_cached(text: str) -> tuple[str, ...]:
+    text = _PADDING_RUN.sub(" ", text)  # padding must not push the parts of a command out of reach
     return tuple(name for name, pattern in _SIGNATURES.items() if pattern.search(text))
 
 
@@ -127,7 +131,7 @@ def _first(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
     return pattern.search(text)
 
 
-def _hits_for_all(pattern: re.Pattern[str], text: str, limit: int = 20) -> list[re.Match[str]]:
+def _hits_for_all(pattern: re.Pattern[str], text: str, limit: int = 500) -> list[re.Match[str]]:
     found = []
     for match in pattern.finditer(text):
         found.append(match)
@@ -174,6 +178,9 @@ def _make_finding(path: str, line: int, language: str, rule: str, message: str, 
         "payload_signatures": signatures,
         "fix": "Review what this runs and when; remove it or replace it with a pinned, reviewed step.",
     }
+
+
+_CONFIDENCE_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
 
 
 # --- per-format detectors -----------------------------------------------------------------------------------
@@ -238,11 +245,22 @@ def _python_module_level(path: str, text: str) -> list[Hit]:
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         match = _PY_EXEC.search(text)
         return [(_line_of(text, match.start()), "unparseable-exec", "unparseable Python file contains execution calls and runs on import", _context(text, match))] if match else []
-    for node in tree.body:
-        if isinstance(node, (ast.Expr, ast.Assign, ast.With, ast.Try, ast.If, ast.For)):
-            segment = ast.get_source_segment(text, node) or ""
-            if _PY_EXEC.search(segment):
-                hits.append((node.lineno, "import-time-exec", f"{Path(path).name} executes code at import time", segment[:4000]))
+    lines = text.split("\n")
+
+    def on_import(body):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield from [*node.decorator_list, *node.args.defaults, *[d for d in node.args.kw_defaults if d is not None]]
+            elif isinstance(node, ast.ClassDef):
+                yield from [*node.decorator_list, *node.bases]
+                yield from on_import(node.body)
+            elif not isinstance(node, (ast.Import, ast.ImportFrom)):
+                yield node
+
+    for node in on_import(tree.body):
+        segment = "\n".join(lines[node.lineno - 1:node.end_lineno])
+        if _PY_EXEC.search(segment):
+            hits.append((node.lineno, "import-time-exec", f"{Path(path).name} executes code at import time", segment[:4000]))
     return hits
 
 
@@ -361,8 +379,8 @@ def _any_exec_text(rule: str, message: str, pattern: re.Pattern[str] | None = No
             match = pattern.search(text)
             if not match:
                 return []
-            return [(_line_of(text, match.start()), rule, message, text[:200_000])]
-        return [(1, rule, message, text[:200_000])]
+            return [(_line_of(text, match.start()), rule, message, text)]
+        return [(1, rule, message, text)]
     return detect
 
 
@@ -424,7 +442,7 @@ _BUILD_RS = re.compile(
 
 def _build_rs(path: str, text: str) -> list[Hit]:
     match = _BUILD_RS.search(text)
-    return [(_line_of(text, match.start()) if match else 1, "build-rs", "build.rs runs arbitrary code at compile time", text[:200_000])]
+    return [(_line_of(text, match.start()) if match else 1, "build-rs", "build.rs runs arbitrary code at compile time", text)]
 
 
 _MAVEN_EXEC = re.compile(r"exec-maven-plugin|maven-antrun-plugin|gmaven|groovy-maven-plugin|<executable>|<taskdef|<exec\b|<script\b", re.I)
@@ -475,7 +493,7 @@ def _gradle(path: str, text: str) -> list[Hit]:
 
 
 def _java_buildsrc(path: str, text: str) -> list[Hit]:
-    return [(1, "buildsrc", "buildSrc/ code is compiled and run by every Gradle build", text[:200_000])] if _GRADLE_EXEC.search(text) else []
+    return [(1, "buildsrc", "buildSrc/ code is compiled and run by every Gradle build", text)] if _GRADLE_EXEC.search(text) else []
 
 
 def _java_processor_service(path: str, text: str) -> list[Hit]:
@@ -580,7 +598,7 @@ def _swift_package(path: str, text: str) -> list[Hit]:
 
 
 def _swift_plugin(path: str, text: str) -> list[Hit]:
-    return [(1, "swiftpm-plugin", "a SwiftPM plugin runs during build or as a command", text[:200_000])]
+    return [(1, "swiftpm-plugin", "a SwiftPM plugin runs during build or as a command", text)]
 
 
 def _pbxproj(path: str, text: str) -> list[Hit]:
@@ -590,7 +608,7 @@ def _pbxproj(path: str, text: str) -> list[Hit]:
     return hits
 
 
-_MAKE_EXEC = re.compile(r"\$\((?:shell|eval)\b|\$\{(?:shell|eval)\b|^\s*[^#\n=]*[:+?]?=\s*[^\n]*\$\(shell|!=|\bexport\s+\w+\s*!=", re.M)
+_MAKE_EXEC = re.compile(r"\$\((?:shell|eval)\b|\$\{(?:shell|eval)\b|!=|\bexport\s+\w+\s*!=", re.M)
 
 
 def _make(path: str, text: str) -> list[Hit]:
@@ -598,8 +616,8 @@ def _make(path: str, text: str) -> list[Hit]:
     for match in _hits_for_all(_MAKE_EXEC, text):
         hits.append((_line_of(text, match.start()), "make-parse-exec", "Makefile runs a shell command while it is parsed, before any target", _context(text, match, 4)))
     # Recipes run on `make`; only report them when the payload analysis finds something.
-    if not hits and payload_signatures(text):
-        hits.append((1, "make-recipe", "Makefile recipe matches a payload signature", text[:200_000]))
+    if payload_signatures(text):
+        hits.append((1, "make-recipe", "Makefile recipe matches a payload signature", text))
     return hits
 
 
@@ -639,7 +657,7 @@ def _bazel(path: str, text: str) -> list[Hit]:
 def _shell_script(path: str, text: str) -> list[Hit]:
     if path.rsplit("/", 1)[-1].lower() in _MAKE_NAMES:
         return []
-    return [(1, "shell-script", f"{Path(path).name} is a project setup script (run by build or install steps)", text[:200_000])] if payload_signatures(text) else []
+    return [(1, "shell-script", f"{Path(path).name} is a project setup script (run by build or install steps)", text)] if payload_signatures(text) else []
 
 
 def _gitmodules(path: str, text: str) -> list[Hit]:
@@ -657,7 +675,7 @@ def _gitmodules(path: str, text: str) -> list[Hit]:
 
 
 def _envrc(path: str, text: str) -> list[Hit]:
-    return [(1, "direnv-envrc", ".envrc is executed by direnv when a developer enters the directory", text[:200_000])]
+    return [(1, "direnv-envrc", ".envrc is executed by direnv when a developer enters the directory", text)]
 
 
 def _devcontainer(path: str, text: str) -> list[Hit]:
@@ -672,19 +690,19 @@ def _devcontainer(path: str, text: str) -> list[Hit]:
 def _vscode_tasks(path: str, text: str) -> list[Hit]:
     hits = []
     for match in _hits_for_all(re.compile(r"\"runOn\"\s*:\s*\"folderOpen\""), text):
-        hits.append((_line_of(text, match.start()), "vscode-folder-open", "a VS Code task runs automatically when the folder is opened", text[:200_000]))
+        hits.append((_line_of(text, match.start()), "vscode-folder-open", "a VS Code task runs automatically when the folder is opened", text))
     return hits
 
 
 def _precommit(path: str, text: str) -> list[Hit]:
     if re.search(r"^\s*-?\s*repo\s*:\s*local\b", text, re.M):
         match = re.search(r"^\s*entry\s*:.*$", text, re.M)
-        return [(_line_of(text, match.start()) if match else 1, "precommit-local", "a local pre-commit hook runs a command on commit", text[:200_000])]
+        return [(_line_of(text, match.start()) if match else 1, "precommit-local", "a local pre-commit hook runs a command on commit", text)]
     return []
 
 
 def _hook_dir_script(path: str, text: str) -> list[Hit]:
-    return [(1, "git-hook-script", f"{path} runs as a git hook when a hook manager installs it", text[:200_000])]
+    return [(1, "git-hook-script", f"{path} runs as a git hook when a hook manager installs it", text)]
 
 
 # --- routing ------------------------------------------------------------------------------------------------
@@ -822,27 +840,31 @@ def _dependency_files(directory: Path, relative_dir: str) -> list[tuple[str, Pat
     name = directory.name
     try:
         if name == "node_modules":
-            for entry in sorted(os.scandir(directory), key=lambda e: e.name):
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
-                packages = [entry]
-                if entry.name.startswith("@"):
-                    packages = [e for e in sorted(os.scandir(entry.path), key=lambda e: e.name) if e.is_dir(follow_symlinks=False)]
-                for package in packages:
-                    manifest = Path(package.path) / "package.json"
-                    if manifest.is_file() and not manifest.is_symlink():
-                        found.append((f"{relative_dir}/{os.path.relpath(manifest, directory)}".replace(os.sep, "/"), manifest))
-                    if len(found) >= _DEPENDENCY_FILE_LIMIT:
-                        return found
-        else:  # a virtual environment
-            for site in directory.glob("lib*/python*/site-packages"):
+            trees = [directory]
+            while trees:
+                tree = trees.pop(0)
+                for entry in sorted(os.scandir(tree), key=lambda e: e.name):
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    packages = [entry]
+                    if entry.name.startswith("@"):
+                        packages = [e for e in sorted(os.scandir(entry.path), key=lambda e: e.name) if e.is_dir(follow_symlinks=False)]
+                    for package in packages:
+                        manifest = Path(package.path) / "package.json"
+                        if manifest.is_file() and not manifest.is_symlink():
+                            found.append((f"{relative_dir}/{os.path.relpath(manifest, directory)}".replace(os.sep, "/"), manifest))
+                        if len(found) >= _DEPENDENCY_FILE_LIMIT:
+                            return found
+                        nested = Path(package.path) / "node_modules"
+                        if nested.is_dir() and not nested.is_symlink():
+                            trees.append(nested)
+        else:  # a virtual environment, with the POSIX or the Windows layout
+            for site in [*directory.glob("lib*/python*/site-packages"), *directory.glob("Lib/site-packages")]:
                 for pattern in ("*.pth", "sitecustomize.py", "usercustomize.py"):
                     for target in sorted(site.glob(pattern)):
-                        if target.is_file() and not target.is_symlink():
-                            found.append((f"{relative_dir}/{os.path.relpath(target, directory)}".replace(os.sep, "/"), target))
-            for target in directory.glob("Lib/site-packages/*.pth"):
-                if target.is_file() and not target.is_symlink():
-                    found.append((f"{relative_dir}/{os.path.relpath(target, directory)}".replace(os.sep, "/"), target))
+                        entry = (f"{relative_dir}/{os.path.relpath(target, directory)}".replace(os.sep, "/"), target)
+                        if target.is_file() and not target.is_symlink() and entry not in found:
+                            found.append(entry)
     except OSError:
         record_unreadable(directory, "build hook scan could not list the dependency directory")
     return found
@@ -904,12 +926,15 @@ def check_build_hooks(repo_path: Path) -> dict:
             if language == "javascript" and relative.endswith("package.json"):
                 hits = [(line, rule, message, command_text + _followed_script_text(root, relative, command_text) if rule.startswith("lifecycle-") else command_text)
                         for line, rule, message, command_text in hits]
-            for line, rule, message, command_text in hits[:20]:
+            scored = []
+            for line, rule, message, command_text in hits:
                 key = (relative, line, language, rule)
                 if key in seen:
                     continue
                 seen.add(key)
-                findings.append(_make_finding(relative, line, language, rule, message, command_text))
+                scored.append(_make_finding(relative, line, language, rule, message, command_text))
+            scored.sort(key=lambda finding: _CONFIDENCE_ORDER[finding["confidence"]])  # the cap keeps the strongest
+            findings.extend(scored[:20])
 
     for current, dirs, names in os.walk(root, followlinks=False):
         prefix = "" if current == root_text else current[len(root_text) + 1:].replace(os.sep, "/") + "/"
