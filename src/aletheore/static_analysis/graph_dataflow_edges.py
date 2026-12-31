@@ -591,8 +591,14 @@ def _resolve(flow, edge: CallEdge, unique: dict):
     wanted = _callee_name(edge.callee)
     last = _callee_parts(edge.callee)[-1].lstrip("$")
     functions = getattr(flow, "functions_index", None) or {}
+    by_path = getattr(flow, "_functions_by_path", None)
+    if by_path is None:  # built once: walking the whole index for every edge is quadratic on a large repository
+        by_path = {}
+        for (path, _name), items in functions.items():
+            by_path.setdefault(path, []).extend(items)
+        flow._functions_by_path = by_path
     holding = [
-        item for (path, _name), items in functions.items() if path == edge.callee_file for item in items
+        item for item in by_path.get(edge.callee_file, ())
         if item.node.start_point[0] + 1 <= edge.callee_line <= item.node.end_point[0] + 1
         and (_callee_name(item.name) == wanted or _callee_parts(item.name)[-1].lstrip("$") == last)
     ]

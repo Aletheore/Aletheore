@@ -1788,8 +1788,26 @@ def _py_constructor_target(call: Node, function, by_key):
     name, _receiver = _py_call_parts(call, function.source)
     if not name or not name[:1].isupper():
         return None
-    matches = [item for (_path, key), item in by_key.items() if key.rsplit(".", 2)[-2:] == [name, "__init__"]]
+    matches = _constructors_by_class(by_key).get(name, ())
     return matches[0] if len(matches) == 1 else None
+
+
+_constructor_index: tuple[dict | None, int, dict] = (None, 0, {})
+
+
+def _constructors_by_class(by_key: dict) -> dict:
+    """`__init__` definitions by class name, built once per index: searching the whole index per call is quadratic."""
+    global _constructor_index
+    held, size, index = _constructor_index
+    if held is by_key and size == len(by_key):
+        return index
+    index = {}
+    for (_path, key), item in by_key.items():
+        parts = key.rsplit(".", 2)[-2:]
+        if len(parts) == 2 and parts[1] == "__init__":
+            index.setdefault(parts[0], []).append(item)
+    _constructor_index = (by_key, len(by_key), index)
+    return index
 
 
 def _py_constructed_variable(call: Node, source: bytes):
