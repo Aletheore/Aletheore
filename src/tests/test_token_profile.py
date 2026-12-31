@@ -176,3 +176,12 @@ def test_a_sidecar_without_created_file_is_treated_as_the_users_settings_file(tm
     (claude / SIDECAR_NAME).write_text(json.dumps({"added": ["WebFetch"]}))
     remove_deny(tmp_path)
     assert json.loads((claude / "settings.json").read_text()) == {}
+
+
+def test_load_wraps_oserror_in_profile_error(tmp_path):
+    from aletheore.token_profile import ProfileError, _load
+
+    directory = tmp_path / "settings.json"
+    directory.mkdir()
+    with pytest.raises(ProfileError, match="could not read"):
+        _load(directory)
