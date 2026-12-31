@@ -688,6 +688,43 @@ def test_detect_repo_license_reads_licence_and_lower_case_filenames(tmp_path):
         assert result["category"] == "permissive", filename
         assert result["detected_from"] == f"{filename} text match"
 
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "UNLICENSE",
+        "UNLICENSE.txt",
+        "LICENSE.markdown",
+        "LICENSE.adoc",
+    ],
+)
+def test_detect_repo_license_reads_additional_license_filenames(tmp_path, filename):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / filename).write_text(
+        "This is free and unencumbered software released into the public domain.\n"
+        "The Unlicense"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == f"{filename} text match"
+
+
+def test_detect_repo_license_prefers_license_over_additional_filenames(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE Version 3")
+    (repo / "UNLICENSE").write_text(
+        "This is free and unencumbered software released into the public domain.\n"
+        "The Unlicense"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result["category"] == "copyleft-strong"
+    assert result["detected_from"] == "LICENSE text match"
+
 
 def test_detect_repo_license_reads_rust_dual_license_files(tmp_path):
     # #2026: the Rust dual-license convention ships LICENSE-MIT and
