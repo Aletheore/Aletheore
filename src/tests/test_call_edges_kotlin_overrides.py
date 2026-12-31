@@ -125,3 +125,48 @@ def test_an_infix_override_links_the_subclass_override(tmp_path):
         ("use", 8, "A.join", "resolved"),
         ("use", 8, "B.join", "inferred"),
     ]
+
+
+def test_annotation_string_content_does_not_make_a_function_private(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\n@Tag(\"private\")\nfun helper() {}\n",
+        "B.kt": "package p\nfun use() {\n    helper()\n}\n",
+    })
+    assert _rows(g, "use") == [("use", 3, "helper", "resolved")]
+
+
+def test_a_subclass_override_inherits_a_default_argument_from_its_base(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "open class Base {\n    open fun go(x: Int = 0) {}\n}\n"
+                "class Impl : Base() {\n    override fun go(x: Int) {}\n}\n"
+                "fun useImpl(i: Impl) {\n    i.go()\n}\n"
+                "fun useBase(b: Base) {\n    b.go()\n}\n",
+    })
+    assert _rows(g, "useImpl") == [("useImpl", 8, "Impl.go", "resolved")]
+    assert _rows(g, "useBase") == [
+        ("useBase", 11, "Base.go", "resolved"),
+        ("useBase", 11, "Impl.go", "inferred"),
+    ]
+
+
+def test_an_unoverridden_overload_keeps_the_call_ambiguous(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "open class Base {\n    open fun go(x: Int) {}\n    open fun go(x: String) {}\n}\n"
+                "class Impl : Base() {\n    override fun go(x: String) {}\n}\n"
+                "fun use(i: Impl) {\n    i.go(1)\n}\n",
+    })
+    assert _rows(g, "use") == []
+
+
+def test_dispatch_follows_only_the_selected_overload_signature(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "interface I {\n    fun go(x: Int)\n}\n"
+                "interface J {\n    fun go(x: String)\n}\n"
+                "open class Mid : I, J {\n    override fun go(x: Int) {}\n    override fun go(x: String) {}\n}\n"
+                "class Leaf : Mid() {\n    override fun go(x: String) {}\n}\n"
+                "fun use(i: I) {\n    i.go(1)\n}\n",
+    })
+    assert _rows(g, "use") == [
+        ("use", 15, "I.go", "resolved"),
+        ("use", 15, "Mid.go", "inferred"),
+    ]

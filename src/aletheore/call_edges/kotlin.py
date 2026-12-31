@@ -57,6 +57,7 @@ class _Fn:
     is_override: bool = False       # declared `override`: a subclass declaration hides the base method it overrides
     is_final: bool = False          # declared `final`: a final override cannot be overridden again
     overridable: bool = False       # open/abstract/interface/override with no final: calls may dispatch to subclass overrides
+    sig: tuple = ()                 # parameter types as written, for matching overrides and overloads
 
 
 @dataclass
@@ -107,6 +108,8 @@ def _modifier_words(src: bytes, n: Node) -> set[str]:
     stack = [mods] if mods is not None else []
     while stack:
         c = stack.pop()
+        if "annotation" in c.type:
+            continue
         if not c.children:
             txt = _t(src, c)
             if txt in _MODIFIER_WORDS:
@@ -349,7 +352,8 @@ class _Ctx:
                  or (cls.kind == "interface" and not is_final))
         )
         fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes,
-                 private, is_override=is_override, is_final=is_final, overridable=overridable)
+                 private, is_override=is_override, is_final=is_final, overridable=overridable,
+                 sig=tuple(_qname(src, ty) for ty in ptypes))
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -973,7 +977,7 @@ class _Walker:
         g.add(CallEdge(self.f.rel, caller, kids[1].start_point[0] + 1, tgt.rel, f"{owner.name}.{tgt.name}" if owner else tgt.name,
                        "inferred" if tgt.inferred else "resolved", tgt.line, kids[1].start_point[1]))
         if tgt.overridable and tgt.owner and rt in self.ctx.classes:
-            self._add_override_edges(rt, kids[1], caller, tgt, 1)
+            self._add_override_edges(rt, kids[1], caller, tgt)
 
     def hint_lambdas(self, call: Node, env: _Scope) -> None:
         """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
@@ -1369,24 +1373,54 @@ class _Walker:
         return out
 
     def fit_methods(self, fns: list[_Fn], n: int):
-        """_fit, except a subclass `override` hides the same-arity base declaration it overrides."""
-        ok = [m for m in fns if (m.required <= n <= m.total) or (m.vararg and n >= m.required)]
+        """_fit, with an override inheriting its base's defaults and hiding only the same-signature declaration
+        it overrides. Different overload signatures stay ambiguous when the call cannot pick between them."""
+        bases_cache: dict[str, set] = {}
+
+        def ancestors(owner: str) -> set:
+            if owner not in bases_cache:
+                bases_cache[owner] = self.all_bases(owner)
+            return bases_cache[owner]
+
+        def overridden(m: _Fn) -> _Fn | None:
+            if not m.is_override or not m.owner:
+                return None
+            near = None
+            for b in fns:
+                if b is m or b.name != m.name or b.sig != m.sig or not b.owner or not b.overridable:
+                    continue
+                if b.owner == m.owner or b.owner not in ancestors(m.owner):
+                    continue
+                if near is None or near.owner in ancestors(b.owner):
+                    near = b
+            return near
+
+        arity: dict[int, tuple[int, int, bool]] = {}
+
+        def effective(m: _Fn) -> tuple[int, int, bool]:
+            key = id(m)
+            if key not in arity:
+                arity[key] = (m.required, m.total, m.vararg)
+                b = overridden(m)
+                if b is not None:
+                    arity[key] = effective(b)
+            return arity[key]
+
+        def fits(m: _Fn) -> bool:
+            req, tot, var = effective(m)
+            return (req <= n <= tot) or (var and n >= req)
+
+        ok = [m for m in fns if fits(m)]
         if len(ok) > 1:
             overrides = [m for m in ok if m.is_override and m.owner]
             if overrides:
-                bases_cache: dict[str, set] = {}
                 kept = []
                 for m in ok:
-                    shadowed = False
-                    if m.owner:
-                        for o in overrides:
-                            if o is m or not o.owner or o.owner == m.owner or not m.overridable:
-                                continue
-                            if o.owner not in bases_cache:
-                                bases_cache[o.owner] = self.all_bases(o.owner)
-                            if m.owner in bases_cache[o.owner]:
-                                shadowed = True
-                                break
+                    shadowed = any(
+                        o is not m and o.owner and m.owner and o.owner != m.owner and m.overridable
+                        and m.sig == o.sig and m.owner in ancestors(o.owner)
+                        for o in overrides
+                    )
                     if not shadowed:
                         kept.append(m)
                 ok = kept
@@ -1406,7 +1440,7 @@ class _Walker:
             self.ctx.__dict__["subclass_map"] = m
         return m
 
-    def overrides_of(self, base: str, name: str, nargs: int) -> list[_Fn]:
+    def overrides_of(self, base: str, tgt: _Fn) -> list[_Fn]:
         c = self.ctx.classes.get(base)
         if c is None or c.ambiguous:
             return []
@@ -1422,8 +1456,9 @@ class _Walker:
             child = self.ctx.classes.get(cfqn)
             if child is None:
                 continue
-            cands = [m for m in child.methods.get(name, []) if m.is_override]
-            hit = _fit(cands, nargs) if cands else None
+            cands = [m for m in child.methods.get(tgt.name, []) if m.is_override and m.sig == tgt.sig]
+            keys = {(m.owner, m.rel, m.line) for m in cands}
+            hit = cands[0] if len(keys) == 1 else None
             if hit is not None:
                 out.append(hit)
                 if hit.is_final:
@@ -1472,8 +1507,8 @@ class _Walker:
                     return None
         return None
 
-    def _add_override_edges(self, base: str, name_n: Node, caller: str, tgt: _Fn, nargs: int) -> None:
-        for ov in self.overrides_of(base, tgt.name, nargs):
+    def _add_override_edges(self, base: str, name_n: Node, caller: str, tgt: _Fn) -> None:
+        for ov in self.overrides_of(base, tgt):
             if ov is tgt:
                 continue
             owner = self.ctx.classes.get(ov.owner) if ov.owner else None
@@ -1553,7 +1588,7 @@ class _Walker:
         nargs = _arg_count(call)
         base = self._dispatch_base(call, env, tgt, nargs)
         if base is not None:
-            self._add_override_edges(base, name_n, caller, tgt, nargs)
+            self._add_override_edges(base, name_n, caller, tgt)
 
 
 # A class, interface or object named in a type (parameter, return, property, type argument, bound, `is` / `as`, an
