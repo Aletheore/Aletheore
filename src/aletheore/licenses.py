@@ -534,10 +534,12 @@ def detect_repo_license(repo_path: Path) -> dict:
     # convention under a different spelling - a repo using only one of
     # those was invisible to this list (#2026).
     license_filenames = (
-        "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst",
-        "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
-        "LICENSE-MIT", "LICENSE-APACHE",
-        "COPYING", "COPYING.md", "COPYING.txt",
+    "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst",
+    "LICENSE.markdown", "LICENSE.adoc",
+    "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+    "LICENSE-MIT", "LICENSE-APACHE",
+    "UNLICENSE", "UNLICENSE.txt",
+    "COPYING", "COPYING.md", "COPYING.txt",
     )
     # Match names case-insensitively by listing the directory once:
     # license, License.txt and licence are the same convention under a
