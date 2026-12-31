@@ -313,3 +313,73 @@ def test_use_site_out_projection_allows_subtype_specializations(tmp_path):
         ("use", 15, "DogRepo.go", "inferred"),
         ("use", 15, "Repo.go", "resolved"),
     ]
+
+
+def test_generic_argument_split_keeps_function_arrow_out_of_angle_depth(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass User {}\nclass Order {}\ninterface Repo<A, B> {\n    fun go()\n}\n"
+                "class Good : Repo<() -> User, Order> {\n    override fun go() {}\n}\n"
+                "class Bad : Repo<() -> Order, User> {\n    override fun go() {}\n}\n"
+                "fun use(r: Repo<() -> User, Order>) {\n    r.go()\n}\n",
+    })
+    assert _rows(g, "use") == [
+        ("use", 14, "Good.go", "inferred"),
+        ("use", 14, "Repo.go", "resolved"),
+    ]
+
+
+def test_recursive_type_alias_does_not_abort_kotlin_extraction(tmp_path):
+    g = _graph(tmp_path, {
+        "Loop.kt": "package p\ntypealias Loop = Loop\nopen class Base {\n    open fun go(x: Loop) {}\n}\n"
+                   "class Impl : Base() {\n    override fun go(x: Loop) {}\n}\n"
+                   "fun use(b: Base, l: Loop) {\n    b.go(l)\n}\n",
+        "Unrelated.kt": "package p\nfun helper() {}\nfun unrelated() {\n    helper()\n}\n",
+    })
+    assert g.failed_languages == []
+    rows = _rows(g)
+    assert ("use", 10, "Base.go", "resolved") in rows
+    assert ("use", 10, "Impl.go", "inferred") in rows
+    assert ("unrelated", 4, "helper", "resolved") in rows
+
+
+def test_class_type_parameter_takes_precedence_over_a_same_named_alias(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass Value {}\nclass Other {}\ntypealias T = Value\n"
+                "open class Base<T> {\n    open fun go(x: T) {}\n}\n"
+                "class Impl : Base<Other>() {\n    override fun go(x: Other) {}\n}\n"
+                "fun useBase(b: Base<Other>, o: Other) {\n    b.go(o)\n}\n"
+                "fun useImpl(i: Impl, o: Other) {\n    i.go(o)\n}\n",
+    })
+    assert _rows(g, "useBase") == [
+        ("useBase", 12, "Base.go", "resolved"),
+        ("useBase", 12, "Impl.go", "inferred"),
+    ]
+    assert _rows(g, "useImpl") == [("useImpl", 15, "Impl.go", "resolved")]
+
+
+def test_alias_parameter_takes_precedence_over_a_same_named_alias(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass Value {}\nclass Other {}\ntypealias X = Value\n"
+                "interface Repo<A> {\n    fun send(x: A)\n}\n"
+                "typealias Wrap<X> = Repo<X>\n"
+                "class WrapImpl : Wrap<Other> {\n    override fun send(x: Other) {}\n}\n"
+                "fun useWrap(r: Wrap<Other>, o: Other) {\n    r.send(o)\n}\n",
+    })
+    assert _rows(g, "useWrap") == [
+        ("useWrap", 13, "Repo.send", "resolved"),
+        ("useWrap", 13, "WrapImpl.send", "inferred"),
+    ]
+
+
+def test_inheritance_aliases_are_expanded_before_specialization_compare(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "package p\nclass User {}\nclass Order {}\ntypealias Swapped<X, Y> = Repo<Y, X>\n"
+                "interface Repo<A, B> {\n    fun go()\n}\n"
+                "class Good : Swapped<User, Order> {\n    override fun go() {}\n}\n"
+                "class Bad : Swapped<Order, User> {\n    override fun go() {}\n}\n"
+                "fun use(r: Swapped<User, Order>) {\n    r.go()\n}\n",
+    })
+    assert _rows(g, "use") == [
+        ("use", 15, "Good.go", "inferred"),
+        ("use", 15, "Repo.go", "resolved"),
+    ]

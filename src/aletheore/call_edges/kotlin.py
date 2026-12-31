@@ -167,6 +167,8 @@ def _split_type_identity(text: str) -> tuple[str, list[str]]:
         if ch == "<":
             angle += 1
         elif ch == ">":
+            if i > 0 and inner[i - 1] == "-":
+                continue  # function arrow `->`, not a generic closing delimiter
             angle -= 1
         elif ch == "(":
             paren += 1
@@ -296,6 +298,7 @@ class _Ctx:
         self.props_top: dict[str, tuple] = {}
         self.aliases: dict[str, tuple] = {}
         self.alias_tparams: dict[str, tuple] = {}
+        self.active_aliases: set[str] = set()
 
     def index_container(self, f: _File, container: Node, pkg: str, cls: _Cls | None) -> None:
         src = f.src
@@ -557,12 +560,18 @@ class _Walker:
         return None
 
     def _expand_alias(self, key: str, args: list[str]) -> str | None:
+        if key in self.ctx.active_aliases:
+            return None
         target, af, _apkg = self.ctx.aliases[key]
         params = self.ctx.alias_tparams.get(key, ())
         if len(params) != len(args):
             return None
         amap = {p: args[i] for i, p in enumerate(params)}
-        return _Walker(self.ctx, af).type_identity(target, af, [], amap)
+        self.ctx.active_aliases.add(key)
+        try:
+            return _Walker(self.ctx, af).type_identity(target, af, [], amap)
+        finally:
+            self.ctx.active_aliases.discard(key)
 
     def type_identity(self, node: Node | None, f: _File, chain: list["_Cls"],
                       mtparams: dict[str, str] | None = None) -> str:
@@ -588,10 +597,12 @@ class _Walker:
             ta = next((x for x in node.children if x.type == "type_arguments"), None)
             args = [self.type_identity(x, f, chain, mtparams) for x in ta.named_children] if ta is not None else []
             if name:
-                alias_key = self._alias_key(name, f)
-                if alias_key is not None:
-                    expanded = self._expand_alias(alias_key, args)
-                    return expanded if expanded is not None else _qname(src, node)
+                is_tparam = bool((mtparams and name in mtparams) or any(name in c.tparams for c in chain))
+                if not is_tparam:
+                    alias_key = self._alias_key(name, f)
+                    if alias_key is not None:
+                        expanded = self._expand_alias(alias_key, args)
+                        return expanded if expanded is not None else _qname(src, node)
             base = self._type_identity_name(name, f, chain, mtparams) if name else _qname(src, node)
             return base + ("<" + ",".join(args) + ">" if ta is not None else "")
         if t == "function_type":
@@ -1555,11 +1566,9 @@ class _Walker:
         chain = self.chain_for(c)
         w = _Walker(self.ctx, c.file)
         for node, f in c.bases:
-            b = w.resolve_type(node, f, [x for x in chain if x is not c], c.pkg)
+            b, args = _split_type_identity(w.type_identity(node, f, chain))
             if not b or b not in self.ctx.classes or b == c.fqn:
                 continue
-            ta = next((x for x in node.children if x.type == "type_arguments"), None)
-            args = [w.type_identity(x, f, chain) for x in ta.named_children] if ta is not None else []
             out.append((b, args))
         cache[c.fqn] = out
         return out
