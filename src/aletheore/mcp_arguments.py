@@ -146,6 +146,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "depth": "Caller hops, 1-10.",
         "limit": "Most callers listed, 1-1000.",
     },
+    "aletheore_column_use": {"column": "TABLE.COLUMN, e.g. users.email."},
     "aletheore_explain": {
         "symbol": "Name, FILE:NAME, Class.method, path::name.",
     },
@@ -180,10 +181,6 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "query": "What you are looking for, in the repository's own terms (identifiers, file names, concepts).",
         "k": "Number of results to return (default 10).",
         "language": "Optional language filter, matching repository.languages in the evidence, e.g. python.",
-    },
-    "aletheore_managed_audit": {
-        # Description text only, not a credential.
-        "token": "Optional Aletheore API token; by default the saved login or ALETHEORE_API_TOKEN is used.",  # nosec B105
     },
     "aletheore_add_custom_skill": {
         "name": "Name for the skill: letters, digits, '-' and '_' only, at most 64 characters.",

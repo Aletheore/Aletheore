@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/developers" },
   openGraph: {
     title: "Aletheore Local Codebase Analysis: CLI and MCP Server",
-    description: "Install Aletheore from PyPI, scan repositories locally, query AIR evidence, run MCP tools for coding agents, and use AIRview for architecture intelligence.",
+    description: "Install Aletheore from PyPI, scan repositories locally, query AIR evidence, and run MCP tools for coding agents.",
     url: "/developers",
   },
 };

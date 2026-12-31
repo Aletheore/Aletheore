@@ -176,3 +176,20 @@ def test_skipped_adr_documents_are_reported(repo):
     (repo / "docs/adr/001-bad.md").write_bytes(b"\xff\xfe\x00bad")
     _commit(repo, "add", {"a.py": "1\n"})
     assert find_decisions(repo, "a.py")["adr_documents_skipped"] == [{"path": "docs/adr/001-bad.md", "reason": "unreadable"}]
+
+
+def test_history_and_changes_since_handle_malformed_git_output(repo, monkeypatch):
+    from aletheore import decisions
+
+    raw_log = "\x00\x00" + "a" * 40 + "\x00not-a-timestamp\x00msg\x00a.py\x00"
+    monkeypatch.setattr(decisions, "_git", lambda r, *args: raw_log if args[0] == "log" else "not-a-count")
+    assert [(c["sha"], c["time"]) for c in decisions._history(repo)] == [("a" * 40, 0)]
+    assert decisions._changes_since(repo, "a" * 40, "a.py", {}) is None
+
+
+def test_added_and_blame_handle_malformed_timestamps(repo, monkeypatch):
+    from aletheore import decisions
+
+    monkeypatch.setattr(decisions, "_git", lambda r, *args: "bad-line" if args[0] == "log" else ("a" * 40 + " 1 1 1\ncommitter-time not-int\n"))
+    assert decisions._added(repo, "a.py") is None
+    assert decisions._blame(repo, "a.py", False) == {}

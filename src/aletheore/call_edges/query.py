@@ -91,12 +91,14 @@ def find_calls(repo: Path, target: str, symbol: str | None = None, evidence: dic
         symbol = symbol or None
     section = ((evidence or {}).get("repository") or {}).get("call_graph") or {}
     if section.get("checked"):
-        from .store import stored_edges
+        from .store import carried_note, stored_edges
         from .model import CallEdge
 
         edges = {CallEdge(d["caller_file"], d["caller"], d["line"], d["callee_file"], d["callee"], d["confidence"], d["callee_line"]) for d in stored_edges(section)}
         source = "scan" + (" (truncated)" if section.get("truncated") else "")
+        carried = carried_note(evidence)
     else:
+        carried = None
         edges = build_call_graph(repo).edges
         source = "computed now (no stored call graph; run `aletheore scan`)"
     row = lambda e: {"from": f"{e.caller_file}:{e.line}", "caller": e.caller, "to": f"{e.callee_file}:{e.callee_line}", "callee": e.callee, "confidence": e.confidence}
@@ -110,5 +112,5 @@ def find_calls(repo: Path, target: str, symbol: str | None = None, evidence: dic
         "total_callees": len(callees),
         "truncated": len(callers) > _LIMIT or len(callees) > _LIMIT,
         "source": source,
-        "note": _NOTE,
+        "note": _NOTE + (f"; {carried}" if carried else ""),
     }

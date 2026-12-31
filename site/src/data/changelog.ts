@@ -30,6 +30,47 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-29",
+    title: "Aletheore 0.21.0: local only, with nothing left that calls our servers",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.21.0 is on PyPI (pip install --upgrade aletheore). It removes the commands that needed our hosted service: aletheore login, managed audits and the aletheore_managed_audit MCP tool, hosted embeddings and custom skill sync. Please upgrade, because those commands stop working in older versions when the service is switched off. An index built with hosted embeddings is rebuilt the next time you run aletheore index. The release also adds Trae to mcp-install, finds more outbound HTTP calls in Python code, reads licenses from pyproject.toml classifiers, and handles more malformed input without crashing.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-28",
+    title: "The hosted Aletheore service is ending, earlier than 15 January 2027",
+    tags: ["feature"],
+    body: "We said pull request reviews would run until 15 January 2027. We are ending them sooner, together with the rest of our hosted service: the GitHub App and its dashboard, managed audits, hosted code embeddings, account sign-in and custom skill sync, the website assistant, the status page, and the free Council tunnels. Aletheore is now only free, open-source software that runs on your own machine. The CLI, the MCP server, the local dashboard, the GitHub Action, Hallbook and Council itself all stay. aletheore index embeds with Ollama on your machine, or with your own OpenAI key if you agree to it. Council rooms still work on one machine or network, and over your own tunnel. Custom skills saved on your machine are not touched. If you used the hosted service and want to know what we hold about you or have it deleted, email support@aletheore.com.",
+    link: { label: "Privacy policy", href: "/privacy" },
+  },
+  {
+    date: "2026-12-28",
+    title: "Aletheore 0.20.2: a Swift code graph fix and sturdier handling of bad input",
+    tags: ["fix"],
+    body: "Aletheore 0.20.2 is on PyPI (pip install --upgrade aletheore). It holds the Swift parser below a new release that made the code graph miss calls to methods named each, and fixes a set of crashes on malformed or oversized files, mostly in Council.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-27",
+    title: "Aletheore 0.20.1: Go coverage reports, C and C++ tests, and more JavaScript frameworks",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.20.1 is on PyPI (pip install --upgrade aletheore). coverage-diff and scan now read Go coverprofiles, tests-for recognizes C and C++ test files, mcp-install can set up Factory Droid, and nine more JavaScript frameworks are detected. It also fixes how Functional Source License projects are categorized and how healthcheck probes Express routes with patterns.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-27",
+    title: "Pull request reviews end on 15 January 2027, and the hosted plans are closed to new customers",
+    tags: ["feature"],
+    body: "We are ending pull request reviews to focus on the free, open-source CLI. The GitHub App takes no new installs and no new plans. Reviews on repositories that already use it keep running until 15 January 2027, then stop. The CLI, the MCP server, the local dashboard and the GitHub Action are not affected and stay free. Existing customers can cancel at any time and the refund policy still applies; email support@aletheore.com with any question.",
+  },
+  {
+    date: "2026-12-27",
+    title: "Aletheore 0.20.0: find the code that uses a database column, see why a file is built the way it is, and check which changed lines no test ran",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.20.0 is on PyPI (pip install --upgrade aletheore). New: query column-use lists the code that uses a database column in Django, SQLAlchemy, Rails and Laravel; query decisions lists the recorded reasons behind a file from ADRs, commit messages and comments; coverage-diff lists changed lines that no test ran. Rails apps are now mapped from db/schema.rb, more calls are resolved in C, C++, Go, Kotlin and Swift, watch keeps the call graph after an edit, and many vulnerability, license and secret checks that returned wrong or empty answers are fixed.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-24",
     title: "Aletheore 0.19.1: clearer errors from three commands",
     tags: ["fix"],
@@ -90,7 +131,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "20 free AI reviews on pull requests a month, on every GitHub install",
     tags: ["feature"],
     body: "Every GitHub App installation now gets free AI reviews on up to 20 pull requests a month, reviewed like Flash Lite: broader coverage, so some findings will be minor (reply /dismiss to drop any). A pull request counts once per month however many times you push to it, and the count resets on the 1st (UTC). After the 20th, the next new pull request gets one short note instead of a review. Free reviews share a global monthly budget and can pause for everyone if it runs out. This replaces the earlier free review.",
-    link: { label: "See plans", href: "/pricing" },
   },
   {
     date: "2026-11-22",
@@ -104,7 +144,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "Aletheore Flash Lite: a $6 plan for small teams, and one-pass reviews on every paid plan",
     tags: ["feature"],
     body: "Aletheore Flash Lite is a new monthly plan at $6, with $3 of AI credit each month (about 750 PR reviews). It reviews every push to an open pull request like Flash does, with a lighter review that costs far less per review: it casts a wider net, so some findings will be minor, and Flash remains the choice for a tighter, higher-confidence review. It has the same credit page, review history and credit top-ups as Flash, and no AIRview or managed dashboard. Reviews on every paid plan now run as a single pass over the whole change instead of file by file, and a review's header names the plan it ran for.",
-    link: { label: "See the plans", href: "/pricing" },
   },
   {
     date: "2026-11-21",
@@ -118,7 +157,6 @@ export const changelogEntries: ChangelogEntry[] = [
     title: "New prices: Flash is $15 a month with $8 of AI credit, and AIR is $40 a month with $24",
     tags: ["feature"],
     body: "Flash is now $15 a month and includes $8 of AI credit each month, about 280 PR reviews. AIR is now $40 a month, or $400 a year, with up to 3 team seats and $24 of AI credit a month shared across PR reviews, AIRview, Docs and managed audits; each additional team member is $6.99 a month. Credit is spent as reviews and builds run, with no fixed review limit, and $1 buys 1 credit on every plan. Subscribers on the earlier $10 Flash and $29.99 AIR prices stay on them.",
-    link: { label: "See pricing", href: "/pricing" },
   },
   {
     date: "2026-11-14",

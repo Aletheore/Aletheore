@@ -2193,3 +2193,178 @@ end
     schema = extract_schema(repo, ["db/migrate"])
     assert [t["name"] for t in schema["tables"]] == tables
     assert bool(schema["unsupported"]) is not bool(tables)
+
+
+def test_rails_named_foreign_key_and_check_can_be_removed(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.bigint :user_id
+      t.integer :quantity
+    end
+    add_foreign_key :posts, :users, name: "posts_author"
+    add_check_constraint :posts, "quantity > 0", name: "positive"
+    remove_check_constraint :posts, name: "positive"
+    execute "ALTER TABLE posts DROP CONSTRAINT posts_author"
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert schema["relations"] == []
+    assert schema["tables"][0]["checks"] == []
+
+
+def test_rails_absolute_migration_directory_is_read_once(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.integer :n
+    end
+    add_index :posts, :n
+  end
+end
+"""})
+    assert len(extract_schema(repo, [str(repo / "db/migrate")])["indexes"]) == 1
+
+
+def test_rails_incomplete_schema_file_keeps_two_keys_on_one_column(tmp_path):
+    repo = write_files(tmp_path, {"db/schema.rb": """ActiveRecord::Schema[7.0].define(version: 2026_01_01_000000) do
+  # Could not dump table "other" because of following StandardError
+  create_table "posts" do |t|
+    t.bigint "person_id"
+  end
+  add_foreign_key "posts", "users", column: "person_id"
+  add_foreign_key "posts", "admins", column: "person_id"
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    assert sorted(r["to_table"] for r in schema["relations"]) == ["admins", "users"]
+
+
+def test_rails_replaced_table_drops_keys_into_a_column_it_no_longer_has(tmp_path):
+    repo = write_files(tmp_path, {
+        "db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :users do |t|
+      t.string :code
+    end
+    create_table :posts do |t|
+      t.string :user_code
+    end
+    add_foreign_key :posts, :users, column: :user_code, primary_key: :code
+  end
+end
+""",
+        "db/schema.rb": """ActiveRecord::Schema[7.0].define(version: 2026_01_01_000000) do
+  # Could not dump table "other" because of following StandardError
+  create_table "users" do |t|
+    t.string "name"
+  end
+end
+"""})
+    assert extract_schema(repo, ["db/migrate"])["relations"] == []
+
+
+def test_rails_unique_constraint_removal_is_applied_or_reported(tmp_path):
+    repo = write_files(tmp_path, {"db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    create_table :posts do |t|
+      t.string :email
+      t.unique_constraint ["email"], name: "one"
+      t.string :slug
+      t.unique_constraint ["slug"], name: "two"
+    end
+    remove_unique_constraint :posts, ["email"]
+    remove_unique_constraint :posts, name: "two"
+  end
+end
+"""})
+    schema = extract_schema(repo, ["db/migrate"])
+    unique = {c["name"]: c["unique"] for c in schema["tables"][0]["columns"]}
+    assert not unique["email"]
+    assert any("remove_unique_constraint" in u["statement"] for u in schema["unsupported"])
+
+
+def test_unresolved_interpolations_in_lists_batch_execute_and_explicit_overrides_report_unsupported(tmp_path):
+    repo = write_files(tmp_path, {
+        "app/migrations/0001_initial.py": """
+from django.db import migrations, models
+
+class Migration(migrations.Migration):
+    operations = [
+        migrations.CreateModel(name=f"Dyn{suffix}", fields=[("id", models.AutoField(primary_key=True))]),
+        migrations.CreateModel(
+            name="Post",
+            fields=[
+                ("id", models.AutoField(primary_key=True)),
+                ("author", models.ForeignKey("User", to_field=f"slug_{suffix}", on_delete=models.CASCADE)),
+                ("legacy", models.CharField(max_length=10, db_column=f"col_{suffix}")),
+            ],
+        ),
+        migrations.RunSQL(["CREATE TABLE a (id INT)", f"DROP TABLE {name}"]),
+    ]
+""",
+        "alembic/versions/0001_init.py": """
+from alembic import op
+import sqlalchemy as sa
+
+revision = "abc123"
+down_revision = None
+
+def upgrade():
+    op.create_table(f"tbl_{suffix}", sa.Column("id", sa.Integer))
+    with op.batch_alter_table("a") as batch_op:
+        batch_op.execute(f"ALTER TABLE {name} ADD COLUMN x INT")
+""",
+        "db/migrate/20260102000000_b.rb": """class B < ActiveRecord::Migration[7.0]
+  def change
+    create_table :reviews do |t|
+      t.references :reviewer, foreign_key: { to_table: "users_#{suffix}" }
+    end
+  end
+end
+""",
+    })
+    schema = extract_schema(repo, ["app/migrations", "alembic/versions", "db/migrate"])
+    assert schema["relations"] == []
+    assert any(t["name"] == "a" for t in schema["tables"])
+    django_events, _ = extract_django_migrations(repo, ["app/migrations"])
+    assert any(e["kind"] == "raw_sql" and "CREATE TABLE a" in e["sql"] for e in django_events)
+    stmts = "\n".join(u["statement"] for u in schema["unsupported"])
+    assert "CreateModel" in stmts
+    assert "RunSQL" in stmts
+    assert "to_field" in stmts
+    assert "db_column" in stmts
+    assert "op.create_table" in stmts
+    assert "batch_op.execute" in stmts
+    assert "to_table" in stmts
+
+
+def test_explicit_none_comments_and_change_table_overrides(tmp_path):
+    repo = write_files(tmp_path, {
+        "app/migrations/0001_initial.py": """from django.db import migrations, models
+
+class Migration(migrations.Migration):
+    operations = [
+        migrations.CreateModel(name="Post", fields=[
+            ("owner", models.ForeignKey("self", to_field=None, db_column=None, on_delete=models.CASCADE)),
+        ]),
+        migrations.RunSQL([
+            # a comment
+            "CREATE TABLE a (id INT)",
+        ]),
+    ]
+""",
+        "db/migrate/20260101000000_a.rb": """class A < ActiveRecord::Migration[7.0]
+  def change
+    change_table :reviews do |t|
+      t.references :reviewer, foreign_key: { to_table: "users_#{suffix}" }
+    end
+  end
+end
+"""})
+    schema = extract_schema(repo, ["app/migrations", "db/migrate"])
+    statements = [u["statement"] for u in schema["unsupported"]]
+    assert [r["to_column"] for r in schema["relations"]] == ["id"]
+    assert not any("could not be statically resolved" in s or "RunSQL" in s for s in statements)
+    assert any("unresolved to_table" in s for s in statements)

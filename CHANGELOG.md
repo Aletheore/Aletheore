@@ -100,19 +100,99 @@ values remain checked.
 - Added: `aletheore scan` and `aletheore audit` accept `--cloud-posture-report PATH` to import bounded, redacted JSON-OCSF posture checks into optional AIR `security.cloud_posture` evidence. Imports never access cloud credentials or call cloud APIs; imported failures remain hints and omit resource/account identifiers. AIR evidence schema is now 0.25.0, and prior additive versions remain readable.
 - Added: `aletheore cloud-report PATH --output FILE` writes the same normalized, redacted posture report as a standalone artifact.
 - Added: `aletheore dast --template-report FILE` imports bounded, same-origin JSONL template matches into DAST reports without contacting targets during import; `--extended-http-checks` can run the optional local template engine with strict request and time limits.
+- Added: Shield reports when a change weakens the checks that judge it: tests removed or now always skipped, `.only`, tests with fewer assertions, new comments that silence a type checker, linter or coverage tool, CI steps allowed to fail and a lower coverage minimum. It covers ten languages, needs no scan and calls no model. See `benchmarks/weakened-checks/`.
+- Added: `aletheore baseline -- <test command>` says which failing tests a change caused, which already failed and which are new. It runs the command here and on the base commit in a temporary worktree, with dependency folders linked in. It keeps both full outputs, and says when it does not know. Shield tells the agent about it once per session.
+- Added: environment reads in Rust include `env!`, `option_env!` and `dotenvy::var`. `CARGO_*` names in `env!` and `option_env!`, which Cargo sets at build time, are not reported (#2572).
+- Fixed: in a `.env` file, the lines inside a quoted value that spans several lines (such as a PEM key) are no longer reported as declared variables. A base64 line of a key could be reported as a variable name, which put part of the value in the output.
+- Added: configuration declarations include the variables set in direnv's `.envrc`. The file is read line by line and never run, and no values are recorded.
+
+## 0.21.0 - 2026-12-29
+
+- Removed: everything that needed Aletheore's hosted service, which is ending earlier than the 15 January 2027 date given before. Aletheore is now only free, open-source software that runs on your own machine. Gone are `aletheore login`, `aletheore audit --managed` and `--token`, the MCP tool `aletheore_managed_audit`, hosted embeddings for `aletheore index`, and copying custom skills to an account. `ALETHEORE_API_TOKEN` and `ALETHEORE_PERSONAL_TOKEN` are no longer read. Custom skills saved on this machine are not touched.
+- Changed: `aletheore index` embeds with Ollama on your machine, or with your own OpenAI key if you agree to it. An index built with hosted embeddings is rebuilt on the next `aletheore index`.
+- Changed: `aletheore logout` removes tokens an earlier release saved on this machine and contacts nothing; `--all-devices` is gone. `aletheore status --json` no longer has login fields.
+- Changed: Council no longer offers a free tunnel. `council serve` works on one machine or network as before; to reach a room from elsewhere, run your own tunnel or Tailscale and set `COUNCIL_PUBLIC_ADDRESS`. A tunnel registry you run yourself still works through `COUNCIL_REGISTRY` and `COUNCIL_REGISTRY_KEY`. An invitation link whose address is out of date can no longer be redirected without one.
+- Improved: Python HTTP client extraction recognizes directly imported requests/httpx/aiohttp APIs, keyword URL/method arguments and aliased constructors; aiohttp base paths join according to RFC 3986; directly imported names are resolved conservatively in their lexical scope; mapping reads with path-shaped keys are excluded. Unresolved Python HTTP calls retain optional method/client metadata (AIR 0.26.0). `aletheore query client-calls` aliases the existing HTTP-client evidence query (#1543).
+- Added: the vulnerability check reads `gems.locked`, the name Bundler gives the lock file of a project that uses `gems.rb` in place of `Gemfile`. A folder with both `Gemfile.lock` and `gems.locked` has both read, and a gem pinned the same way in each is listed once.
+- Added: `aletheore mcp-install` can set up Trae, selectable with `--target trae`.
+- Added: framework detection names Starlette, Sanic, Tornado, Litestar, aiohttp, Quart, Bottle, Pyramid and Streamlit.
+- Fixed: a repository's own license is read from the classifiers in `pyproject.toml`.
+- Fixed: Python method parameter defaults are resolved in the enclosing class scope.
+- Fixed: Council rejects oversized sealed objects before reading them into memory, and leaves a task unchanged when cancelling it with an invalid replacement.
+- Fixed: Council stops reading a room when a page does not move forward, instead of looping.
+- Fixed: Council, `verify`, the wiki, symbol intent and trace evidence handle more malformed values (such as `null`, `true` where a number belongs, or invalid JSON) instead of crashing or reading them as real ones.
+
+## 0.20.2 - 2026-12-28
+
+- Fixed: `tree-sitter-swift` is held below 0.7.5, with which the code graph missed calls to a Swift method named `each`.
+- Fixed: Council reports or ignores malformed config, registry, inbox, outbox and resume data (such as `null`, a non-object, or `true` where a number belongs) instead of crashing or reading it as a value.
+- Fixed: Council checks the size of bundles, blobs, attachments and clipboard images before reading them into memory.
+- Fixed: Council closes lock files and releases wake locks when taking or releasing a lock fails.
+- Fixed: a shallow-history count or commit time that git returns unreadable no longer stops the decisions reader.
+- Fixed: the code graph ignores `true` or `false` given as a line number, and the graph diff accepts a module with no imports list.
+- Fixed: a report rewritten quickly is noticed, and a failed Windows junction check no longer raises.
+
+## 0.20.1 - 2026-12-27
+
+- Added: `coverage-diff` and `scan` read Go coverprofiles (`go test -coverprofile`), and find `coverage.out` or `cover.out` at the repository root. The reader takes the execution count from each record; it took the statement count, so code that never ran could read as covered.
+- Added: framework detection names Svelte, Angular, Nuxt, NestJS, Fastify, Hono, Koa, Astro and SolidJS.
+- Fixed: `tests-for` recognizes C and C++ test files such as `foo_test.cc`, `foo_unittest.cc` and `test_foo.cpp`.
+- Fixed: the Functional Source License (`FSL-1.1-MIT` and the like) is reported as unknown, not as the permissive license it turns into later.
+- Fixed: `healthcheck` drops an Express parameter's pattern and modifier from the probed URL, so `/users/:id(\d+)` is probed as `/users/1` and no longer reported unhealthy.
+- Added: `aletheore mcp-install` now also writes a Factory Droid target (`.factory/mcp.json`), selectable with `--target factory`.
+- Removed: `aletheore scan` and `aletheore audit` no longer end with an invitation to install the GitHub App. The hosted app is closed to new installs and new plans, and its PR reviews end on 15 January 2027. The CLI, MCP server and GitHub Action are not affected.
+
+## 0.20.0 - 2026-12-27
+
+- Added: endpoint evidence includes Go Huma and Java Servlet routes.
+- Fixed: licenses written with an attached version, such as `GPLv3`, `MPLv2` or `Apache2`, are recognized.
+- Fixed: a large set of smaller bugs, mostly crashes or wrong results on unusual input, in scanner report parsing, route and API contract extraction, trace and coverage reading, call edges, the MCP server, the site scripts and Council. Council also gained fixes for a path traversal, snapshot decompression limits and storage quota races.
+- Fixed: the MCP `aletheore_search` tool's `path_glob` reads `**` as any number of folders. `src/**/*.py` searched only files exactly one folder below `src`, without saying the rest was left out. `{a,b}`, a folder name and paths with brackets such as `app/[id]/*` work too.
+- Fixed: file and folder arguments written as `./src/app.py` or as an absolute path work in every query. `query secrets` and `query ownership` answered that there was nothing, and blast radius, symbol path and import cycle answers were wrong.
+- Fixed: `aletheore locate` and `usages` find code in files not yet added to git, and no longer lose their results when git is set to `color.ui=always`.
+- Fixed: hotspots, ownership and churn include files with non-ASCII names. Existing data is rebuilt once on the next scan.
+- Fixed: `aletheore verify` accepts citations of files such as `app/(auth)/login/page.tsx`, `src/routes/+page.svelte` and `routes/$id.tsx`. They were reported as unverified, some as outside the repository.
+- Fixed: `tests-for` matches tests named after a class in Java, Kotlin, C#, PHP and Swift (`UserServiceTest.java`, `CartTests.cs`), and `user_spec.rb`, `util_tests.py` and Jest's `__tests__/foo.ts`.
+- Fixed: framework, AI and database detection reads requirements such as `django~=4.2`, `uvicorn[standard]==0.30` and `openai<2`, and `.env.example` lines that start with `export`.
+- Fixed: error-handling evidence no longer lists a variable (`raise e`, `throw e`) as an error type, and finds TypeScript abstract classes, Kotlin objects, Ruby `Mod::Error` and `Class.new(StandardError)`, Python exception groups, C++ `throw T{...}` and Rust `anyhow::bail!`.
+- Fixed: `diff --format sarif` writes file locations as valid URIs when a path has a space, `#` or `%`.
+- Fixed: `impact`, `usages`, `tests-for` and the MCP calls and change-impact tools keep their callers after an edit during `aletheore watch` or an MCP session. The first automatic rescan used to drop the call graph, so a function with callers was shown with none until the next full scan. The calls now stay from that full scan, follow functions that moved, and the answer says how old they are.
+- Added: `aletheore query column-use TABLE.COLUMN` and the `aletheore_column_use` MCP tool list the code that uses a database column, in Django, SQLAlchemy, Rails and Laravel. On eight apps not used to write the rules, 98 of 99 sampled lines were right. See `docs/column-use.md`.
+- Added: `aletheore impact --diff --check-columns` lists code that still uses a column the change drops or renames. Off by default: 10 of 33 reports were real problems when measured.
+- Fixed: the database map no longer keeps a Django foreign key column after the field is removed or renamed, and reads more of the ways Rails and Laravel migrations drop columns. The rollback half of an SQL migration is no longer applied.
+- Fixed: the database map finds Rails migrations in a subfolder, such as `backend/db/migrate` or `plugins/chat/db/migrate`, not only at the root.
+- Fixed: Alembic migrations are read in revision order, not by file name. In one app with random file names, 16 columns were missing before.
+- Fixed: `ALTER TABLE users DROP nick`, without the word COLUMN, is read in SQLite migrations.
+- Fixed: the database map of a Rails app now reads `db/schema.rb`, so tables whose old migrations were deleted or squashed are found (43 tables instead of 5 in one app). Migrations newer than that file are applied on top. Tables with `id: :uuid` keep their `id` column, and generated, enum and other database-specific column types, multi-column `t.index` and `t.check_constraint` are no longer dropped. If the file is damaged or says a table could not be written to it, every migration is read as well. A foreign key on several columns no longer stops the database map, and `remove_index` finds an index by its columns, whatever its name.
+- Fixed: crash reports could show your user name in a file path when an error was logged rather than raised, or when the home directory in use was not the one the code is installed under. Every text field is now cleaned, absolute code paths are left out, and so are the commands and web requests Aletheore made. Reports also no longer let Sentry look up an approximate city from the sender's network address.
+- Added: `council` and `aletheore council` report their own crashes, under the same `aletheore config crash-reporting off` switch. A report holds the error type, where in the code it happened and version numbers; the error's text is left out because it could quote a message or an invitation. The tunnel registry can do the same when `COUNCIL_REGISTRY_SENTRY_DSN` is set.
+- Added: the VS Code extension reports its own unexpected errors, with no file paths, symbols or code. `aletheore.crashReporting`, VS Code's telemetry setting and the CLI's switch each turn it off.
 - Fixed: more Go calls get an edge: on channel receives, type-switch cases, named slice types and the results of function-typed fields ([#1344](https://github.com/Aletheore/Aletheore/issues/1344)).
+- Fixed: a license lookup that failed (offline, rate limited, registry down) is tried again on the next scan. It was saved as "unknown" for 30 days.
 - Added: `aletheore query decisions FILE` and the `aletheore_decisions` MCP tool list why a file is built the way it is, from ADR files, commit messages that state a reason and `WHY`/`NOTE`/`DECISION` comments, and flag decisions the file has moved on from ([#1545](https://github.com/Aletheore/Aletheore/issues/1545)). No model is called. Extraction accuracy has not been benchmarked.
+- Fixed: Packagist packages get their license for every version. Only the newest version, or one where the license changed, had it, and versions tagged with a `v` (`v6.4.0`) were never found.
 - Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under `#ifdef` now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
-- Fixed: C call edges are no longer lost for functions in a header with an include guard, or for calls written `(name)(x)`; a function with one definition under a preprocessor condition now gets an inferred edge ([#1531](https://github.com/Aletheore/Aletheore/issues/1531)).
+- Fixed: a private key stored on one line, as in a Google service-account JSON file or an `.env` file, is reported. It was marked as a placeholder and left out of the dashboard, map and scan diffs.
+- Fixed: NuGet packages with many versions, such as Serilog, get their license. The registry splits their version list into pages, which were not read.
 - Fixed: more C++ calls get an edge: through namespace aliases and `using a::b;`, on type aliases, `make_shared`/`make_unique` results, casts, vector elements and lambda parameters, and written `(name)(x)` ([#1530](https://github.com/Aletheore/Aletheore/issues/1530)).
+- Fixed: license expressions with parentheses and `AND` are read as SPDX defines them. `(MIT OR Apache-2.0) AND GPL-3.0-only` was reported as permissive and is strong copyleft.
 - Fixed: more Kotlin calls get an edge: after `!!`, on list elements and `first()`, inside `with(x) { }`, through type aliases and bounded type parameters, and infix calls ([#1528](https://github.com/Aletheore/Aletheore/issues/1528)).
+- Fixed: the vulnerability check works for projects with more than 1,000 dependency pins. OSV.dev rejects larger requests, so the check was skipped with "unreachable"; the pins are now sent in groups.
 - Fixed: more Swift calls get an edge: after `if let a` and `guard let`, on static properties, array and dictionary subscripts, `first`/`last`, type aliases, bounded generics, ternaries and `??` ([#1529](https://github.com/Aletheore/Aletheore/issues/1529)).
+- Fixed: `scan --scan-git-history` names the right file for a secret in a file with a space, a quote or a non-ASCII character in its name, and no longer depends on the user's git diff settings. With `color.ui=always` it found nothing.
 - Added: `aletheore coverage-diff` lists the added or changed lines that no test ran, from a coverage report and the git diff, with `--fail-under` for CI.
+- Fixed: coverage from another machine is matched to the right file when a package has the repository's name. `/home/runner/work/shop/shop/shop/settings.py` was read as `settings.py`.
 - Added: with a symbol, the `aletheore_get_blast_radius` MCP tool also lists the functions that reach it through resolved calls, up to 3 deep, with call sites and confidence.
+- Fixed: the vulnerability and license checks read npm packages installed inside a workspace (`packages/web/node_modules/lodash`). Only the copies in the root `node_modules` were checked.
 - Changed: the dead-code scan no longer reports a file that nothing imports when a resolved call reaches it from a file in use; such files are listed under `reachable_by_call`. A finding whose only callers are inferred stays, and names one ([#1537](https://github.com/Aletheore/Aletheore/issues/1537)).
+- Fixed: a Python stack trace whose message goes over several lines, such as a Pydantic `ValidationError`, gives the exception's type. It gave a field name from the message.
 - Fixed: a scan of a C# repository with long method chains (about 20 or more linked calls, common in database queries and mapping setup) no longer hangs while building the call graph. The edges found are the same.
+- Fixed: `aletheore watch` and the MCP server's watcher rescan after an edit to a dependency manifest (`package.json`, `requirements.txt`, `go.mod` and others), and after an edit in a source folder named `build`, `out`, `dist` or `release`. Build output that git ignores is still left alone, and such a folder is noticed as soon as it is made.
+- Fixed: in a watch session, an edit to a manifest or lock file runs the vulnerability and license checks again, if the last scan ran them. A fixed version stayed reported, and a new package was not checked, until the next full scan. Offline, or when the MCP server has no `network` permission, findings for versions no longer named are dropped and the result says that it is out of date.
 - Fixed: a `requirements.txt` saved as UTF-16, as `pip freeze > requirements.txt` in Windows PowerShell 5.1 writes it, is read as pip reads it. Its packages used to turn into one-letter names, so vulnerability, license and unused-dependency checks never saw them. A UTF-8 byte order mark no longer hides the first package.
+- Fixed: a manifest that parses but has an unexpected shape, such as `"dependencies": "models"` in `package.json` or an empty `services:` in `docker-compose.yml`, no longer stops the scan.
 - Fixed: Shield reads a UTF-16 requirements file the same way. The packages it declares count as declared, and an `--index-url` or `--extra-index-url` line in a file whose name starts with `requirements` marks the private index.
+- Fixed: frameworks, AI libraries and database ORMs are found in every package of a monorepo, such as `backend/requirements.txt` or `apps/web/package.json`. Only manifests in the root folder were read. Manifests under `examples/`, `tests/` and `docs/` are not counted.
 
 ## 0.19.1 - 2026-12-24
 

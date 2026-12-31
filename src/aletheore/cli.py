@@ -52,8 +52,6 @@ from aletheore.citation_verifier import (
     local_line_count_fetcher,
     verify_citations,
 )
-from aletheore.credentials import HOSTED_EMBEDDINGS_DISCLOSURE, get_api_key
-from aletheore.device_auth import infer_repo_full_name_from_cwd_git_remote
 from aletheore.preferences import (
     has_shown_crash_reporting_notice,
     is_crash_reporting_enabled,
@@ -63,7 +61,7 @@ from aletheore.preferences import (
     stored_crash_reporting_enabled,
 )
 from aletheore import skill_hub
-from aletheore.sentry_reporting import init_cli_sentry
+from aletheore.sentry_reporting import init_cli_sentry, start_council_reporting
 from aletheore.evidence import (
     EvidenceWriteError,
     IncompatibleEvidenceVersionError,
@@ -92,7 +90,6 @@ from aletheore.dynamic_template_runner import run_dynamic_template_scan
 from aletheore.prowler_import import import_prowler_ocsf
 from aletheore.evidence_diff import real_new_secrets, vulnerability_check_skipped_in
 from aletheore.history import compute_diff, list_snapshots, save_snapshot, to_sarif
-from aletheore.managed_audit_client import ManagedAuditError, run_managed_audit_request
 from aletheore.query import (
     BranchNotFoundInEvidenceError,
     CoverageTargetError,
@@ -209,7 +206,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "client-calls", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes", "decisions"],
     "Evidence": [
         "coverage",
@@ -223,7 +220,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
 # Derived from the groups rather than maintained beside them - a kind added
 # to QUERY_FUNCTIONS but forgotten in a group would otherwise silently vanish
 # from the listing while still being dispatchable. The four kinds not in
-# QUERY_FUNCTIONS ("changes", "search-codebase", "answer", "symbol-source")
+# QUERY_FUNCTIONS ("changes", "search-codebase", "answer", "column-use"...)
 # are dispatched by hand inside _query, so the check runs one way only.
 QUERY_KIND_CHOICES = [kind for kinds in QUERY_KIND_GROUPS.values() for kind in kinds]
 
@@ -412,27 +409,6 @@ def _sponsor_panel() -> Panel:
     return Panel(body, border_style="magenta", width=78)
 
 
-def _free_pr_review_nudge() -> str:
-    # Lives in the top-level 'scan'/'audit' command bodies, not inside the
-    # shared _scan()/_audit() helpers those commands call - a helper's
-    # call count isn't this function's to assume, today or later, and a
-    # promotional nudge printed from inside a reusable helper repeats
-    # anywhere that helper gets reused. ('watch' was considered as an
-    # example of exactly that risk, then checked and ruled out - it drives
-    # re-indexing through its own aletheore.watch module, not _scan()/
-    # _audit(), so it was never actually a live case here. Still the right
-    # place for this to live, on the general principle, not that specific
-    # example.)
-    return (
-        "\n[bold]Want this on every pull request automatically?[/bold] Aletheore's "
-        "free tier reviews PRs with the same evidence-grounded findings this run just "
-        "used. Install the GitHub App: "
-        "[bold cyan]https://github.com/apps/aletheore/installations/new[/bold cyan]\n"
-        "[dim](up to 20 free AI PR reviews a month per installation; "
-        "shared global monthly budget; resets on the 1st, UTC)[/dim]"
-    )
-
-
 def _print_result(title: str, lines: list[str], color: str = "green") -> None:
     """No box: these lines are almost always absolute file paths of
     unpredictable length, and a boxed panel's normal wrapping breaks a
@@ -481,15 +457,15 @@ _COMMAND_SUMMARIES = [
     ("runtime-error", "resolve a pasted stack trace to the functions it names in this repo"),
     ("impact", "what a change to a symbol, a file or the working-tree diff reaches: callers, endpoints, tests, risk"),
     ("coverage-diff", "which changed lines no test ran, from a coverage report and the git diff"),
+    ("baseline", "which failing tests your change caused, and which already failed before it"),
     ("watch", "re-scan and re-index automatically as files change"),
     ("init", "scaffold a repository-local .aletheore.json config file"),
     ("hook", "commands for coding-agent hooks (read guard)"),
     ("tokens", "measure and reduce the tokens a coding agent re-reads every turn"),
     ("shield", "the local safety net for AI-written changes: setup, status, undo, off, check"),
     ("council", "a sealed room where people and their coding agents work together"),
-    ("login", "authenticate and save a managed-audit API token"),
-    ("logout", "clear the locally saved managed-audit and Hallbook tokens"),
-    ("status", "installed version, update availability, and login state"),
+    ("logout", "remove tokens an earlier release saved for the retired hosted service"),
+    ("status", "installed version and update availability"),
     ("doctor", "which agent CLIs and optional scanners are installed"),
 ]
 
@@ -513,13 +489,12 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "dast", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "cloud-report"],
-        ["scan", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "coverage-diff"],
+        ["scan", "dast", "demo", "index", "query", "locate", "usages", "facts", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact", "coverage-diff", "baseline", "cloud-report"],
     ),
     ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
-    ("Account", ["login", "logout", "status", "doctor", "config"]),
+    ("Setup and status", ["status", "doctor", "config", "logout"]),
 ]
 
 
@@ -789,7 +764,7 @@ def _scan(
         if cloud_posture is not None:
             evidence.setdefault("security", {})["cloud_posture"] = cloud_posture
     except GitAnalysisError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
     try:
         evidence_path = write_evidence(evidence, repo, edit_gitignore=edit_gitignore)
@@ -1116,7 +1091,7 @@ def _audit(
             KNOWN_ADAPTERS, forced_name=forced_agent, interactive=sys.stdin.isatty()
         )
     except (NoAdapterAvailableError, AmbiguousAdapterError) as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         console.print(_markup('Evidence is still available at {} for manual use.', evidence_path))
         return 1
 
@@ -1133,7 +1108,7 @@ def _audit(
         with _ElapsedTicker(f"Waiting on {adapter.name}"):
             report_path = run_reasoning_phase(adapter, repo_path=str(repo), manual_dir=MANUAL_DIR)
     except AdapterInvocationError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
+        _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
         console.print(_markup('Evidence is still available at {} for manual use.', evidence_path))
         return 1
     except OSError as exc:
@@ -1161,67 +1136,6 @@ def _audit(
     _print_result("Audit complete", result_lines)
     console.print()
     console.print(_sponsor_panel())
-    return 0
-
-
-def _managed_audit(
-    repo_path: str,
-    token: str | None,
-    check_vulnerabilities: bool | None,
-    scan_git_history: bool | None,
-    check_licenses: bool | None = None,
-    map_endpoints: bool | None = None,
-    map_schema: bool | None = None,
-    check_static_analysis: bool | None = None,
-    check_bearer: bool | None = None,
-    check_joern: bool | None = None,
-    check_infrastructure: bool | None = None,
-    prowler_report_path: str | None = None,
-) -> int:
-    resolved_token = token or get_api_key(
-        "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
-    )
-    if not resolved_token:
-        console.print("[bold red]error:[/bold red] no managed-audit token available")
-        return 1
-
-    scan_exit_code, evidence, evidence_path = _scan(
-        repo_path,
-        check_vulnerabilities,
-        scan_git_history,
-        check_licenses,
-        map_endpoints,
-        map_schema,
-        check_static_analysis,
-        check_bearer,
-        check_joern,
-        check_infrastructure=check_infrastructure,
-        prowler_report_path=prowler_report_path,
-    )
-    if scan_exit_code != 0:
-        return scan_exit_code
-    repo = Path(repo_path).resolve()
-    repo_full_name = infer_repo_full_name_from_cwd_git_remote(cwd=str(repo))
-
-    console.print("Running managed audit (using Aletheore's shared key)...")
-    try:
-        with _ElapsedTicker("Waiting on the managed audit service"):
-            report_text = run_managed_audit_request(evidence, resolved_token, repo_full_name=repo_full_name)
-    except (ManagedAuditError, httpx.HTTPError, KeyError, ValueError) as exc:
-        console.print(_markup('[bold red]error:[/bold red] managed audit failed: {}', exc))
-        console.print(_markup('Evidence is still available at {} for manual use.', evidence_path))
-        return 1
-
-    report_path = repo / ".aletheore" / "audit-report.md"
-    try:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(report_text, encoding="utf-8")
-    except OSError as exc:
-        _stderr_console.print(
-            _markup('[bold red]error:[/bold red] could not write {}: {}', report_path, _os_error_text(exc))
-        )
-        return 1
-    _print_result("Managed audit complete", [f"Report written to {report_path}"])
     return 0
 
 
@@ -1262,24 +1176,6 @@ def _print_update_notice_if_available() -> None:
     console.print(
         _markup('\n[bold yellow]Update available:[/bold yellow] {} → {}. Run [cyan]pipx upgrade aletheore[/cyan] (or [cyan]pip install --upgrade aletheore[/cyan]).', installed_version, latest_version)
     )
-
-
-def _fetch_whoami(
-    token: str,
-    api_base_url: str | None = None,
-    http_client: httpx.Client | None = None,
-) -> dict | None:
-    from aletheore.device_auth import _resolved_api_base_url
-
-    client = http_client or httpx.Client(base_url=api_base_url or _resolved_api_base_url())
-    try:
-        response = client.get(
-            "/v1/whoami", headers={"Authorization": f"Bearer {token}"}, timeout=5.0
-        )
-        response.raise_for_status()
-        return response.json()
-    except (httpx.HTTPError, ValueError):
-        return None
 
 
 def _query_schema(repo_path: str) -> int:
@@ -1397,7 +1293,9 @@ _QUERY_TARGET_HINTS = {
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
     "environment-variables": "an exact setting name; omit for all settings",
+    "column-use": "a database column as TABLE.COLUMN, e.g. users.email",
     "http-clients": "an exact source file or route path; omit for all HTTP evidence",
+    "client-calls": "an exact source file or route path; omit for all HTTP evidence",
 }
 
 
@@ -1474,6 +1372,20 @@ def _query(
             return 1
         if any(item.get("keyword_only") for item in result):
             console.print("[dim]keyword-only: embeddings still building[/dim]")
+        _print_query_result(result)
+        return 0
+
+    if kind == "column-use":
+        from aletheore.column_use import ColumnUseError, column_use
+
+        if target is None:
+            print("error: query type 'column-use' requires a column as TABLE.COLUMN", file=sys.stderr)
+            return 1
+        try:
+            result = column_use(Path(repo_path).resolve(), target)
+        except ColumnUseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
         _print_query_result(result)
         return 0
 
@@ -2193,6 +2105,11 @@ def _opencode_entry(repo_path: Path) -> dict:
 _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     "claude-code": (".mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=True)),
     "cursor": (".cursor/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Trae's own docs (https://docs.trae.ai/ide/add-mcp-servers):
+    # project-level MCP config lives at .trae/mcp.json under "mcpServers",
+    # with stdio entries shaped {"command", "args"} (no "type" field) -
+    # same shape as Cursor's entry.
+    "trae": (".trae/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
     "vscode": (".vscode/mcp.json", "servers", lambda p: _stdio_entry(p, include_type=True)),
     "kiro": (".kiro/settings/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
     "opencode": ("opencode.json", "mcp", _opencode_entry),
@@ -2232,6 +2149,18 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # with local entries shaped {"type": "local", "command": [...], "enabled": true}
     # - the same shape as opencode.
     "kilo-code": (".kilo/kilo.json", "mcp", _opencode_entry),
+    # Verified against Factory Droid's own docs
+    # (https://docs.factory.ai/cli/configuration/mcp): project-level MCP
+    # config lives at .factory/mcp.json under "mcpServers", with stdio
+    # entries shaped {"command", "args"} (no "type" field) - same shape as
+    # Cursor's entry.
+    "factory": (".factory/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Augment's own docs (https://docs.augmentcode.com/cli/integrations):
+    # project-level MCP config lives at .augment/settings.json under "mcpServers",
+    # with stdio entries shaped {"command", "args"} (no "type" field) - same shape
+    # as Cursor's entry. The file also holds Auggie's other settings, which the
+    # merge in _write_json_mcp_client_config keeps.
+    "augment": (".augment/settings.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 
@@ -3125,7 +3054,7 @@ _MAIN_MENU = [
     ("council", "Council: a room for you and your agents", "sealed rooms; set up, invite, join, open"),
     ("connect", "Connect your coding agent", "Claude Code, Codex, Cursor, Antigravity, ..."),
     ("dashboard", "Open the dashboard", "a live local view"),
-    ("account", "Account", "sign in, sign out, status"),
+    ("status", "Status", "installed version and updates"),
     ("meter", "Token savings meter", "view measured local savings and estimates"),
     ("commands", "All commands", "every command, grouped by task"),
     ("demo", "Take the guided demo", "scan, query and coding-agent evidence"),
@@ -3137,7 +3066,7 @@ _MAIN_MENU = [
 _COMMAND_RUNS = {
     "demo": ["demo"],
     "scan": ["scan", "."], "audit": ["audit", "."], "query": ["query"], "dashboard": ["dashboard", "."],
-    "init": ["init", "."], "cycles": ["cycles"], "login": ["login"], "logout": ["logout"], "status": ["status"], "doctor": ["doctor"],
+    "init": ["init", "."], "cycles": ["cycles"], "logout": ["logout"], "status": ["status"], "doctor": ["doctor"],
     "index": ["index", "."], "watch": ["watch", "."], "coverage-diff": ["coverage-diff", "."],
 }
 _COMMAND_PROMPTS = {
@@ -3159,7 +3088,7 @@ _COMMAND_PROMPTS = {
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
     "cloud-report": ["Redacted cloud posture report file (JSON)"],
 }
-_COMMAND_HELP = ("mcp", "council", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph")
+_COMMAND_HELP = ("mcp", "baseline", "council", "query-dataflow", "dataflow-edges", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -3274,7 +3203,7 @@ def _query_flow(kwargs: dict) -> bool:
         start = [row.key for row in rows].index(picked.key)
         kind = picked.key
         required = QUERY_FUNCTIONS.get(kind, (None, False))[1] or kind in (
-            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls"
+            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls", "column-use"
         )
         target = None
         if required or kind not in ("schema", "changes"):
@@ -3319,21 +3248,6 @@ def _connect_flow(kwargs: dict) -> bool:
     if choice is None or choice.key == "back":
         return False
     _run_cli(["mcp-install", "."] if choice.key == "all" else ["mcp-install", ".", "--target", choice.key])
-    return True
-
-
-def _account_flow(kwargs: dict) -> bool:
-    from aletheore import ui
-
-    sub = [ui.MenuItem("status", "Status", "version and sign-in state"),
-           ui.MenuItem("login", "Sign in", "with your GitHub account"),
-           ui.MenuItem("logout", "Sign out", ""),
-           ui.MenuItem("back", "Back")]
-    choice = ui.choose(sub, console, header=ui.command_header("Account", width=console.width, height=console.height),
-                       footer="up/down to move, enter to choose, q to go back", **kwargs)
-    if choice is None or choice.key == "back":
-        return False
-    _run_cli([choice.key])
     return True
 
 
@@ -3532,9 +3446,8 @@ def _run_menu(read_key=None, pause=None) -> None:
                 continue
         elif picked.key == "dashboard":
             _run_cli(["dashboard", "."])
-        elif picked.key == "account":
-            if not _account_flow(kwargs):
-                continue
+        elif picked.key == "status":
+            _run_cli(["status"])
         elif picked.key == "meter":
             _meter_flow(kwargs, pause)
             continue
@@ -3576,17 +3489,7 @@ def audit(
     path_option: Optional[str] = _PATH_OPTION,
     yes: bool = _YES_OPTION,
     agent: Optional[str] = typer.Option(
-        None, "--agent", help="force a specific agent adapter by name (ignored with --managed)"
-    ),
-    managed: bool = typer.Option(
-        False,
-        "--managed",
-        help="run the audit using Aletheore's shared managed key instead of BYOK",
-    ),
-    token: Optional[str] = typer.Option(
-        None,
-        "--token",
-        help="managed-audit API token, or set ALETHEORE_API_TOKEN (only has effect with --managed)",
+        None, "--agent", help="force a specific agent adapter by name"
     ),
     check_vulnerabilities: Optional[bool] = typer.Option(
         None,
@@ -3657,39 +3560,11 @@ def audit(
         console.print("[bold red]error:[/bold red] use only one cloud-posture report option")
         raise typer.Exit(code=1)
     cloud_posture_report = cloud_posture_report or legacy_cloud_posture_report
-    if managed:
-        if agent is not None:
-            console.print(
-                "[bold yellow]warning:[/bold yellow] --agent has no effect with --managed "
-                "(the managed audit always uses Aletheore's own service, not a local agent) - ignored."
-            )
-        raise typer.Exit(
-            code=_managed_audit(
-                path,
-                token,
-                check_vulnerabilities,
-                scan_git_history,
-                check_licenses,
-                map_endpoints,
-                map_schema,
-                check_static_analysis,
-                check_bearer,
-                check_joern,
-                check_infrastructure,
-                cloud_posture_report,
-            )
-        )
-    if token is not None:
-        console.print(
-            "[bold yellow]warning:[/bold yellow] --token has no effect without --managed - ignored."
-        )
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
         check_infrastructure, cloud_posture_report,
     )
-    if exit_code == 0:
-        _stderr_console.print(_free_pr_review_nudge())
     raise typer.Exit(code=exit_code)
 
 
@@ -3841,8 +3716,6 @@ def scan(
         check_language_tools=check_language_tools,
         prowler_report_path=cloud_posture_report,
     )
-    if exit_code == 0:
-        _stderr_console.print(_free_pr_review_nudge())
     raise typer.Exit(code=exit_code)
 
 
@@ -4212,6 +4085,27 @@ def cycles(
         print(cycles_report(evidence, repo, exclude, under))
 
 
+def _print_dropped_columns(columns: list[dict]) -> None:
+    """Dropped columns with the code that uses them: the sure ones in full, then a few of the possible ones."""
+    for title, some in (("still used", [c for c in columns if c["used"]]),
+                        ("possibly used", [c for c in columns if not c["used"] and c["possible_total"]])):
+        if some:
+            print(f"dropped or renamed columns {title} in code ({len(some)}):")
+        for column in some:
+            renamed = f", now {column['renamed_to']}" if column["renamed_to"] else ""
+            print(f"  {column['table']}.{column['column']}{renamed}  ({column['file']}:{column['line']})")
+            for use in column["used"]:
+                print(f"    {use['file']}:{use['line']}  {use['text']}")
+            if column["used_total"] > len(column["used"]):
+                print(f"    ... and {column['used_total'] - len(column['used'])} more")
+            if column["possible_total"]:
+                print(f"    possibly used in {column['possible_total']} more places:" if column["used"] else "    only the variable or method name suggests it:")
+            for use in column["possible"]:
+                print(f"      {use['file']}:{use['line']}  {use['text']}")
+            if column["possible_total"] > len(column["possible"]):
+                print(f"      ... and {column['possible_total'] - len(column['possible'])} more")
+
+
 def _print_impact(result: dict) -> None:
     """The change-impact result as readable text: what changed, who is reached, what the answer cannot see."""
     if result.get("message"):
@@ -4269,6 +4163,7 @@ def _print_impact(result: dict) -> None:
         print("signature changes (incompatible):")
         for item in result["signature_changes"]:
             print(f"  {item['file']}:{item['function']}  {item['old_params']} -> {item['new_params']}")
+    _print_dropped_columns(result.get("dropped_columns") or [])
     risk = result["risk"]
     scored = risk.get("file_risk")
     print(f"risk: {risk['level']}" + (f" (file risk {scored['score']:.2f} in {scored['file']})" if scored else ""))
@@ -4364,6 +4259,7 @@ def impact(
     path_option: Optional[str] = _PATH_OPTION,
     diff: bool = typer.Option(False, "--diff", help="trace the change in the working tree (against HEAD), or against --base"),
     base: Optional[str] = typer.Option(None, "--base", help="with --diff: compare BASE...HEAD instead of the working tree"),
+    check_columns: bool = typer.Option(False, "--check-columns", help="with --diff: also list code that uses a database column the change drops or renames; under a third of its reports were real problems when measured, so check each one"),
     depth: int = typer.Option(3, "--depth", min=1, max=10, help="how many caller hops to follow"),
     limit: int = typer.Option(200, "--limit", min=1, help="most callers to list (the total is always counted)"),
     candidates: int = typer.Option(25, "--candidates", min=0, help="most import and filename candidate tests to list, strongest first (0 lists all)"),
@@ -4379,9 +4275,11 @@ def impact(
     try:
         if base is not None and not diff:
             raise ImpactError("--base only applies with --diff")
+        if check_columns and not diff:
+            raise ImpactError("--check-columns only applies with --diff")
         changes = git_changes(repo, base) if diff else None
         result = change_impact(evidence, repo, targets=targets or (), changes=changes, base_ref=base, depth=depth, limit=limit,
-                               candidate_limit=candidates or None)
+                               candidate_limit=candidates or None, check_columns=check_columns)
     except (ImpactError, DiffError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -4455,6 +4353,40 @@ def coverage_diff(
         raise typer.Exit(code=1)
 
 
+@app.command(
+    help=(
+        "run a test command here and on the base commit, and say which failures the change caused, which already "
+        "failed and which are in new tests. e.g. aletheore baseline -- pytest tests -q"
+    ),
+    context_settings={"allow_interspersed_args": False},  # everything after the command's first word belongs to it
+)
+def baseline(
+    command: list[str] = typer.Argument(..., metavar="COMMAND...", help="the test command, after --"),
+    base: Optional[str] = typer.Option(
+        None, "--base", help="commit to compare with (default: where the branch left the default branch, else HEAD)"
+    ),
+    path_option: Optional[str] = typer.Option(None, "--path", help="folder to run in (default: current directory)"),
+    confirm: bool = typer.Option(False, "--confirm", help="run new failures here once more, to set apart unsteady tests"),
+    timeout: float = typer.Option(1800, "--timeout", min=1, help="seconds each run may take"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
+) -> None:
+    from aletheore import baseline as baseline_module
+
+    folder = Path(_resolve_path(".", path_option)).resolve()
+    if not folder.is_dir():  # exit 2, not _checked_dir's 1: here 1 means that the change broke a test
+        print(f"error: not a directory: {folder}", file=sys.stderr)
+        raise typer.Exit(code=2)
+    try:
+        result = baseline_module.run_baseline(
+            command, cwd=folder, base=base, confirm=confirm, timeout=timeout, progress=baseline_module.stderr_progress
+        )
+    except (baseline_module.BaselineError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=2)
+    typer.echo(json.dumps(baseline_module.to_json(result), ensure_ascii=False) if as_json else baseline_module.render(result))
+    raise typer.Exit(code=result.exit_code)
+
+
 def _stdin_is_tty() -> bool:
     """Whether stdin is an interactive terminal (a seam tests can patch,
     since the test runner replaces sys.stdin itself)."""
@@ -4464,7 +4396,7 @@ def _stdin_is_tty() -> bool:
 @app.command(
     name="runtime-error",
     help=(
-        "resolve a stack trace (Python, Node, Java or Go) to the functions it names in this repo, "
+        "resolve a stack trace (Python, Node, Java, Go or .NET) to the functions it names in this repo, "
         "e.g. pytest 2>&1 | aletheore runtime-error"
     ),
 )
@@ -6095,279 +6027,39 @@ def skill_hub_add(
         content = skill_hub.read_custom_skill_source(file)
         skill_hub.sanitize_skill_name(name)
         warnings = skill_hub.custom_skill_warnings(content)
-        skill_id, note = skill_hub.add_custom_skill_with_sync(name, content)
+        skill_id = skill_hub.add_custom_skill(name, content)
     except ValueError as exc:
         _hallbook_error(str(exc))
     for warning in warnings:
         _stderr_console.print(_markup('[bold]WARNING:[/bold] {}.', warning), soft_wrap=True)
     console.print(_markup('[bold green]Added custom skill[/bold green] {}', skill_id))
-    if note:
-        typer.echo(note)
 
 
 @skill_hub_app.command("remove", help="remove a custom skill")
 def skill_hub_remove(name: str) -> None:
     try:
-        existed, note = skill_hub.remove_custom_skill_with_sync(name)
+        existed = skill_hub.remove_custom_skill(name)
     except ValueError as exc:
         _hallbook_error(str(exc))
     if existed:
         console.print(_markup('[bold green]Removed custom skill[/bold green] custom/{}', name))
     else:
         console.print(_markup('custom/{} was not present - nothing to remove.', name))
-    if note:
-        typer.echo(note)
 
 
-@app.command(help="authenticate with GitHub via device flow and save a personal API token")
-def login() -> None:
-    from aletheore.credentials import DEFAULT_CREDENTIALS_PATH, has_api_key, save_api_token
-    from aletheore.device_auth import (
-        DeviceFlowError,
-        mint_cli_token,
-        mint_personal_token,
-        poll_for_access_token,
-        request_device_code,
-        resolve_installation,
-    )
-
-    # A purely local check (no network round-trip, unlike status()'s whoami
-    # call) - just enough to tell the user up front that a token is already
-    # saved, before running the whole device flow. Previously this command
-    # gave no sign it knew a token already existed until after a brand new
-    # one had already been minted and saved.
-    if has_api_key(
-        "ALETHEORE_API_TOKEN", "aletheore-managed-audit", credentials_path=DEFAULT_CREDENTIALS_PATH
-    ):
-        console.print("A token is already saved locally - continuing will replace it.\n")
-
-    import os as _os
-
-    if _os.environ.get("ALETHEORE_API_URL"):
-        console.print(
-            _markup('[yellow]Using ALETHEORE_API_URL={} instead of app.aletheore.com (for testing against your own server).[/yellow]\n', _os.environ['ALETHEORE_API_URL'])
-        )
-
-    try:
-        code = request_device_code()
-        console.print("First, authenticate with GitHub:")
-        console.print(_markup('  1. Go to: [bold]{}[/bold]', code.verification_uri))
-        console.print(_markup('  2. Enter code: [bold cyan]{}[/bold cyan]', code.user_code))
-        console.print("Waiting for authorization...")
-        github_token = poll_for_access_token(code)
-
-        # Hostname plus a short machine id: two machines that share a hostname must not replace each other's token
-        # (the server treats an identical label as "the same machine logging in again").
-        import uuid
-
-        # ALETHEORE_LOGIN_LABEL lets two test "machines" on one computer log in without replacing each other.
-        label = _os.environ.get("ALETHEORE_LOGIN_LABEL") or f"{socket.gethostname()}-{uuid.getnode() & 0xFFFF:04x} (device flow)"
-
-        # Mint and save a personal token before any installation lookup.
-        # This has no dependency on an Aletheore GitHub App installation, so
-        # it is what lets an account with zero installations still log in
-        # for Hallbook purposes. It is best-effort, though: a Hallbook
-        # failure (network error, the endpoint 404ing before it is deployed,
-        # a timeout, the per-account token cap or rate limit) must never
-        # block a paid user's managed-audit login below, so any failure here
-        # is a warning and the installation block still runs.
-        personal_token_saved = False
-        try:
-            personal_token = mint_personal_token(github_token, label)
-            save_api_token("aletheore-personal", personal_token)
-            personal_token_saved = True
-        except Exception as exc:  # noqa: BLE001 - best-effort by design
-            console.print(
-                _markup('[bold yellow]warning:[/bold yellow] Hallbook personal login unavailable right now ({}) - continuing without it.', type(exc).__name__)
-            )
-
-        if personal_token_saved:
-            console.print(
-                "[dim]Custom skills you add sync to your Aletheore account and are available on your other machines.[/dim]"
-            )
-            # Pull-merge custom skills from the server now that a personal
-            # token exists. Never raises (see skill_hub_sync), so it cannot
-            # affect the login outcome. Skipped without a personal token:
-            # there is nothing to pull or push with.
-            from aletheore import skill_hub_sync
-
-            skill_hub_sync.pull_merge_custom_skills()
-
-        # Installation resolution (for the managed-audit token) is
-        # best-effort from here on: a GitHub account with no Aletheore
-        # installation must not make the whole command exit non-zero
-        # when the personal token above already satisfies login. Only
-        # the specific "no installations found" DeviceFlowError is
-        # downgraded to a warning here - any other failure in this block
-        # (a genuine network error, a bad response, etc.) still propagates
-        # to the outer handlers below exactly as before.
-        installation_account_login: str | None = None
-        try:
-            resolved = resolve_installation(github_token)
-            if isinstance(resolved, dict):
-                installation = resolved
-            else:
-                console.print("Multiple paid installations found - pick one:")
-                for index, candidate in enumerate(resolved, start=1):
-                    console.print(_markup('  {}. {}', index, candidate['account_login']))
-                while True:
-                    try:
-                        raw = input(f"Enter a number [1-{len(resolved)}]: ").strip()
-                    except EOFError:
-                        console.print("[bold red]error:[/bold red] no interactive input to choose an installation")
-                        raise typer.Exit(code=1)
-                    if raw.isdigit() and 1 <= int(raw) <= len(resolved):
-                        installation = resolved[int(raw) - 1]
-                        break
-                    console.print(
-                        _markup('[bold red]error:[/bold red] enter a number between 1 and {}', len(resolved))
-                    )
-
-            token = mint_cli_token(github_token, installation["installation_id"], label)
-            save_api_token("aletheore-managed-audit", token)
-            installation_account_login = installation["account_login"]
-        except DeviceFlowError:
-            if not personal_token_saved:
-                # Neither token was saved, so nothing about this login
-                # succeeded - say so instead of claiming a Hallbook login.
-                console.print(
-                    "[bold red]error:[/bold red] No Aletheore GitHub App installation "
-                    "found, and Hallbook login is unavailable right now - nothing "
-                    "was saved. Retry in a moment."
-                )
-                raise typer.Exit(code=1)
-            console.print(
-                "[bold yellow]warning:[/bold yellow] No Aletheore GitHub App "
-                "installation found - install it for the full feature set; "
-                "you're logged in for Hallbook."
-            )
-
-        if installation_account_login is not None:
-            console.print(
-                _markup('[bold green]Logged in.[/bold green] Token saved for [bold]{}[/bold]. This replaces any previously saved token.', installation_account_login)
-            )
-            console.print(HOSTED_EMBEDDINGS_DISCLOSURE)
-        else:
-            console.print(
-                "[bold green]Logged in.[/bold green] Personal token saved for Hallbook."
-            )
-    except DeviceFlowError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {}', exc))
-        raise typer.Exit(code=1) from exc
-    except httpx.HTTPStatusError as exc:
-        # The server answered with an error status, so the connection is fine: show its reason instead of a
-        # misleading "check your connection" hint.
-        from aletheore.device_auth import describe_login_http_error
-
-        console.print(_markup('[bold red]error:[/bold red] {}', describe_login_http_error(exc)), soft_wrap=True)
-        raise typer.Exit(code=1) from exc
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        console.print(_markup('[bold red]error:[/bold red] login failed ({}: {}) - check your connection and retry', type(exc).__name__, exc))
-        raise typer.Exit(code=1) from exc
-
-
-def _logout_revoke_failed(exc: Exception, all_devices: bool) -> None:
-    """The server-side revoke did not go through. For --all-devices that is an error (keep the token so the user can
-    retry); for a plain logout it is a warning and the local token is still removed."""
-    if all_devices:
-        # The user asked to revoke every token. Removing the only local token now would leave nothing to
-        # authenticate a retry with, and the other tokens would stay valid. Keep it.
-        console.print(
-            _markup("[bold red]error:[/bold red] couldn't revoke your personal tokens on the server ({}). You are still logged in on this machine; retry `aletheore logout --all-devices` when you are online.", type(exc).__name__)
-        )
-        raise typer.Exit(code=1) from exc
-    # A plain offline logout must still log the user out locally;
-    # the server-side revoke failing is a warning, not a blocker.
-    console.print(
-        _markup("[bold yellow]warning:[/bold yellow] couldn't revoke the personal token on the server ({}) - it was removed from this machine, but it has no expiry and stays valid on the server until it is revoked. To revoke it, log in again and run `aletheore logout --all-devices`.", type(exc).__name__)
-    )
-
-
-def _revoke_managed_audit_token_best_effort() -> None:
-    """Revokes the locally saved managed-audit token on the server so a login/logout cycle does not leak an active
-    token toward the installation's cap. Never blocks logout: any failure prints one line and the caller still clears
-    the local token. Only the token saved by `aletheore login` is revoked, never one supplied via ALETHEORE_API_TOKEN."""
-    import aletheore.credentials as credentials
-    from aletheore.device_auth import revoke_managed_audit_token
-
-    managed_token = credentials._load_saved_key("aletheore-managed-audit", credentials.DEFAULT_CREDENTIALS_PATH)
-    if not managed_token:
-        return
-    try:
-        revoke_managed_audit_token(managed_token)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 401:
-            return  # already revoked on the server; nothing left to do
-        reason = f"HTTP {exc.response.status_code}"
-    except Exception as exc:  # noqa: BLE001 - best-effort by design
-        reason = type(exc).__name__
-    else:
-        return
-    console.print(
-        _markup("[bold yellow]warning:[/bold yellow] couldn't revoke the CLI token on the server ({}) - it was removed from this machine but may still count toward your token limit. You can revoke it in the dashboard at https://aletheore.com.", reason)
-    )
-
-
-@app.command(help="clear the locally saved managed-audit and Hallbook tokens")
-def logout(
-    all_devices: bool = typer.Option(
-        False, "--all-devices", help="also revoke every personal token on the server, not just this one"
-    ),
-) -> None:
+@app.command(help="remove tokens an earlier release saved for the retired hosted service")
+def logout() -> None:
     import aletheore.credentials as credentials
 
-    # Both slots: the managed-audit token and the Hallbook personal token.
-    # status() reports them independently, and a user running logout
-    # expects to be logged out of both.
-    personal_slot = "aletheore-personal"
-    # Revoke server-side first, while the token still exists locally. Same
-    # guarded read status() uses: never prompts, since logout is not an
-    # interactive ask-for-a-token moment.
-    personal_token: str | None = None
-    if credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN",
-        personal_slot,
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    ):
-        personal_token = credentials.get_api_key(
-            "ALETHEORE_PERSONAL_TOKEN",
-            personal_slot,
-            credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-            prompt_fn=lambda _msg: "",
-        )
-    if personal_token:
-        from aletheore.device_auth import revoke_personal_token
-
-        try:
-            revoke_personal_token(personal_token, all_devices=all_devices)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 401:
-                _logout_revoke_failed(exc, all_devices)
-            # 401: the server already revoked this token (for example by an earlier logout elsewhere), so there is
-            # nothing left to revoke; fall through and clear the dead token from this machine.
-        except Exception as exc:  # noqa: BLE001 - best-effort by design
-            _logout_revoke_failed(exc, all_devices)
-    elif all_devices:
-        # --all-devices needs a personal token to authenticate the revoke-all
-        # call. With none saved (even if a managed-audit token is), there is
-        # nothing to authenticate with, so say so instead of silently logging
-        # out locally and skipping the revoke the user explicitly asked for.
-        console.print(
-            "Not logged in to Hallbook - nothing to revoke. Any managed-audit login on this machine was left as it is; "
-            "run `aletheore logout` (without --all-devices) to remove that too."
-        )
-        return
-
-    _revoke_managed_audit_token_best_effort()
-
-    removed_any = False
-    for slot in ("aletheore-managed-audit", personal_slot):
-        if credentials.clear_api_key(slot, credentials_path=credentials.DEFAULT_CREDENTIALS_PATH):
-            removed_any = True
-    if removed_any:
-        console.print("[bold green]Logged out.[/bold green] Saved tokens removed.")
+    # Local only: the service that issued these tokens is gone, so there is nothing to revoke.
+    removed = [
+        credentials.clear_api_key(slot, credentials_path=credentials.DEFAULT_CREDENTIALS_PATH)
+        for slot in ("aletheore-managed-audit", "aletheore-personal")
+    ]
+    if any(removed):
+        console.print("[bold green]Saved tokens removed.[/bold green] Aletheore no longer needs an account.")
     else:
-        console.print("Not logged in - nothing to clear.")
+        console.print("No saved tokens. Aletheore does not need an account.")
 
 
 # (name, the executables its static_analysis wrapper looks up, install hint)
@@ -6457,12 +6149,10 @@ def doctor(
     typer.echo(_line(report["semantic_index"]))
 
 
-@app.command(help="show installed version, update availability, and login state")
+@app.command(help="show installed version and update availability")
 def status(
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
-    import aletheore.credentials as credentials
-
     installed_version = _installed_version()
     version_note = (
         "couldn't check for updates"
@@ -6472,46 +6162,11 @@ def status(
     env_override = crash_reporting_env_override()
     crash_reporting_enabled = is_crash_reporting_enabled()
 
-    who = None
-    managed_audit_logged_in = credentials.has_api_key(
-        "ALETHEORE_API_TOKEN",
-        "aletheore-managed-audit",
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    )
-    if managed_audit_logged_in:
-        token = credentials.get_api_key(
-            "ALETHEORE_API_TOKEN",
-            "aletheore-managed-audit",
-            credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-            prompt_fn=lambda _msg: "",
-        )
-        who = _fetch_whoami(token)
-
-    # Independent of the managed-audit/installation check above: Hallbook
-    # login only needs the personal token slot, which login() now always
-    # saves regardless of whether any Aletheore GitHub App installation
-    # was found. No network round-trip here (unlike the whoami call
-    # above) - there is no installation-scoped identity endpoint for a
-    # bare personal token, so this is a purely local presence check.
-    hallbook_logged_in = credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN",
-        "aletheore-personal",
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    )
-
     if as_json:
-        # Never include the token itself.
         typer.echo(json.dumps({
             "version": installed_version,
             "update": version_note,
             "crash_reporting": {"enabled": crash_reporting_enabled, "env_override": env_override},
-            "managed_audit": {
-                "logged_in": managed_audit_logged_in,
-                "verified": who is not None,
-                "account_login": who.get("account_login") if who else None,
-                "plan": who.get("plan") if who else None,
-            },
-            "hallbook": {"logged_in": hallbook_logged_in},
         }, indent=2))
         return
 
@@ -6525,20 +6180,6 @@ def status(
     elif crash_reporting_state == "off":
         crash_reporting_state += " (run 'aletheore config crash-reporting on' to enable)"
     console.print(_markup('Crash reporting: {}', crash_reporting_state))
-
-    if not managed_audit_logged_in:
-        console.print("Not logged in - run [bold]aletheore login[/bold]")
-    elif who is None:
-        console.print("A token is saved locally, but it couldn't be verified right now.")
-    else:
-        console.print(
-            _markup('Logged in as: [bold]{}[/bold] ({} plan)', who.get('account_login', '?'), who.get('plan', '?'))
-        )
-
-    if hallbook_logged_in:
-        console.print("Hallbook: logged in")
-    else:
-        console.print("Hallbook: not logged in - run [bold]aletheore login[/bold]")
 
 
 def main() -> None:
@@ -6578,7 +6219,10 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    init_cli_sentry()
+    if sys.argv[1:2] == ["council"]:
+        start_council_reporting(notice=False)  # the notice below covers it
+    else:
+        init_cli_sentry()
     # With crash reporting off (the env var or the saved preference) there is
     # nothing to disclose, and a read-only command must not write
     # preferences.json just to remember that.

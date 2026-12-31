@@ -59,10 +59,11 @@ when a valid explicit or conventional report is found. It stores normalized
 per-file covered/missed line numbers, optional branch counts, totals, and the
 selected report format/path. No report leaves the section absent; older `0.11.x`
 evidence remains readable. Automatic discovery checks `coverage/lcov.info`,
-`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`, then
-`coverage/coverage.json`. If more than one exists, the first is used and other
-conventional reports are named in the scan output; `--coverage PATH` overrides
-that order.
+`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`,
+`coverage/coverage.json`, `coverage.out`, then `cover.out` (a file whose first
+line starts with `mode:` is read as a Go coverprofile). If more than one exists,
+the first is used and other conventional reports are named in the scan output;
+`--coverage PATH` overrides that order.
 
 ### Reading older evidence
 
@@ -70,9 +71,14 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.27`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
-re-scan. The current reader is `0.24`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.30`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
+
+Version `0.26.0` declares optional `method` and `client` on entries in
+`repository.http_clients.coverage.unresolved_calls`. Python extraction records
+a method when known (or `null` if dynamic), and the static client/call name
+when available. Older entries and other languages may omit these fields.
+Unresolved entries do not contain a resolved URL or prove execution.
 
 ## Migration rules
 
@@ -137,11 +143,13 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
-| `0.27.0` | Added optional `tools_skipped` to `repository.error_handling`, listing files whose source changed or could not be mapped during analysis; those files contribute no partial findings. Evidence through `0.26.x` remains readable. |
-| `0.26.0` | Added optional `security.static_analysis.guarded_flows` to retain graph findings whose path-sensitive guard proof establishes safety, while excluding them from actionable findings. The CLI summary reports the proven-safe flow count. Evidence through `0.25.x` remains readable. |
-| `0.25.0` | Added optional `security.cloud_posture` for redacted JSON-OCSF posture reports. `scan` and `audit` accept `--cloud-posture-report`; imported failed checks remain hints without source-file locations. No report leaves the key absent, and evidence through `0.24.x` remains readable. |
-| `0.24.0` | Added optional confidence, category, canonical CWE, fix guidance, references and hint metadata to normalized static-analysis findings; added HIGH/MEDIUM/INFO tier counts and per-category finding counts. Existing findings without these fields remain valid. |
-| `0.28.0` | Added optional `repository.dead_code.reachable_by_call`: files that nothing imports but a resolved or exact call reaches from a file in use, each with the call site. They are no longer in `unreachable_modules`. A finding whose only callers are inferred stays and carries `inferred_caller`. |
+| `0.30.0` | Added optional `tools_skipped` to `repository.error_handling`, listing files whose source changed or could not be mapped during analysis; those files contribute no partial findings. Evidence through `0.26.x` remains readable. |
+| `0.29.0` | Added optional `security.static_analysis.guarded_flows` to retain graph findings whose path-sensitive guard proof establishes safety, while excluding them from actionable findings. The CLI summary reports the proven-safe flow count. Evidence through `0.25.x` remains readable. |
+| `0.28.0` | Added optional `security.cloud_posture` for redacted JSON-OCSF posture reports. `scan` and `audit` accept `--cloud-posture-report`; imported failed checks remain hints without source-file locations. No report leaves the key absent, and evidence through `0.24.x` remains readable. |
+| `0.27.0` | Added optional confidence, category, canonical CWE, fix guidance, references and hint metadata to normalized static-analysis findings; added HIGH/MEDIUM/INFO tier counts and per-category finding counts. Existing findings without these fields remain valid. |
+| `0.26.0` | Declared optional Python unresolved HTTP call evidence: `method` (string or null) and `client` (static call name). Older additive minors remain readable. |
+| `0.25.0` | Added optional `repository.call_graph.carried_from`: the `scanned_at` of the full scan the calls were read in, set when a quick rescan (`aletheore watch`, the MCP server's watcher) kept that scan's call graph. Edges of files and symbols that are gone are dropped and lines follow functions that moved; calls added or removed since are not known. |
+| `0.24.0` | Added optional `repository.dead_code.reachable_by_call`: files that nothing imports but a resolved or exact call reaches from a file in use, each with the call site. They are no longer in `unreachable_modules`. A finding whose only callers are inferred stays and carries `inferred_caller`. |
 | `0.23.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |
 | `0.22.0` | Added separate WebSocket client and route candidates, protocol-client evidence for gRPC and GraphQL, and bounded repository-local AsyncAPI references. Remote references, execution, service identity and delivery are not inferred. |
 | `0.16.0` | Added optional `git.symbol_intent` with symbol-level commit blame summaries, explicit issue/PR references from commit subjects, ADR references, and caps/time-limit coverage. Uncommitted lines are not attributed to a commit; ADR names are explicit matches while file-only references are inferred. |

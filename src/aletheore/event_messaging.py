@@ -18,23 +18,311 @@ from aletheore.scanner.detect import _iter_source_files
 _MAX_BYTES = 2 * 1024 * 1024
 _MAX_SITES = 50_000
 _MAX_LINKS = 20_000
-_CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation"}
+_CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation", "new_expression"}
 _BROKER_MARKERS = {
     "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib"),
-    "redis": (b"redis",), "nats": (b"nats",),
+    "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",), "jms": (b"jmslistener",),
 }
 _BROKER_METHODS = {
     "kafka": {"producer": {"send", "sendmessage", "writemessages", "produce", "produceasync"}, "consumer": {"subscribe", "subscribetopics", "readmessage", "receivemessage", "consume"}},
     "rabbitmq": {"producer": {"basic_publish", "basicpublish", "publish", "publishwithcontext", "send_to_queue", "sendtoqueue"}, "consumer": {"basic_consume", "basicconsume", "consume"}},
     "redis": {"producer": {"publish"}, "consumer": {"subscribe", "psubscribe"}},
     "nats": {"producer": {"publish", "publish_async", "request"}, "consumer": {"subscribe", "queue_subscribe", "queuesubscribe", "chansubscribe"}},
+    "bullmq": {"producer": {"queue"}, "consumer": {"worker"}},
 }
 _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?KafkaListener\s*\(([^)]*)\)", re.S)
+# Spring listeners that name the queue in an attribute: annotation -> (broker, attribute).
+_SPRING_LISTENERS = {"RabbitListener": ("rabbitmq", "queues"), "JmsListener": ("jms", "destination")}
+_SPRING_LISTENER = re.compile(r"@(?:org\.springframework\.(?:amqp\.rabbit|jms)\.annotation\.)?(RabbitListener|JmsListener)\s*\((.*)\)", re.S)
+_ANNOTATION_STRING = re.compile(r'"([^"\\]*)"')
+_KOTLIN_RAW_STRING = re.compile(r'"{3}((?:(?!"{3}).)*)"{3}', re.S)
+
+
+_JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
+_JS_VAR_SCOPES = _JS_FUNCTIONS | {"program", "class_static_block"}
+_JS_SCOPES = _JS_VAR_SCOPES | {"statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement", "class", "class_declaration", "abstract_class_declaration"}
+
+
+_BULLMQ_WRAPPERS = {"parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression", "type_assertion"}
+
+
+def _bullmq_unwrap(node):
+    while node is not None and node.type in _BULLMQ_WRAPPERS:
+        children = [child for child in node.named_children if child.type != "comment"]
+        if node.type in {"as_expression", "satisfies_expression"}:
+            children = children[:1]
+        elif node.type == "type_assertion":
+            children = children[-1:]
+        if len(children) != 1:
+            return None
+        node = children[0]
+    return node
+
+
+def _js_scope_is_strict(node, source):
+    """Return whether a single JS/TS scope node makes its code strict."""
+    if node.type in {"class", "class_declaration", "abstract_class_declaration"}:
+        return True
+    if node.type == "program" and any(child.type in {"import_statement", "export_statement"} for child in node.named_children):
+        return True
+    if node.type == "program" or (node.type == "statement_block" and node.parent is not None and node.parent.type in _JS_FUNCTIONS):
+        for stmt in node.named_children:
+            if stmt.type in {"comment", "hash_bang_line"}:
+                continue
+            if stmt.type != "expression_statement":
+                break
+            exprs = [child for child in stmt.named_children if child.type != "comment"]
+            if len(exprs) != 1 or exprs[0].type != "string":
+                break
+            if _text(exprs[0], source) in {'"use strict"', "'use strict'"}:
+                return True
+    return False
+
+
+def _js_is_strict(node, source, cache):
+    """Return whether a JS/TS node is inside strict-mode or module code."""
+    cur = node.parent
+    while cur is not None:
+        if cur.id not in cache:
+            cache[cur.id] = _js_scope_is_strict(cur, source)
+        if cache[cur.id]:
+            return True
+        cur = cur.parent
+    return False
+
+
+def _bullmq_constructor_key(node, source):
+    node = _bullmq_unwrap(node)
+    if node is None:
+        return None
+    if node.type in {"identifier", "type_identifier", "shorthand_property_identifier_pattern"}:
+        return (_text(node, source),)
+    if node.type in {"member_expression", "subscript_expression"}:
+        obj = _bullmq_unwrap(node.child_by_field_name("object"))
+        prop = node.child_by_field_name("property" if node.type == "member_expression" else "index")
+        name = _text(prop, source) if node.type == "member_expression" else _literal(_bullmq_unwrap(prop), source)
+        if obj is not None and obj.type == "identifier" and name in {"Queue", "Worker"}:
+            return (_text(obj, source), name)
+    return None
+
+
+def _bullmq_pattern_keys(pattern, source):
+    stack = [pattern]
+    while stack:
+        pattern = stack.pop()
+        if pattern is None:
+            continue
+        if (key := _bullmq_constructor_key(pattern, source)) is not None:
+            yield key
+        elif pattern.type == "pair_pattern":
+            stack.append(pattern.child_by_field_name("value"))
+        elif pattern.type in {"assignment_pattern", "object_assignment_pattern"}:
+            stack.append(pattern.child_by_field_name("left"))
+        elif pattern.type in {"required_parameter", "optional_parameter"}:
+            stack.append(pattern.child_by_field_name("pattern"))
+        elif pattern.type in {"formal_parameters", "object_pattern", "array_pattern", "rest_pattern"}:
+            stack.extend(reversed(pattern.named_children))
+
+
+def _bullmq_binding(node, key, bindings):
+    """Return the nearest owner of a name; member writes share that owner."""
+    while node is not None:
+        local = bindings.get(node.id, {})
+        if (key[0],) in local:
+            return local
+        node = node.parent
+    return {}
+
+
+def _bullmq_local_bindings(root, source, module=False):
+    """Index direct bindings and all their writes, without execution-path analysis.
+
+    Values are initializer/import nodes, or None for an unknown write. An empty
+    set declares an uninitialized local; only identical literal writes resolve.
+    Queue/Worker member writes are checked only on verified namespace imports.
+    """
+    bindings = defaultdict(dict)
+    assignments = []
+    lexical = set()
+    block_functions = []
+
+    def scope(node, function_only=False):
+        parent = node.parent
+        kinds = _JS_VAR_SCOPES if function_only else _JS_SCOPES
+        while parent is not None and parent.type not in kinds:
+            parent = parent.parent
+        # Body var declarations are invisible to parameter initializers.
+        if function_only and parent is not None and parent.type in _JS_FUNCTIONS:
+            return parent.child_by_field_name("body")
+        return parent
+
+    def bind(owner, pattern, values=(None,), assignment=False):
+        if owner is None:
+            return
+        for key in _bullmq_pattern_keys(pattern, source):
+            local = (_bullmq_binding(owner, key, bindings) or bindings[root.id]) if assignment else bindings[owner.id]
+            local.setdefault(key, set()).update(values)
+
+    for node in _walk_nodes(root):
+        # Only a module can have import.meta.
+        module = module or node.type == "meta_property" and _text(node, source).startswith("import")
+        name = node.child_by_field_name("name")
+        if node.type == "variable_declarator":
+            is_var = node.parent.type == "variable_declaration"
+            owner = scope(node, function_only=is_var)
+            value = node.child_by_field_name("value")
+            values = (value,) if value is not None else ()
+            unwrapped = _bullmq_unwrap(value)
+            # Destructuring a string does not bind that string to every name.
+            if name is not None and name.type != "identifier" and value is not None and (unwrapped is None or unwrapped.type != "call_expression"):
+                values = (None,)
+            if is_var:
+                bind(owner, name, ())
+                # A redeclared parameter retains its unknown origin in the body.
+                if owner is not None and owner.parent is not None and owner.parent.type in _JS_FUNCTIONS:
+                    for key in _bullmq_pattern_keys(name, source):
+                        bindings[owner.id][key].update(bindings.get(owner.parent.id, {}).get(key, ()))
+                # Hoist the declaration, but resolve its initializer as a write.
+                if values:
+                    assignments.append((node, name, values[0]))
+            else:
+                bind(owner, name, values)
+                if owner is not None:
+                    lexical.update((owner.id, key) for key in _bullmq_pattern_keys(name, source))
+        elif node.type in _JS_FUNCTIONS:
+            bind(node, node.child_by_field_name("parameters"))
+            bind(node, node.child_by_field_name("parameter"))
+            owner = scope(node) if node.type.endswith("declaration") else node
+            bind(owner, name)
+            if node.type == "function_declaration" and name is not None and not any(child.type == "async" for child in node.children):
+                var_owner = scope(node, function_only=True)
+                if owner is not None and var_owner is not None and owner.id != var_owner.id:
+                    block_functions.append((node, owner, var_owner, name))
+        elif node.type in {"class", "class_declaration", "abstract_class_declaration"}:
+            is_decl = node.type != "class"
+            owner = scope(node) if is_decl else node
+            bind(owner, name)
+            if is_decl and owner is not None:
+                lexical.update((owner.id, key) for key in _bullmq_pattern_keys(name, source))
+        elif node.type == "catch_clause":
+            bind(node, node.child_by_field_name("parameter"))
+        elif node.type == "for_in_statement":
+            kind = node.child_by_field_name("kind")
+            if kind is None:
+                assignments.append((node, node.child_by_field_name("left"), None))
+            else:
+                bind(scope(node, function_only=True) if kind.type == "var" else node, node.child_by_field_name("left"))
+        elif node.type in {"assignment_expression", "augmented_assignment_expression", "update_expression"}:
+            target = node.child_by_field_name("argument" if node.type == "update_expression" else "left")
+            value = node.child_by_field_name("right") if node.type == "assignment_expression" and _bullmq_constructor_key(target, source) is not None else None
+            assignments.append((node, target, value))
+        elif node.type == "import_statement" and not any(child.type == "type" for child in node.children):
+            clause = next((child for child in node.named_children if child.type in {"import_clause", "import_require_clause"}), None)
+            if clause is not None:
+                for part in clause.named_children:
+                    if part.type == "identifier":
+                        bind(root, part, (node,))
+                    elif part.type == "namespace_import":
+                        for child in part.named_children:
+                            bind(root, child, (node,))
+                    elif part.type == "named_imports":
+                        for spec in part.named_children:
+                            if spec.type != "import_specifier" or any(child.type == "type" for child in spec.children):
+                                continue
+                            alias = spec.child_by_field_name("alias")
+                            bind(root, alias if alias is not None else spec.child_by_field_name("name"), (node,))
+    strict = {}
+    # Annex B.3.2: a plain function in a block of sloppy-mode code also writes the variable of that name around it, unless a var there would clash with a let, const, class or parameter pattern.
+    for node, block, var_owner, name in [] if module else block_functions:
+        key = _bullmq_constructor_key(name, source)
+        if key is None or (var_owner.id, key) in lexical:
+            continue
+        blocked = False
+        cur = block.parent
+        while cur is not None and cur.id != var_owner.id:
+            if cur.type in {"internal_module", "module"}:
+                blocked = True
+                break
+            if key in bindings.get(cur.id, {}):
+                param = cur.child_by_field_name("parameter") if cur.type == "catch_clause" else None
+                if param is None or param.type != "identifier":
+                    blocked = True
+                    break
+            cur = cur.parent
+        if not blocked and not _js_is_strict(node, source, strict):
+            bind(var_owner, name)
+    # Declarations must be indexed before writes so shadowed locals stay local.
+    for node, target, value in assignments:
+        bind(node, target, (value,), assignment=True)
+    return bindings
+
+
+def _bullmq_constructors(root, source, bindings):
+    """Index direct imports by their initializer identity, never just their name."""
+    constructors = defaultdict(dict)
+
+    def bind(local, exported, origin):
+        if local is None or local.type not in {"identifier", "shorthand_property_identifier_pattern"}:
+            return
+        name = _text(local, source)
+        if exported == "*":
+            for operation in ("Queue", "Worker"):
+                constructors[(name, operation)][origin.id] = operation
+        elif exported in {"Queue", "Worker"}:
+            constructors[(name,)][origin.id] = exported
+
+    for node in _walk_nodes(root):
+        if node.type == "import_statement":
+            clause = next((child for child in node.named_children if child.type in {"import_clause", "import_require_clause"}), None)
+            if clause is None:
+                continue
+            module = clause if clause.type == "import_require_clause" else node
+            if _literal(module.child_by_field_name("source"), source) != "bullmq" or any(child.type == "type" for child in node.children):
+                continue
+            if clause.type == "import_require_clause":
+                bind(next((child for child in clause.named_children if child.type == "identifier"), None), "*", node)
+            for part in clause.named_children:
+                if part.type == "namespace_import":
+                    bind(next((child for child in part.named_children if child.type == "identifier"), None), "*", node)
+                elif part.type == "named_imports":
+                    for spec in part.named_children:
+                        if spec.type != "import_specifier" or any(child.type == "type" for child in spec.children):
+                            continue
+                        name = spec.child_by_field_name("name")
+                        alias = spec.child_by_field_name("alias")
+                        bind(alias if alias is not None else name, _text(name, source), node)
+        elif node.type == "variable_declarator":
+            value = node.child_by_field_name("value")
+            unwrapped = _bullmq_unwrap(value)
+            required = _bullmq_unwrap(unwrapped.child_by_field_name("object")) if unwrapped is not None and unwrapped.type == "member_expression" else unwrapped
+            exported = _text(unwrapped.child_by_field_name("property"), source) if unwrapped is not None and unwrapped.type == "member_expression" else "*"
+            if required is None or required.type != "call_expression" or _text(required.child_by_field_name("function"), source) != "require":
+                continue
+            if _bullmq_binding(node, ("require",), bindings):
+                continue
+            args = required.child_by_field_name("arguments")
+            args = [arg for arg in args.named_children if arg.type != "comment"] if args is not None else []
+            if len(args) != 1 or _literal(args[0], source) != "bullmq":
+                continue
+            target = node.child_by_field_name("name")
+            if target is None:
+                continue
+            if target.type == "identifier":
+                bind(target, exported, value)
+            elif target.type == "object_pattern" and exported == "*":
+                for part in target.named_children:
+                    if part.type == "shorthand_property_identifier_pattern":
+                        bind(part, _text(part, source), value)
+                    elif part.type == "pair_pattern":
+                        key = part.child_by_field_name("key")
+                        exported = _literal(key, source) if key is not None and key.type == "string" else _text(key, source)
+                        bind(part.child_by_field_name("value"), exported, value)
+    return constructors
 
 
 def _call_parts(node, source):
     name = node.child_by_field_name("name")
-    function = node.child_by_field_name("function")
+    function = node.child_by_field_name("constructor" if node.type == "new_expression" else "function")
     obj = node.child_by_field_name("object")
     args = node.child_by_field_name("arguments")
     if name is not None:
@@ -94,6 +382,8 @@ def _literal_topic(node, source, constants: dict[str, str]):
 
 
 def _receiver_role(broker, method, receiver):
+    if broker == "bullmq":
+        return next((role for role, names in _BROKER_METHODS[broker].items() if method.lower() in names), None)
     lowered = receiver.lower()
     if broker == "kafka" and method.lower() in {"kafkaconsumer", "newconsumer", "consumer"}:
         return "consumer"
@@ -114,7 +404,33 @@ def _is_context_argument(node, source):
     return text in {"ctx", "context"} or text.startswith(("context.Background(", "context.TODO(", "ctx.")) or text.endswith(("Ctx", "Context"))
 
 
-def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str]):
+def _destinations(broker, role, method, args, receiver, source, constants: dict[str, str], *, bullmq_bindings=None, bullmq_destinations=None):
+    if broker == "bullmq":
+        args = [arg for arg in args if arg.type != "comment"]
+        first = _bullmq_unwrap(args[0]) if args else None
+        if first is None:
+            return []
+        values = {first}
+        cache_key = None
+        if first.type == "identifier":
+            key = (_text(first, source),)
+            local = _bullmq_binding(first, key, bullmq_bindings or {})
+            if not local:
+                return []
+            # The nearest scope's dictionary identifies this lexical binding.
+            cache_key = (id(local), key)
+            bullmq_destinations = {} if bullmq_destinations is None else bullmq_destinations
+            if cache_key in bullmq_destinations:
+                return bullmq_destinations[cache_key]
+            values = local.get(key, set())
+        literals = {None if unwrapped is None or any(child.type == "template_substitution" for child in unwrapped.named_children)
+                    else _literal(unwrapped, source) for unwrapped in (_bullmq_unwrap(value) for value in values)}
+        destination = next(iter(literals)) if len(literals) == 1 else None
+        # BullMQ uses the exact name in its Redis keys, including whitespace.
+        destinations = [destination] if destination and len(destination) <= 512 and not any(ord(c) < 32 for c in destination) else []
+        if cache_key is not None:
+            bullmq_destinations[cache_key] = destinations
+        return destinations
     if len(args) > 1 and _is_context_argument(args[0], source):
         args = args[1:]   # Go passes a context.Context first: `js.Publish(ctx, "subject", data)`
     if not args:
@@ -182,6 +498,97 @@ def _destinations(broker, role, method, args, receiver, source, constants: dict[
     if broker == "rabbitmq" and method.lower() == "queue_declare":
         return [_literal_topic(args[0], source, constants)]
     return [_literal_topic(args[0], source, constants)]
+
+
+def _raw_string_end(text: str, start: int) -> int:
+    """Where the triple-quoted string opening at `start` ends. It has no escapes and may hold quotes and comment marks."""
+    end = text.find('"""', start + 3)
+    return len(text) if end < 0 else end + 3
+
+
+def _split_top_level(text: str) -> list[str]:
+    """`text` cut at the commas outside strings and brackets: `a = "x", b = {"y", "z"}` is two parts."""
+    parts, depth, start, quote, index = [], 0, 0, False, 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            index += 2 if char == "\\" else 1
+            quote = quote and not (char == '"')
+            continue
+        if text.startswith('"""', index):
+            index = _raw_string_end(text, index)
+            continue
+        if char == '"':
+            quote = True
+        elif char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+        index += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _strip_comments(text: str) -> str:
+    """`text` with the `/* */` and `//` comments outside strings turned into spaces."""
+    out, index, quote = [], 0, False
+    while index < len(text):
+        char, pair = text[index], text[index:index + 2]
+        if quote:
+            out.append(text[index:index + 2] if char == "\\" else char)
+            index += 2 if char == "\\" else 1
+            quote = char != '"'
+        elif text.startswith('"""', index):
+            end = _raw_string_end(text, index)
+            out.append(text[index:end])
+            index = end
+        elif pair == "/*":
+            end = text.find("*/", index + 2)
+            index = len(text) if end < 0 else end + 2
+            out.append(" ")
+        elif pair == "//":
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end
+            out.append(" ")
+        else:
+            quote = char == '"'
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def _is_placeholder(name: str, language: str) -> bool:
+    """`${...}` and `#{...}` are resolved by Spring at run time; in Kotlin `$name` and `${...}` are string templates.
+    A `$` in a Java name is an ordinary character."""
+    if "#{" in name or "${" in name:
+        return True
+    return language == "kotlin" and re.search(r"\$[^\W\d]", name) is not None
+
+
+def _spring_listener_destinations(arguments: str, attribute: str, language: str = "java") -> list[str]:
+    """The literal names in `attribute = "a"` or `attribute = {"a", "b"}` (Kotlin: `["a", "b"]`). An element that is
+    not one whole string (`"a." + SUFFIX`, a constant) or that holds a placeholder is not a name."""
+    names = []
+    for part in _split_top_level(_strip_comments(arguments)):
+        # split once and strip: a `\s*(.*?)\s*` pattern backtracks quadratically over a long run of spaces
+        name, equals, value = part.partition("=")
+        if not equals or name.strip() != attribute:
+            continue
+        value = value.strip()
+        if value.startswith("{") and value.endswith("}") or value.startswith("[") and value.endswith("]"):
+            elements = _split_top_level(value[1:-1])
+        else:
+            elements = [value]
+        for element in elements:
+            literal = _ANNOTATION_STRING.fullmatch(element.strip())
+            if literal is None and language == "kotlin":
+                literal = _KOTLIN_RAW_STRING.fullmatch(element.strip())
+            if literal and literal.group(1) and not _is_placeholder(literal.group(1), language):
+                names.append(literal.group(1))
+    return names
 
 
 def _link(producers, consumers):
@@ -258,14 +665,35 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "unreadable"})
             continue
         brokers = [name for name, markers in _BROKER_MARKERS.items() if any(marker in source.lower() for marker in markers)]
-        if not brokers:
+        # a listener annotation is read on its own: its name must not make the file a RabbitMQ one for call sites
+        rabbit_listener = language in {"java", "kotlin"} and b"rabbitlistener" in source.lower()
+        if not brokers and not rabbit_listener:
+            continue
+        tree = None
+        bullmq_constructors = {}
+        bullmq_bindings = {}
+        bullmq_destinations = {}
+        if "bullmq" in brokers:
+            if language in {"javascript", "typescript"}:
+                tree = Parser(grammar).parse(source)
+                bullmq_bindings = _bullmq_local_bindings(tree.root_node, source, module=path.suffix.lower() in {".mjs", ".mts"})
+                bullmq_constructors = _bullmq_constructors(tree.root_node, source, bullmq_bindings)
+            if not bullmq_constructors:
+                brokers.remove("bullmq")
+        if not brokers and not rabbit_listener:
             continue
         broker_names.update(brokers)
+        if rabbit_listener:
+            broker_names.add("rabbitmq")
         checked_files += 1
-        if len(brokers) > 1:
+        call_brokers = [broker for broker in brokers if broker not in {"bullmq", "jms"}]
+        if len(call_brokers) > 1:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
-            continue
-        tree = Parser(grammar).parse(source)
+            # a listener annotation names its own broker, so a Java or Kotlin file is still read for those
+            if not bullmq_constructors and language not in {"java", "kotlin"}:
+                continue
+            call_brokers = []
+        tree = tree if tree is not None else Parser(grammar).parse(source)
         constants = _string_constants(tree.root_node, source)
         if tree.root_node.has_error:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "parse errors; partial results"})
@@ -273,10 +701,27 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
         for node in _walk_nodes(tree.root_node):
             if node.type not in _CALL_TYPES:
                 continue
-            method, receiver, args = _call_parts(node, source)
+            if node.type == "new_expression":
+                if not bullmq_constructors:
+                    continue
+                key = _bullmq_constructor_key(node.child_by_field_name("constructor"), source)
+                candidates = bullmq_constructors.get(key)
+                if not candidates:
+                    continue
+                local = _bullmq_binding(node, key, bullmq_bindings)
+                values = local.get((key[0],), set())
+                methods = {candidates.get(origin.id) if origin is not None else None for origin in values}
+                method = next(iter(methods)) if len(methods) == 1 else None
+                if method is None or (len(key) == 2 and key in local):
+                    continue
+                _, receiver, args = _call_parts(node, source)
+                site_brokers = ["bullmq"]
+            else:
+                method, receiver, args = _call_parts(node, source)
+                site_brokers = call_brokers
             if not method:
                 continue
-            for broker in brokers:
+            for broker in site_brokers:
                 role = _receiver_role(broker, method, receiver)
                 if broker == "redis" and method.lower() in {"rediscommand", "redisasynccommand"}:
                     commands = [_literal_topic(arg, source, constants) or "" for arg in args]
@@ -285,7 +730,9 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                             else None)
                 if role is None:
                     continue
-                destinations = _destinations(broker, role, method, args, receiver, source, constants)
+                destinations = _destinations(broker, role, method, args, receiver, source,
+                                             constants,
+                                             bullmq_bindings=bullmq_bindings, bullmq_destinations=bullmq_destinations)
                 if not destinations:
                     unresolved.append({"broker": broker, "file": rel, "line": node.start_point.row + 1,
                                        "operation": method, "reason": "destination is dynamic or unsupported"})
@@ -306,13 +753,29 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                            "destination_type": ("routing_key" if broker == "rabbitmq" and method.lower() in {"basic_publish", "publish"}
                                                 else "queue" if broker == "rabbitmq" and method.lower() in {"send_to_queue", "sendtoqueue", "basic_consume", "consume"}
                                                 else "destination" if broker == "rabbitmq"
-                                                else {"kafka": "topic", "redis": "channel", "nats": "subject"}[broker]),
+                                                else {"kafka": "topic", "redis": "channel", "nats": "subject", "bullmq": "queue"}[broker]),
                            "line": node.start_point.row + 1, "symbol": symbol,
                            "operation": method, "evidence_type": "static", "source": "tree-sitter",
                            "confidence": ("inferred" if broker == "kafka" and method.lower() in {"send", "sendmessage", "produce", "produceasync", "subscribe", "subscribetopics"}
                                           and not any(token in receiver.lower() for token in ("producer", "consumer", "template", "writer", "kafka", "subscriber"))
                                           else "matched")}
                     (producers if role == "producer" else consumers).append(row)
+        if rabbit_listener or language in {"java", "kotlin"} and ("rabbitmq" in brokers or "jms" in brokers):
+            for node in _walk_nodes(tree.root_node):
+                if node.type != "annotation":
+                    continue
+                match = _SPRING_LISTENER.fullmatch(_text(node, source))
+                if not match:
+                    continue
+                broker, attribute = _SPRING_LISTENERS[match.group(1)]
+                for destination in _spring_listener_destinations(match.group(2), attribute, language):
+                    if len(producers) + len(consumers) >= _MAX_SITES:
+                        omitted_sites += 1
+                        continue
+                    consumers.append({"broker": broker, "destination": destination, "file": rel,
+                                      "line": node.start_point.row + 1, "symbol": None,
+                                      "destination_type": "queue", "operation": match.group(1),
+                                      "evidence_type": "static", "source": "tree-sitter", "confidence": "matched"})
         if language in {"java", "kotlin"} and "kafka" in brokers:
             for node in _walk_nodes(tree.root_node):
                 if node.type != "annotation":

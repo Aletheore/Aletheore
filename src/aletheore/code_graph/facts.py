@@ -48,6 +48,11 @@ def _path_of(item: object) -> str | None:
     return p if isinstance(p, str) and p else None
 
 
+def _line_of(item: dict) -> int:
+    raw = item.get("line")
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+
+
 def _is_fact_list(value: object) -> bool:
     return isinstance(value, list) and all(_path_of(i) for i in value)
 
@@ -61,7 +66,7 @@ def extract(sections: dict[str, object]) -> tuple[list[tuple[FactRow, str]], dic
         if name in LIST_SECTIONS and isinstance(section, list) and _is_fact_list(section):
             summaries[name] = {"__list__": FACTS_MARKER}
             for ordinal, item in enumerate(section):
-                line = item.get("line") if isinstance(item.get("line"), int) else 0
+                line = _line_of(item)
                 facts.append((FactRow(_path_of(item) or "", name, ordinal, line, "", None, json.dumps(item)), "__list__"))
             continue
         if name in KEYED_SECTIONS and isinstance(section, dict):
@@ -76,7 +81,7 @@ def extract(sections: dict[str, object]) -> tuple[list[tuple[FactRow, str]], dic
             if _is_fact_list(value) and isinstance(value, list):
                 summary[field] = FACTS_MARKER
                 for ordinal, item in enumerate(value):
-                    line = item.get("line") if isinstance(item.get("line"), int) else 0
+                    line = _line_of(item)
                     label = item.get("name") or item.get("error_type") or item.get("pattern") or item.get("rule") or ""
                     facts.append((FactRow(_path_of(item) or "", f"{name}.{field}", ordinal, line, str(label), None, json.dumps(item)), field))
             else:

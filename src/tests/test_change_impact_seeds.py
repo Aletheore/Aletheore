@@ -207,6 +207,43 @@ def test_seeds_are_not_duplicated_when_hunks_overlap_one_function(tmp_path):
     assert [(s.kind, s.symbol) for s in seeds] == [("modified", "two")]
 
 
+def test_same_name_methods_in_different_classes_keep_separate_seeds(tmp_path):
+    from aletheore.change_impact import change_impact
+
+    module = _module("a.py", [_fn("run", 2, 4), _fn("run", 12, 14)], classes=[("A", 1, 5), ("B", 10, 15)])
+    ev = _evidence([module])
+    ev["repository"]["call_graph"] = {
+        "checked": True,
+        "languages": ["python"],
+        "files": ["a.py", "caller_b.py"],
+        "edges": [[1, "go", 3, 0, "B.run", 12, 1]],
+    }
+    repo = _repo(tmp_path, "a.py")
+
+    by_targets, _ = resolve_seeds(ev, repo, targets=["a.py:A.run", "a.py:B.run"])
+    assert [(s.kind, s.symbol, s.lines) for s in by_targets] == [
+        ("symbol", "run", (2, 4)),
+        ("symbol", "run", (12, 14)),
+    ]
+
+    whole_file, _ = resolve_seeds(ev, repo, targets=["a.py"])
+    assert [(s.kind, s.symbol, s.lines) for s in whole_file if s.symbol == "run"] == [
+        ("symbol", "run", (2, 4)),
+        ("symbol", "run", (12, 14)),
+    ]
+
+    by_diff, _ = resolve_seeds(ev, repo, changes=[_change(hunks=[Hunk(2, 1, 2, 1), Hunk(12, 1, 12, 1)])], head_commit=HEAD)
+    assert [(s.kind, s.symbol, s.lines) for s in by_diff] == [
+        ("modified", "run", (2, 4)),
+        ("modified", "run", (12, 14)),
+    ]
+
+    impact = change_impact(ev, repo, targets=["a.py:A.run", "a.py:B.run"])
+    assert [(c["file"], c["symbol"], c["via"]) for c in impact["callers"]["callers"]] == [
+        ("caller_b.py", "go", "a.py:B.run"),
+    ]
+
+
 # ---- a hunk of any size is mapped without a cap ----
 
 def test_a_huge_hunk_is_mapped_without_a_cap_or_a_warning(tmp_path):

@@ -78,7 +78,7 @@ _STARTS_WITH = {
     "aws_access_key_id": ("AKIA", "ASIA"), "github_token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), "stripe_key": ("sk_", "pk_"), "private_key_header": ("PRIVATE",), "slack_token": ("xox",),
     "google_api_key": ("AIza",), "gitlab_token": ("glpat-", "glft-", "glso-", "glrt-", "gldt-"), "huggingface_token": ("hf_",), "sendgrid_key": ("SG.",), "digitalocean_token": ("dop_v1_",),
     "shopify_token": ("shpat_", "shpss_", "shpca_", "shppa_"), "linear_api_key": ("lin_api_",), "postman_api_key": ("PMAK-",), "grafana_token": ("glsa_", "glc_"), "anthropic_api_key": ("sk-ant-",),
-    "openai_api_key": ("sk-",), "npm_token": ("npm_",), "pypi_token": ("pypi-AgE",),
+    "openai_api_key": ("sk-",), "npm_token": ("npm_",), "pypi_token": ("pypi-AgE",), "infisical_service_token": ("st.",),
 }
 _SHAPE_NAMES = [name for name, _p, _g in SECRET_PATTERNS if name != "generic_credential_assignment"]
 _SHAPE_STARTS = tuple(start for name in _SHAPE_NAMES for start in _STARTS_WITH[name]) if all(name in _STARTS_WITH for name in _SHAPE_NAMES) else ("",)

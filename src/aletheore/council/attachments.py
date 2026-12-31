@@ -70,6 +70,8 @@ def fetch_attachment(blobs, room_id: str, ref: dict, dest_dir: Path) -> Path:
             blobs.get_blob(room_id, sha, tmp)
         except KeyError:
             raise ValueError("attachment is no longer available on the server (images are kept for 7 days)") from None
+        if tmp.stat().st_size > MAX_IMAGE_BYTES:
+            raise ValueError("attachment does not match its sha-256")
         data = tmp.read_bytes()
         if len(data) > MAX_IMAGE_BYTES or hashlib.sha256(data).hexdigest() != sha:
             raise ValueError("attachment does not match its sha-256")

@@ -163,3 +163,11 @@ def test_static_analysis_hints_sort_after_confirmed_findings():
         {"severity": "minor", "message": "confirmed"},
     ]
     assert [f["message"] for f in sorted(findings, key=_severity_key)] == ["confirmed", "advisory"]
+
+
+def test_short_list_with_oversized_strings_still_trims_under_budget():
+    data = {"items": ["x" * 15000, "y" * 15000]}
+    out = apply_budget(data, size_of=size_of, budget_chars=20000)
+    assert size_of(out) <= 20000
+    assert all("chars omitted" in item for item in out["items"])
+    assert "_budget" not in out

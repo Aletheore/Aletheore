@@ -7,12 +7,8 @@ export function Footer() {
     <footer className="foot">
       <div className="foot__in">
         <div>
-          <Link className="brand" href="/" style={{ color: "#F7F5F2" }}><Image src="/logo-mark.png" alt="" width={26} height={26} />aletheore</Link>
+          <Link className="brand" href="/" style={{ color: "#F7F5F2" }}><Image src="/logo-mark.png" alt="" width={26} height={26} />aletheore labs</Link>
           <p style={{ marginTop: "1rem", maxWidth: "22rem", fontSize: ".9rem" }}>{footerNote}</p>
-          <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&utm_medium=referral&utm_campaign=mcp_health_report" rel="noopener" style={{ display: "inline-block", marginTop: "1rem" }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="https://mcpvault.io/badge/aletheore.svg?theme=dark" alt="MCPVault: claimed" height={32} width={197} style={{ height: 32, width: "auto" }} />
-          </a>
         </div>
         {footerColumns.map((c) => (
           <div key={c.title}>
@@ -24,7 +20,7 @@ export function Footer() {
             </ul>
           </div>
         ))}
-        <div className="foot__note"><span>© Aletheore</span><span>Evidence, not summaries.</span></div>
+        <div className="foot__note"><span>© Aletheore Labs</span><span>Evidence, not summaries.</span></div>
       </div>
     </footer>
   );

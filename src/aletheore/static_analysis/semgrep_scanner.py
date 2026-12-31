@@ -320,7 +320,7 @@ def _relative_path(raw_path: str, repo_path: Path) -> str:
     # comparisons instead of raising anything.
     try:
         return Path(raw_path).resolve().relative_to(repo_path.resolve()).as_posix()
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
         return raw_path
 
 
@@ -811,7 +811,9 @@ def _run_semgrep_payload(
     except json.JSONDecodeError:
         return None, f"semgrep produced unparseable output: {(result.stderr or '')[:300]}"
     if not isinstance(payload, dict):
-        return None, "semgrep produced a JSON payload with an unexpected shape"
+        return None, f"semgrep produced a non-object report: {type(payload).__name__}"
+    if not isinstance(payload.get("results"), (list, type(None))):
+        return None, "semgrep produced a report whose result list is not a list"
     errors = payload.get("errors")
     if result.returncode == 2 and (not isinstance(errors, list) or not errors):
         return None, f"semgrep exited 2 without structured scan errors: {(result.stderr or result.stdout)[-500:]}"
@@ -1528,6 +1530,20 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         except Exception:  # noqa: BLE001 - a native Java AST candidate cannot fail the Semgrep scan
             logger.debug("Java raw HTML printer scan skipped", exc_info=True)
 
+    if not isinstance(payload, dict):
+        return {
+            "checked": False,
+            "reason": f"semgrep produced a non-object report: {type(payload).__name__}",
+            "findings": [],
+        }
+
+    raw_results = payload.get("results")
+    if raw_results is None:
+        raw_results = []
+    if not isinstance(raw_results, list):
+        return {"checked": False, "reason": "semgrep produced a report whose result list is not a list", "findings": []}
+
+    custom_rule_ids = _custom_rule_ids()
     findings = []
     inline_test_spans_by_path: dict[str, list[tuple[int, int]]] = {}
     # Semgrep can report one sink from both the registry and a local rule.
@@ -1535,7 +1551,9 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     # overlapping source spans; line-only merging would hide distinct sinks
     # written on the same line.
     finding_spans: dict[tuple[str, tuple[str, ...], str, int], list[tuple[int, int, int]]] = {}
-    for item in payload.get("results", []):
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
         # `or {}`, not a bare .get(key, {}) default: semgrep can emit an
         # explicit `null` for a present key (not just omit it), and dict.get's
         # default only ever applies when the key is absent - a real bug found

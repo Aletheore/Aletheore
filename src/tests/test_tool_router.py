@@ -239,17 +239,17 @@ def _answer(question, **kwargs):
 def test_an_unmatched_open_ended_question_falls_back_to_semantic_search():
     calls = []
 
-    def search(repo_path, query, k=5, allow_hosted=False):
-        calls.append((query, k, allow_hosted))
+    def search(repo_path, query, k=5):
+        calls.append((query, k))
         return [_hit(), _hit("pkg/other.py", "helper", 3, 9)]
 
-    result = _answer(_CONCEPT_QUESTION, semantic=True, allow_hosted=True, search=search)
+    result = _answer(_CONCEPT_QUESTION, semantic=True, search=search)
     assert result["routed_to"] == "aletheore_search_codebase"
     assert result["confidence"] == "medium"
     first = result["answer"][0]
     assert (first["path"], first["symbol"], first["lines"]) == ("pkg/core.py", "auto_open", "10-20")
     assert len(first["code"]) <= tr.SEMANTIC_SNIPPET_CHARS
-    assert calls == [(_CONCEPT_QUESTION, tr.SEMANTIC_RESULTS, True)]
+    assert calls == [(_CONCEPT_QUESTION, tr.SEMANTIC_RESULTS)]
 
 
 def test_a_no_match_open_ended_question_also_falls_back_to_semantic_search():
@@ -365,3 +365,13 @@ def test_skill_override_with_target_does_not_compare_against_stale_skill_score()
     assert result.intent == "endpoints"
     assert result.tool == "aletheore_endpoints"
     assert result.target == "src/app.py"
+
+
+def test_load_bank_handles_non_dict_json(tmp_path, monkeypatch):
+    bad_bank = tmp_path / "router_phrasings.json"
+    bad_bank.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(tr, "_PHRASINGS_PATH", bad_bank)
+    monkeypatch.setattr(tr, "_bank", None)
+    bank = tr._load_bank()
+    assert bank["docs"] == {} and bank["n"] == 0
+    monkeypatch.setattr(tr, "_bank", None)

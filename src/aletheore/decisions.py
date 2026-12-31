@@ -41,9 +41,19 @@ def _history(repo: Path) -> list[dict] | None:
     if out is None:
         return None
     parts = out.split("\x00")
-    return [{"sha": parts[i], "time": int(parts[i + 1]), "message": parts[i + 2].strip(),
-             "files": [line for line in parts[i + 3].splitlines() if line]}
-            for i in range(2, len(parts) - 3, 5)]
+    records = []
+    for i in range(2, len(parts) - 3, 5):
+        try:
+            timestamp = int(parts[i + 1])
+        except ValueError:
+            timestamp = 0  # keep the commit: the record count also says whether history was cut short
+        records.append({
+            "sha": parts[i],
+            "time": timestamp,
+            "message": parts[i + 2].strip(),
+            "files": [line for line in parts[i + 3].splitlines() if line],
+        })
+    return records
 
 
 def _mentions(text: str, path: str) -> bool:
@@ -58,7 +68,10 @@ def _changes_since(repo: Path, sha: str, target: str, counted: dict) -> int | No
     """Commits after `sha` that changed target, by history rather than clock, merges included."""
     if sha not in counted:
         out = _git(repo, "rev-list", "--count", f"{sha}..HEAD", "--", target)
-        counted[sha] = int(out) if out is not None else None
+        try:
+            counted[sha] = int(out) if out is not None else None
+        except ValueError:
+            counted[sha] = None
     return counted[sha]
 
 
@@ -74,9 +87,13 @@ def _added(repo: Path, path: str) -> dict | None:
     out = _git(repo, "log", "--diff-filter=A", "--relative", "--pretty=format:%H %ct", "--", path)
     if not out or not out.strip():
         return None
-    sha, time = [line for line in out.splitlines() if line.strip()][-1].split()
+    try:
+        sha, raw_time = [line for line in out.splitlines() if line.strip()][-1].split()
+        commit_time = int(raw_time)
+    except (ValueError, IndexError):
+        return None
     names = _git(repo, "show", "--relative", "--name-only", "--pretty=format:", sha) or ""
-    return {"sha": sha, "time": int(time), "files": [line for line in names.splitlines() if line]}
+    return {"sha": sha, "time": commit_time, "files": [line for line in names.splitlines() if line]}
 
 
 def _adr_link(repo: Path, adr: dict, history: list[dict], target: str) -> tuple[str, tuple[str, int] | None] | None:
@@ -109,7 +126,10 @@ def _blame(repo: Path, target: str, shallow: bool) -> dict[int, tuple[str, int]]
             sha = header.group(1)
             lines[int(header.group(2))] = sha
         elif row.startswith("committer-time "):
-            times[sha] = int(row.split()[1])
+            try:
+                times[sha] = int(row.split()[1])
+            except (ValueError, IndexError):
+                pass
         elif row == "boundary":
             boundary.add(sha)
     # in a shallow clone the oldest commit present takes the blame for everything older: its date means nothing

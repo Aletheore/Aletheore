@@ -11,6 +11,8 @@ per-directory parsers on each of them.
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Collection, Mapping
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,11 +29,11 @@ MANIFEST_FILENAMES = frozenset(
         "deno.json", "deno.jsonc", "deno.lock",
         "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock",
-        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
+        "requirements.txt", "pyproject.toml", "setup.cfg", "poetry.lock", "uv.lock", "Pipfile.lock", "pylock.toml",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
-        "Gemfile", "Gemfile.lock",
+        "Gemfile", "Gemfile.lock", "gems.locked",
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
@@ -51,7 +53,8 @@ MANIFEST_FILENAMES = frozenset(
         "cabal.project.freeze",
     }
 )
-MANIFEST_SUFFIXES = (".csproj", ".gemspec")
+NUGET_PROJECT_SUFFIXES = (".csproj", ".fsproj", ".vbproj")
+MANIFEST_SUFFIXES = (*NUGET_PROJECT_SUFFIXES, ".gemspec")
 
 # "Project" manifests: ones that declare a package/project of their own (a
 # lock file or a settings file alone does not make a package root).
@@ -89,8 +92,27 @@ EXTRA_SKIPPED_DIRS = frozenset(
 MAX_MANIFEST_DIRS = 200
 
 
-def _is_manifest_name(name: str) -> bool:
-    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES)
+def nuget_props_dir(folder: str, files: Mapping[str, Collection[str]]) -> str | None:
+    """Find the closest visible central package file within this repository snapshot."""
+    if not any(name.endswith(NUGET_PROJECT_SUFFIXES) for name in files.get(folder, ())):
+        return None
+    while True:
+        if "Directory.Packages.props" in files.get(folder, ()):
+            return folder
+        if folder == ".":
+            return None
+        folder = folder.rpartition("/")[0] or "."
+
+
+# PEP 751 lock files are `pylock.toml` or `pylock.<name>.toml` (`pylock.dev.toml`)
+PYLOCK_NAME = re.compile(r"pylock\.(?:[^.]+\.)?toml")
+
+
+def is_manifest_name(name: str) -> bool:
+    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES) or PYLOCK_NAME.fullmatch(name) is not None
+
+
+_is_manifest_name = is_manifest_name
 
 
 def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, set[str]]:
@@ -134,8 +156,12 @@ def discover_named_files(repo_path: Path, names: frozenset[str], ignored_paths: 
 
 
 @lru_cache(maxsize=32)
-def _discover(repo_path: Path, ignored_key: tuple[str, ...]) -> dict:
+def _discover(repo_path: Path, ignored_key: tuple[str, ...], project_only: bool = False) -> dict:
     found = _collect_named(repo_path, list(ignored_key), _is_manifest_name)
+    if project_only:  # before the cap, so sample folders cannot use it up
+        from aletheore.scanner.detect import _is_non_project_dir
+
+        found = {d: names for d, names in found.items() if d == "." or not _is_non_project_dir(d)}
     dirs = sorted(found, key=lambda d: ((0, "") if d == "." else (1 + d.count("/"), d)))
     total = len(dirs)
     truncated = total > MAX_MANIFEST_DIRS
@@ -149,7 +175,7 @@ def _discover(repo_path: Path, ignored_key: tuple[str, ...]) -> dict:
     }
 
 
-def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
+def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None, project_only: bool = False) -> dict:
     """{"dirs": [repo-relative dir, "." for the root, shallowest first],
     "files": {dir: [manifest file names]}, "total": int, "truncated": bool}.
 
@@ -158,7 +184,7 @@ def discover_manifests(repo_path: Path, ignored_paths: list[str] | None = None) 
     repo_path = Path(repo_path)
     if ignored_paths is None:
         ignored_paths = load_repo_config(repo_path)["ignored_paths"]
-    return _discover(repo_path, tuple(ignored_paths))
+    return _discover(repo_path, tuple(ignored_paths), project_only)
 
 
 def manifest_dir_paths(repo_path: Path, ignored_paths: list[str] | None = None) -> list[tuple[str, Path]]:
@@ -179,7 +205,7 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
     seen: list[str] = []
     for name in file_names:
         eco = _ECOSYSTEM_BY_MANIFEST.get(name)
-        if eco is None and name.endswith(".csproj"):
+        if eco is None and name.endswith(NUGET_PROJECT_SUFFIXES):
             eco = "NuGet"
         if eco is None and name.endswith(".gemspec"):
             eco = "RubyGems"
@@ -189,4 +215,16 @@ def manifest_ecosystems(file_names: list[str]) -> list[str]:
 
 
 def is_project_manifest(name: str) -> bool:
-    return name in _PROJECT_MANIFESTS or name.endswith((".csproj", ".gemspec"))
+    return name in _PROJECT_MANIFESTS or name.endswith(MANIFEST_SUFFIXES)
+
+
+def is_dependency_file(path: Path) -> bool:
+    """A file the dependency checks read versions from: any manifest or lock file, and the files a requirements.txt
+    includes, which have no fixed name (requirements/base.txt, requirements-dev.txt)."""
+    name = path.name
+    return (
+        _is_manifest_name(name)
+        or name in ("Project.toml", "gleam.toml", "libs.versions.toml")
+        or name.endswith(".lockfile")
+        or (name.endswith(".txt") and ("requirements" in name or path.parent.name == "requirements"))
+    )

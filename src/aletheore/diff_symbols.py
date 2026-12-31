@@ -39,7 +39,7 @@ _ESCAPE = re.compile(r'\\([0-7]{3}|.)', re.DOTALL)
 _SIMPLE = {"t": b"\t", "n": b"\n", "r": b"\r", "a": b"\a", "b": b"\b", "f": b"\f", "v": b"\v"}
 
 
-def _unquote(body: str) -> str:
+def unquote_c_path(body: str) -> str:
     """Git's C-style quoting, decoded in one pass: backslash escapes (quote, backslash, t, n ...) and octal bytes (UTF-8 for non-ASCII names)."""
     def one(match: re.Match) -> str:
         token = match.group(1)
@@ -59,7 +59,7 @@ def _clean_path(raw: str, *, strip_prefix: bool = True, strip_tab: bool = True) 
     if path == "/dev/null":
         return None
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
-        path = _unquote(path[1:-1])
+        path = unquote_c_path(path[1:-1])
     return path[2:] if strip_prefix and path[:2] in ("a/", "b/") else path
 
 
@@ -81,8 +81,8 @@ def _parse_header(line: str) -> tuple[str | None, str | None, bool]:
         return path, path, False
     header = _HEADER.match(line)
     if header:
-        old = _unquote(header["aq"]) if header["aq"] is not None else header["a"]
-        new = _unquote(header["bq"]) if header["bq"] is not None else header["b"]
+        old = unquote_c_path(header["aq"]) if header["aq"] is not None else header["a"]
+        new = unquote_c_path(header["bq"]) if header["bq"] is not None else header["b"]
         return old, new, True
     return None, None, False
 

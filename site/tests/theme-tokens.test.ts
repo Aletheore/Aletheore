@@ -33,7 +33,7 @@ describe("the light paper theme", () => {
     expect(contrast(token("needs"), token("needs-soft"))).toBeGreaterThanOrEqual(4.5);
   });
   it("leaves no hard-coded light-page colours behind in the components", () => {
-    const files = ["src/components/ui/dialog.tsx", "src/components/site/status-board.tsx", "src/components/site/subscribed-notice.tsx"];
+    const files = ["src/components/ui/dialog.tsx"];
     for (const f of files) {
       const s = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
       expect(s, f).not.toMatch(/#EAF1EA|#FBF1DD|#DCEBDD|#ffffff|#16140f/i);

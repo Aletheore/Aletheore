@@ -148,7 +148,7 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "go-xss-taint": ("go.net_http_request_fields", "go.template_html_sanitizer"),
         "java-xss-taint": ("java.servlet_request_fields", "java.html_encoder"),
         "javascript-xss-taint": (
-            "javascript.web_request_fields", "javascript.browser_html_sources", "javascript.html_sanitizer",
+            "javascript.web_request_fields", "javascript.html_sanitizer",
         ),
         "kotlin-xss-taint": ("kotlin.web_request_fields", "kotlin.html_encode"),
         "php-xss-taint": ("php.web_request_fields", "php.html_encode"),

@@ -21,11 +21,11 @@ export async function main() {
     p.on("pageerror", (e) => msgs.push("pageerror: " + String(e).slice(0, 160)));
     // simulate Grammarly: extension attributes appear on <body> before React hydrates
     await p.evaluateOnNewDocument(() => { const t = setInterval(() => { if (document.body) { document.body.setAttribute("data-gr-ext-installed", ""); document.body.setAttribute("data-new-gr-c-s-check-loaded", "9.99.0"); clearInterval(t); } }, 0); });
-    await p.goto(BASE + "/", { waitUntil: "networkidle0" });
-    await p.evaluate(() => [...document.querySelectorAll("dt")].find((e) => e.textContent === "Files parsed").scrollIntoView({ block: "center" }));
+    await p.goto(BASE + "/cli", { waitUntil: "networkidle0" });
+    await p.evaluate(() => document.querySelector("[data-count]").scrollIntoView({ block: "center" }));
     await new Promise((r) => setTimeout(r, 2500)); // counters have run
     // client-side navigation away, which unmounts the counters
-    for (const href of ["/pricing", "/developers", "/benchmarks", "/"]) {
+    for (const href of ["/changelog", "/developers", "/benchmarks", "/models/penteli", "/", "/cli"]) {
       await p.evaluate((h) => document.querySelector(`header a[href="${h}"], footer a[href="${h}"]`)?.click(), href);
       await new Promise((r) => setTimeout(r, 1200));
     }

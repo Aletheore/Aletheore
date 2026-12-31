@@ -35,7 +35,11 @@ def excluded_dir_names(repo_path: Path) -> list[str]:
     # ignored_paths patterns) is still enforced afterward by
     # filter_findings below, which is why a pattern falling out of this
     # list doesn't mean it's ignored.
-    extra_bare = [p for p in config["ignored_paths"] if "/" not in p]
+    extra_bare = []
+    for raw in config["ignored_paths"]:
+        p = raw.rstrip("/") if isinstance(raw, str) else ""
+        if p and "/" not in p and not any(ch in p for ch in "*?["):
+            extra_bare.append(p)
     return sorted(IGNORED_DIRS | _EXTRA_EXCLUDED_DIRS | set(extra_bare))
 
 
@@ -106,4 +110,8 @@ def filter_findings(findings: list[dict], repo_path: Path) -> list[dict]:
             return True
         return is_ignored(Path(path).as_posix(), ignored_paths)
 
-    return [finding for finding in findings if not is_excluded(finding.get("path", ""))]
+    return [
+        finding
+        for finding in findings
+        if isinstance(finding, dict) and not is_excluded(finding.get("path") or "")
+    ]

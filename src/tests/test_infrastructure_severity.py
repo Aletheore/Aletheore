@@ -69,6 +69,8 @@ def test_check_infrastructure_resolves_relative_repo_and_tolerates_null_failed_c
     seen = {}
 
     def fake_run(command, **kwargs):
+        if "--directory" not in command:
+            return subprocess.CompletedProcess(command, 0, "", "")
         seen["dir"] = command[command.index("--directory") + 1]
         out = Path(command[command.index("--output-file-path") + 1])
         (out / "results_json.json").write_text(json.dumps({"results": {"failed_checks": None}}), encoding="utf-8")

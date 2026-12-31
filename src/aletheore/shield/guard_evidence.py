@@ -57,7 +57,7 @@ _EVIDENCE_REL = Path(".aletheore") / "air.json"
 
 @dataclass(frozen=True)
 class Finding:
-    check: str  # "dependencies" | "affected" | "signatures" | "risks"
+    check: str  # "weakened" | "dependencies" | "affected" | "signatures" | "risks"
     severity: str  # "warn" | "info"
     message: str
     evidence: str

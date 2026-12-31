@@ -186,6 +186,17 @@ _BYTE_ORDER_MARKS = (
 )
 
 
+def dict_or_empty(value: object) -> dict:
+    """value if it is a dict, else {}. A manifest can parse and still hold anything where a section should be
+    (`"dependencies": "models"`); such a section declares nothing."""
+    return value if isinstance(value, dict) else {}
+
+
+def list_or_empty(value: object) -> list:
+    """value if it is a list, else []. See dict_or_empty."""
+    return value if isinstance(value, list) else []
+
+
 def decode_requirements(data: bytes) -> str:
     """Text of a pip requirements file: decoded as its byte order mark says, else UTF-8.
 

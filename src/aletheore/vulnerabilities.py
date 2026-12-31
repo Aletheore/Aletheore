@@ -1,3 +1,4 @@
+import configparser
 import json
 import math
 import re
@@ -6,18 +7,23 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from concurrent.futures import TimeoutError as FutureTimeoutError
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from functools import partial
 from pathlib import Path
 from aletheore import safe_xml as ElementTree, safe_yaml
 from aletheore.safe_io import decode_requirements
 import yaml
 from tree_sitter import Node
+from aletheore.manifests import NUGET_PROJECT_SUFFIXES, PYLOCK_NAME, discover_manifests, nuget_props_dir
+from aletheore.safe_io import decode_requirements, dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_VULN_URL_TEMPLATE = "https://api.osv.dev/v1/vulns/{vuln_id}"
 DEFAULT_TIMEOUT_SECONDS = 10
+# OSV.dev answers HTTP 400 "too many queries" above this many in one request.
+OSV_MAX_QUERIES_PER_BATCH = 1000
 
 # Each advisory detail is its own blocking HTTP call, one per vuln found -
 # same shape as licenses.py's per-package registry lookup, which hit the
@@ -90,6 +96,12 @@ def _clean_range_version(version: str) -> str | None:
 
 
 def _parse_pep508_dependency(dependency: str) -> tuple[str, str, str] | None:
+    # Strip an inline comment first: the version is looked for in what is left,
+    # so "requests  # was ==2.0.0" is unpinned rather than pinned to 2.0.0, and a
+    # ";" inside a comment does not cut the declaration short. A comment needs
+    # whitespace before its "#", which leaves the fragment of a direct URL
+    # ("pkg @ https://example.com/pkg.whl#sha256=...") in place.
+    dependency = re.split(r"(?<=\s)#", dependency, maxsplit=1)[0]
     dependency = dependency.split(";", 1)[0].strip()
     name_match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]+\])?", dependency)
     # requirements.txt may list a bare URL or path instead of a package:
@@ -230,7 +242,34 @@ def _extract_requirements_include(line: str) -> str | None:
     return None
 
 
-def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_setup_cfg_pins(setup_cfg: Path) -> list[tuple[str, str, str]]:
+    """`install_requires` under `[options]` and every list under `[options.extras_require]`, one requirement a line.
+    A `file:` or `attr:` value is not a list, and a file configparser cannot read declares nothing."""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(setup_cfg.read_text(encoding="utf-8", errors="ignore"))
+    except (configparser.Error, OSError):
+        return []
+    values = []
+    if parser.has_option("options", "install_requires"):
+        values.append(parser.get("options", "install_requires"))
+    if parser.has_section("options.extras_require"):
+        values.extend(parser.get("options.extras_require", option) for option in parser.options("options.extras_require"))
+    pins = []
+    for value in values:
+        if value.strip().startswith(("file:", "attr:")):
+            continue
+        for line in value.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            pin = _parse_pep508_dependency(line)
+            if pin:
+                pins.append(pin)
+    return pins
+
+
+def _parse_pip_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
     repo_root = repo_path.resolve()
     requirements = repo_path / "requirements.txt"
     pins: list[tuple[str, str, str]] = []
@@ -263,18 +302,29 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             if pin:
                 pins.append(pin)
 
-    if requirements.exists():
+    def _kept(name: str) -> bool:
+        return names is None or name in names  # `names` is what discovery kept: an ignored file is not read
+
+    if _kept("requirements.txt") and requirements.exists():
         _read_requirements_file(requirements, 0)
 
+    setup_cfg = repo_path / "setup.cfg"
+    if _kept("setup.cfg") and setup_cfg.is_file():
+        pins += _parse_setup_cfg_pins(setup_cfg)
+
     pyproject = repo_path / "pyproject.toml"
-    if not pyproject.exists():
+    if not _kept("pyproject.toml") or not pyproject.exists():
         return pins
     try:
         data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
     except tomllib.TOMLDecodeError:
         return pins
 
-    for dependency in data.get("project", {}).get("dependencies", []):
+    project = dict_or_empty(data.get("project"))
+    tool = dict_or_empty(data.get("tool"))
+    poetry = dict_or_empty(tool.get("poetry"))
+
+    for dependency in list_or_empty(project.get("dependencies")):
         if not isinstance(dependency, str):
             continue
         pin = _parse_pep508_dependency(dependency)
@@ -294,7 +344,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # only under a dev/test extras group (`pytest-xdist==1.0` with a
     # real, published CVE) was invisible to CVE scanning entirely,
     # regardless of how out of date or risky it actually was.
-    optional_deps = data.get("project", {}).get("optional-dependencies", {})
+    optional_deps = project.get("optional-dependencies", {})
     if isinstance(optional_deps, dict):
         for group in optional_deps.values():
             if not isinstance(group, list):
@@ -311,7 +361,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # skipped because the group it names is read on its own.
     dependency_groups = data.get("dependency-groups", {})
     groups = list(dependency_groups.values()) if isinstance(dependency_groups, dict) else []
-    groups.append(data.get("tool", {}).get("uv", {}).get("dev-dependencies", []))
+    groups.append(dict_or_empty(tool.get("uv")).get("dev-dependencies"))
     for group in groups:
         if not isinstance(group, list):
             continue
@@ -322,7 +372,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             if pin:
                 pins.append(pin)
 
-    poetry_deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
+    poetry_deps = dict_or_empty(poetry.get("dependencies"))
     for name, value in poetry_deps.items():
         if name.lower() == "python":
             continue
@@ -330,7 +380,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pin:
             pins.append(pin)
 
-    poetry_dev_deps = data.get("tool", {}).get("poetry", {}).get("dev-dependencies", {})
+    poetry_dev_deps = dict_or_empty(poetry.get("dev-dependencies"))
     for name, value in poetry_dev_deps.items():
         if name.lower() == "python":
             continue
@@ -338,7 +388,7 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pin:
             pins.append(pin)
 
-    poetry_groups = data.get("tool", {}).get("poetry", {}).get("group", {})
+    poetry_groups = poetry.get("group", {})
     if isinstance(poetry_groups, dict):
         for group_config in poetry_groups.values():
             if not isinstance(group_config, dict):
@@ -509,6 +559,45 @@ def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_pylock_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
+    """Pins of PEP 751 lock files (`pylock.toml`, `pylock.dev.toml`), which list their packages as `[[packages]]`.
+    A package with no version, or one from a VCS checkout, a local directory, a direct archive URL or a non-PyPI
+    index, is skipped. Each name and version is returned once, however many files or markers repeat it.
+    `names` is the files manifest discovery kept; an ignored lock file is not read."""
+    try:
+        candidates = names if names is not None else [f.name for f in repo_path.iterdir() if f.is_file()]
+    except OSError:
+        return []
+    names = sorted(
+        (name for name in candidates if PYLOCK_NAME.fullmatch(name)),
+        key=lambda name: (name != "pylock.toml", name),
+    )
+    pins: list[tuple[str, str, str]] = []
+    for name in names:
+        try:
+            data = tomllib.loads((repo_path / name).read_text(encoding="utf-8", errors="ignore"))
+        except tomllib.TOMLDecodeError:
+            continue  # an unreadable file raises, so the caller reports incomplete coverage
+        packages = data.get("packages", [])
+        if not isinstance(packages, list):
+            continue
+        for pkg in packages:
+            if not isinstance(pkg, dict):
+                continue
+            pkg_name, version = pkg.get("name"), pkg.get("version")
+            if not isinstance(pkg_name, str) or not isinstance(version, str) or not pkg_name or not version:
+                continue
+            if "vcs" in pkg or "directory" in pkg or "archive" in pkg:
+                continue
+            index = pkg.get("index")
+            if index is not None and not _is_pypi_lock_source({"registry": index}):
+                continue
+            pin = (pkg_name.lower().replace("_", "-"), version, "PyPI")
+            if pin not in pins:
+                pins.append(pin)
+    return pins
+
+
 # Direct references and VCS checkouts. Pipenv usually omits `version` for these,
 # but a lock can set one anyway. They are not PyPI packages.
 _PIPFILE_NON_INDEX_KEYS = frozenset({"git", "path", "file", "hg", "svn", "bzr"})
@@ -576,7 +665,7 @@ def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_python_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
     # Lockfile preferred for vulnerability scanning: it carries the resolved
     # transitive tree, where requirements.txt/pyproject.toml of a Poetry, uv,
     # or Pipenv project only declare ranges. _parse_pip_pins stays declared-only
@@ -589,16 +678,20 @@ def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         ("Pipfile.lock", _parse_pipfile_lock_pins),
     ):
         lock_file = repo_path / lock_name
-        if lock_file.exists():
+        # `names`, when given, is what manifest discovery kept: an ignored lock file is not read
+        if (names is None or lock_name in names) and lock_file.exists():
             pins = parse(lock_file)
             if pins:
                 return pins
     requirements_lock = repo_path / "requirements.lock"
-    if requirements_lock.is_file():
+    if (names is None or requirements_lock.name in names) and requirements_lock.is_file():
         pins = _parse_requirements_lock_pins(requirements_lock)
         if pins:
             return pins
-    return _parse_pip_pins(repo_path)
+    pins = _parse_pylock_pins(repo_path, names)
+    if pins:
+        return pins
+    return _parse_pip_pins(repo_path, names)
 
 
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
@@ -671,19 +764,17 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                 direct_pins,
                 truncation_reason=f"{npm_lock_name} size limit exceeded",
             )
-        if not isinstance(lock_data, dict):
-            lock_data = {}
+        lock_data = dict_or_empty(lock_data)
         pins = []
-        package_entries = lock_data.get("packages", {})
-        if not isinstance(package_entries, dict):
-            package_entries = {}
-        for index, (path, details) in enumerate(package_entries.items()):
+        for index, (path, details) in enumerate(dict_or_empty(lock_data.get("packages")).items()):
             if index >= _MAX_NPM_V1_NODES:
                 package_truncated = True
                 break
             if not isinstance(path, str) or not isinstance(details, dict):
                 continue
-            if not path.startswith("node_modules/"):
+            # "packages/web/node_modules/lodash" is a copy npm could not hoist out of a workspace. An entry
+            # without node_modules is the repository's own code: the root ("") or a workspace ("packages/web").
+            if not path.startswith("node_modules/") and "/node_modules/" not in path:
                 continue
             # A non-hoisted transitive dependency is keyed by its full nested
             # path ("node_modules/a/node_modules/lodash"); the package name is
@@ -691,8 +782,10 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             # is queried with a bogus name and the vulnerable copy is invisible.
             # An alias ("old": "npm:lodash@4.17.20") is installed under the alias,
             # and npm records the real name in the entry's own "name".
-            name = details.get("name") or path.rsplit("node_modules/", 1)[1]
+            name = details.get("name") or f"/{path}".rsplit("/node_modules/", 1)[1]
             version = details.get("version")
+            if not isinstance(name, str) or not isinstance(version, str):
+                continue
             if name and version and not _is_npm_non_registry_source(details.get("resolved")):
                 pins.append((name, version, "npm"))
         if not pins:
@@ -1030,6 +1123,11 @@ _CRATES_IO_SOURCES = frozenset({
 })
 
 
+def _has_name_and_version(package: object) -> bool:
+    """Whether a lock file's package entry can be read as a pin."""
+    return isinstance(package, dict) and isinstance(package.get("name"), str) and isinstance(package.get("version"), str)
+
+
 def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     cargo_lock = repo_path / "Cargo.lock"
     if cargo_lock.exists():
@@ -1037,7 +1135,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             data = tomllib.loads(_read_manifest_text(cargo_lock))
         except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
-        packages = data.get("package", [])
+        packages = [pkg for pkg in list_or_empty(data.get("package")) if _has_name_and_version(pkg)]
         if packages:
             # Only crates.io packages may be queried as crates.io. Cargo writes no
             # source for the workspace's own crates and path dependencies, and
@@ -1046,7 +1144,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             return [
                 (pkg["name"], pkg["version"], "crates.io")
                 for pkg in packages
-                if "name" in pkg and "version" in pkg and pkg.get("source") in _CRATES_IO_SOURCES
+                if isinstance(pkg.get("source"), str) and pkg["source"] in _CRATES_IO_SOURCES
             ]
 
     cargo_toml = repo_path / "Cargo.toml"
@@ -1058,7 +1156,7 @@ def _parse_cargo_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         return []
     pins = []
     for section in ("dependencies", "dev-dependencies"):
-        for name, value in data.get(section, {}).items():
+        for name, value in dict_or_empty(data.get(section)).items():
             version = None
             if isinstance(value, str):
                 version = value
@@ -1222,19 +1320,21 @@ def _parse_swift_package_resolved_pins(repo_path: Path) -> list[tuple[str, str, 
     # has them at the top level - confirmed against a real, current
     # Package.resolved (vapor/penny-bot, schema v3). v1 also names a pin with
     # "package" instead of "identity"; the location is what identifies it.
+    data = dict_or_empty(data)
     raw_pins = data.get("pins")
     if raw_pins is None:
-        raw_pins = data.get("object", {}).get("pins", [])
+        raw_pins = dict_or_empty(data.get("object")).get("pins")
     pins = []
-    for pin in raw_pins:
+    for pin in list_or_empty(raw_pins):
+        if not isinstance(pin, dict):
+            continue
         location = pin.get("location") or pin.get("repositoryURL")
-        state = pin.get("state") or {}
-        version = state.get("version")
+        version = dict_or_empty(pin.get("state")).get("version")
         # A branch/revision-pinned dependency (no released version, e.g.
         # DiscordBM tracking "main" in penny-bot's own real Package.resolved)
         # has nothing a CVE advisory's SEMVER range could ever match against
         # - skipped rather than guessed at.
-        if not location or not version:
+        if not location or not version or not isinstance(location, str) or not isinstance(version, str):
             continue
         osv_name = _swift_package_url_to_osv_name(location)
         if osv_name:
@@ -1427,14 +1527,30 @@ def _parse_gemspec_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+# Bundler reads `gems.rb` and `gems.locked` as other names for `Gemfile` and
+# `Gemfile.lock`; the lock file is written the same way under either name.
+_BUNDLER_LOCKFILES = ("Gemfile.lock", "gems.locked")
+
+
 def _parse_gemfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
-    gemfile_lock = repo_path / "Gemfile.lock"
-    if not gemfile_lock.exists():
+    lockfiles = [path for name in _BUNDLER_LOCKFILES if (path := repo_path / name).exists()]
+    if not lockfiles:
         return _parse_gemspec_pins(repo_path)
+    # A folder that holds both names (a move to gems.rb left half done, say)
+    # has both read, and a gem pinned the same way in each is listed once.
+    pins: list[tuple[str, str, str]] = []
+    for lockfile in lockfiles:
+        for pin in _parse_bundler_lockfile(lockfile):
+            if pin not in pins:
+                pins.append(pin)
+    return pins
+
+
+def _parse_bundler_lockfile(lockfile: Path) -> list[tuple[str, str, str]]:
     pins = []
     in_gem_section = False
     in_gem_specs = False
-    for line in _read_manifest_text(gemfile_lock).splitlines():
+    for line in _read_manifest_text(lockfile).splitlines():
         if line == "GEM":
             in_gem_section = True
             in_gem_specs = False
@@ -1466,12 +1582,13 @@ def _parse_composer_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             data = json.loads(_read_manifest_text(composer_lock))
         except json.JSONDecodeError:
             data = {}
+        data = dict_or_empty(data)
         pins = [
             (pkg["name"], pkg["version"].lstrip("v"), "Packagist")
             # packages-dev holds the dev-only locked tree (phpunit & co.); a
             # vulnerable dev dependency is still a real finding.
-            for pkg in [*data.get("packages", []), *data.get("packages-dev", [])]
-            if "name" in pkg and "version" in pkg
+            for pkg in [*list_or_empty(data.get("packages")), *list_or_empty(data.get("packages-dev"))]
+            if _has_name_and_version(pkg)
         ]
         if pins:
             return pins
@@ -1484,8 +1601,9 @@ def _parse_composer_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     except json.JSONDecodeError:
         return []
     pins = []
-    for name, version in {**data.get("require", {}), **data.get("require-dev", {})}.items():
-        if name.lower() == "php":
+    data = dict_or_empty(data)
+    for name, version in {**dict_or_empty(data.get("require")), **dict_or_empty(data.get("require-dev"))}.items():
+        if name.lower() == "php" or not isinstance(version, str):
             continue
         cleaned = _clean_range_version(version)
         if cleaned:
@@ -1563,18 +1681,31 @@ def _parse_packages_config_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+def _parse_nuget_pins(
+    repo_path: Path, *, names: list[str] | None = None, props_dir: Path | None = None
+) -> list[tuple[str, str, str]]:
+    """Discover projects once, or parse a single pre-filtered manifest directory."""
+    if names is None:
+        files = discover_manifests(repo_path)["files"]
+        pins = []
+        for folder, manifests in files.items():
+            parent = nuget_props_dir(folder, files)
+            pins.extend(_parse_nuget_pins(
+                repo_path / folder, names=manifests, props_dir=repo_path / parent if parent else None
+            ))
+        return pins
+
     lock_file = repo_path / "packages.lock.json"
-    if lock_file.exists():
+    if lock_file.name in names:
         try:
             data = json.loads(_read_manifest_text(lock_file))
         except json.JSONDecodeError:
             data = {}
         pins = []
-        for framework_deps in data.get("dependencies", {}).values():
-            for name, details in framework_deps.items():
-                resolved = details.get("resolved")
-                if resolved:
+        for framework_deps in dict_or_empty(dict_or_empty(data).get("dependencies")).values():
+            for name, details in dict_or_empty(framework_deps).items():
+                resolved = dict_or_empty(details).get("resolved")
+                if resolved and isinstance(resolved, str):
                     pins.append((name, resolved, "NuGet"))
     else:
         pins = []
@@ -1582,7 +1713,7 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # packages.lock.json resolves PackageReference projects, while
     # packages.config is the corresponding exact-version source for older
     # projects. They can coexist in a monorepo directory, so retain both.
-    config_pins = _parse_packages_config_pins(repo_path)
+    config_pins = _parse_packages_config_pins(repo_path) if "packages.config" in names else _DependencyPins()
     seen_nuget_pins = {(name.casefold(), version) for name, version, ecosystem in pins if ecosystem == "NuGet"}
     for pin in config_pins:
         key = (pin[0].casefold(), pin[1])
@@ -1592,9 +1723,12 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if pins:
         return _DependencyPins(pins, truncation_reason=config_pins.truncation_reason)
 
-    central_versions = _parse_directory_package_versions(repo_path)
+    central_versions = _parse_directory_package_versions(props_dir) if props_dir is not None else {}
     pins = []
-    for project_file in sorted(repo_path.rglob("*.csproj")):
+    for filename in names:
+        if not filename.endswith(NUGET_PROJECT_SUFFIXES):
+            continue
+        project_file = repo_path / filename
         try:
             root = ElementTree.fromstring(_read_manifest_text(project_file))
         except (ElementTree.ParseError, RecursionError):
@@ -2165,11 +2299,10 @@ def _parse_gleam_manifest_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
-def _pin_parsers():
+def _pin_parsers(nuget_parser, python_parser=_parse_python_pins):
     return (
-        _parse_python_pins, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
-        _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
+        python_parser, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_gemfile_lock_pins, _parse_composer_pins, nuget_parser, _parse_gradle_pins,
         _parse_podfile_lock_pins, _parse_vcpkg_pins, _parse_paket_lock_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
         _parse_pubspec_lock_pins,
@@ -2207,12 +2340,18 @@ def _pin_info_fields(info: dict) -> dict:
     return fields
 
 
-def directory_pins(directory: Path) -> list[tuple[str, str, str]]:
-    """The pins every parser finds in one manifest directory, in parser order (duplicates kept, as collect_pins
-    sees them). Raises OSError when a manifest there cannot be read."""
+def directory_pins(
+    directory: Path, *, names: list[str] | None = None, props_dir: Path | None = None
+) -> list[tuple[str, str, str]]:
+    """Parse one manifest directory. Shield supplies a flat, already filtered snapshot."""
+    if names is None:
+        names = sorted(path.name for path in directory.iterdir() if path.is_file())
+        props_dir = directory if "Directory.Packages.props" in names else None
+    nuget_parser = partial(_parse_nuget_pins, names=names, props_dir=props_dir)
+    python_parser = partial(_parse_python_pins, names=names)
     pins = _DependencyPins()
     reasons: set[str] = set()
-    for parser in _pin_parsers():
+    for parser in _pin_parsers(nuget_parser, python_parser):
         parsed = parser(directory)
         pins.extend(parsed)
         reason = getattr(parsed, "truncation_reason", None)
@@ -2237,7 +2376,7 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
     repository ROOT cannot be read at all the OSError propagates, keeping the
     callers' existing "could not read a dependency manifest" behaviour.
     """
-    from aletheore.manifests import discover_manifests, manifest_dir_paths
+    from aletheore.manifests import manifest_dir_paths
 
     discovery = discover_manifests(repo_path)
     pins: list[tuple[str, str, str]] = []
@@ -2246,7 +2385,11 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
     dependency_tree_truncation_reasons: set[str] = set()
     for rel_dir, directory in manifest_dir_paths(repo_path):
         try:
-            dir_pins = directory_pins(directory)
+            files = discovery["files"]
+            parent = nuget_props_dir(rel_dir, files)
+            dir_pins = directory_pins(
+                directory, names=files.get(rel_dir, []), props_dir=repo_path / parent if parent else None
+            )
         except OSError:
             if rel_dir == ".":
                 raise
@@ -2322,6 +2465,14 @@ def collect_pins(repo_path: Path) -> tuple[list[tuple[str, str, str]], dict[tupl
 
 
 def _query_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
+    """One result per pin, in order. Raises if any request fails, so a partial answer is never taken for a full one."""
+    results: list[dict] = []
+    for start in range(0, len(pins), OSV_MAX_QUERIES_PER_BATCH):
+        results.extend(_query_one_batch(pins[start:start + OSV_MAX_QUERIES_PER_BATCH], timeout))
+    return results
+
+
+def _query_one_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
     queries = []
     for name, version, ecosystem in pins:
         if ecosystem.casefold() == "vcpkg":
@@ -2346,7 +2497,11 @@ def _query_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
     )
     # B310: the URL is the fixed https OSV endpoint above, never a file: or custom scheme
     with urllib.request.urlopen(request, timeout=timeout, context=_tls_context()) as response:  # nosec B310
-        return json.loads(response.read())["results"]
+        payload = json.loads(response.read())
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list):
+        raise ValueError("response has no results list")
+    return results
 
 
 def _fetch_vuln_detail(vuln_id: str, timeout: int) -> dict:
@@ -2440,6 +2595,12 @@ def check_vulnerabilities(
             return {
                 "checked": False,
                 "reason": f"Dependency advisory service unreachable or timed out: {exc}",
+                "findings": [],
+            }
+        except ValueError as exc:
+            return {
+                "checked": False,
+                "reason": f"OSV.dev reply could not be read: {exc}",
                 "findings": [],
             }
         for index, (name, version, ecosystem), result in zip(

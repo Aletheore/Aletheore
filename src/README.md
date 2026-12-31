@@ -15,8 +15,7 @@ comments, the MCP server, the dashboard) is built on top of that same evidence a
 anything it can't cite back to a specific field in it.
 
 This is the real, working CLI package — the same code that runs in CI (a real test suite,
-1,600+ tests across this package and the hosted service) and in production behind the hosted
-GitHub App, which is maintained separately. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
+1,600+ tests) and on your machine. Aletheore runs no hosted service. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
 
 ## Quickstart
 
@@ -267,6 +266,16 @@ aletheore scan . --check-bearer                # include the sensitive-data flow
 aletheore scan . --check-joern                 # include the Go asymmetric-cache-trust query
 ```
 
+`--exact-index <path>` (repeatable) reads exact call edges from a prebuilt index file instead of
+Aletheore's own call analysis for the files that index covers; every other file keeps Aletheore's
+own edges. Use it when you already generated an index file outside the scan — the same list can
+be set as `exact_edges.index` in `.aletheore.json` (see [Configuration](#configuration)).
+
+For .NET projects, the vulnerability check reads NuGet `PackageReference` entries
+from C# (`.csproj`), F# (`.fsproj`), and Visual Basic (`.vbproj`) project files,
+including versions from the nearest ancestor or local `Directory.Packages.props`.
+Resolved versions from `packages.lock.json` take precedence within the same directory.
+
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
 field falling back to its OSI classifiers; npm's `license` field) and categorizes it as
 `permissive`, `copyleft-weak` (LGPL, MPL, EPL), `copyleft-strong` (GPL, AGPL), or `unknown` —
@@ -336,8 +345,8 @@ out-of-memory history walk apart from an ordinary failure).
 
 Builds a local LanceDB vector index over the repository's code chunks from an existing scan.
 This is explicit and never runs as a side effect of `scan`. Embeddings use local Ollama's
-OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (the same model Aletheore's
-hosted tier uses, served locally via its official int8 GGUF quantization).
+OpenAI-compatible endpoint and `jina-embeddings-v2-base-code` (served locally via its
+official int8 GGUF quantization).
 
 If Ollama is unreachable and `OPENAI_API_KEY` is configured (same lookup `audit` already uses -
 environment variable first, then a saved credential), Aletheore asks for explicit confirmation
@@ -448,47 +457,24 @@ aletheore audit . --agent ollama
 
 **Exit codes.** `audit` exits 0 when the report was written, and also 0 when you decline the
 consent prompt for a remote API provider (nothing was sent, but nothing went wrong). It exits 1
-when the path does not exist or is not a directory, the scan phase failed, no usable agent or
-managed-audit token was available, or the report could not be written; declining a broad-folder
+when the path does not exist or is not a directory, the scan phase failed, no usable agent was
+available, or the report could not be written; declining a broad-folder
 prompt on a terminal is also 1. It exits 2 for a bad invocation: an unknown `--agent`, a
 non-interactive broad folder without `--yes`, or a positional PATH and `--path` naming different
 folders, plus the scan phase's own exit-2 cases (an invalid path, or a git analysis that ran out
 of resources) carried through unchanged.
 
-#### `--managed`: BYOK vs. Aletheore's own key
-
-Everything above is **BYOK** (bring your own key) - `audit` uses whichever provider/CLI *you*
-already have configured, and the reasoning cost is yours. `aletheore audit . --managed` is the
-alternative: it runs the identical report against Aletheore's own hosted reasoning service
-instead, using a token tied to a paid GitHub App installation rather than any of your own
-provider credentials.
-
-```bash
-aletheore login             # GitHub device-flow auth, saves a managed-audit token
-aletheore audit . --managed
-aletheore status             # confirm login state and installed version
-aletheore logout             # clear the saved token
-```
-
-`--managed` reads the token from `ALETHEORE_API_TOKEN` first, then the credential
-`aletheore login` saved to `~/.config/aletheore/credentials.json` (`--token` overrides both,
-and only has any effect together with `--managed`). `--agent` is BYOK-only and has no effect
-with `--managed`, since there's no local/API provider selection to make.
-
-### `aletheore login`
-
-Authenticates with GitHub via device flow (prints a one-time code and a URL to enter it at),
-resolves which of your paid GitHub App installations to attach to (prompting if you have more
-than one), and saves a managed-audit API token locally. Replaces any previously saved token.
+`audit` is **BYOK** (bring your own key): it uses whichever provider or agent CLI you already have
+configured, and the reasoning cost is yours.
 
 ### `aletheore logout`
 
-Clears the locally saved managed-audit token. Safe to run even if not currently logged in.
+Removes tokens that Aletheore 0.20.2 or earlier saved on this machine for the hosted service, which
+has ended. It contacts nothing, and is safe to run when there is nothing to remove.
 
 ### `aletheore status`
 
-Prints the installed version, whether a newer one is available on PyPI, and - if a
-managed-audit token is saved - who it's logged in as and which plan that installation is on.
+Prints the installed version, and whether a newer one is available on PyPI.
 
 ### `aletheore doctor`
 
@@ -507,11 +493,14 @@ If the CLI itself crashes with an unhandled exception, it sends a crash report s
 on some operating systems or Python versions can be found. It is on by default.
 
 - **Sent:** the exception details and stack trace, the Aletheore, OS and Python versions, and recent log
-  lines. Your home directory is replaced with `~`. Command-line arguments, the machine name, local
-  variables and request data are removed first. An exception message can still name a file or path from
+  lines. Home directories are replaced with `~`, and the full paths of code files are left out.
+  Command-line arguments, the machine name, local variables, request data, and the commands and web
+  requests Aletheore made are removed first. An exception message can still name a file or path from
   the project you were scanning.
 - **Never sent:** usage events, timing, performance traces or repository contents. Nothing is sent unless
   the CLI crashes.
+- **Council:** a crash in `council` or `aletheore council` sends only the error type, where in the code it
+  happened, and the versions. Error text is left out, because it could quote a message or an invitation.
 - **Turn it off:** `aletheore config crash-reporting off`, or set `ALETHEORE_CRASH_REPORTING=0` (also
   `false`, `no`, `off`). `aletheore config crash-reporting on` turns it back on, and
   `aletheore config crash-reporting` with no argument, like `aletheore status`, shows the current state.
@@ -686,7 +675,13 @@ tracked and untracked files minus ignored files, secret-looking files (such as `
 `.env.sample`, `.env.template` and source code such as `credentials.py` are kept), Shield's own
 folder and files over the size caps. Receipts are Markdown files in `.aletheore/shield/receipts/`.
 
-**What the guard checks.** New dependencies from manifest additions and new imports (PyPI and npm
+**What the guard checks.** Weakened checks: a test removed (its name is nowhere else in the code, and no
+changed file holds much the same test), a test that ran and is now always skipped, `.only`, a test with fewer
+assertions, more comments that silence a type checker, linter or coverage tool, more CI steps allowed to
+fail, and a lower coverage minimum. Python, JavaScript/TypeScript, Go, Rust, Java, Kotlin, C#, Ruby, PHP
+and Swift; no scan is needed. The agent is told about skips, `.only`, silenced checks and CI changes right
+after the edit; removed tests and dropped assertions wait for turn end, commit and `shield check`, because
+a test being moved looks removed halfway. New dependencies from manifest additions and new imports (PyPI and npm
 only; each is checked for existence, age and a near match to a popular package); files that import
 the changed files and candidate tests; changed function signatures, stated per file that imports the
 module; and new secret and import-cycle findings against the session's base evidence. Vulnerability and
@@ -728,6 +723,9 @@ The setup screen prints the active network plan.
   also shows the name does not exist or is recent. The line says whether the registry was not asked or
   the lookup failed.
 - Only PyPI and npm are checked; other ecosystems are reported as not checked.
+- A weakened check is a fact, not an accusation: removing a feature removes its tests. A test replaced by a
+  different one is reported as removed. Conditional skips (`skipif`) are not reported, assertions made in a
+  helper are not counted, and the change is compared with `HEAD`, so what was already committed is not seen.
 - JS/TS imports are read with the tree-sitter TSX parser. A file it cannot parse within 1 s (hostile or
   badly broken text) is listed as not checked. Git-ignored registry configs (`.npmrc`, `pip.conf`, ...)
   are read too, so a private registry is respected even when its config is not committed.
@@ -811,6 +809,7 @@ aletheore query hotspots --path .                     # files with churn/co-chan
 aletheore query database --path .                     # detected ORMs, connection strings, migrations
 aletheore query infrastructure --path .                # detected Docker/CI/IaC config
 aletheore query environment-variables --path .
+aletheore query column-use users.email --path .
 aletheore query evidence-for-endpoint "GET /users/:id" --path .
 aletheore query observed --path .                     # what ingested OpenTelemetry traces reached (see ingest-traces)
 aletheore query observed "GET /users/7" --path .      # one endpoint, as a template or a concrete path
@@ -987,12 +986,55 @@ pytest --cov --cov-report=lcov:lcov.info
 aletheore coverage-diff --base main --fail-under 80
 ```
 
+- Reads LCOV, Cobertura, Clover, coverage.py JSON and Go coverprofile reports. The format of an `.xml` file is taken from
+  its root element. JaCoCo files are recognised, but reports as JaCoCo writes them cannot be read yet.
 - Only lines the report measured count, so comments and blank lines never count against a change.
 - Changed files the report does not mention are listed and not counted. A new module that no test imports can be one,
   so read that list.
 - With `--base`, a changed file that also has uncommitted edits is an error: the report would number other lines.
 - A file edited after the report was written is listed too: its line numbers may no longer match.
 - Exit code 1 means the percentage is below `--fail-under`; 2 means the diff or report could not be read.
+
+### `aletheore baseline [--base REF] [--path DIR] [--confirm] [--timeout SECONDS] [--json] -- COMMAND...`
+
+Were these tests failing before my change? Runs the test command here and, if it fails, on the base commit in a
+temporary worktree, then names each failing test: caused by the change, in a test the base does not have, or already
+failing. It needs no scan.
+
+```bash
+aletheore baseline -- pytest tests -q
+aletheore baseline --base main -- go test ./...
+```
+
+```text
+Caused by the change (pass at the base, fail here): 1
+  tests/test_calc.py::test_add
+Already failing at the base: 1
+  tests/test_calc.py::test_sub
+Base: 34dac209ff, where this branch left origin/main.
+Full output: /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/here.log
+             /path/to/repo/.git/aletheore-baseline/20261228T114927-bxkkywpf/base.log
+```
+
+- The base is where the branch left the default branch, or `HEAD` when it has no commits of its own. Name another with `--base`.
+- Exit code 0: the change broke nothing (old failures may remain). 1: it broke a test, or a new test fails. 2: it could
+  not start. 3: no answer, for example because the base run skipped the
+  failing test or never got to it (a file there did not import or build); the report says why.
+- Give the runner directly, without `| tail`: a pipe hides the exit code, and the full output is kept in the two files
+  named at the end (the last 10 runs are kept, under the git dir).
+- Ignored dependency folders (`node_modules`, `.venv`, `vendor` and similar) are linked into the worktree, not installed
+  again. If the change also changed a dependency, the base runs with the new version. Workspace packages and editable
+  Python installs are pointed at the base. With pnpm or Bun, an installed package that imports one of your own packages
+  still gets the working tree's; the report notes it, since such a failure can be listed as already failing.
+- Other ignored files, such as `.env` or build output, are not there at the base, and submodules are not checked out.
+- Failing tests are read from the output of pytest, unittest, Go, Cargo, Jest, Vitest, node:test, RSpec, PHPUnit, Gradle,
+  Maven, dotnet and Swift. With another runner the two exit codes are all that is compared.
+- The base run, and the one of `--confirm`, ask pytest (`-rfEp`), unittest and `go test` (`-v`) to name the tests that pass.
+  Other runners often do not, and then a test they do not name as failing counts as passed, unless that run skipped more
+  tests or was told on the command line to stop at the first failure.
+- Tests that use the same port, database or file outside the repository see what the first run left. `--confirm` runs
+  new failures once more here and sets apart those that then pass.
+- Shield names this command to the agent once per session, after an edit with nothing else to report in a repository with tests.
 
 ### `aletheore watch [path] [--debounce SECONDS] [--yes]`
 
@@ -1243,8 +1285,8 @@ positional PATH and `--path` name different folders, or the path is invalid.
 
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>] [--json]`
 
-Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
-repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
+Resolves a pasted stack trace (Python, Node, Java, Go, Rust, Ruby, PHP, .NET, and pytest output) to the functions it names in
+this repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
 function and (when the trace prints it) the source line of each frame are read. A trace pasted from a log with a timestamp
 prefix on every line, or JSON-escaped on one line, is read too. A chained exception prints the exception finally raised,
 then `caused by:` and the earlier ones.
@@ -1263,13 +1305,13 @@ aletheore runtime-error . --file crash.txt --json              # machine-readabl
 
 **A trace from older code than the scan.** A line number points at whatever is there now, so the answer is checked three ways
 and each check can only lower the confidence, with the reason printed under the frame: the function name the trace printed
-against the function now at that line; the source line the trace printed (Python, Ruby, pytest, and the first frame of an
+against the function now at that line (not for Rust yet); the source line the trace printed (Python, Ruby, pytest, and the first frame of an
 uncaught Node error) against the file; and whether the file was modified after the scan. Pass `--commit` when you know which
 commit crashed: files that differ from it are downgraded, which also covers the languages whose traces carry nothing else to
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
 can still show the old line number.
 
-### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
+### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--check-columns] [--json]`
 
 What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
 (`Class.method` works), or `--diff` for the working tree against `HEAD` (untracked files included), or `--diff --base main`
@@ -1292,6 +1334,8 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
+- **dropped columns** (diff input, only with `--check-columns`): code that still uses a database column the change drops or renames. It is off by
+  default because only 10 of 33 reports were real problems when measured. Details: [`docs/column-use.md`](../docs/column-use.md).
 - **risk**: two separate signals, because they predict different things and blending them was worse for both.
   - **The level** (low, medium, high, plus the raw file risk score) answers "does this code tend to get fixed again?". It is the
     riskiest changed file's churn-and-size score (medium from 0.6, high from 0.9), raised by *severity floors*: an incompatible
@@ -1448,7 +1492,10 @@ Shows which commits last touched a symbol's current source lines, issue or PR re
 
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. With `--listen`, `--flush-seconds <seconds>`
+(default `10.0`, must be greater than zero) sets how often newly arrived spans are saved to disk.
+Lower it when you want `aletheore query observed` to see live traffic sooner, or raise it to
+reduce disk writes during busy captures. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
 widen it and says so. It is a development tool, not a collector: no TLS, no retries, and the span buffer is capped at 250,000 spans (further
 requests get a 429 and the count of refused spans is printed), so for long captures write files with a collector's file exporter and ingest those.
 
@@ -1466,9 +1513,15 @@ replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` 
 scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
 [`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
 
+### Which code uses a database column
+
+Run `aletheore query column-use users.nick` or call the `aletheore_column_use` MCP tool to list the lines that use a column, in Django, SQLAlchemy,
+Rails and Laravel code. `used` holds queries on the model, objects of it and relations to it; `possible` holds lines where only a variable's name
+fits. It reads the migrations and the code on disk, so it needs no scan. What it cannot see is in [`docs/column-use.md`](../docs/column-use.md).
+
 ### HTTP clients and routes
 
-Run `aletheore query http-clients` or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
+Run `aletheore query client-calls` (an alias for `aletheore query http-clients`) or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
 
 A scan matches HTTP calls with literal or partly resolved paths in JavaScript/TypeScript (`fetch`, Axios, common Angular HTTP client forms and Redux Toolkit Query), Python Requests and HTTPX, Go's `net/http`, common Ruby, Rust, PHP, C#, Java, Kotlin and Swift clients, C/C++ URL configuration, Vue/Svelte script blocks, and literal HTML form actions to mapped routes by method and path. Template segments such as `/users/${id}` can match route parameters. The `repository.http_clients` evidence section retains calls, static-match candidates, ambiguity and coverage. Query strings and fragments are omitted. The `aletheore impact` command and `aletheore_change_impact` MCP tool include candidates for affected endpoints.
 
@@ -1515,7 +1568,7 @@ Exit codes:
 
 Reads cover common environment APIs in Python, JavaScript/TypeScript, Go, Java, Kotlin, Rust, Ruby, PHP, Swift, C#, C and C++, Viper settings and common feature-flag SDK methods. Read sites include the file, line and enclosing symbol where available. These are syntax matches: aliases, dynamic names and shadowed bindings can affect coverage or precision. Environment, setting and flag reads remain separate.
 
-Declarations cover non-ignored `.env*` files, Compose service environments, Kubernetes container `env` and same-namespace literal `envFrom` links, Helm values using common environment keys, and GitHub Actions workflow/job/step environments. Helm values are not rendered. Joins compare environment names, not values, and `no declaration found` only describes the files checked; it is not proof that a value is absent. Ignored, external, generated or unsupported configuration may supply it. No values or secret contents are recorded. Coverage and skipped files are included in the result.
+Declarations cover non-ignored `.env*` files, assignment lines in direnv's `.envrc` (the script is never run), Compose service environments, Kubernetes container `env` and same-namespace literal `envFrom` links, Helm values using common environment keys, and GitHub Actions workflow/job/step environments. Helm values are not rendered. Joins compare environment names, not values, and `no declaration found` only describes the files checked; it is not proof that a value is absent. Ignored, external, generated or unsupported configuration may supply it. No values or secret contents are recorded. Coverage and skipped files are included in the result.
 
 Infrastructure evidence also includes literal Terraform resource-to-resource references within the same module directory. The scan does not run Terraform or evaluate state, plans, variables or templates.
 
@@ -1561,6 +1614,7 @@ when started with `--agent`:
   source. Says so when a file changed after the last scan and its line ranges may be off.
 - `aletheore_change_impact(target, diff_base, depth=3, limit=200)` — what a change reaches: callers, affected endpoints, tests, signature
   changes, risk and what the call graph could not see (same as `aletheore impact`). `diff_base` is `"working"` or a ref.
+- `aletheore_column_use(column)` — the code that uses a database column, given as `TABLE.COLUMN` (same as `aletheore query column-use`).
 - `aletheore_verify_citations(report_text)` — checks every `file:line` citation in a report
   against this repo's real evidence and real file line counts, same check as `aletheore verify`.
 - `aletheore_runtime_error(trace, commit="")` — maps a pasted stack trace to this repo's functions, with a confidence per frame
@@ -1576,10 +1630,6 @@ when started with `--agent`:
 - `aletheore_dast(base_url, ...)` — runs bounded dynamic checks against mapped routes and optionally crawls same-origin pages; persists reports under `.aletheore/dast/`. The MCP tool accepts loopback targets by default; only the operator's MCP server environment can permit other exact hosts with `ALETHEORE_DAST_ALLOWED_HOSTS`.
 - `aletheore_index()` — builds the local semantic search index, same as `aletheore index`.
 - `aletheore_search_codebase(query, k=10)` — semantic search over the local code index.
-- `aletheore_managed_audit(token=None)` — **not registered by default** (see below). Runs a full
-  managed audit report via Aletheore's hosted service, resolving the token the same way
-  `aletheore login` does: an explicit `token` argument, then `ALETHEORE_API_TOKEN`, then the
-  credential saved by `aletheore login`.
 - Optional: `aletheore_answer(question, k=5)` — available only when the MCP server is started
   with `--agent`, answers from the semantic index using the selected provider.
 
@@ -1656,11 +1706,13 @@ does not appear in the tool list and cannot be called.
 | `external` | Transmits this repository's evidence to a third-party service. | **off** |
 | `exec` | Starts a language server on this repository (`aletheore_lsp_references`). | **off** |
 
-`external` is the class that matters most to keep off by default. Scanning and indexing are what the tool is *for*, and
-their effects stay on this machine; the genuinely surprising action is your repository's evidence
-leaving it. That could previously happen with no consent step at all, because
-`aletheore_managed_audit` silently resolves a token from the OS keychain — anyone who had once run
-`aletheore login` had an agent that could upload without being asked.
+`external` stays off by default because your repository's evidence leaving your machine should never
+be a surprise. Two tools need it, and only in these cases; without it they are not registered:
+
+- `aletheore_answer`, when `--agent` names a provider that asks for consent because it sends code to
+  a remote API (such as `openai`).
+- `aletheore_scan`, when SonarQube is set up (`SONARQUBE_HOST_URL` is set and `sonar-scanner` is
+  installed), because that scan uploads your source to the server you named.
 
 ### Language-server references (`exec`)
 
@@ -1700,13 +1752,13 @@ Override a command with `ALETHEORE_LSP_<LANG>` (for example
   proof of completeness. Windows has not been run.
 
 ```bash
-# Default: everything except evidence upload.
+# Default: no language servers, and nothing that sends code to a remote service.
 aletheore mcp .
 
-# Allow the managed-audit tool to upload evidence.
-ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp .
+# Also allow answers from a remote provider.
+ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp . --agent openai
 
-# Also allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
+# Allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
 ALETHEORE_MCP_ALLOW=write,network,exec aletheore mcp .
 
 # Read-only server: evidence queries only, no scans, writes, or network.
@@ -1717,8 +1769,8 @@ An explicit value **replaces** the default rather than adding to it, so `read` r
 read-only. An unrecognized effect name is a startup error rather than a silent no-op. When tools
 are withheld, the server prints one line to stderr naming them and the variable to set.
 
-`aletheore_answer` reaches an LLM provider but is not gated, because it is registered only when
-you pass `aletheore mcp --agent` — that flag is already the consent step.
+`aletheore_answer` is registered only when you pass `aletheore mcp --agent`. A provider that sends code
+to a remote API also needs `external`, as above.
 
 `aletheore_search_codebase` (and the query side of `aletheore_answer`) always embeds through a
 local Ollama instance and can fall back to OpenAI, which is why it might look like it belongs
@@ -1727,13 +1779,7 @@ outright when stdin isn't a TTY, and an MCP server is always spawned with piped 
 this tool reaches Ollama on localhost or fails — it cannot send code to OpenAI. If Ollama isn't
 running, expect an "embedding provider unavailable" error rather than a silent upload.
 
-`aletheore_index` embeds the same way by default, but it has a second path `aletheore_search_codebase`
-doesn't: when `external` is permitted, it prefers Aletheore's own hosted embedding endpoint over
-the local instance, uploading this repository's code chunks there instead of embedding on your
-machine. With `external` withheld (the default posture), `aletheore_index` never reaches that
-hosted endpoint either — it falls through to the local Ollama/OpenAI-fallback path above, for the
-same reason `aletheore_managed_audit` doesn't upload evidence without being asked. Set
-`ALETHEORE_MCP_ALLOW=write,network,external` to opt in.
+`aletheore_index` embeds the same way.
 
 `aletheore mcp --profile nav` starts a smaller server with only `aletheore_locate`,
 `aletheore_symbol_source` and `aletheore_search`: about a tenth of the tool-definition text of the
@@ -1757,11 +1803,12 @@ recurring cost:
 
 Writes the MCP server registration into your coding tool's own config, so it launches
 `aletheore mcp` for you automatically instead of you running it by hand. By default writes for
-every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), VS Code
-(`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
-(`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI (`.gemini/settings.json`),
-Qwen Code (`.qwen/settings.json`), JetBrains Junie (`.junie/mcp/mcp.json`), Kilo Code
-(`.kilo/kilo.json`, or `kilo.json` if one already exists), and OpenAI Codex CLI (`.codex/config.toml`).
+every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), Trae
+(`.trae/mcp.json`), VS Code (`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode
+(`opencode.json`), Antigravity (`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), Gemini CLI
+(`.gemini/settings.json`), Qwen Code (`.qwen/settings.json`), JetBrains Junie
+(`.junie/mcp/mcp.json`), Kilo Code (`.kilo/kilo.json`, or `kilo.json` if one already exists),
+Factory Droid (`.factory/mcp.json`), Augment (`.augment/settings.json`), and OpenAI Codex CLI (`.codex/config.toml`).
 Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`), or pass `--dry-run` to preview which files would be
 created, merged into, or left unchanged without writing anything. Safe to re-run - it merges into
@@ -1798,6 +1845,10 @@ MCP tools available for the repo.
 aletheore dashboard . --port 8420
 ```
 
+With `--export <file>`, `--no-source` omits file source text from the generated HTML snapshot
+while keeping the architecture map, findings, and endpoints. Use it when sharing the exported
+map with people who should not receive the repository's source code.
+
 **Exit codes.** `dashboard` runs until you stop it. It exits 1 when it cannot start: the path does not
 exist or is not a directory, `--port` is outside 1-65535 or already in use, or there is no scan and
 none was made. It exits 2 when the positional PATH and `--path` name different folders, the path is
@@ -1831,7 +1882,7 @@ It only ever calls `aletheore scan` and `aletheore diff`, matching the reasoning
 something fast and deterministic, not a full agent-driven audit.
 
 ```yaml
-- uses: Aletheore/Aletheore@v0.7.2    # pin to a tagged release, not @master
+- uses: Aletheore/Aletheore@v0.21.0   # pin to a tagged release, not @master
   with:
     fail-on-new-secrets: true              # exit 1 if a new real (non-placeholder) secret appears
     fail-on-new-vulnerabilities: true      # exit 1 if a new dependency vulnerability appears
