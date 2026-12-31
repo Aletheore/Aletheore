@@ -17,7 +17,8 @@ class ResumeStore:
             self._data = data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             self._data = {}  # a missing or damaged file just means "nothing remembered"
-        self._data.setdefault("rooms", {})
+        if not isinstance(self._data.get("rooms"), dict):
+            self._data["rooms"] = {}
         self._dirty = False
 
     def _room(self, room_id: str) -> dict:

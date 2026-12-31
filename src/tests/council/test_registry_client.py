@@ -37,3 +37,14 @@ def test_call_surfaces_dict_error_detail(tmp_path):
     client = RegistryClient(_FakeHttp(_FakeResp(429, {"detail": "rate limited"})), ident, ident.public().sign_vk, clock=lambda: 100.0)
     with pytest.raises(ConnectionError, match="rate limited"):
         client.claim()
+
+
+def test_call_ignores_nonfinite_registry_time_header(tmp_path):
+    ident = Keystore(tmp_path / "k").load_or_create("host")
+    for bad in ("nan", "inf", "-inf"):
+        resp = _FakeResp(401, {"detail": "clock skew"})
+        resp.headers = {"x-registry-time": bad}
+        client = RegistryClient(_FakeHttp(resp), ident, ident.public().sign_vk, clock=lambda: 100.0)
+        with pytest.raises(ConnectionError):
+            client.claim()
+        assert client.offset == 0.0

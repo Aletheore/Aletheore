@@ -14,7 +14,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pathlib import Path
 
@@ -183,7 +183,10 @@ class Dispatcher:
     # -- questions to the room's agents (read-only) ---------------------------------------------------------------
     def _ts(self, iso: str) -> float:
         try:
-            return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+            parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
         except (ValueError, AttributeError, TypeError):
             return 0.0
 

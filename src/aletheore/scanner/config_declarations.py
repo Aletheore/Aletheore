@@ -199,7 +199,8 @@ def detect_declarations(repo_path, ignored_paths=None):
     for path in _iter_source_files(repo_path, ignored_paths):
         rel = path.relative_to(repo_path).as_posix()
         dotenv = path.name == ".env" or path.name.startswith(".env.") or path.name == "env.example"
-        fmt = "dotenv" if dotenv else _format(Path(rel))
+        # direnv's .envrc is a shell script: only its assignment lines are read, and it is never run.
+        fmt = "dotenv" if dotenv else "envrc" if path.name == ".envrc" else _format(Path(rel))
         if not fmt:
             continue
         try:
@@ -212,7 +213,7 @@ def detect_declarations(repo_path, ignored_paths=None):
         if data is None:
             skipped.append({"path": rel, "reason": "unreadable"})
             continue
-        if fmt == "dotenv":
+        if fmt in {"dotenv", "envrc"}:
             for line_no, name in _dotenv_names(data.decode("utf-8", "replace")):
                 found.append({"name": name, "source": rel, "line": line_no,
                               "format": fmt, "evidence_type": "declared-config", "confidence": "exact"})
@@ -265,7 +266,7 @@ def detect_declarations(repo_path, ignored_paths=None):
     found = _unique_sites(found)
     found.sort(key=lambda item: (item["source"], item["line"], item["name"]))
     skipped.sort(key=lambda item: (item["path"], item["reason"]))
-    return {"declaration_sites": found, "declaration_coverage": {"formats": ["dotenv", "compose", "kubernetes", "helm-values", "github-actions"],
+    return {"declaration_sites": found, "declaration_coverage": {"formats": ["dotenv", "envrc", "compose", "kubernetes", "helm-values", "github-actions"],
             "skipped_files": skipped, "unresolved_env_from": sorted(unresolved, key=lambda x: (x["source"], x["line"], x["name"])), "limitations": "Declarations in supported, non-ignored files only; no interpolation, Helm rendering, resolved values or runtime observation; envFrom links use literal names and namespaces."}}
 
 
