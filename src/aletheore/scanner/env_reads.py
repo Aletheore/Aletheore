@@ -55,8 +55,8 @@ def _rust_name(skip=""):
 # Names are matched in syntactic nodes only; defaults are never returned.
 _PATTERNS = {
     "python": [
-        ("subscript", rf'''os\.environ\[\s*['"]({_ENV})['"]\s*\]''', "environment"),
-        ("call", rf'''os\.(?:getenv|environ\.get)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment"),
+        ("subscript", rf'''os\.environ\[\s*(?P<q>['"])(?P<name>{_ENV})(?P=q)\s*\]''', "environment"),
+        ("call", rf'''os\.(?:getenv|environ\.(?:get|setdefault|pop))\(\s*(?P<q>['"])(?P<name>{_ENV})(?P=q)\s*(?:,|\))''', "environment"),
     ],
     "javascript": [
         ("member_expression", rf'''(?:process|Bun)\s*\.\s*env\s*\.\s*({_ENV})$''', "environment"),
@@ -183,8 +183,27 @@ def _env_destructured_names(node, source):
                 yield name, key
 
 
-def _read_record(name, node, source, rel, kind):
-    return {"name": name, "source": rel, "line": node.start_point.row + 1,
+def _matched_name(match):
+    groups = match.groupdict()
+    return groups["name"] if groups.get("name") is not None else match.group(1)
+
+
+def _python_membership_reads(node, source):
+    children = [child for child in node.children if child.type not in {"line_continuation", "comment"}]
+    for index, operator in enumerate(children):
+        if operator.type != "in" or index == 0 or index + 1 >= len(children):
+            continue
+        left, right = children[index - 1], children[index + 1]
+        if left.type != "string" or right.type != "attribute":
+            continue
+        literal = re.fullmatch(rf'''(?P<q>['"])(?P<name>{_ENV})(?P=q)''', left.text.decode("utf-8", "replace"))
+        environment = re.fullmatch(r"os\s*\.\s*environ", right.text.decode("utf-8", "replace"))
+        if literal and environment:
+            yield literal.group("name"), left.start_point.row + 1
+
+
+def _read_record(name, node, source, rel, kind, line=None):
+    return {"name": name, "source": rel, "line": node.start_point.row + 1 if line is None else line,
             "symbol": _symbol(node, source), "kind": kind, "evidence_type": "static",
             "parser": "tree-sitter", "confidence": "matched"}
 
@@ -221,6 +240,11 @@ def detect_env_reads(repo_path, ignored_paths=None):
             patterns = [(p, k) for typ, p, k in _PATTERNS[lang] if typ == node.type]
             if node.type in {"call", "call_expression", "method_invocation", "invocation_expression", "function_call_expression", "member_call_expression", "scoped_call_expression"}:
                 patterns.append((_FLAG, "flag"))
+            if lang == "python" and node.type == "comparison_operator":
+                if not _is_write(node):
+                    for name, line in _python_membership_reads(node, source):
+                        reads.append(_read_record(name, node, source, rel, "environment", line=line))
+                continue
             if not patterns or _is_write(node):
                 continue
             # An outer call like env::var("X").map(...) starts with the
@@ -234,7 +258,7 @@ def detect_env_reads(repo_path, ignored_paths=None):
             for pattern, kind in patterns:
                 match = pattern.match(text)
                 if match:
-                    reads.append(_read_record(match.group(1), node, source, rel, kind))
+                    reads.append(_read_record(_matched_name(match), node, source, rel, kind))
                     break
     reads.sort(key=lambda item: (item["source"], item["line"], item["name"], item["kind"]))
     skipped.sort(key=lambda item: (item["path"], item["reason"]))
