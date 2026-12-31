@@ -113,7 +113,8 @@ _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 def parse_commit_date(date_str: str) -> datetime:
     try:
-        return datetime.fromisoformat(date_str)
+        dt = datetime.fromisoformat(date_str)
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
     except ValueError:
         pass
     # The date/time portion of `--date=iso-strict` output is always exactly
