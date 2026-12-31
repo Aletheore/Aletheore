@@ -97,3 +97,14 @@ def test_reopening_restores_the_draft_and_marks_what_is_new_since_you_left(tmp_p
             assert "new" in str(app.query_one("#rooms").render())  # r2 has something unread
 
     asyncio.run(second())
+
+
+def test_resume_store_handles_non_dict_rooms_field(tmp_path):
+    path = tmp_path / "resume.json"
+    for payload in ('{"rooms": null}', '{"rooms": []}', '{"rooms": "bad"}'):
+        path.write_text(payload, encoding="utf-8")
+        store = ResumeStore(path)
+        assert store.read_seq("r1") == 0
+        assert store.draft("r1") == ""
+        store.set_read("r1", 5)
+        assert store.read_seq("r1") == 5

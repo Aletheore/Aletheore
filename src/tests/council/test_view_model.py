@@ -200,3 +200,14 @@ def test_infinite_attachment_size_defaults_to_one_kb():
                               "attachments": [{"name": "a.png", "size": float("inf")}]}, thread="p-2")]
     msg = next(i for i in build_stream(events, project(events, host="alice"), NOW) if i.kind == "message")
     assert "a.png (1 KB)" in msg.text
+
+
+def test_relative_time_and_presence_treat_naive_timestamps_as_utc():
+    from aletheore.council.view_model import presence, relative_time
+
+    naive = NOW.replace(tzinfo=None).isoformat()
+    assert relative_time(naive, NOW) == "now"
+    e = ev(1, EventType.QUESTION, "alice", {"text": "hi"})
+    e = type(e)(**{**e.__dict__, "created_at": naive})
+    got = presence([e], NOW)
+    assert len(got) == 1 and got[0].state == "active"
