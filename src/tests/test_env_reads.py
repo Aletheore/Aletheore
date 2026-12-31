@@ -372,6 +372,10 @@ def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_pa
         ' let l = option_env!(r#"RAW_HASHED"#);\n'
         ' let m = env!(r##"RAW_DOUBLE"##);\n'
         ' let n = dotenvy::var(r#"RAW_DOTENVY"#);\n'
+        ' let o = ::std::env!("ABS_STD");\n'
+        ' let p = ::core::option_env!("ABS_CORE");\n'
+        ' let q = ::dotenvy::var("ABS_DOTENVY");\n'
+        ' let r = ::std::env::var("ABS_RUNTIME");\n'
         '}\n'
     )
     result = detect_env_reads(tmp_path)
@@ -382,7 +386,9 @@ def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_pa
         (8, "RUNTIME", "environment", "run"), (9, "TRAILING_COMMA", "environment", "run"),
         (12, "SPACED", "environment", "run"), (13, "SPACED_OPTION", "environment", "run"),
         (14, "RAW", "environment", "run"), (15, "RAW_HASHED", "environment", "run"),
-        (16, "RAW_DOUBLE", "environment", "run"), (17, "RAW_DOTENVY", "environment", "run")]
+        (16, "RAW_DOUBLE", "environment", "run"), (17, "RAW_DOTENVY", "environment", "run"),
+        (18, "ABS_STD", "environment", "run"), (19, "ABS_CORE", "environment", "run"),
+        (20, "ABS_DOTENVY", "environment", "run"), (21, "ABS_RUNTIME", "environment", "run")]
     assert "secret-default" not in str(result)
     assert not result["read_coverage"]["skipped_files"]
 
@@ -403,6 +409,11 @@ def test_rust_cargo_variables_lookalikes_and_dynamic_names_are_not_reported(tmp_
         ' let k = option_env!(r#"PREFIX",suffix"#);\n'
         ' let l = env!(r"NOT HASHED");\n'
         ' let m = dotenvy::var(r#"PREFIX",suffix"#);\n'
+        ' let n = ::std::env!("CARGO_PKG_NAME");\n'
+        ' let o = ::other::env!("NOT_STD");\n'
+        ' let p = ::env!("NOT_STD");\n'
+        ' let q = ::my_dotenvy::var("NOT_DOTENVY");\n'
+        ' let r = ::env::var("NOT_STD");\n'
         '}\n'
     )
     result = detect_env_reads(tmp_path)

@@ -69,10 +69,11 @@ _PATTERNS = {
         ("call_expression", rf'''os\.(?:Getenv|LookupEnv)\(\s*"({_ENV})"\s*\)''', "environment"),
         ("call_expression", rf'''viper\.Get(?:String|Bool|Int|Int64|Float64|Duration|StringSlice|StringMap|StringMapString)?\(\s*"({_KEY})"\s*\)''', "setting"),
     ],
-    "rust": [("call_expression", rf'''(?:std::)?env::(?:var|var_os)\(\s*"({_ENV})"\s*\)''', "environment"),
-             ("call_expression", rf'''dotenvy::var\(\s*{_rust_name()}\s*,?\s*\)''', "environment"),
+    # A leading :: (an absolute path, ::std::env!) names the same item.
+    "rust": [("call_expression", rf'''(?:(?:::)?std::)?env::(?:var|var_os)\(\s*"({_ENV})"\s*\)''', "environment"),
+             ("call_expression", rf'''(?:::)?dotenvy::var\(\s*{_rust_name()}\s*,?\s*\)''', "environment"),
              # env!/option_env! are read at compile time. Cargo sets CARGO_* itself, so those are not configuration.
-             ("macro_invocation", rf'''(?:(?:std|core)::)?(?:env|option_env)\s*!\s*[(\[{{]\s*{_rust_name("(?!CARGO_)")}\s*[,)\]}}]''',
+             ("macro_invocation", rf'''(?:(?:::)?(?:std|core)::)?(?:env|option_env)\s*!\s*[(\[{{]\s*{_rust_name("(?!CARGO_)")}\s*[,)\]}}]''',
               "environment")],
     "ruby": [("element_reference", rf'''ENV\[\s*['"]({_ENV})['"]\s*\]''', "environment"),
              ("call", rf'''ENV\.(?:fetch|key\?|include\?)\(\s*['"]({_ENV})['"]\s*(?:,|\))''', "environment")],
