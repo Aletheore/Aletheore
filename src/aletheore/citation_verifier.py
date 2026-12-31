@@ -129,8 +129,16 @@ def _known_file_paths(evidence: dict) -> set[str]:
     repository = evidence.get("repository")
     if not isinstance(repository, dict):
         return set()
-    paths = {m.get("path") for m in repository.get("modules", []) if m.get("path")}
-    paths |= {f.get("path") for f in repository.get("unparseable_files", []) if f.get("path")}
+    modules = repository.get("modules")
+    unparseable = repository.get("unparseable_files")
+    paths = {
+        m.get("path") for m in (modules if isinstance(modules, list) else ())
+        if isinstance(m, dict) and isinstance(m.get("path"), str) and m["path"]
+    }
+    paths |= {
+        f.get("path") for f in (unparseable if isinstance(unparseable, list) else ())
+        if isinstance(f, dict) and isinstance(f.get("path"), str) and f["path"]
+    }
     return paths
 
 
