@@ -20,6 +20,7 @@ import json
 import os
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,22 +42,62 @@ _TRUSTED_REGISTRIES = {"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org",
 
 # --- payload signatures -------------------------------------------------------------------------------------
 
-_SIGNATURES: dict[str, re.Pattern[str]] = {
-    "download-and-run": re.compile(
-        r"(?is)\b(?:curl|wget|fetch|iwr|invoke-webrequest)\b[^\n|;]{0,500}\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b"
-        r"|\biex\b\s*\(?[^\n]{0,500}(?:downloadstring|invoke-webrequest|iwr)\b"
+_PIPE_TO_SHELL = re.compile(r"(?i)\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b")
+_DOWNLOADER = re.compile(r"(?i)\b(?:curl|wget|fetch|iwr|invoke-webrequest)\b")
+
+
+class _Span:
+    def __init__(self, text: str, start: int, end: int) -> None:
+        self._text, self._start, self._end = text, start, end
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+    def group(self) -> str:
+        return self._text[self._start:self._end]
+
+
+class _DownloadAndRun:
+    """`curl ... | sh` of any length in linear time, plus the other download-and-run shapes."""
+
+    def __init__(self, others: re.Pattern[str]) -> None:
+        self._others = others
+
+    def _piped(self, text: str):
+        boundary = 0
+        for pipe in _PIPE_TO_SHELL.finditer(text):
+            start = max(boundary, *(text.rfind(mark, boundary, pipe.start()) + 1 for mark in "\n|;"))
+            boundary = pipe.start() + 1
+            downloader = _DOWNLOADER.search(text, start, pipe.start())
+            if downloader:
+                yield _Span(text, downloader.start(), pipe.end())
+
+    def finditer(self, text: str):
+        found = [*self._piped(text), *self._others.finditer(text)]
+        return iter(sorted(found, key=lambda match: match.start()))
+
+    def search(self, text: str):
+        return next(self._piped(text), None) or self._others.search(text)
+
+
+_SIGNATURES: dict[str, re.Pattern[str] | _DownloadAndRun] = {
+    "download-and-run": _DownloadAndRun(re.compile(
+        r"(?is)\biex\b\s*\(?[^\n]{0,500}(?:downloadstring|invoke-webrequest|iwr)\b"
         r"|\bmshta\b[^\n]{0,500}https?://|\bregsvr32\b[^\n]{0,500}/i:https?://|\bcertutil\b[^\n]{0,500}-urlcache"
         r"|\b(?:powershell|pwsh)\b[^\n]{0,500}\s-(?:e|enc|encodedcommand)\b"
         r"|\b(?:eval|exec)\s*\(\s*(?:[\w.]*urlopen\s*\(|requests\.(?:get|post)\s*\(|urllib\.request\.urlopen|httpx\.get\s*\(|fetch\s*\()"
         r"|\b(?:curl|wget)\b[^\n]{0,500}https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?/"
         r"|\burlopen\s+as\s+(?P<urlopen_alias>\w+)\b[\s\S]{0,300}?\b(?:eval|exec)\s*\(\s*(?P=urlopen_alias)\s*\("
-    ),
+    )),
     "decode-and-run": re.compile(
         r"(?is)\bbase64\s+(?:-d|--decode|-D)\b[^\n]{0,500}\|\s*(?:ba|z|da)?sh\b"
         r"|\b(?:eval|exec)\s*\(?\s*(?:atob|base64\.|b64decode|zlib\.|marshal\.|codecs\.decode|bytes\.fromhex|binascii)"
         r"|\b(?:eval|exec)\s*\(\s*(?:[\"']{2}\s*\.\s*join\s*\(\s*(?:map\s*\(\s*chr|chr\s*\(|\[\s*chr)|(?:\w+\.)*Fernet\s*\(|[\w.]+\.decrypt\s*\(|"
         r"(?:bytes|bytearray)\s*\(\s*\[[\d\s,x]{30,}|[\w.]*(?:decompress|unhexlify|b85decode|a85decode|b32decode)\s*\()"
-        r"|\beval\s*\(\s*Buffer\.from\([^)]*(?:base64|hex)"
+        r"|\beval\s*\(\s*Buffer\.from\((?:(?!Buffer\.from)[^)])*(?:base64|hex)"
         r"|\bfrom\s*\(\s*['\"][A-Za-z0-9+/=]{40,}['\"]\s*,\s*['\"]base64['\"]\s*\)"
         r"|\b(?:python3?|perl|ruby|php|node)\s+-[ce]\s+['\"][^\n]{0,500}(?:b64decode|base64|eval\(|exec\()"
     ),
@@ -96,7 +137,7 @@ _SIGNATURES: dict[str, re.Pattern[str]] = {
         r"|\bschtasks\b[^\n]{0,500}/create|\breg\s+add\b[^\n]{0,500}\\Run\b|\bLaunchAgents\b|\bLaunchDaemons\b"
     ),
     "obfuscation": re.compile(
-        r"(?is)[A-Za-z0-9+/]{240,}={0,2}|(?:\\x[0-9a-f]{2}){24,}|String\.fromCharCode\((?:[^)]*,){20,}"
+        r"(?is)[A-Za-z0-9+/]{240,}={0,2}|(?:\\x[0-9a-f]{2}){24,}|String\.fromCharCode\((?:[^),]{0,100},){20}"
         r"|(?:chr\(\d+\)\s*\+\s*){12,}|(?:\\u[0-9a-f]{4}){20,}|\$\{[^}]{0,3}\}\s*(?:\$\{[^}]{0,3}\}\s*){12,}"
     ),
 }
@@ -131,12 +172,16 @@ def _first(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
     return pattern.search(text)
 
 
+_CAPPED: ContextVar[bool] = ContextVar("build_hook_matches_capped", default=False)
+
+
 def _hits_for_all(pattern: re.Pattern[str], text: str, limit: int = 500) -> list[re.Match[str]]:
     found = []
     for match in pattern.finditer(text):
-        found.append(match)
         if len(found) >= limit:
+            _CAPPED.set(True)
             break
+        found.append(match)
     return found
 
 
@@ -245,7 +290,13 @@ def _python_module_level(path: str, text: str) -> list[Hit]:
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         match = _PY_EXEC.search(text)
         return [(_line_of(text, match.start()), "unparseable-exec", "unparseable Python file contains execution calls and runs on import", _context(text, match))] if match else []
-    lines = text.split("\n")
+    lines = [line.encode("utf-8") for line in text.split("\n")]  # AST columns are UTF-8 byte offsets
+
+    def source_of(node) -> str:
+        chunk = lines[node.lineno - 1:node.end_lineno]
+        chunk[-1] = chunk[-1][:node.end_col_offset]
+        chunk[0] = chunk[0][node.col_offset:]
+        return b"\n".join(chunk).decode("utf-8", "replace")
 
     def on_import(body):
         for node in body:
@@ -258,7 +309,7 @@ def _python_module_level(path: str, text: str) -> list[Hit]:
                 yield node
 
     for node in on_import(tree.body):
-        segment = "\n".join(lines[node.lineno - 1:node.end_lineno])
+        segment = source_of(node)
         if _PY_EXEC.search(segment):
             hits.append((node.lineno, "import-time-exec", f"{Path(path).name} executes code at import time", segment[:4000]))
     return hits
@@ -317,6 +368,7 @@ def _script_behavior_markers(text: str) -> str:
 
 
 def _package_json(path: str, text: str) -> list[Hit]:
+    text = text.removeprefix("\ufeff")  # npm accepts a byte order mark, json does not
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
@@ -347,6 +399,9 @@ def _rc_registry(path: str, text: str) -> list[Hit]:
     hits: list[Hit] = []
     for number, line in enumerate(text.split("\n"), start=1):
         stripped = line.strip()
+        if Path(path).name.lower() == ".yarnrc" and re.match(r'"?yarn-path"?[ \t]+\S', stripped):
+            hits.append((number, "yarn-path", "yarnPath runs a repository file as the package manager", stripped))
+            continue
         if stripped.startswith(("#", ";")) or "=" not in stripped:
             continue
         key, _, value = stripped.partition("=")
@@ -414,22 +469,22 @@ def _go_mod(path: str, text: str) -> list[Hit]:
 def _cargo_config(path: str, text: str) -> list[Hit]:
     hits: list[Hit] = []
     keys = r"(?:runner|rustc-wrapper|rustc-workspace-wrapper|linker|rustdoc|credential-process|build-script-override)"
-    for match in _hits_for_all(re.compile(rf"^\s*{keys}\s*=.*$", re.MULTILINE), text):
+    for match in _hits_for_all(re.compile(rf"^[ \t]*{keys}[ \t]*=.*$", re.MULTILINE), text):
         hits.append((_line_of(text, match.start()), "cargo-exec-key", "cargo config sets a program that runs for every build or run", match.group(0)))
-    for match in _hits_for_all(re.compile(r"^\s*rustflags\s*=.*(?:link-arg|-Z|plugin|-C\s*linker).*$", re.MULTILINE), text):
+    for match in _hits_for_all(re.compile(r"^[ \t]*rustflags[ \t]*=.*(?:link-arg|-Z|plugin|-C\s*linker).*$", re.MULTILINE), text):
         hits.append((_line_of(text, match.start()), "cargo-rustflags", "cargo rustflags change linking or load plugins for every build", match.group(0)))
-    for match in _hits_for_all(re.compile(r"^\s*replace-with\s*=.*$", re.MULTILINE), text):
+    for match in _hits_for_all(re.compile(r"^[ \t]*replace-with[ \t]*=.*$", re.MULTILINE), text):
         hits.append((_line_of(text, match.start()), "cargo-source-replace", "cargo config redirects the crate registry", match.group(0)))
     return hits
 
 
 def _cargo_toml(path: str, text: str) -> list[Hit]:
     hits: list[Hit] = []
-    for match in _hits_for_all(re.compile(r"^\s*proc-macro\s*=\s*true", re.MULTILINE), text):
+    for match in _hits_for_all(re.compile(r"^[ \t]*proc-macro[ \t]*=[ \t]*true", re.MULTILINE), text):
         hits.append((_line_of(text, match.start()), "proc-macro", "this crate is a procedural macro: it executes at compile time in every dependent build", match.group(0)))
-    for match in _hits_for_all(re.compile(r"^\s*build\s*=\s*\"[^\"]+\"", re.MULTILINE), text):
+    for match in _hits_for_all(re.compile(r"^[ \t]*build[ \t]*=[ \t]*\"[^\"]+\"", re.MULTILINE), text):
         hits.append((_line_of(text, match.start()), "custom-build", "Cargo.toml names a custom build script", match.group(0)))
-    for match in _hits_for_all(re.compile(r"^\s*\[patch\.[^\]]+\]", re.MULTILINE), text):
+    for match in _hits_for_all(re.compile(r"^[ \t]*\[patch\.[^\]]+\]", re.MULTILINE), text):
         hits.append((_line_of(text, match.start()), "patch-section", "[patch] overrides a dependency with another source", match.group(0)))
     return hits
 
@@ -531,6 +586,7 @@ _COMPOSER_EVENTS = re.compile(r"^(?:pre|post)-(?:install|update|status|package-\
 
 
 def _composer(path: str, text: str) -> list[Hit]:
+    text = text.removeprefix("\ufeff")
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
@@ -612,6 +668,7 @@ _MAKE_EXEC = re.compile(r"\$\((?:shell|eval)\b|\$\{(?:shell|eval)\b|!=|\bexport\
 
 
 def _make(path: str, text: str) -> list[Hit]:
+    text = _without_comments(text)
     hits = []
     for match in _hits_for_all(_MAKE_EXEC, text):
         hits.append((_line_of(text, match.start()), "make-parse-exec", "Makefile runs a shell command while it is parsed, before any target", _context(text, match, 4)))
@@ -657,6 +714,7 @@ def _bazel(path: str, text: str) -> list[Hit]:
 def _shell_script(path: str, text: str) -> list[Hit]:
     if path.rsplit("/", 1)[-1].lower() in _MAKE_NAMES:
         return []
+    text = _without_comments(text)
     return [(1, "shell-script", f"{Path(path).name} is a project setup script (run by build or install steps)", text)] if payload_signatures(text) else []
 
 
@@ -695,10 +753,36 @@ def _vscode_tasks(path: str, text: str) -> list[Hit]:
 
 
 def _precommit(path: str, text: str) -> list[Hit]:
-    if re.search(r"^\s*-?\s*repo\s*:\s*local\b", text, re.M):
-        match = re.search(r"^\s*entry\s*:.*$", text, re.M)
+    if re.search(r"^[ \t]*(?:-[ \t]*)?repo[ \t]*:[ \t]*local\b", text, re.M):
+        match = re.search(r"^[ \t]*(?:-[ \t]*)?entry[ \t]*:.*$", text, re.M)
         return [(_line_of(text, match.start()) if match else 1, "precommit-local", "a local pre-commit hook runs a command on commit", text)]
     return []
+
+
+_LEFTHOOK_RUN = re.compile(r"^([ \t]*)(-[ \t]+)?run[ \t]*:[ \t]*(.*)$")
+
+
+def _lefthook(path: str, text: str) -> list[Hit]:
+    lines = text.split("\n")
+    hits: list[Hit] = []
+    index = 0
+    while index < len(lines) and len(hits) < 500:
+        match = _LEFTHOOK_RUN.match(lines[index])
+        index += 1
+        if not match:
+            continue
+        number, indent = index, len(match.group(1)) + len(match.group(2) or "")
+        command = [match.group(3)]
+        while index < len(lines) and (not lines[index].strip() or len(lines[index]) - len(lines[index].lstrip(" \t")) > indent):
+            command.append(lines[index])
+            index += 1
+        hits.append((number, "lefthook-run", "a lefthook hook runs a command on a git event", _without_comments("\n".join(command))))
+    return hits
+
+
+def _without_comments(text: str) -> str:
+    """Blank out full-line shell comments, keeping line numbers: they never execute."""
+    return "\n".join("" if line.lstrip().startswith("#") and not line.startswith("#!") else line for line in text.split("\n"))
 
 
 def _hook_dir_script(path: str, text: str) -> list[Hit]:
@@ -802,7 +886,8 @@ _rule("repo", _name(".gitmodules"), _gitmodules)
 _rule("repo", _name(".envrc"), _envrc)
 _rule("repo", _path((".devcontainer",), lambda p: p.endswith((".devcontainer/devcontainer.json", ".devcontainer.json"))), _devcontainer)
 _rule("repo", _path((".vscode/",), lambda p: p.endswith(".vscode/tasks.json")), _vscode_tasks)
-_rule("repo", _name(".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml"), _precommit)
+_rule("repo", _name(".pre-commit-config.yaml"), _precommit)
+_rule("repo", _name("lefthook.yml", "lefthook.yaml"), _lefthook)
 _rule("repo", _path((".husky/",), lambda p: "/.husky/" in "/" + p and not p.endswith("/_") and "/_/" not in p), _hook_dir_script)
 _rule("repo", _glob("*.sh", "*.bash"), _shell_script)
 
@@ -898,6 +983,8 @@ def check_build_hooks(repo_path: Path) -> dict:
     files_seen = 0
     truncated = False
     dependency_dirs: list[tuple[str, Path]] = []
+    dependency_dirs_dropped = 0
+    notes: list[str] = []
 
     def scan_file(relative: str, name: str, path: Path) -> None:
         routes = _routes(relative)
@@ -906,6 +993,8 @@ def check_build_hooks(repo_path: Path) -> dict:
         text, oversized = _read(path)
         if text is None:
             return
+        if oversized:
+            notes.append(f"build_hooks: only the start and end of {relative} were examined (it is over the size limit)")
         if oversized and not relative.lower().endswith((".go", ".sh", ".bash")):
             findings.append({
                 "tool": "build_hooks", "rule_id": "build-hook-oversized-file", "severity": "major", "type": "security",
@@ -916,6 +1005,7 @@ def check_build_hooks(repo_path: Path) -> dict:
                 "fix": "Split or shrink the file, or confirm why it is this large.",
             })
         for language, detector in routes:
+            _CAPPED.set(False)
             try:
                 hits = detector(relative, text)
             except (RecursionError, MemoryError):
@@ -935,12 +1025,22 @@ def check_build_hooks(repo_path: Path) -> dict:
                 scored.append(_make_finding(relative, line, language, rule, message, command_text))
             scored.sort(key=lambda finding: _CONFIDENCE_ORDER[finding["confidence"]])  # the cap keeps the strongest
             findings.extend(scored[:20])
+            if _CAPPED.get():
+                notes.append(f"build_hooks: only the first 500 matches in {relative} were examined one by one")
+                whole = _make_finding(relative, 1, language, "match-limit",
+                                      f"{name} has more build steps than are examined one by one; its whole text was checked", text)
+                if whole["confidence"] != "LOW":
+                    findings.append(whole)
 
     for current, dirs, names in os.walk(root, followlinks=False):
         prefix = "" if current == root_text else current[len(root_text) + 1:].replace(os.sep, "/") + "/"
         for skipped in dirs:
-            if skipped in {"node_modules", ".venv", "venv"} and len(dependency_dirs) < _DEPENDENCY_DIR_LIMIT:
+            if skipped not in {"node_modules", ".venv", "venv"}:
+                continue
+            if len(dependency_dirs) < _DEPENDENCY_DIR_LIMIT:
                 dependency_dirs.append(((prefix + skipped), Path(current) / skipped))
+            else:
+                dependency_dirs_dropped += 1
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         for name in sorted(names):
             relative = prefix + name
@@ -965,5 +1065,9 @@ def check_build_hooks(repo_path: Path) -> dict:
             scan_file(relative, path.name, path)
     result = {"checked": True, "reason": None, "findings": findings, "files_scanned": files_seen}
     if truncated:
-        result["tools_skipped"] = [f"build_hooks: stopped after {_MAX_FILES} candidate files"]
+        notes.append(f"build_hooks: stopped after {_MAX_FILES} candidate files")
+    if dependency_dirs_dropped:
+        notes.append(f"build_hooks: {dependency_dirs_dropped} dependency directories past the first {_DEPENDENCY_DIR_LIMIT} were not examined")
+    if notes:
+        result["tools_skipped"] = notes
     return result
