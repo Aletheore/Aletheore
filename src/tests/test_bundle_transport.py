@@ -36,3 +36,22 @@ def test_create_bundle_checks_size_before_read_bytes(tmp_path):
         with pytest.raises(bt.TransportError, match="over the 0 byte limit"):
             bt.create_bundle(tmp_path, "council/room1/worker1", "a" * 40, out)
     assert not out.exists()
+
+
+def test_import_bundle_rejects_malformed_list_heads_line(tmp_path):
+    import hashlib
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    bundle = tmp_path / "b.bundle"
+    bundle.write_bytes(b"data")
+    sha = hashlib.sha256(b"data").hexdigest()
+
+    def fake_git(cwd, *args, check=True):
+        if args[:2] == ("bundle", "list-heads"):
+            return SimpleNamespace(returncode=0, stdout="malformed-line-no-space\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with patch.object(bt, "_git", side_effect=fake_git):
+        with pytest.raises(bt.TransportError, match="expected branch"):
+            bt.import_bundle(tmp_path, "bob", "council/room1/worker1", bundle, sha)

@@ -135,7 +135,7 @@ def import_bundle(repo: Path, participant: str, branch: str, bundle_path: Path, 
     if _git(repo, "bundle", "verify", str(bundle_path), check=False).returncode != 0:
         raise TransportError("git cannot verify this bundle against this repository (missing starting commit or corrupt bundle)")
     heads = [ln.split(" ", 1) for ln in _git(repo, "bundle", "list-heads", str(bundle_path)).stdout.splitlines() if ln.strip()]
-    if len(heads) != 1 or heads[0][1].strip() != f"refs/heads/{branch}":
+    if len(heads) != 1 or len(heads[0]) != 2 or heads[0][1].strip() != f"refs/heads/{branch}":
         raise TransportError("bundle must contain exactly the expected branch and nothing else")
     ref = f"refs/council/peers/{participant}/{branch}"
     try:
