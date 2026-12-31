@@ -484,3 +484,18 @@ def test_the_error_text_of_a_node_summary_is_not_another_test():
         "  Error: boom\n\n  ✖ new text (1ms)\n      at x\n\n✖ next run (1ms)\nℹ fail 1\n"
     )
     assert baseline.failing_tests(output) == ["real", "next run"]
+
+
+def test_own_package_returns_false_on_oserror(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    entry = tmp_path / "node_modules" / "pkg"
+    orig_is_symlink = Path.is_symlink
+
+    def fake_is_symlink(self):
+        if self == entry:
+            raise OSError("loop")
+        return orig_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+    assert baseline._own_package(entry, tmp_path) is False

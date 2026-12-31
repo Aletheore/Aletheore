@@ -511,9 +511,12 @@ def _needs(package: Path) -> set[str]:
 
 def _own_package(entry: Path, top: Path) -> bool:
     """A link from node_modules to a package of this repository."""
-    if not entry.is_symlink():
+    try:
+        if not entry.is_symlink():
+            return False
+        real = entry.resolve()
+    except OSError:
         return False
-    real = entry.resolve()
     return real.is_relative_to(top) and "node_modules" not in real.relative_to(top).parts
 
 
