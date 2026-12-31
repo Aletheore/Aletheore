@@ -500,6 +500,12 @@ def _destinations(broker, role, method, args, receiver, source, constants: dict[
     return [_literal_topic(args[0], source, constants)]
 
 
+def _raw_string_end(text: str, start: int) -> int:
+    """Where the triple-quoted string opening at `start` ends. It has no escapes and may hold quotes and comment marks."""
+    end = text.find('"""', start + 3)
+    return len(text) if end < 0 else end + 3
+
+
 def _split_top_level(text: str) -> list[str]:
     """`text` cut at the commas outside strings and brackets: `a = "x", b = {"y", "z"}` is two parts."""
     parts, depth, start, quote, index = [], 0, 0, False, 0
@@ -508,6 +514,9 @@ def _split_top_level(text: str) -> list[str]:
         if quote:
             index += 2 if char == "\\" else 1
             quote = quote and not (char == '"')
+            continue
+        if text.startswith('"""', index):
+            index = _raw_string_end(text, index)
             continue
         if char == '"':
             quote = True
@@ -532,6 +541,10 @@ def _strip_comments(text: str) -> str:
             out.append(text[index:index + 2] if char == "\\" else char)
             index += 2 if char == "\\" else 1
             quote = char != '"'
+        elif text.startswith('"""', index):
+            end = _raw_string_end(text, index)
+            out.append(text[index:end])
+            index = end
         elif pair == "/*":
             end = text.find("*/", index + 2)
             index = len(text) if end < 0 else end + 2

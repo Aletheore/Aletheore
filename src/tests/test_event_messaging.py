@@ -4,7 +4,7 @@ from aletheore.event_messaging import extract_event_messaging
 
 
 def scan(tmp_path, name, code):
-    (tmp_path / name).write_text(code)
+    (tmp_path / name).write_text(code, encoding="utf-8")
     r = extract_event_messaging(tmp_path)
     return ([(x["destination"], x["operation"]) for x in r["producers"]],
             [(x["destination"], x["operation"]) for x in r["consumers"]])
@@ -1483,3 +1483,15 @@ def test_kotlin_templates_with_non_ascii_names_are_not_destinations(tmp_path):
 }
 ''')
     assert cons == []
+
+
+def test_comment_like_text_inside_a_kotlin_raw_string_is_kept(tmp_path):
+    _, cons = scan(tmp_path, "Listeners.kt", '''class Listeners {
+  @JmsListener(destination = """orders"/*archive*/""" /* a real comment */)
+  fun onMessage(body: String) {}
+
+  @RabbitListener(queues = ["""a"//b""", "c"])
+  fun onOther(body: String) {}
+}
+''')
+    assert sorted(cons) == [('a"//b', "RabbitListener"), ("c", "RabbitListener"), ('orders"/*archive*/', "JmsListener")]
