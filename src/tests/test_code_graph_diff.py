@@ -125,3 +125,9 @@ def test_diff_endpoints_detects_removed_endpoint():
     changed, deleted = diff_endpoints(previous, [])
 
     assert deleted == [("GET", "/users")]
+
+
+def test_module_content_hash_handles_none_imports():
+    a = _module("a.py", imports=None)
+    b = _module("a.py", imports=[])
+    assert module_content_hash(a) == module_content_hash(b)

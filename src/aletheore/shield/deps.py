@@ -28,7 +28,8 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aletheore.manifests import EXTRA_SKIPPED_DIRS, MANIFEST_FILENAMES, MANIFEST_SUFFIXES
+from aletheore.manifests import EXTRA_SKIPPED_DIRS, is_manifest_name, nuget_props_dir
+from aletheore.safe_io import decode_requirements
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.shield import changes as _changes
 from aletheore.shield import imports
@@ -41,7 +42,6 @@ _ECOSYSTEM_LABEL = {
     "NuGet": ".NET", "SwiftURL": "Swift",
 }
 _PUBLIC_NPM_HOSTS = ("registry.npmjs.org", "registry.yarnpkg.com")
-_MAX_SOURCE_BYTES = 2_000_000
 # Registry configs often hold credentials, so they are usually git-ignored: they are read from disk wherever they sit
 # in a folder of the working tree, whether git lists them or not, so a private registry is never missed.
 _REGISTRY_CONFIG_NAMES = (".npmrc", ".yarnrc.yml", ".yarnrc.yaml", "pip.conf", "pip.ini")
@@ -57,7 +57,7 @@ MIN_STAGE_S = 0.05  # with less time than this left, a stage is not started
 PINS_CACHE_NAME = "pins-cache.json"  # in <git dir>/aletheore-shield/
 PINS_CACHE_MAX_UNITS = 4000
 PINS_CACHE_MAX_BYTES = 16 * 1024 * 1024
-_PINS_CACHE_VERSION = 1
+_PINS_CACHE_VERSION = 2  # 2: requirements files are decoded by their byte order mark, so pins cached by 1 may be wrong
 STALE_TEMPORARY_S = 3600.0
 _SYMLINK_MODE = b"120000"
 _STATE_DIRNAME = "aletheore-shield"
@@ -107,15 +107,17 @@ def _name(rel: str) -> str:
 
 
 def _is_manifest(rel: str) -> bool:
-    name = _name(rel)
-    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES)
+    return is_manifest_name(_name(rel))
 
 
 def _read(repo: Path, rel: str) -> str | None:
     try:
         path = repo / rel
-        if not path.is_file() or path.stat().st_size > _MAX_SOURCE_BYTES:
+        if not path.is_file():
             return None
+        # The only .txt files Shield reads are pip requirements files, which may be UTF-16 (PowerShell's pip freeze).
+        if rel.endswith(".txt"):
+            return decode_requirements(path.read_bytes())
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
@@ -293,6 +295,11 @@ def _base_units(repo: Path, base_commit: str, patterns: list[str], budget: Budge
         if _counted_manifest(rel, patterns):
             folder, name = _unit_of(rel)
             units.setdefault(folder, {})[name] = fields[2].decode("ascii", "replace")
+    # Include inherited props before hashing the unit so its cache key covers both inputs.
+    for folder, files in units.items():
+        parent = nuget_props_dir(folder, units)
+        if parent is not None and parent != folder:
+            files["Directory.Packages.props"] = units[parent]["Directory.Packages.props"]
     return units
 
 
@@ -360,6 +367,11 @@ def _working_unit_pins(
                     if os.path.islink(repo / rel):
                         continue  # as on the base side: a linked manifest belongs to its target's folder
                     shutil.copyfile(repo / rel, unit / name)
+                parent = nuget_props_dir(folder, names_by_folder)
+                if parent is not None and parent != folder:
+                    props = repo / parent / "Directory.Packages.props"
+                    if not props.is_symlink():
+                        shutil.copyfile(props, unit / props.name)
                 found[folder] = pins_in_directory(unit)
             except Exception as error:  # noqa: BLE001
                 debug_note("could not parse the manifests of a folder", error)
@@ -450,7 +462,7 @@ def _gather(repo: Path, working: list[str]) -> _Facts:
             if re.search(r"(?mi)^\s*(extra-)?index[-_]url\s*[=:]", _read(repo, rel) or ""):
                 pip_hits.append(rel)
         elif name.startswith("requirements") and name.endswith(".txt"):
-            if re.search(r"(?m)^\s*(--index-url|--extra-index-url|-i)(\s|=)", _read(repo, rel) or ""):
+            if re.search(r"(?m)^[^\S\r\n]*(--index-url|--extra-index-url|-i)(\s|=)", _read(repo, rel) or ""):
                 pip_hits.append(rel)
         elif name == ".npmrc":
             if _npmrc_private(_read(repo, rel) or ""):

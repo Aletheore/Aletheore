@@ -12,19 +12,23 @@ def _shape(path: str) -> str:
     return re.sub(r'/+', '/', path).rstrip('/') or '/'
 
 
+_CONTRACT_FRAMEWORKS = frozenset({'openapi', 'graphql_schema', 'protobuf', 'pact'})
+_ANY_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE')
+
+
 def compare_contract_routes(endpoints: list[dict], *, truncated: bool = False) -> dict:
     """Report exact method/path gaps as candidates, accounting for incomplete extraction."""
     contracts = [e for e in endpoints if e.get('framework') == 'openapi' and not e.get('unresolved') and e.get('method') != 'UNKNOWN']
-    code = [e for e in endpoints if e.get('framework') != 'openapi' and not e.get('unresolved')]
+    code = [e for e in endpoints if e.get('framework') not in _CONTRACT_FRAMEWORKS and not e.get('unresolved')]
     contract_entries = [e for e in endpoints if e.get('framework') == 'openapi']
     files = sorted({e.get('file', '') for e in contract_entries if e.get('file')})
-    code_keys = {(str(e.get('method', '')).upper(), _shape(str(e.get('path', '')))) for e in code}
-    code_keys.update((method, shape) for actual, shape in list(code_keys) if actual == 'ANY' for method in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE'))
-    contract_keys = {(str(e.get('method', '')).upper(), _shape(str(e.get('path', '')))) for e in contracts}
+    code_keys = {(str(e.get('method') or '').upper(), _shape(str(e.get('path') or ''))) for e in code}
+    code_keys.update((method, shape) for actual, shape in list(code_keys) if actual == 'ANY' for method in _ANY_METHODS)
+    contract_keys = {(str(e.get('method') or '').upper(), _shape(str(e.get('path') or ''))) for e in contracts}
     unresolved = [e for e in endpoints if e.get('framework') == 'openapi' and e.get('unresolved')]
     contract_only = []
     for e in contracts:
-        key = (str(e.get('method', '')).upper(), _shape(str(e.get('path', ''))))
+        key = (str(e.get('method') or '').upper(), _shape(str(e.get('path') or '')))
         if key not in code_keys:
             contract_only.append({'method': key[0], 'path': e.get('path'), 'contract_file': e.get('file'),
                                   'operation_id': e.get('operationId') or e.get('handler'),
@@ -36,8 +40,9 @@ def compare_contract_routes(endpoints: list[dict], *, truncated: bool = False) -
     # service owns a code route, so do not label it as absent from a contract.
     if len(files) == 1:
         for e in code:
-            key = (str(e.get('method', '')).upper(), _shape(str(e.get('path', ''))))
-            if key not in contract_keys:
+            key = (str(e.get('method') or '').upper(), _shape(str(e.get('path') or '')))
+            matched = key in contract_keys or (key[0] == 'ANY' and any((m, key[1]) in contract_keys for m in _ANY_METHODS))
+            if not matched:
                 code_only.append({'method': key[0], 'path': e.get('path'), 'code_file': e.get('file'),
                                   'status': 'code_without_contract_candidate', 'confidence': 'inferred'})
     checked = bool(files) and not truncated and not unresolved

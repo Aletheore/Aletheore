@@ -95,3 +95,19 @@ def test_git_retries_when_another_process_holds_a_lock(tmp_path, monkeypatch):
     calls["n"] = -100  # always locked: gives up with the real error after a few tries
     with pytest.raises(worktrees.GitError, match="index.lock"):
         worktrees._git(tmp_path, "rev-parse", "--git-dir")
+
+
+def test_acquire_closes_file_handle_when_try_lock_raises(tmp_path, monkeypatch):
+    from aletheore.council import slots as slots_mod
+
+    seen = []
+
+    def boom(fh):
+        seen.append(fh)
+        raise RuntimeError("lock boom")
+
+    monkeypatch.setattr(slots_mod, "try_lock", boom)
+    slots = AgentSlots(tmp_path, limit=1)
+    with pytest.raises(RuntimeError, match="lock boom"):
+        slots.acquire(timeout_s=0.1)
+    assert len(seen) == 1 and seen[0].closed

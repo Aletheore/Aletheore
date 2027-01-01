@@ -173,8 +173,15 @@ def _glob_regex(glob: str) -> re.Pattern:
         elif c == "[" and "]" in glob[i + 2:]:
             j = glob.index("]", i + 2)
             body = glob[i + 1:j]
-            out.append("[" + ("^" if body[:1] == "!" else "") + re.escape(body.lstrip("!")).replace("\\-", "-") + "]")
-            i = j + 1
+            cls = "[" + ("^" if body[:1] == "!" else "") + re.escape(body.lstrip("!")).replace("\\-", "-") + "]"
+            try:
+                re.compile(cls)
+            except re.error:
+                out.append(re.escape(c))
+                i += 1
+            else:
+                out.append(cls)
+                i = j + 1
         else:
             out.append(re.escape(c))
             i += 1

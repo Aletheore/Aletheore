@@ -64,16 +64,25 @@ def download(home: Path, http: httpx.Client | None = None, system: str = sys.pla
         raise ValueError("there is no official cloudflared download for this system; install it yourself and run council serve again")
     client = http or httpx.Client(timeout=60, follow_redirects=True)
     try:
-        release = client.get(RELEASE_API).raise_for_status().json()
-        entry = next((a for a in release["assets"] if a["name"] == asset), None)
+        try:
+            release = client.get(RELEASE_API).raise_for_status().json()
+            if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
+                raise ValueError("invalid release payload")
+            entry = next((a for a in release["assets"] if isinstance(a, dict) and a.get("name") == asset), None)
+        except (httpx.HTTPError, KeyError, TypeError, AttributeError, ValueError, StopIteration) as exc:
+            raise ValueError(f"could not download cloudflared ({type(exc).__name__}); check your connection") from None
         if entry is None:
             raise ValueError("the latest cloudflared release has no file for this system")
         wanted = str(entry.get("digest", "")).removeprefix("sha256:").lower()
         if len(wanted) != 64:
             raise ValueError("GitHub did not publish a checksum for the cloudflared file, so it was not downloaded")
-        data = client.get(entry["browser_download_url"]).raise_for_status().content
-    except (httpx.HTTPError, KeyError, TypeError, StopIteration) as exc:
-        raise ValueError(f"could not download cloudflared ({type(exc).__name__}); check your connection") from None
+        try:
+            data = client.get(entry["browser_download_url"]).raise_for_status().content
+        except (httpx.HTTPError, KeyError, TypeError) as exc:
+            raise ValueError(f"could not download cloudflared ({type(exc).__name__}); check your connection") from None
+    finally:
+        if http is None:
+            client.close()
     if hashlib.sha256(data).hexdigest() != wanted:
         raise ValueError("the downloaded cloudflared did not match its published checksum, so it was thrown away")
     exe = _unpack(data, asset, system)
@@ -95,12 +104,15 @@ def download(home: Path, http: httpx.Client | None = None, system: str = sys.pla
 def _unpack(data: bytes, asset: str, system: str) -> bytes:
     if not asset.endswith(".tgz"):
         return data  # the Windows and Linux files are the program itself
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        for member in tar.getmembers():
-            if member.isfile() and Path(member.name).name == "cloudflared" and "/" not in member.name.strip("./"):
-                extracted = tar.extractfile(member)
-                if extracted is not None:
-                    return extracted.read()  # read only that one entry's bytes: nothing is ever extracted by path
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for member in tar.getmembers():
+                if member.isfile() and Path(member.name).name == "cloudflared" and "/" not in member.name.strip("./"):
+                    extracted = tar.extractfile(member)
+                    if extracted is not None:
+                        return extracted.read()  # read only that one entry's bytes: nothing is ever extracted by path
+    except (tarfile.TarError, EOFError, OSError):
+        raise ValueError("the cloudflared download was corrupt") from None
     raise ValueError("the cloudflared download did not contain the program")
 
 
@@ -110,7 +122,7 @@ def ensure_cloudflared(home: Path, ask: Callable[[str], bool | None], say: Calla
     found = find_cloudflared(home, which, system)
     if found:
         return found
-    say("The tunnel program (cloudflared) is not installed on this machine, and the free tunnel needs it.")
+    say("The tunnel program (cloudflared) is not installed on this machine, and the tunnel needs it.")
     answer = ask(f"Download the official cloudflared into {Path(home) / 'bin'}? It is checked against its published checksum before it is used.")
     if answer:
         try:

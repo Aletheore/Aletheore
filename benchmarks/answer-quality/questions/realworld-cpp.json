@@ -1,0 +1,1260 @@
+[
+ {
+  "id": "cpp-01",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "When fmt parses a format string, what happens at each point inside a replacement field right after an opening brace: end of string, an immediate closing brace, a second opening brace, a colon, and an argument id followed by something other than a colon or closing brace?",
+  "gold_facts": [
+   {
+    "fact": "If the string ends right after '{', the handler reports \"invalid format string\" and parsing returns end.",
+    "evidence": "include/fmt/base.h:1600-1602"
+   },
+   {
+    "fact": "A '}' right after '{' formats the next automatic argument: on_replacement_field is called with on_arg_id() and parsing resumes after the brace.",
+    "evidence": "include/fmt/base.h:1606-1608"
+   },
+   {
+    "fact": "A second '{' is treated as an escaped literal: on_text is called for a single '{' and parsing continues after it.",
+    "evidence": "include/fmt/base.h:1609"
+   },
+   {
+    "fact": "A ':' right after '{' takes an automatic argument id (on_arg_id()) and goes on to parse the format specs.",
+    "evidence": "include/fmt/base.h:1610"
+   },
+   {
+    "fact": "An id followed by a character that is neither '}' nor ':' reports \"missing '}' in format string\".",
+    "evidence": "include/fmt/base.h:1628-1630"
+   },
+   {
+    "fact": "After the specs are parsed, if the position is at end or not at '}', the error is \"unknown format specifier\".",
+    "evidence": "include/fmt/base.h:1636-1637"
+   }
+  ],
+  "answer_summary": "After '{' the parser errors on end of string, treats '{{' as a literal and '{}' or '{:' as automatic ids. An id not followed by ':' or '}' gives \"missing '}'\", and unterminated specs give \"unknown format specifier\".",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-02",
+  "kind": "behavior",
+  "difficulty": "easy",
+  "question": "How does fmt handle a stray closing brace in a format string, and how is an escaped closing brace handled?",
+  "gold_facts": [
+   {
+    "fact": "In the format-string loop, a '}' that is last in the string or not followed by another '}' reports \"unmatched '}' in format string\".",
+    "evidence": "include/fmt/base.h:1651-1653"
+   },
+   {
+    "fact": "When '}' is followed by '}', on_text is emitted for the text through the first brace and the position advances past the second brace.",
+    "evidence": "include/fmt/base.h:1654-1655"
+   },
+   {
+    "fact": "A '{' triggers on_text for the literal text before it and then parse_replacement_field decides the new position.",
+    "evidence": "include/fmt/base.h:1648-1650"
+   }
+  ],
+  "answer_summary": "A lone '}' is an error with message \"unmatched '}' in format string\"; '}}' emits one literal brace.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-03",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "In fmt's argument id parsing, what happens with a numeric id such as {01}, {0:}, a huge number, and a name?",
+  "gold_facts": [
+   {
+    "fact": "If the first character is a number character other than '0', the whole number is read with parse_nonnegative_int limited to INT_MAX.",
+    "evidence": "include/fmt/base.h:1347-1350"
+   },
+   {
+    "fact": "If the first character is '0', only that one character is consumed, so the index is 0.",
+    "evidence": "include/fmt/base.h:1351-1352"
+   },
+   {
+    "fact": "After a numeric id the next character must be '}' or ':' or \"invalid format string\" is reported; this is why {01} fails.",
+    "evidence": "include/fmt/base.h:1353-1354"
+   },
+   {
+    "fact": "A non-numeric start that is not a letter or underscore (is_name_start) reports \"invalid format string\".",
+    "evidence": "include/fmt/base.h:1359-1360;include/fmt/base.h:1339-1341"
+   },
+   {
+    "fact": "A name consists of the start character followed by letters, numbers or underscores and is delivered via handler.on_name.",
+    "evidence": "include/fmt/base.h:1363-1367"
+   }
+  ],
+  "answer_summary": "Numbers parse via parse_nonnegative_int, a leading zero consumes only one char so {01} errors, and names must start with a letter or underscore.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-04",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What integer range does fmt accept for numbers inside format specs (width, precision, arg index), and how is overflow detected without using a wider type?",
+  "gold_facts": [
+   {
+    "fact": "parse_nonnegative_int accumulates in an unsigned value and remembers the previous value.",
+    "evidence": "include/fmt/base.h:1311-1318"
+   },
+   {
+    "fact": "The threshold is a 10-based count computed as sizeof(int)*CHAR_BIT*3/10, which is 9 for 32-bit int; numbers with at most that many places are returned directly.",
+    "evidence": "include/fmt/base.h:1320-1321"
+   },
+   {
+    "fact": "For a number with exactly one place more it checks prev*10 + last place (as 64-bit) against INT_MAX, otherwise it returns error_value.",
+    "evidence": "include/fmt/base.h:1322-1326"
+   },
+   {
+    "fact": "For width and precision the error value passed is -1 and the caller reports \"number is too big\".",
+    "evidence": "include/fmt/base.h:1403-1404"
+   },
+   {
+    "fact": "For argument indices the error value passed is INT_MAX, so an overflow yields INT_MAX as the index.",
+    "evidence": "include/fmt/base.h:1350"
+   }
+  ],
+  "answer_summary": "Numbers up to 9 places are returned directly; a 10-place number is accepted only if it is at most INT_MAX, otherwise the error value comes back. Width and precision turn -1 into \"number is too big\".",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-05",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What are the ways a dynamic width or precision like {:{}} or {:{name}} can be written, and what does the parser do for each?",
+  "gold_facts": [
+   {
+    "fact": "If the spec starts with a number it is parsed as a literal via parse_nonnegative_int.",
+    "evidence": "include/fmt/base.h:1402-1405"
+   },
+   {
+    "fact": "If it starts with '{' followed by '}' or ':', the next automatic argument id is taken and checked with check_dynamic_spec.",
+    "evidence": "include/fmt/base.h:1407-1415"
+   },
+   {
+    "fact": "Otherwise the content is parsed as an arg id through parse_arg_id with a dynamic_spec_handler.",
+    "evidence": "include/fmt/base.h:1416-1418"
+   },
+   {
+    "fact": "For an explicit index, dynamic_spec_handler calls check_arg_id and check_dynamic_spec; for a name it only calls check_arg_id.",
+    "evidence": "include/fmt/base.h:1371-1385"
+   },
+   {
+    "fact": "The closing '}' must follow, otherwise \"invalid format string\" is reported.",
+    "evidence": "include/fmt/base.h:1421-1423"
+   }
+  ],
+  "answer_summary": "Width and precision can be a number, '{}' (automatic id) or '{id}' / '{name}'; anything else, or a missing closing brace, reports \"invalid format string\".",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-06",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the standard-spec parser enforce the order of fill/align, sign, '#', '0', width, precision and 'L', and what error does an out-of-order or inapplicable option give?",
+  "gold_facts": [
+   {
+    "fact": "A local enter_state functor tracks current_state and reports \"invalid format specifier\" if the new state is not greater than the current one or the option is not valid for the type.",
+    "evidence": "include/fmt/base.h:1470-1476"
+   },
+   {
+    "fact": "The sign options '+', ' ' and '-' are valid only for signed integer and floating point types (sint_set | float_set).",
+    "evidence": "include/fmt/base.h:1503-1508"
+   },
+   {
+    "fact": "'#' is only valid for arithmetic types.",
+    "evidence": "include/fmt/base.h:1511"
+   },
+   {
+    "fact": "'.' (precision) is only allowed for float, string and C string types.",
+    "evidence": "include/fmt/base.h:1534-1535"
+   },
+   {
+    "fact": "'L' is only allowed for arithmetic types.",
+    "evidence": "include/fmt/base.h:1539"
+   }
+  ],
+  "answer_summary": "The state machine only moves forward and every option is gated by the argument type, with violations reporting \"invalid format specifier\".",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-07",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What does the '0' option in a format spec do, in what cases does it have no effect, and when does it error?",
+  "gold_facts": [
+   {
+    "fact": "'0' enters state::zero, so it can come only after sign and '#' and before width.",
+    "evidence": "include/fmt/base.h:1515-1516"
+   },
+   {
+    "fact": "If the argument is not arithmetic it reports \"format specifier requires numeric argument\".",
+    "evidence": "include/fmt/base.h:1517-1518"
+   },
+   {
+    "fact": "If no alignment was specified yet it sets align::numeric and fill to '0'.",
+    "evidence": "include/fmt/base.h:1519-1522"
+   },
+   {
+    "fact": "If an alignment was given, the 0 is ignored for std::format compatibility, per the comment.",
+    "evidence": "include/fmt/base.h:1520"
+   }
+  ],
+  "answer_summary": "'0' needs a numeric argument, sets numeric alignment with '0' fill, and is ignored when an explicit alignment is present.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-08",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does fmt decide which presentation type characters are valid for which argument kinds, and what happens for 'c' on a bool or '{' as a fill character?",
+  "gold_facts": [
+   {
+    "fact": "parse_presentation_type reports \"invalid format specifier\" unless the argument type is in the allowed set, and then sets the type and returns begin + 1.",
+    "evidence": "include/fmt/base.h:1480;include/fmt/base.h:1486-1490"
+   },
+   {
+    "fact": "'d', 'x'/'X', 'o', 'b'/'B' are allowed for integral_set = sint | uint | bool | char types.",
+    "evidence": "include/fmt/base.h:1543-1548;include/fmt/base.h:1480"
+   },
+   {
+    "fact": "'e', 'f', 'g', 'a' (and uppercase) are allowed only for float_set; uppercase also calls set_upper.",
+    "evidence": "include/fmt/base.h:1549-1556"
+   },
+   {
+    "fact": "'c' on a bool type reports \"invalid format specifier\" before the generic check.",
+    "evidence": "include/fmt/base.h:1557-1559"
+   },
+   {
+    "fact": "'s' accepts bool, string and cstring types; 'p' pointer and cstring; '?' char, string and cstring.",
+    "evidence": "include/fmt/base.h:1560-1567"
+   },
+   {
+    "fact": "A fill character of '{' reports \"invalid fill character '{'\".",
+    "evidence": "include/fmt/base.h:1577-1579"
+   }
+  ],
+  "answer_summary": "Each presentation letter is checked against a type set; 'c' is refused for bool and '{' cannot be a fill character.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-09",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does check_char_specs return and when does it raise an error?",
+  "gold_facts": [
+   {
+    "fact": "It returns false unless the presentation type is none, chr or debug, which makes the caller format the character as an integer.",
+    "evidence": "include/fmt/base.h:1662-1666"
+   },
+   {
+    "fact": "For a char-like format it reports \"invalid format specifier for char\" when the alignment is numeric, a sign is set, or '#' is used.",
+    "evidence": "include/fmt/base.h:1667-1671"
+   },
+   {
+    "fact": "Otherwise it returns true so the caller writes the value as a character.",
+    "evidence": "include/fmt/base.h:1672"
+   }
+  ],
+  "answer_summary": "Chars with a numeric presentation type are written as integers; for the char presentation, numeric align, sign or alt cause the error.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-10",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does automatic versus manual argument indexing get enforced in fmt, and what are the errors if they are mixed?",
+  "gold_facts": [
+   {
+    "fact": "next_arg_id returns the current counter and post-increments it; if the counter is negative (manual mode) it reports \"cannot switch from manual to automatic argument indexing\".",
+    "evidence": "include/fmt/base.h:873-881"
+   },
+   {
+    "fact": "check_arg_id(int) reports \"cannot switch from automatic to manual argument indexing\" when the counter is positive, otherwise sets the counter to -1 for manual mode.",
+    "evidence": "include/fmt/base.h:885-892"
+   },
+   {
+    "fact": "The overload taking a name only sets the counter to -1 and performs no range check.",
+    "evidence": "include/fmt/base.h:893-895"
+   },
+   {
+    "fact": "The compile-time context additionally reports \"argument not found\" when the id is >= num_args_.",
+    "evidence": "include/fmt/base.h:1256-1265"
+   }
+  ],
+  "answer_summary": "A negative counter means manual indexing. Mixing modes errors in either direction, and the compile-time context also range-checks.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-11",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "During compile-time format string checking, how are named arguments resolved and what happens when the name is not among the arguments, and how are specs for an out-of-range id handled?",
+  "gold_facts": [
+   {
+    "fact": "on_arg_id(name) scans the named_args_ array and returns the matching id.",
+    "evidence": "include/fmt/base.h:1722-1725"
+   },
+   {
+    "fact": "If no name matches and DYNAMIC_NAMES is false, it reports \"argument not found\"; otherwise it returns -1.",
+    "evidence": "include/fmt/base.h:1726-1727"
+   },
+   {
+    "fact": "on_format_specs delegates to the stored parse function for the argument if the id is in [0, NUM_ARGS).",
+    "evidence": "include/fmt/base.h:1734-1737"
+   },
+   {
+    "fact": "For an out-of-range id the checker skips ahead, counting nested braces, until the matching '}' at depth zero.",
+    "evidence": "include/fmt/base.h:1739-1750"
+   }
+  ],
+  "answer_summary": "The checker looks up names in a static table; an unknown name is an error unless dynamic names are allowed, and unknown-id specs are skipped using brace counting.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-12",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "At run time, how does fmt's format handler resolve a named argument and an explicit index and what are the error cases?",
+  "gold_facts": [
+   {
+    "fact": "on_arg_id(name) first calls parse_ctx.check_arg_id(name), switching to manual indexing.",
+    "evidence": "include/fmt/format.h:3823-3824"
+   },
+   {
+    "fact": "It then looks the name up via ctx.arg_id and reports \"argument not found\" when the id is negative.",
+    "evidence": "include/fmt/format.h:3825-3827"
+   },
+   {
+    "fact": "on_format_specs reports \"argument not found\" when the argument at id is empty.",
+    "evidence": "include/fmt/format.h:3836-3837"
+   },
+   {
+    "fact": "Custom type arguments are formatted via format_custom with the remaining parse context before standard specs are parsed.",
+    "evidence": "include/fmt/format.h:3839"
+   }
+  ],
+  "answer_summary": "Names are looked up through the context and a missing name or empty argument slot causes an \"argument not found\" error.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-13",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "After the standard specs are parsed at run time, how are dynamic width and precision applied, and what errors can occur?",
+  "gold_facts": [
+   {
+    "fact": "handle_dynamic_spec returns immediately for arg_id_kind::none.",
+    "evidence": "include/fmt/format.h:3765"
+   },
+   {
+    "fact": "It looks the argument up by index or by name and reports \"argument not found\" if it is empty.",
+    "evidence": "include/fmt/format.h:3766-3768"
+   },
+   {
+    "fact": "dynamic_spec_getter maps a negative integer to ~0ull and a non-integer type reports \"width/precision is not integer\".",
+    "evidence": "include/fmt/format.h:3747-3758"
+   },
+   {
+    "fact": "If the result is greater than INT_MAX it reports \"width/precision is out of range\".",
+    "evidence": "include/fmt/format.h:3769-3772"
+   },
+   {
+    "fact": "The handler only calls handle_dynamic_spec for width and precision when specs.dynamic() is true.",
+    "evidence": "include/fmt/format.h:3842-3848"
+   }
+  ],
+  "answer_summary": "Dynamic width/precision are read from integer arguments; negative values wrap to a huge value and trigger \"out of range\", non-integers trigger \"not integer\".",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-14",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens when a null C string pointer is formatted with fmt, and does the presentation type matter?",
+  "gold_facts": [
+   {
+    "fact": "The const Char* write overload first checks for presentation_type::pointer and writes the address via write_ptr in that case.",
+    "evidence": "include/fmt/format.h:2332-2334"
+   },
+   {
+    "fact": "For any other type a null pointer reports \"string pointer is null\".",
+    "evidence": "include/fmt/format.h:2335"
+   },
+   {
+    "fact": "A non-null pointer is converted to basic_string_view and written like a string with the same specs.",
+    "evidence": "include/fmt/format.h:2336"
+   }
+  ],
+  "answer_summary": "With {:p} a null pointer prints as an address, otherwise formatting a null C string throws a format_error \"string pointer is null\".",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-15",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does fmt write an integer with the {:#x}, {:#o}, {:#b} and {:+} options, specifically where the prefix goes and when octal gets a 0 prefix?",
+  "gold_facts": [
+   {
+    "fact": "make_write_int_arg sets a '-' prefix with size byte 1 for negative values and takes '+' or ' ' prefixes from a table indexed by sign.",
+    "evidence": "include/fmt/format.h:2063-2075"
+   },
+   {
+    "fact": "Hex adds the prefix '0x' or '0X' via prefix_append when the alt flag is set.",
+    "evidence": "include/fmt/format.h:2138-2141"
+   },
+   {
+    "fact": "Octal adds a '0' prefix only if alt is set, precision <= number of digits and the value is not zero.",
+    "evidence": "include/fmt/format.h:2143-2150"
+   },
+   {
+    "fact": "Binary adds '0b' or '0B' for alt.",
+    "evidence": "include/fmt/format.h:2152-2155"
+   },
+   {
+    "fact": "The size and padding helper adds zero padding up to width when align is numeric, or up to precision otherwise.",
+    "evidence": "include/fmt/format.h:2098-2115"
+   }
+  ],
+  "answer_summary": "Prefix characters are packed into an unsigned with the length in the top byte; octal's 0 prefix is conditional on precision and value being non-zero.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-16",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens when an integer is formatted with the 'c' presentation type and the value is negative or too large for the character type?",
+  "gold_facts": [
+   {
+    "fact": "The int writer dispatches presentation_type::chr to write_int_chr with the sign taken from the low prefix byte.",
+    "evidence": "include/fmt/format.h:2156-2158"
+   },
+   {
+    "fact": "write_int_chr reports \"character value out of range\" if the value is negative or greater than the max of the unsigned character type.",
+    "evidence": "include/fmt/format.h:1988-1991"
+   },
+   {
+    "fact": "Otherwise it writes the value as a character with padding via write_char.",
+    "evidence": "include/fmt/format.h:1992"
+   }
+  ],
+  "answer_summary": "{:c} on an integer is allowed only for values representable in the character type, otherwise a format_error \"character value out of range\" is thrown.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-17",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does fmt format NaN and infinity, and what happens with the '0' flag or sign for those values?",
+  "gold_facts": [
+   {
+    "fact": "write for floating point calls write_nonfinite when the value is not finite.",
+    "evidence": "include/fmt/format.h:3503-3504"
+   },
+   {
+    "fact": "The text is \"nan\"/\"inf\", uppercased to \"NAN\"/\"INF\" when the upper flag is set.",
+    "evidence": "include/fmt/format.h:2397-2398"
+   },
+   {
+    "fact": "The size is 3 plus one for a sign when the sign is not none.",
+    "evidence": "include/fmt/format.h:2399-2400"
+   },
+   {
+    "fact": "A fill of '0' is replaced by a space for non-finite values.",
+    "evidence": "include/fmt/format.h:2401-2404"
+   },
+   {
+    "fact": "The sign is computed with signbit so NaN with the sign bit set gets a '-' sign.",
+    "evidence": "include/fmt/format.h:3500-3501"
+   }
+  ],
+  "answer_summary": "nan and inf are written as three letters with optional sign, and zero fill is turned into space fill.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-18",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "When does fmt choose fixed or exponential notation for the default float format with no presentation type, and what are the thresholds?",
+  "gold_facts": [
+   {
+    "fact": "use_fixed returns true if exp >= -4 and exp < exp_upper.",
+    "evidence": "include/fmt/format.h:2524-2528"
+   },
+   {
+    "fact": "exp_upper is min(16, digits10 + 1) of the type, or 16 when digits10 is 0.",
+    "evidence": "include/fmt/format.h:2518-2522"
+   },
+   {
+    "fact": "In do_write_float, the fixed notation is also chosen when the type is fixed, and the exponential one is forced when the type is exp.",
+    "evidence": "include/fmt/format.h:2616-2622"
+   },
+   {
+    "fact": "When a precision is given (greater than 0), it is used as the upper bound instead of exp_upper.",
+    "evidence": "include/fmt/format.h:2620"
+   }
+  ],
+  "answer_summary": "Shortest floats are fixed when the decimal exponent is in [-4, exp_upper), otherwise exponential; an explicit precision replaces exp_upper as the bound.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-19",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "In the general floating point write path, how is precision defaulted and when does the library use the Dragonbox shortest algorithm rather than the precision-based formatter?",
+  "gold_facts": [
+   {
+    "fact": "If precision < 0 and a presentation type is set (e.g. 'f', 'e', 'g'), precision defaults to 6.",
+    "evidence": "include/fmt/format.h:3514-3516"
+   },
+   {
+    "fact": "If precision < 0, no presentation type is set and the type is a fast float and not in a constant expression, it uses dragonbox::to_decimal and writes it.",
+    "evidence": "include/fmt/format.h:3517-3521"
+   },
+   {
+    "fact": "Hexfloat is handled separately via format_hexfloat into a buffer.",
+    "evidence": "include/fmt/format.h:3525-3531"
+   },
+   {
+    "fact": "For the 'e' type the precision is incremented, and reports \"number is too big\" if precision is INT_MAX.",
+    "evidence": "include/fmt/format.h:3533-3536"
+   },
+   {
+    "fact": "For the 'g'/none type, a precision of 0 is changed to 1.",
+    "evidence": "include/fmt/format.h:3540-3541"
+   }
+  ],
+  "answer_summary": "Without a precision or type, Dragonbox gives the shortest digits; with a type, precision defaults to 6, 'e' adds one digit and general format rejects zero.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-20",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What is the inline buffer size of memory_buffer and how does it grow when more capacity is needed?",
+  "gold_facts": [
+   {
+    "fact": "inline_buffer_size is 500.",
+    "evidence": "include/fmt/format.h:758"
+   },
+   {
+    "fact": "basic_memory_buffer::grow computes new_capacity as old capacity plus half of it.",
+    "evidence": "include/fmt/format.h:794"
+   },
+   {
+    "fact": "If the requested size exceeds that, the new capacity is the requested size.",
+    "evidence": "include/fmt/format.h:795-796"
+   },
+   {
+    "fact": "If the new capacity exceeds the allocator max_size, it becomes max(size, max_size).",
+    "evidence": "include/fmt/format.h:797-798"
+   },
+   {
+    "fact": "The old data is copied with memcpy and freed only if it is not the inline store.",
+    "evidence": "include/fmt/format.h:803-811"
+   }
+  ],
+  "answer_summary": "Capacity grows by 1.5x (or to the requested size), clamped by the allocator limit, starting from a 500-element inline store.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-21",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does format_to_n limit output, and how is the total size reported even when the output is truncated?",
+  "gold_facts": [
+   {
+    "fact": "vformat_to_n builds an iterator_buffer with fixed_buffer_traits and limit n.",
+    "evidence": "include/fmt/base.h:2842-2843"
+   },
+   {
+    "fact": "fixed_buffer_traits::limit adds the full size to count_ and returns the smaller of the size and the remaining space n - count.",
+    "evidence": "include/fmt/base.h:1879-1883"
+   },
+   {
+    "fact": "The result holds buf.out() and buf.count(), where count is the traits count plus the pending size.",
+    "evidence": "include/fmt/base.h:2845"
+   },
+   {
+    "fact": "For the pointer specialization, grow() flushes when the buffer is full and the flush writes limited bytes.",
+    "evidence": "include/fmt/base.h:1979;include/fmt/base.h:1983-1994"
+   }
+  ],
+  "answer_summary": "The traits count every character but only let through as many as fit, so size reflects the untruncated length.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-22",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the result of format_to with a char array / format_to_result do if the output was truncated?",
+  "gold_facts": [
+   {
+    "fact": "format_to_result has fields out and truncated.",
+    "evidence": "include/fmt/base.h:2861-2864"
+   },
+   {
+    "fact": "Its implicit conversion to char* reports \"output is truncated\" if truncated is true.",
+    "evidence": "include/fmt/base.h:2865-2868"
+   },
+   {
+    "fact": "Otherwise it returns out.",
+    "evidence": "include/fmt/base.h:2868"
+   }
+  ],
+  "answer_summary": "Using the result as a char* when truncation happened throws \"output is truncated\".",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-23",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does fmt produce the fallback message for an error code when the system message cannot be produced, and how long can it be?",
+  "gold_facts": [
+   {
+    "fact": "format_error_code clears the buffer then computes the size of \"error \" plus \": \" and the number of places of the code.",
+    "evidence": "include/fmt/format-inl.h:92-107"
+   },
+   {
+    "fact": "A minus sign is counted for negative codes and the absolute value is computed in an unsigned type.",
+    "evidence": "include/fmt/format-inl.h:99-103"
+   },
+   {
+    "fact": "The message and \": \" are written only if message.size() <= inline_buffer_size - error_code_size.",
+    "evidence": "include/fmt/format-inl.h:108-109"
+   },
+   {
+    "fact": "It always appends \"error \" followed by the code and asserts the output size <= inline_buffer_size.",
+    "evidence": "include/fmt/format-inl.h:110-111"
+   }
+  ],
+  "answer_summary": "The message is dropped when it would not fit in the 500-char inline buffer so the formatter cannot need to allocate.",
+  "files_needed": [
+   "include/fmt/format-inl.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-24",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does fmt report a system error from a destructor without throwing, and what does it do when it cannot build the system message?",
+  "gold_facts": [
+   {
+    "fact": "report_system_error calls do_report_error with format_system_error.",
+    "evidence": "include/fmt/format-inl.h:1453-1456"
+   },
+   {
+    "fact": "format_system_error tries to build the text with std::system_error(ec, message).what() using the generic category and falls back to format_error_code in a catch-all.",
+    "evidence": "include/fmt/format-inl.h:1442-1451"
+   },
+   {
+    "fact": "do_report_error formats into a memory_buffer then writes to stderr with std::fwrite and then a newline.",
+    "evidence": "include/fmt/format-inl.h:114-121"
+   },
+   {
+    "fact": "It deliberately does not use fwrite_all because that may throw.",
+    "evidence": "include/fmt/format-inl.h:118"
+   }
+  ],
+  "answer_summary": "The message goes to stderr with a plain fwrite, using the system message if possible and the \"error N\" fallback otherwise.",
+  "files_needed": [
+   "include/fmt/format-inl.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-25",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does vformat_to in format-inl.h treat the format string \"{}\" specially?",
+  "gold_facts": [
+   {
+    "fact": "If the string has size 2 and equal2 matches \"{}\", it formats the first argument with default_arg_formatter and returns.",
+    "evidence": "include/fmt/format-inl.h:1470-1472"
+   },
+   {
+    "fact": "Otherwise it calls parse_format_string with a format_handler wrapping the parse context and a buffered context.",
+    "evidence": "include/fmt/format-inl.h:1473-1474"
+   },
+   {
+    "fact": "default_arg_formatter reports \"argument not found\" for a monostate argument.",
+    "evidence": "include/fmt/format.h:3707"
+   }
+  ],
+  "answer_summary": "A string of exactly \"{}\" takes a shortcut that skips parsing, and a missing first arg gives \"argument not found\".",
+  "files_needed": [
+   "include/fmt/format-inl.h",
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-26",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does fmt's debug presentation ('?') escape characters and which characters are always escaped?",
+  "gold_facts": [
+   {
+    "fact": "needs_escape is true for code points below 0x20, 0x7f, the double quote and the backslash.",
+    "evidence": "include/fmt/format.h:1789-1791"
+   },
+   {
+    "fact": "Other code points are escaped if not printable, unless FMT_OPTIMIZE_SIZE > 1.",
+    "evidence": "include/fmt/format.h:1792-1793"
+   },
+   {
+    "fact": "write_escaped_cp writes \\n, \\r and \\t as such, and quote, apostrophe and backslash with a backslash.",
+    "evidence": "include/fmt/format.h:1842-1859"
+   },
+   {
+    "fact": "Other code points below 0x100 are written as \\x, below 0x10000 as \\u, below 0x110000 as \\U, with 2, 4 and 8 hex places.",
+    "evidence": "include/fmt/format.h:1860-1865"
+   },
+   {
+    "fact": "Strings are wrapped in double quotes, and characters in single quotes.",
+    "evidence": "include/fmt/format.h:1875-1900"
+   }
+  ],
+  "answer_summary": "Control characters, quotes, backslash and non-printable code points are escaped as \\n, \\xNN, \\uNNNN or \\UNNNNNNNN.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-27",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does write_escaped_char decide to escape a character, and what is different for the double quote versus the single quote?",
+  "gold_facts": [
+   {
+    "fact": "It starts with a single quote.",
+    "evidence": "include/fmt/format.h:1892-1893"
+   },
+   {
+    "fact": "It escapes when the value needs_escape and is not a double quote, or when it is a single quote.",
+    "evidence": "include/fmt/format.h:1894-1896"
+   },
+   {
+    "fact": "Escaping goes through write_escaped_cp with a one-element range.",
+    "evidence": "include/fmt/format.h:1896-1898"
+   }
+  ],
+  "answer_summary": "In a char, '\"' is not escaped, but '\\'' is.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-28",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does invalid UTF-8 get handled by for_each_codepoint and by the Windows console conversion?",
+  "gold_facts": [
+   {
+    "fact": "for_each_codepoint calls f with invalid_code_point on a decode error and a one-byte string view.",
+    "evidence": "include/fmt/format.h:618-627"
+   },
+   {
+    "fact": "After an error the iteration advances by one byte; after success by the code point length.",
+    "evidence": "include/fmt/format.h:625"
+   },
+   {
+    "fact": "The last up to three bytes are copied to a zero-padded temporary buffer, because utf8_decode always reads 4 bytes.",
+    "evidence": "include/fmt/format.h:630-646"
+   },
+   {
+    "fact": "utf8_to_utf16 throws std::runtime_error(\"invalid utf8\") when it sees invalid_code_point.",
+    "evidence": "include/fmt/format-inl.h:1427-1430"
+   },
+   {
+    "fact": "Code points above 0xFFFF become a surrogate pair.",
+    "evidence": "include/fmt/format-inl.h:1431-1436"
+   }
+  ],
+  "answer_summary": "Decoding errors surface as invalid_code_point and advance by one byte; the UTF-16 conversion throws on them.",
+  "files_needed": [
+   "include/fmt/format.h",
+   "include/fmt/format-inl.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-29",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does string formatting with a width or precision compute display width and truncation for UTF-8 strings?",
+  "gold_facts": [
+   {
+    "fact": "With no precision and no width the string is copied (or escaped) directly.",
+    "evidence": "include/fmt/format.h:2221-2225"
+   },
+   {
+    "fact": "Otherwise it iterates code points with for_each_codepoint and measures each with display_width_of.",
+    "evidence": "include/fmt/format.h:2232;include/fmt/format.h:2256"
+   },
+   {
+    "fact": "It stops once the next code point would exceed the precision as display width limit.",
+    "evidence": "include/fmt/format.h:2256-2259;include/fmt/format.h:2266-2270"
+   },
+   {
+    "fact": "display_width_of returns 2 for wide code points like Hangul Jamo and CJK ranges and 1 otherwise.",
+    "evidence": "include/fmt/format.h:652-660"
+   }
+  ],
+  "answer_summary": "Width and precision count terminal columns, so a CJK character counts as 2.",
+  "files_needed": [
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-30",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How do text_style combination and the ANSI output work in color.h, in particular what error occurs when two styles are ORed?",
+  "gold_facts": [
+   {
+    "fact": "operator|= adds the packed styles and reports \"can't OR a terminal color\" if an overflow bit (bit 26 or 53) is set.",
+    "evidence": "include/fmt/color.h:293-297"
+   },
+   {
+    "fact": "It then ORs the styles.",
+    "evidence": "include/fmt/color.h:296"
+   },
+   {
+    "fact": "vformat_to emits emphasis, then foreground, then background escapes, formats, and appends a reset if the style is not default.",
+    "evidence": "include/fmt/color.h:478-494"
+   },
+   {
+    "fact": "reset_color appends \"\\x1b[0m\".",
+    "evidence": "include/fmt/color.h:466-469"
+   }
+  ],
+  "answer_summary": "Combining two styles that both set a terminal color for the same ground throws, and styled output is bracketed by escapes and a reset.",
+  "files_needed": [
+   "include/fmt/color.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-31",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What escape sequence does ansi_color_escape produce for a terminal color versus an RGB color, in particular for backgrounds?",
+  "gold_facts": [
+   {
+    "fact": "Terminal colors produce \"ESC [ NN m\" using the value's two or three places.",
+    "evidence": "include/fmt/color.h:371-386"
+   },
+   {
+    "fact": "The background is detected by comparing the escape prefix to \"\\x1b[48;2;\" and adds 10 to the value.",
+    "evidence": "include/fmt/color.h:372-376"
+   },
+   {
+    "fact": "For values of at least 100 it writes a leading '1' and the remainder modulo 100.",
+    "evidence": "include/fmt/color.h:381-384"
+   },
+   {
+    "fact": "RGB colors copy the 7-char prefix and then write 3-place r, g, b values with ';' and 'm' delimiters, size 19.",
+    "evidence": "include/fmt/color.h:392-398"
+   }
+  ],
+  "answer_summary": "Terminal colors use short SGR codes with +10 for backgrounds; RGB uses ESC[38;2;r;g;bm / ESC[48;2;r;g;bm.",
+  "files_needed": [
+   "include/fmt/color.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-32",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "In dynamic_format_arg_store, when are arguments copied versus stored by reference, and how are named arguments tracked?",
+  "gold_facts": [
+   {
+    "fact": "need_copy is false for reference_wrapper, string views, and for types that are not string, cstring or custom.",
+    "evidence": "include/fmt/args.h:78-87"
+   },
+   {
+    "fact": "push_back copies via dynamic_args_ when need_copy is true, otherwise stores the unwrapped value directly.",
+    "evidence": "include/fmt/args.h:153-158"
+   },
+   {
+    "fact": "A named argument inserts a placeholder at the front of data_ the first time and records name/id in named_info_.",
+    "evidence": "include/fmt/args.h:116-127"
+   },
+   {
+    "fact": "The store's data() skips the first placeholder element when named arguments exist.",
+    "evidence": "include/fmt/args.h:108-110"
+   },
+   {
+    "fact": "push_back of a reference_wrapper static-asserts that need_copy is true.",
+    "evidence": "include/fmt/args.h:173-177"
+   }
+  ],
+  "answer_summary": "Strings and custom types are copied, other built-ins are stored in the arg entry, and the first named arg adds a slot that carries the name table.",
+  "files_needed": [
+   "include/fmt/args.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-33",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the C API function fmt_vformat return for too many arguments, unsupported types, exceptions, and success?",
+  "gold_facts": [
+   {
+    "fact": "max_c_format_args is 16 and more than that returns fmt_error_invalid_arg.",
+    "evidence": "src/fmt-c.cc:12;src/fmt-c.cc:17"
+   },
+   {
+    "fact": "An unknown argument type returns fmt_error_invalid_arg.",
+    "evidence": "src/fmt-c.cc:32"
+   },
+   {
+    "fact": "Formatting uses vformat_to_n with the buffer and size and returns the full result.size cast to int.",
+    "evidence": "src/fmt-c.cc:44-51"
+   },
+   {
+    "fact": "An exception returns fmt_error, which is -1; fmt_error_invalid_arg is -2.",
+    "evidence": "src/fmt-c.cc:50-51;include/fmt/fmt-c.h:63"
+   }
+  ],
+  "answer_summary": "The C wrapper returns -2 for bad arguments, -1 for exceptions, and otherwise the untruncated output length.",
+  "files_needed": [
+   "src/fmt-c.cc",
+   "include/fmt/fmt-c.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-34",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "Which operations in the chrono formatter throw \"cannot format duration\", and why?",
+  "gold_facts": [
+   {
+    "fact": "throw_duration_error throws format_error(\"cannot format duration\").",
+    "evidence": "include/fmt/chrono.h:416-418"
+   },
+   {
+    "fact": "For integral duration_cast it throws if count exceeds max / factor.num, or is below min for signed types.",
+    "evidence": "include/fmt/chrono.h:436-441"
+   },
+   {
+    "fact": "It throws if the lossless integral conversion reports an error code.",
+    "evidence": "include/fmt/chrono.h:445-448"
+   },
+   {
+    "fact": "For floating point it keeps infinity and NaN, and throws if safe_duration_cast fails.",
+    "evidence": "include/fmt/chrono.h:456-465"
+   }
+  ],
+  "answer_summary": "Duration conversions check for overflow with FMT_SAFE_DURATION_CAST and throw if the value does not fit.",
+  "files_needed": [
+   "include/fmt/chrono.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-35",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What errors does parse_chrono_format report for malformed chrono format specs?",
+  "gold_facts": [
+   {
+    "fact": "A non-empty spec that does not start with '%' throws \"invalid format\".",
+    "evidence": "include/fmt/chrono.h:632-633"
+   },
+   {
+    "fact": "A trailing '%' or a '_' or '-' flag at the end throws \"invalid format\".",
+    "evidence": "include/fmt/chrono.h:645;include/fmt/chrono.h:657"
+   },
+   {
+    "fact": "'_' selects space padding and '-' no padding; the default is zero padding.",
+    "evidence": "include/fmt/chrono.h:636;include/fmt/chrono.h:647-656"
+   },
+   {
+    "fact": "'}' ends the parse.",
+    "evidence": "include/fmt/chrono.h:638"
+   }
+  ],
+  "answer_summary": "Specs must begin with '%' and cannot end after '%' or a padding flag.",
+  "files_needed": [
+   "include/fmt/chrono.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-36",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What error strings does the chrono format checking define for date and timezone members used on types that lack them?",
+  "gold_facts": [
+   {
+    "fact": "chrono_format_checker::unsupported throws \"no date\".",
+    "evidence": "include/fmt/chrono.h:1475"
+   },
+   {
+    "fact": "tm_format_checker::unsupported throws \"no format\".",
+    "evidence": "include/fmt/chrono.h:830-833"
+   },
+   {
+    "fact": "The utc offset and tz name handlers throw \"no timezone\" when has_timezone_ is false.",
+    "evidence": "include/fmt/chrono.h:868-873"
+   },
+   {
+    "fact": "A duration value with an integral precision throws \"precision not allowed for this argument type\".",
+    "evidence": "include/fmt/chrono.h:1488-1491"
+   }
+  ],
+  "answer_summary": "Unsupported chrono fields on a type give errors \"no date\", \"no format\", \"no timezone\" and a precision error for integral durations.",
+  "files_needed": [
+   "include/fmt/chrono.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-37",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What are the buffer sizes used by the iterator, counting and fixed buffers in base.h?",
+  "gold_facts": [
+   {
+    "fact": "iterator_buffer uses a 256 element internal array.",
+    "evidence": "include/fmt/base.h:1939"
+   },
+   {
+    "fact": "The fixed-size pointer specialization also uses 256.",
+    "evidence": "include/fmt/base.h:1979"
+   },
+   {
+    "fact": "counting_buffer uses 256.",
+    "evidence": "include/fmt/base.h:2067"
+   }
+  ],
+  "answer_summary": "All three buffers hold 256 elements.",
+  "files_needed": [
+   "include/fmt/base.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-38",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "What calls report_error and where is it defined so that a change to it affects error behavior everywhere?",
+  "gold_facts": [
+   {
+    "fact": "report_error is declared as FMT_NORETURN FMT_API in base.h.",
+    "evidence": "include/fmt/base.h:652"
+   },
+   {
+    "fact": "It is defined in format-inl.h and throws format_error(message).",
+    "evidence": "include/fmt/format-inl.h:157-165"
+   },
+   {
+    "fact": "Compile-time contexts reach it through the parse functions, e.g. next_arg_id.",
+    "evidence": "include/fmt/base.h:875"
+   },
+   {
+    "fact": "The text_style OR operator calls it.",
+    "evidence": "include/fmt/color.h:295"
+   },
+   {
+    "fact": "The format handler's on_error calls report_error.",
+    "evidence": "include/fmt/format.h:3854"
+   }
+  ],
+  "answer_summary": "report_error is the single throwing point, so changing it changes all parse-time, runtime and style errors.",
+  "files_needed": [
+   "include/fmt/base.h",
+   "include/fmt/format-inl.h",
+   "include/fmt/color.h",
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": false
+ },
+ {
+  "id": "cpp-39",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "What would break if default_arg_formatter were changed, and who uses it?",
+  "gold_facts": [
+   {
+    "fact": "vformat_to uses it for the \"{}\" shortcut.",
+    "evidence": "include/fmt/format-inl.h:1471-1472"
+   },
+   {
+    "fact": "format_handler::on_replacement_field uses it for each plain replacement field.",
+    "evidence": "include/fmt/format.h:3829-3831"
+   },
+   {
+    "fact": "Custom types go through h.format with a null locale because the default format must be unlocalized.",
+    "evidence": "include/fmt/format.h:3720-3723"
+   }
+  ],
+  "answer_summary": "Plain {} fields and the \"{}\" shortcut flow through default_arg_formatter.",
+  "files_needed": [
+   "include/fmt/format-inl.h",
+   "include/fmt/format.h"
+  ],
+  "repo": "rw-cpp",
+  "verified": false
+ },
+ {
+  "id": "cpp-40",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where is the built-in formatting of floating point values implemented, and where is Dragonbox's decimal conversion instantiated for float and double?",
+  "gold_facts": [
+   {
+    "fact": "The floating point write overload with specs is in format.h.",
+    "evidence": "include/fmt/format.h:3496-3497"
+   },
+   {
+    "fact": "Dragonbox to_decimal for float and double is explicitly instantiated in src/format.cc.",
+    "evidence": "src/format.cc:20-22"
+   }
+  ],
+  "answer_summary": "Float writing is in include/fmt/format.h; the dragonbox instantiations are in src/format.cc.",
+  "files_needed": [
+   "include/fmt/format.h",
+   "src/format.cc"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ },
+ {
+  "id": "cpp-41",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Which source files own the file and system error handling for buffered_file and how does it fail when fopen fails?",
+  "gold_facts": [
+   {
+    "fact": "buffered_file's constructor opens with fopen and throws system_error with message \"cannot open file {}\".",
+    "evidence": "src/os.cc:175-180"
+   },
+   {
+    "fact": "The destructor reports a failing fclose via report_system_error instead of throwing.",
+    "evidence": "src/os.cc:170-173"
+   },
+   {
+    "fact": "close() throws system_error \"cannot close file\" when fclose fails.",
+    "evidence": "src/os.cc:183-189"
+   }
+  ],
+  "answer_summary": "src/os.cc owns it; a destructor does not throw while close() does.",
+  "files_needed": [
+   "src/os.cc"
+  ],
+  "repo": "rw-cpp",
+  "verified": true
+ }
+]

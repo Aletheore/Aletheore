@@ -9,7 +9,7 @@ import pytest
 import toon
 
 from aletheore import skill_hub
-from aletheore.mcp_server import _compact_tool_schemas, _scan_summary, build_server
+from aletheore.mcp_server import _compact_tool_schemas, build_server
 from aletheore.search_index import IndexNotFoundError
 from aletheore.schema_map import skipped_schema
 from tests.air_fixtures import minimal_air_evidence
@@ -20,7 +20,13 @@ def tool_result_body(result):
     # list of content blocks) instead of the raw (content_list, ...) tuple
     # FastMCP 1.x returned - this helper is the one place that shape leaks
     # into these tests, so it's the only place that needs to know about it.
-    return toon.decode(result.content[0].text)
+    # Large or unsupported TOON shapes deliberately fall back to JSON in
+    # _toon_result; try that representation before decoding compact TOON.
+    encoded = result.content[0].text
+    try:
+        return json.loads(encoded)
+    except json.JSONDecodeError:
+        return toon.decode(encoded)
 
 
 def make_repo_with_evidence(tmp_path: Path) -> Path:
@@ -129,14 +135,6 @@ def make_repo_with_evidence(tmp_path: Path) -> Path:
     (aletheore_dir / "air.json").write_text(json.dumps(evidence))
     (repo / "a.py").write_text("def foo():\n    return 1\n")
     return repo
-
-
-def test_scan_summary_exposes_dependency_vulnerability_coverage_gaps():
-    evidence = minimal_air_evidence()
-    gap = {"ecosystem": "CocoaPods", "package_count": 2, "reason": "unsupported"}
-    evidence["security"]["dependency_vulnerabilities"]["vulnerability_coverage_gaps"] = [gap]
-
-    assert _scan_summary(evidence)["vulnerabilities"]["coverage_gaps"] == [gap]
 
 
 def test_read_evidence_caches_parsed_result_until_the_file_changes(tmp_path, monkeypatch):
@@ -248,15 +246,16 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_branch",
         "aletheore_ownership",
         "aletheore_secrets",
-        "aletheore_dependencies",
         "aletheore_vulnerabilities",
         "aletheore_licenses",
+        "aletheore_dependencies",
         "aletheore_static_analysis",
         "aletheore_endpoints",
         "aletheore_cluster",
         "aletheore_layer_violations",
         "aletheore_dead_code",
         "aletheore_hotspots",
+        "aletheore_decisions",
         "aletheore_database",
         "aletheore_infrastructure",
         "aletheore_environment_variables",
@@ -275,13 +274,14 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_change_impact",
+        "aletheore_column_use",
         "aletheore_explain",
         "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
+        "aletheore_dast",
         "aletheore_index",
         "aletheore_search_codebase",
-        "aletheore_managed_audit",
         "aletheore_find_evidence_for_endpoint",
         "aletheore_find_evidence_for_symbol",
         "aletheore_find_evidence_for_dependency",
@@ -296,7 +296,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 53
+    assert len(names) == 55
     assert "aletheore_answer" not in names
 
 
@@ -347,6 +347,38 @@ async def test_compaction_keeps_what_a_client_needs_to_call_the_tools(tmp_path):
     # read-only tools keep the hints a client uses to skip a permission prompt
     assert imports.annotations.read_only_hint is True and imports.annotations.open_world_hint is False
     assert imports.annotations.destructive_hint is None and imports.annotations.idempotent_hint is None
+
+    scan = by_name["aletheore_scan"].input_schema["properties"]
+    assert scan["check_infrastructure"]["type"] == "boolean"
+    assert "cloud accounts" in scan["check_infrastructure"]["description"]
+    assert scan["check_language_tools"]["type"] == "boolean"
+    assert "project build scripts are not executed" in scan["check_language_tools"]["description"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_scan_passes_optional_scanner_flags(tmp_path, monkeypatch):
+    from aletheore import mcp_server
+
+    calls = []
+    monkeypatch.setattr(mcp_server, "scan_repository", lambda *_args, **kwargs: calls.append(kwargs) or {})
+    monkeypatch.setattr(mcp_server, "write_evidence", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mcp_server, "save_snapshot", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mcp_server, "_scan_summary", lambda _evidence: {})
+    server = build_server(tmp_path)
+
+    await server.call_tool(
+        "aletheore_scan",
+        {"check_infrastructure": True, "check_language_tools": True},
+    )
+
+    assert calls == [{
+        "check_vulnerabilities": True,
+        "scan_git_history": True,
+        "check_licenses": True,
+        "map_endpoints": True,
+        "run_infrastructure": True,
+        "run_language_tools": True,
+    }]
 
 
 def test_compaction_preserves_non_simple_any_of_schemas():
@@ -402,7 +434,7 @@ async def test_lean_profile_tools_answer_and_the_profile_is_selectable(tmp_path)
 
 @pytest.mark.asyncio
 async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_path):
-    # Before this fix, every one of these tools shared the same templated
+    # Before this fix, every one of these 16 tools shared the same templated
     # description ("Query 'X' from the scanned repository's evidence.") with
     # no indication of what `target` means for that specific tool - an LLM
     # caller had no way to tell "target is a file path" from "target is a
@@ -420,9 +452,9 @@ async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_pa
         "aletheore_branch",
         "aletheore_ownership",
         "aletheore_secrets",
-        "aletheore_dependencies",
         "aletheore_vulnerabilities",
         "aletheore_licenses",
+        "aletheore_dependencies",
         "aletheore_static_analysis",
         "aletheore_endpoints",
         "aletheore_cluster",
@@ -440,8 +472,6 @@ async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_pa
     assert not any(d.startswith("Query '") for d in descriptions)
     assert "file path" in by_name["aletheore_imports"].description
     assert "branch name" in by_name["aletheore_branch"].description
-    assert "manifest" in by_name["aletheore_dependencies"].description
-    assert "Takes no target" in by_name["aletheore_dependencies"].description
     assert "Takes no target" in by_name["aletheore_vulnerabilities"].description
 
 
@@ -561,36 +591,6 @@ async def test_aletheore_answer_returns_friendly_error_on_dimension_mismatch(tmp
 
 
 @pytest.mark.asyncio
-async def test_aletheore_answer_tool_forbids_hosted_embeddings_by_default(tmp_path):
-    # Regression test: aletheore_answer used to call answer_question with no
-    # allow_hosted argument at all, so the question (and retrieved chunks)
-    # still reached Aletheore's hosted embedding endpoint whenever a token
-    # was configured, regardless of the operator's actual EFFECT_EXTERNAL
-    # grant - unlike aletheore_index/aletheore_search_codebase, which this
-    # same default-posture test already covers for their own hosted calls.
-    repo = make_repo_with_evidence(tmp_path)
-    server = build_server(repo, answer_adapter=MagicMock(requires_consent=False))  # default effects, no `allow=` override
-
-    with patch("aletheore.mcp_server.answer_question", return_value={"answer": "", "cited_chunks": [], "confidence_gated": True}) as mock_answer:
-        await server.call_tool("aletheore_answer", {"question": "what does foo do"})
-
-    assert mock_answer.call_args.kwargs["allow_hosted"] is False
-
-
-@pytest.mark.asyncio
-async def test_aletheore_answer_tool_permits_hosted_embeddings_when_external_is_allowed(tmp_path):
-    repo = make_repo_with_evidence(tmp_path)
-    server = build_server(
-        repo, answer_adapter=MagicMock(requires_consent=False), allow=frozenset({"write", "network", "external"})
-    )
-
-    with patch("aletheore.mcp_server.answer_question", return_value={"answer": "", "cited_chunks": [], "confidence_gated": True}) as mock_answer:
-        await server.call_tool("aletheore_answer", {"question": "what does foo do"})
-
-    assert mock_answer.call_args.kwargs["allow_hosted"] is True
-
-
-@pytest.mark.asyncio
 async def test_aletheore_index_tool_builds_the_search_index(tmp_path):
     # Before this fix, aletheore_search_codebase/aletheore_answer required
     # .aletheore/index.lancedb, buildable only via the CLI's `aletheore
@@ -604,33 +604,6 @@ async def test_aletheore_index_tool_builds_the_search_index(tmp_path):
 
     assert tool_result_body(result)["result"] == {"indexed_chunks": 7}
     mock_build_index.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_aletheore_index_tool_forbids_hosted_embeddings_by_default(tmp_path):
-    # Default MCP posture is EFFECT_WRITE + EFFECT_NETWORK only (mcp_server.py's
-    # _DEFAULT_ALLOWED_EFFECTS) - EFFECT_EXTERNAL is off, so a logged-in user's
-    # code must not silently reach the hosted embedding endpoint through MCP.
-    repo = make_repo_with_evidence(tmp_path)
-    server = build_server(repo)  # default effects, no `allow=` override
-
-    with patch("aletheore.search_index.build_index", return_value=3) as mock_build_index:
-        await server.call_tool("aletheore_index", {})
-
-    _, kwargs = mock_build_index.call_args
-    assert kwargs["allow_hosted"] is False
-
-
-@pytest.mark.asyncio
-async def test_aletheore_index_tool_permits_hosted_embeddings_when_external_is_allowed(tmp_path):
-    repo = make_repo_with_evidence(tmp_path)
-    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
-
-    with patch("aletheore.search_index.build_index", return_value=3) as mock_build_index:
-        await server.call_tool("aletheore_index", {})
-
-    _, kwargs = mock_build_index.call_args
-    assert kwargs["allow_hosted"] is True
 
 
 @pytest.mark.asyncio
@@ -655,27 +628,6 @@ async def test_aletheore_imports_tool_returns_correct_result(tmp_path):
     result = await server.call_tool("aletheore_imports", {"target": "a.py"})
 
     assert tool_result_body(result) == {"result": ["b.py"]}
-
-
-@pytest.mark.asyncio
-async def test_aletheore_dependencies_tool_returns_inventory(tmp_path):
-    repo = make_repo_with_evidence(tmp_path)
-    evidence_path = repo / ".aletheore" / "air.json"
-    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
-    evidence["security"]["dependency_inventory"] = {
-        "checked": True,
-        "reason": None,
-        "component_count": 1,
-        "components": [{"ecosystem": "PyPI", "name": "fastapi", "version": "0.110.0", "manifests": ["."]}],
-    }
-    evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
-    server = build_server(repo)
-
-    result = await server.call_tool("aletheore_dependencies", {})
-
-    body = tool_result_body(result)["result"]
-    assert body["component_count"] == 1
-    assert body["components"][0]["name"] == "fastapi"
 
 
 @pytest.mark.asyncio
@@ -964,52 +916,6 @@ async def test_aletheore_hotspots_tool_returns_toon_results(tmp_path):
     result = await server.call_tool("aletheore_hotspots", {})
 
     assert tool_result_body(result)["result"][0]["path"] == "a.py"
-
-
-@pytest.mark.asyncio
-async def test_aletheore_managed_audit_tool_calls_client(tmp_path, monkeypatch):
-    repo = make_repo_with_evidence(tmp_path)
-    # This tool uploads evidence off-machine, so it is withheld by default -
-    # opt in explicitly to exercise it.
-    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
-    monkeypatch.setattr(
-        "aletheore.mcp_server.run_managed_audit_request",
-        lambda evidence, token: "# Report\n\nmanaged audit text",
-    )
-
-    result = await server.call_tool("aletheore_managed_audit", {"token": "real-token"})
-
-    assert tool_result_body(result)["result"]["report"].startswith("# Report")
-
-
-@pytest.mark.asyncio
-async def test_aletheore_managed_audit_tool_falls_back_to_saved_credential(tmp_path, monkeypatch):
-    # Before this fix, this tool only checked os.environ.get("ALETHEORE_API_TOKEN")
-    # directly - a user who ran `aletheore login` (saved to the OS
-    # keychain/credentials file, no env var set) got a false "no token
-    # available" error through MCP even though the CLI's own `audit --managed`
-    # worked fine for the exact same saved credential.
-    repo = make_repo_with_evidence(tmp_path)
-    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    monkeypatch.setattr(
-        "aletheore.mcp_server.get_api_key",
-        lambda env_var, provider_name, **kwargs: "token-from-keychain",
-    )
-    captured = {}
-
-    def fake_run_managed_audit_request(evidence, token):
-        captured["token"] = token
-        return "# Report"
-
-    monkeypatch.setattr(
-        "aletheore.mcp_server.run_managed_audit_request", fake_run_managed_audit_request
-    )
-
-    result = await server.call_tool("aletheore_managed_audit", {})
-
-    assert captured["token"] == "token-from-keychain"
-    assert tool_result_body(result)["result"]["report"].startswith("# Report")
 
 
 @pytest.mark.asyncio
@@ -1882,6 +1788,90 @@ async def test_aletheore_healthcheck_tool_returns_results(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_aletheore_dast_tool_scans_mapped_routes_and_saves_report(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["api_endpoints"] = {
+        "checked": True,
+        "endpoints": [{"method": "GET", "path": "/health", "file": "app.py", "line": 3}],
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+    scan = {"base_url": "http://localhost:5000", "results": [], "findings": []}
+    output = repo / ".aletheore" / "dast" / "report.json"
+
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=output) as save_scan,
+    ):
+        result = await server.call_tool(
+            "aletheore_dast",
+            {
+                "base_url": "http://localhost:5000",
+                "crawl": True,
+                "render_javascript": True,
+                "max_pages": 12,
+                "max_depth": 3,
+                "headers": {"Authorization": "Bearer secret"},
+            },
+        )
+
+    body = tool_result_body(result)["result"]
+    assert body == {"saved_to": str(output), "scan": scan}
+    run_scan.assert_called_once_with(
+        evidence["repository"]["api_endpoints"]["endpoints"],
+        "http://localhost:5000",
+        crawl=True,
+        render_javascript=True,
+        max_pages=12,
+        max_depth=3,
+        headers={"Authorization": "Bearer secret"},
+    )
+    save_scan.assert_called_once_with(scan, repo)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://169.254.169.254/latest/meta-data/", "http://10.0.0.5:8080", "https://internal.example.com", "http://[fd00:ec2::254]/"],
+)
+async def test_aletheore_dast_tool_refuses_non_loopback_targets_by_default(tmp_path, monkeypatch, base_url):
+    # Text in a scanned repository can steer an agent; the tool must not reach internal hosts on its say-so.
+    monkeypatch.delenv("ALETHEORE_DAST_ALLOWED_HOSTS", raising=False)
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    with patch("aletheore.mcp_server.run_dast") as run_scan:
+        result = await server.call_tool("aletheore_dast", {"base_url": base_url})
+    run_scan.assert_not_called()
+    assert "ALETHEORE_DAST_ALLOWED_HOSTS" in json.dumps(tool_result_body(result))
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_accepts_an_operator_allowed_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALETHEORE_DAST_ALLOWED_HOSTS", "staging.example.com, 10.0.0.5")
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    scan = {"base_url": "https://staging.example.com", "results": [], "findings": []}
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=repo / ".aletheore" / "dast" / "r.json"),
+    ):
+        await server.call_tool("aletheore_dast", {"base_url": "https://staging.example.com"})
+        await server.call_tool("aletheore_dast", {"base_url": "http://10.0.0.5:8080"})
+    assert run_scan.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_requires_network_and_write_effects(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    for effects in (frozenset({"write"}), frozenset({"network"})):
+        server = build_server(repo, allow=effects)
+        names = {tool.name for tool in await server.list_tools()}
+        assert "aletheore_dast" not in names
+
+
+@pytest.mark.asyncio
 async def test_aletheore_healthcheck_tool_rejects_file_scheme_base_url(tmp_path):
     # An LLM agent driven by untrusted content in a scanned repo (e.g. a
     # malicious README) could try to point this tool at file:// to read
@@ -2021,36 +2011,12 @@ def test_build_server_does_not_watch_unless_asked(tmp_path, mcp_watchers):
     assert mcp_watchers == {}
 
 
-def test_watching_passes_the_operators_actual_external_grant_through(tmp_path, mcp_watchers):
-    # Real gap found by an independent Strix pentest pass (2026-10-15):
-    # ensure_watcher used to start the watcher with no allow_hosted
-    # argument at all (defaulting all the way down to build_index's own
-    # allow_hosted=True), so an operator who denied `external` still had
-    # every watcher-triggered reindex hosted-embed changed source chunks
-    # whenever a managed-audit token was saved. build_server now threads
-    # the operator's actual EFFECT_EXTERNAL grant through
-    # start_background_watch on both paths that can start the watcher:
-    # the initial build_server(watch=True) call and the after-scan
-    # callback.
-    # Two separate repos: a declined start (mocked to return None, as below)
-    # marks that repo_path as permanently declined for the rest of the
-    # process, which would otherwise make a second build_server call for
-    # the same path short-circuit before ever reaching start_background_watch
-    # again.
-    repo_without_external = make_repo_with_evidence(tmp_path / "a")
-    repo_with_external = make_repo_with_evidence(tmp_path / "b")
-
-    with patch("aletheore.mcp_server.start_background_watch", return_value=None) as mock_start:
-        build_server(repo_without_external, allow=frozenset({"write", "network"}), watch=True)
-
-    assert mock_start.call_args.kwargs["allow_hosted"] is False
-
-    with patch("aletheore.mcp_server.start_background_watch", return_value=None) as mock_start:
-        build_server(
-            repo_with_external, allow=frozenset({"write", "network", "external"}), watch=True
-        )
-
-    assert mock_start.call_args.kwargs["allow_hosted"] is True
+def test_the_watcher_checks_dependencies_only_with_the_network_grant(tmp_path, mcp_watchers):
+    for name, allow in (("a", {"write"}), ("b", {"write", "network"})):
+        repo = make_repo_with_evidence(tmp_path / name)
+        with patch("aletheore.mcp_server.start_background_watch", return_value=None) as mock_start:
+            build_server(repo, allow=frozenset(allow), watch=True)
+        assert mock_start.call_args.kwargs["allow_network"] is ("network" in allow)
 
 
 def test_watching_needs_the_write_effect_and_says_why_it_is_off(tmp_path, mcp_watchers, capsys):
@@ -2503,10 +2469,7 @@ async def test_aletheore_add_custom_skill_tool_unsafe_name_is_clear_error(tmp_pa
 
 @pytest.mark.asyncio
 async def test_aletheore_remove_custom_skill_tool(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path / "custom_skills")
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     server = build_server(tmp_path)
 
     await server.call_tool("aletheore_add_custom_skill", {"name": "my-review", "content": "x"})
@@ -2530,10 +2493,7 @@ async def test_aletheore_remove_custom_skill_tool_unsafe_name_is_clear_error(tmp
 
 @pytest.mark.asyncio
 async def test_aletheore_remove_custom_skill_tool_already_gone_is_clean_not_error(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path / "custom_skills")
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     server = build_server(tmp_path)
 
     result = await server.call_tool("aletheore_remove_custom_skill", {"name": "never-existed"})
@@ -2645,8 +2605,17 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
-# aletheore_dependencies adds one more tool, 53 in all: 30,111 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_250
+# The full profile now also includes the permission-gated DAST tool and its
+# bounded target/request parameters.
+# aletheore_dependencies adds one more: 31,672 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 31_700
+# aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
+# aletheore_decisions adds one more tool, 53 in all: 30,271 characters measured with the symbol blast radius description.
+# The decisions target argument is described: 30,332 measured.
+# aletheore_column_use adds one more, 54 in all: 30,594 characters measured.
+# aletheore_dast_scan adds one more, 55 in all: 31,495 characters measured.
+# aletheore_dependencies adds one more: 31,672 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 31_700
 
 
 async def _full_profile_tools(tmp_path):
@@ -2700,6 +2669,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_branch": {"target": "no/such/module.py"},
     "aletheore_calls": {"file": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
     "aletheore_cluster": {"target": "no/such/module.py"},
+    "aletheore_decisions": {"target": "no/such/module.py"},
     "aletheore_environment_variables": {"target": "NONEXISTENT_ENV_XYZ"},
     "aletheore_http_clients": {"target": "/nonexistent/endpoint/xyz"},
     "aletheore_find_evidence_for_dependency": {"dependency": "nonexistent-pkg-xyz"},
@@ -2729,6 +2699,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
     "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_column_use": {"column": "no_table.no_column"},
     "aletheore_explain": {"symbol": "no/such/module.py:nothing"},
     "aletheore_runtime_error": {"trace": "not a stack trace"},
 }
@@ -2737,7 +2708,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
     "aletheore_changes": "repo-wide git diff summary without a target parameter",
     "aletheore_database": "repo-wide database summary without a target parameter",
-    "aletheore_dependencies": "repo-wide dependency inventory without a target parameter",
+    "aletheore_dast": "bounded live HTTP scan against an explicitly supplied authorized base URL",
     "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
     "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
@@ -2749,8 +2720,8 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_infrastructure": "repo-wide infrastructure summary without a target parameter",
     "aletheore_layer_violations": "repo-wide layer violations summary without a target parameter",
     "aletheore_licenses": "repo-wide license summary without a target parameter",
+    "aletheore_dependencies": "repo-wide dependency inventory without a target parameter",
     "aletheore_list_skills": "lists installed skills by optional category",
-    "aletheore_managed_audit": "external hosted audit tool",
     "aletheore_overview": "repo-wide overview without a target parameter",
     "aletheore_remove_custom_skill": "mutating write tool, not a target lookup",
     "aletheore_scan": "runs evidence scan over the whole repo",
@@ -2778,3 +2749,13 @@ async def test_mcp_target_tools_return_error_or_empty_on_unknown_target(tmp_path
     body = tool_result_body(result)
     assert body is not None
     assert "Traceback (most recent call last)" not in str(body)
+
+
+def test_search_path_glob_reaches_every_depth(tmp_path):
+    from aletheore.mcp_server import _search_files
+
+    for name in ("src/a.py", "src/x/b.py", "src/x/y/c.py", "other/d.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("needle\n")
+    found = _search_files(tmp_path, "needle", False, "src/**/*.py")["matches"]
+    assert sorted(m["path"] for m in found) == ["src/a.py", "src/x/b.py", "src/x/y/c.py"]

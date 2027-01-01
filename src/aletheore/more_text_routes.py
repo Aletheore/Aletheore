@@ -603,13 +603,14 @@ def _reitit(text: str, rel_path: str) -> list[dict]:
             else:
                 i += 1
 
+    covered_until = -1
     for m in re.finditer(r'\[\s*"(/[^"]*)"', text):
-        # only outermost route vectors: skip one nested inside another route vector
-        before = text[: m.start()]
-        depth_open = before.count("[") - before.count("]")
-        if depth_open > 0 and re.search(r'\[\s*"/[^"]*"[^\[\]]*$', before[-400:]):
+        # only outermost route vectors: walk() already handles nested vectors recursively
+        if m.start() < covered_until:
             continue
-        walk(m.start() + 1, _balanced(text, m.start(), "[", "]") - 1, "")
+        close = _balanced(text, m.start(), "[", "]")
+        covered_until = close
+        walk(m.start() + 1, close - 1, "")
     seen, unique = set(), []
     for e in entries:
         key = (e["method"], e["path"], e["line"])

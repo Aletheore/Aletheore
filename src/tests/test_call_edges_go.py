@@ -87,3 +87,13 @@ def test_an_alias_to_an_interface_literal_resolves_its_methods(tmp_path):
     )
     g = build_call_graph(tmp_path, ["go"])
     assert [(e.caller, e.callee) for e in g.edges] == [("f", "tHelper.Helper")]
+
+
+def test_malformed_package_clause_does_not_abort_go_extraction(tmp_path):
+    from aletheore.call_edges import build_call_graph
+
+    (tmp_path / "broken.go").write_text("package\n")
+    (tmp_path / "a.go").write_text("package a\n\nfunc F() {}\n\nfunc G() { F() }\n")
+    g = build_call_graph(tmp_path, ["go"])
+    assert g.failed_languages == []
+    assert any(e.caller == "G" and e.callee == "F" for e in g.edges)

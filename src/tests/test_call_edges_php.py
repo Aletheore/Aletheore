@@ -66,6 +66,23 @@ def test_use_function_and_group_use(tmp_path):
     assert len([e for e in g.edges if e.callee == "go"]) == 2
 
 
+def test_module_level_calls_resolve_to_repository_functions(tmp_path):
+    g = _graph(tmp_path, {
+        "composer.json": '{"bin":["bin/console"]}',
+        "bin/console": "<?php\nnamespace App;\nfunction start() {}\nif (true) { start(); }\n",
+    })
+
+    assert ("<module>", "bin/console", "start") in _pairs(g)
+
+
+def test_module_level_call_scan_does_not_enter_nested_functions(tmp_path):
+    g = _graph(tmp_path, {
+        "app.php": "<?php\nfunction outer() { function inner() { target(); } }\nfunction target() {}\n",
+    })
+
+    assert not any(edge.caller == "<module>" and edge.callee == "target" for edge in g.edges)
+
+
 def test_assignments_do_not_leak_across_position_or_scope(tmp_path):
     g = _graph(tmp_path, {"a.php": (
         "<?php\nclass A { public function go() {} }\nclass B { public function go() {} }\n"
@@ -83,3 +100,19 @@ def test_nullsafe_property_chain_is_typed(tmp_path):
         "    public function run() { $this?->h->go(); $this?->h?->go(); }\n}\n"
     )})
     assert len([e for e in g.edges if e.callee == "go"]) == 2
+
+
+def test_closure_and_arrow_function_do_not_inherit_shadowed_outer_variable_types(tmp_path):
+    g = _graph(tmp_path, {"a.php": (
+        "<?php\n"
+        "class A { public function go() {} }\n"
+        "class B { public function go() {} }\n"
+        "function f(A $x) {\n"
+        "    $g = function (B $x) { $x->go(); };\n"
+        "    $h = function () { $x = new B(); $x->go(); };\n"
+        "    $a = fn (B $x) => $x->go();\n"
+        "    $u = function () use ($x) { $x->go(); };\n"
+        "}\n"
+    )})
+    by_line = {e.line: e.callee_line for e in g.edges if e.callee == "go"}
+    assert by_line == {5: 3, 6: 3, 7: 3, 8: 2}

@@ -19,7 +19,7 @@ const st = hallbook.stats;
 const custom = [
   ["Add one from a file", hallbookCopy.addCommand, "Custom skills are found by name, and the original is kept as a .bak if you add it again."],
   ["Let your agent save it", "Save what we just figured out as a skill called deploy-checklist.", "The agent calls aletheore_add_custom_skill. Next session, any agent can find it."],
-  ["Take it with you", "aletheore login", "Sign in once and your custom skills follow your account to your other machines."],
+  ["Remove one", "aletheore hallbook remove my-skill", "The skill leaves the lookup, and a backup copy is kept next to it."],
 ] as const;
 const dim = (i: number) => ({ "--i": i }) as React.CSSProperties;
 
@@ -53,7 +53,7 @@ export default function HallbookPage() {
         <div className="steps3">
           {custom.map(([t, c, n], i) => <article className="card card--flat" data-reveal style={dim(i)} key={t}><span className="card__n">0{i + 1}</span><h3>{t}</h3>{HALLBOOK_LAUNCHED ? <CopyPre code={c} /> : <p className="small">Available with the next Aletheore release.</p>}<p style={{ fontSize: ".92rem" }}>{n}</p></article>)}
         </div>
-        <Small>Custom skills show up in search and in the one-call lookup next to the {st.total.toLocaleString("en-US")} catalogue ones, with ids like custom/deploy-checklist. They are stored on your machine. Once you sign in, each one you add or change is also sent to your Aletheore account, stored there as plain text, and synced to your other machines, so keep secrets out of them.</Small>
+        <Small>Custom skills show up in search and in the one-call lookup next to the {st.total.toLocaleString("en-US")} catalogue ones, with ids like custom/deploy-checklist. They are stored on your machine. They are plain text files that every connected agent can read, so keep secrets out of them.</Small>
       </Section>
 
       <Section id="shelves">

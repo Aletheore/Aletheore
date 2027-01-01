@@ -40,6 +40,9 @@ class _File:
     root: Node
     includes: list[str] = field(default_factory=list)
     defs: list[_Def] = field(default_factory=list)
+    # name -> (offset, is it now an alias for another name), for each #define and #undef
+    renamed: dict[str, list[tuple[int, bool]]] = field(default_factory=dict)
+    objects: set[str] = field(default_factory=set)   # file-scope variables, function pointers included
     orig: bytes = b""          # the file as written (decorations blanked) when the parsed reading blanked more
 
 
@@ -77,6 +80,12 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
         rel = path.relative_to(repo).as_posix()
         f = _File(rel, src, root, orig=pre if pre != src else b"")
         files[rel] = f
+        defined_at: dict[str, int] = {}   # macro -> byte offset of its first #define
+        for m in _DEFINE_LINE.finditer(src):
+            defined_at.setdefault(m.group(1).decode(errors="ignore"), m.start())
+        for m in _ALIAS_LINE.finditer(src):   # `#define helper other` and `#undef helper`, in source order
+            f.renamed.setdefault(m.group(2).decode(errors="ignore"), []).append(
+                (m.start(), m.group(1) == b"define" and m.group(3) is not None))
         stack = [(c, False) for c in root.children]
         while stack:
             n, cond = stack.pop()
@@ -93,8 +102,16 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     if val is not None and _t(src, nm) not in macro_bodies:
                         pnames = {_t(src, p) for p in (prm.named_children if prm is not None else [])}
                         macro_bodies[_t(src, nm)] = (pnames, _t(src, val))
-            elif n.type in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "linkage_specification", "declaration_list"):
-                stack.extend((c, cond or n.type.startswith("preproc")) for c in n.children)
+            elif n.type in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
+                            "linkage_specification", "declaration_list"):
+                inside = cond or (n.type.startswith("preproc") and not _is_include_guard(src, n, defined_at))
+                children = n.children
+                test = n.child_by_field_name("condition")
+                if test is not None and _t(src, test).strip() == "0":   # `#if 0`: only the other branches compile
+                    children = [c for c in children if c.type in ("preproc_else", "preproc_elif", "preproc_elifdef")]
+                stack.extend((c, inside) for c in children)
+            elif n.type == "declaration":
+                f.objects.update(_object_names(src, n))
             elif n.type == "function_definition":
                 nm = _declarator_name(src, n.child_by_field_name("declarator"))
                 if nm is not None:
@@ -180,11 +197,20 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 if fn is None:
                     continue
                 graph.call_sites += 1
+                parenthesised = fn.type == "parenthesized_expression" and len(fn.named_children) == 1
+                if parenthesised:
+                    fn = fn.named_children[0]   # `(name)(x)`, written to stop a macro of that name expanding
                 if fn.type != "identifier":
                     graph.unresolved += 1
                     continue
                 name = _t(f.src, fn)
-                if name in macros and name not in locals_ and name in macro_bodies:
+                visible = [files[r] for r in includes_of(f.rel) | {f.rel}]
+                aliased = any(_aliased(v, name, fn.start_byte if v is f else None) for v in visible)
+                expands = not parenthesised and name in macro_bodies
+                if aliased or (not expands and any(name in v.objects for v in visible)):
+                    graph.unresolved += 1  # through a file-scope function pointer, or a macro naming something else
+                    continue
+                if not parenthesised and name in macros and name not in locals_ and name in macro_bodies:
                     # The call is a macro: the functions its body calls are what runs here.
                     hit = False
                     for callee in _macro_callees(name, macro_bodies, 0, set()):
@@ -195,7 +221,7 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     if not hit:
                         graph.unresolved += 1
                     continue
-                if name in locals_ or name in macros:
+                if name in locals_ or (name in macros and not parenthesised):
                     graph.unresolved += 1
                     continue
                 cands = by_name.get(name, [])
@@ -205,7 +231,7 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 inc = includes_of(f.rel) | {f.rel}
                 statics = [c for c in cands if c.static and c.rel in inc]
                 pick = None
-                if any(c.conditional for c in cands):
+                if len(cands) > 1 and any(c.conditional for c in cands):
                     graph.unresolved += 1  # defined under #if/#ifdef: which definition is live is not static
                     continue
                 if len(statics) == 1:
@@ -214,16 +240,99 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     globals_ = [c for c in cands if not c.static]
                     if len(globals_) == 1:
                         pick = globals_[0]
+                if pick is not None and pick.rel == f.rel and _exclusive(n, pick.node):
+                    pick = None   # the two sit in different arms of one #if: never compiled together
                 if pick is None:
                     graph.unresolved += 1
                     continue
-                graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, "resolved", pick.line, fn.start_point[1]))
+                # the one definition, but compiled only under a condition: the edge is likely, not certain
+                confidence = "inferred" if pick.conditional else "resolved"
+                graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, confidence, pick.line, fn.start_point[1]))
 
     _CRefs(files, by_name, direct_includes, includes_of, graph).run()
 
 
+_ALIAS_LINE = _re.compile(
+    rb"^[ \t]*#[ \t]*(define|undef)[ \t]+([A-Za-z_]\w*)(?![\w(])(?:[ \t]+([A-Za-z_]\w*)[ \t\r]*$)?", _re.M)
+_DEFINE_LINE = _re.compile(rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)", _re.M)
+
+
+def _is_include_guard(src: bytes, n: Node, defined_at: dict[str, int]) -> bool:
+    """`#ifndef NAME` followed at once by `#define NAME`, with no `#else`: it wraps a header, it selects nothing."""
+    name = n.child_by_field_name("name")
+    if n.type != "preproc_ifdef" or name is None or not n.children or n.children[0].type != "#ifndef":
+        return False
+    if any(c.type in ("preproc_else", "preproc_elif", "preproc_elifdef") for c in n.children):
+        return False
+    if defined_at.get(_t(src, name), n.start_byte) < n.start_byte:
+        return False   # already defined here, so the block is disabled, not guarded
+    first = next((c for c in n.named_children if c != name and c.type != "comment"), None)
+    defined = first.child_by_field_name("name") if first is not None and first.type == "preproc_def" else None
+    return defined is not None and _t(src, defined) == _t(src, name)
+
+
+def _declares_function(pointer: Node) -> bool:
+    """`*name(void)` inside parentheses: the operator nearest the name is a call, so name is a function."""
+    d = pointer
+    while d is not None and d.type == "pointer_declarator":
+        d = d.child_by_field_name("declarator")
+    return d is not None and d.type == "function_declarator"
+
+
+def _object_names(src: bytes, decl: Node) -> set[str]:
+    """Variables a file-scope declaration introduces. A prototype is not one; a function pointer is."""
+    names: set[str] = set()
+    for d in decl.children_by_field_name("declarator"):
+        inner, is_object = d, True
+        if d.type == "init_declarator":
+            inner = d.child_by_field_name("declarator")
+        else:
+            node = d
+            while node is not None and node.type == "pointer_declarator":
+                node = node.child_by_field_name("declarator")
+            if node is not None and node.type == "function_declarator":
+                target = node.child_by_field_name("declarator")
+                is_object = (target is not None and target.type == "parenthesized_declarator"
+                             and any(c.type == "pointer_declarator" and not _declares_function(c)
+                                     for c in target.named_children))
+        nm = _declarator_name(src, inner) if is_object else None
+        if nm is not None:
+            names.add(_t(src, nm))
+    return names
+
+
 _CALL_IN_BODY = _re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 _KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "defined", "typeof", "__typeof__", "case"}
+
+
+def _aliased(f: _File, name: str, at: int | None) -> bool:
+    """Is `name` an alias macro at byte `at` of `f` (`None`: once the file has been included)?"""
+    state = False
+    for offset, alias in f.renamed.get(name, []):
+        if at is not None and offset >= at:
+            break
+        state = alias
+    return state
+
+
+def _arms(n: Node) -> dict[int, int]:
+    """#if chain (its start byte) -> the arm of it that holds `n`."""
+    arms: dict[int, int] = {}
+    while n.parent is not None:
+        parent = n.parent
+        is_next_arm = n.type in ("preproc_else", "preproc_elif", "preproc_elifdef")
+        if parent.type.startswith(("preproc_if", "preproc_el")) and not is_next_arm:
+            root = parent
+            while root.parent is not None and root.type in ("preproc_else", "preproc_elif", "preproc_elifdef"):
+                root = root.parent
+            arms[root.start_byte] = parent.start_byte
+        n = parent
+    return arms
+
+
+def _exclusive(a: Node, b: Node) -> bool:
+    theirs = _arms(b)
+    return any(theirs.get(chain, arm) != arm for chain, arm in _arms(a).items())
 
 
 def _macro_callees(name: str, bodies, depth: int, seen: set) -> list[str]:

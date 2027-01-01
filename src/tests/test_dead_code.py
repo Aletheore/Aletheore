@@ -9,6 +9,15 @@ from aletheore.dead_code import (
 )
 
 
+def test_repo_text_reader_returns_complete_large_source(tmp_path):
+    from aletheore.dead_code import _read_repo_text
+
+    path = tmp_path / "large.py"
+    expected = "#" + ("x" * (2 * 1024 * 1024)) + "\nraise RuntimeError('end')\n"
+    path.write_text(expected, encoding="utf-8")
+    assert _read_repo_text(path) == expected
+
+
 def _module(path, imported_by=None):
     return {"path": path, "imports": [], "imported_by": imported_by or []}
 
@@ -2241,3 +2250,35 @@ def test_android_manifest_that_is_not_valid_xml_builds_no_index(tmp_path):
     with patch.object(_Path, "rglob", lambda self, pattern: (globbed.append(pattern), real(self, pattern))[1]):
         assert _android_manifest_entry_points(tmp_path) == set()
     assert globbed == ["AndroidManifest.xml"]
+
+
+def test_unused_dependency_check_recognizes_dotted_pypi_namespace_packages(tmp_path):
+    (tmp_path / "requirements.txt").write_text("ruamel.yaml==0.18.6\nzope.interface==6.0\n")
+    (tmp_path / "app.py").write_text("import ruamel.yaml\nfrom zope.interface import Interface\n")
+    (tmp_path / "package.json").write_text('{"dependencies": {"chart.js": "^4.0.0"}}')
+    (tmp_path / "index.js").write_text("import 'chart';\n")
+    modules = [
+        {"path": "app.py", "imports": [], "imported_by": []},
+        {"path": "index.js", "imports": [], "imported_by": []},
+    ]
+    result = find_dead_code(tmp_path, modules, config=None)
+    assert [(d["ecosystem"], d["package"]) for d in result["unused_dependencies"]] == [("npm", "chart.js")]
+
+
+def test_unused_dependency_check_distinguishes_sibling_namespaces_and_languages(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "google.cloud.storage==2.16.0\ngoogle.protobuf==4.25.0\nzope.interface==6.0\nruamel.yaml==0.18.6\n"
+    )
+    (tmp_path / "app.py").write_text(
+        "import google.cloud.storage\nimport zope\n"
+    )
+    (tmp_path / "index.js").write_text("import 'ruamel';\n")
+    modules = [
+        {"path": "app.py", "imports": [], "imported_by": []},
+        {"path": "index.js", "imports": [], "imported_by": []},
+    ]
+    result = find_dead_code(tmp_path, modules, config=None)
+    assert sorted((d["ecosystem"], d["package"]) for d in result["unused_dependencies"]) == [
+        ("PyPI", "google.protobuf"),
+        ("PyPI", "ruamel.yaml"),
+    ]

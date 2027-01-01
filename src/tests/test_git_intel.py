@@ -481,7 +481,23 @@ def test_compute_hotspots_ranks_by_churn(tmp_path):
     by_path = {hotspot["path"]: hotspot for hotspot in hotspots}
     assert by_path["a.py"]["churn_count"] == 3
     assert by_path["b.py"]["churn_count"] == 2
+    assert by_path["a.py"]["recent_bugfix_commit_count"] == 0
+    assert by_path["a.py"]["bugfix_history_truncated"] is False
     assert hotspots[0]["path"] == "a.py"
+
+
+def test_hotspots_surface_bugfix_history_and_mark_the_bounded_sample(tmp_path):
+    repo = _init_repo_with_hotspot_commits(tmp_path)
+    for index in range(12):
+        (repo / "a.py").write_text(f"value = {index}\n")
+        run(repo, "add", "a.py")
+        subject = "fix: correct parser regression" if index in {10, 11} else f"refactor parser {index}"
+        run(repo, "commit", "-q", "-m", subject)
+
+    by_path = {item["path"]: item for item in compute_hotspots(repo, [])}
+
+    assert by_path["a.py"]["recent_bugfix_commit_count"] == 2
+    assert by_path["a.py"]["bugfix_history_truncated"] is True
 
 
 def test_compute_hotspots_ranks_a_renamed_file_by_its_full_history_not_just_post_rename(tmp_path):
@@ -668,6 +684,8 @@ def test_compute_hotspots_normalizes_paths_when_scan_root_is_subdirectory(tmp_pa
             "risk_score": 1.0,
             "co_change_partners": [],
             "dependents_count": 0,
+            "recent_bugfix_commit_count": 0,
+            "bugfix_history_truncated": False,
         }
     ]
 
@@ -1014,3 +1032,63 @@ def test_a_tiny_repository_has_no_high_risk_files(tmp_path):
     run(repo, "add", "-A")
     run(repo, "commit", "-q", "-m", "initial")
     assert compute_high_risk_files(repo) == []
+
+
+def _unusual_names_repo(tmp_path):
+    repo = tmp_path / "names"
+    (repo / "señal").mkdir(parents=True)
+    run(repo, "init", "-q")
+    run(repo, "config", "user.email", "a@example.com")
+    run(repo, "config", "user.name", "A")
+    for number in range(2):
+        for name in ("café.py", "señal/a b.py", "plain.py"):
+            (repo / name).write_text(f"x = {number}\n", encoding="utf-8")
+        run(repo, "add", "-A")
+        run(repo, "commit", "-q", "-m", f"edit {number}")
+    return repo
+
+
+def test_files_with_non_ascii_names_keep_their_history(tmp_path):
+    repo = _unusual_names_repo(tmp_path)
+    names = {"café.py", "señal/a b.py", "plain.py"}
+    assert {h["path"]: h["churn_count"] for h in compute_hotspots(repo, [])} == dict.fromkeys(names, 2)
+    assert set(analyze_git(repo, [{"path": name} for name in names])["file_ownership"]) == names
+
+
+def test_a_scan_root_with_a_non_ascii_name_keeps_its_history(tmp_path):
+    repo = _unusual_names_repo(tmp_path)
+    assert [h["path"] for h in compute_hotspots(repo / "señal", [])] == ["a b.py"]
+
+
+def test_a_rename_between_non_ascii_names_carries_the_history_over(tmp_path):
+    repo = _unusual_names_repo(tmp_path)
+    run(repo, "mv", "café.py", "thé.py")
+    run(repo, "commit", "-q", "-m", "rename")
+    churn = {h["path"]: h["churn_count"] for h in compute_hotspots(repo, [])}
+    assert churn["thé.py"] == 3 and "café.py" not in churn
+
+
+@pytest.mark.skipif(os.name == "nt", reason="these characters are not allowed in Windows file names")
+def test_a_name_git_always_quotes_is_decoded(tmp_path):
+    repo = tmp_path / "quoted"
+    repo.mkdir()
+    run(repo, "init", "-q")
+    run(repo, "config", "user.email", "a@example.com")
+    run(repo, "config", "user.name", "A")
+    (repo / 'say "hi"\té.py').write_text("x = 1\n")
+    run(repo, "add", "-A")
+    run(repo, "commit", "-q", "-m", "one")
+    assert [h["path"] for h in compute_hotspots(repo, [])] == ['say "hi"\té.py']
+
+
+def test_a_store_that_recorded_escaped_names_is_rebuilt(tmp_path):
+    import sqlite3
+
+    repo = _unusual_names_repo(tmp_path)
+    compute_hotspots(repo, [])
+    connection = sqlite3.connect(repo / ".aletheore" / "graph.db")
+    connection.execute("UPDATE file_churn SET path = ? WHERE path = ?", ('"caf\\303\\251.py"', "café.py"))
+    connection.execute("PRAGMA user_version = 0")  # as the earlier versions left it
+    connection.commit()
+    connection.close()
+    assert "café.py" in {h["path"] for h in compute_hotspots(repo, [])}

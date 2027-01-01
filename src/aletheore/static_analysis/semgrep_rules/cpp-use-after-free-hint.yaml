@@ -1,0 +1,58 @@
+rules:
+  - id: cpp-use-after-free-hint
+    languages: [cpp]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-416"
+      references:
+        - https://cwe.mitre.org/data/definitions/416.html
+        - https://owasp.org/www-community/vulnerabilities/Use_After_Free
+      fix: "Do not use a pointer after delete/free; prefer scoped ownership such as unique_ptr and avoid retaining aliases to freed storage."
+    message: A pointer is used immediately after delete/free; review object lifetime and ownership for a use-after-free.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              delete $PTR;
+              $PTR->$METHOD(...);
+          - pattern: |
+              free($PTR);
+              $PTR->$METHOD(...);
+          - pattern: |
+              delete $PTR;
+              return $PTR->$FIELD;
+          - pattern: |
+              delete $PTR;
+              $PTR->$FIELD;
+          - pattern: |
+              free($PTR);
+              return $PTR->$FIELD;
+          - pattern: |
+              free($PTR);
+              $PTR->$FIELD;
+          - pattern: |
+              delete $PTR;
+              return *$PTR;
+          - pattern: |
+              delete[] $PTR;
+              return $PTR[$INDEX];
+          - pattern: |
+              free($PTR);
+              return *$PTR;
+          - pattern: |
+              free($PTR);
+              return $PTR[$INDEX];
+          - pattern: |
+              delete $PTR;
+              *$PTR;
+          - pattern: |
+              delete[] $PTR;
+              $PTR[$INDEX];
+          - pattern: |
+              free($PTR);
+              *$PTR;
+          - pattern: |
+              free($PTR);
+              $PTR[$INDEX];

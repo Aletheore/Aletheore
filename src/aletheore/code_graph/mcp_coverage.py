@@ -34,6 +34,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_symbol_path": _t(_FED), "aletheore_symbol_source": _t(_FED), "aletheore_symbols": _t(_FED),
     "aletheore_verify_citations": _t(_FED), "aletheore_index": _t(_FED, "builds the search index from modules"),
     "aletheore_healthcheck": _t(_FED, "reads the whole evidence; scan state is in the index"),
+    "aletheore_dast": _t(_FED, "mapped endpoints from the evidence; probes a running app"),
     "aletheore_cluster": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
     "aletheore_layer_violations": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
     "aletheore_database": _t(_FED, "stored whole; schema tables as nodes are step 5"),
@@ -45,18 +46,20 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_licenses": _t(_FED, "stored whole (package-level)"),
     "aletheore_vulnerabilities": _t(_FED, "stored whole (package-level)"),
     "aletheore_dependencies": _t(_FED, "the dependency inventory section of the evidence"),
-    "aletheore_managed_audit": _t(_FED, "uploads the evidence, which is index-built"),
     "aletheore_changes": _t("history", "compares older scan snapshots"),
     "aletheore_add_custom_skill": _t("not-graph"), "aletheore_remove_custom_skill": _t("not-graph"),
+    "aletheore_decisions": _t("not-graph", "ADR files, git log and comments, read on demand"),
     "aletheore_ast_pattern": _t("not-graph", "parses source on demand"), "aletheore_find_external_skills": _t("not-graph"),
     "aletheore_find_skill": _t("not-graph"), "aletheore_get_skill": _t("not-graph"), "aletheore_get_skill_file": _t("not-graph"),
     "aletheore_list_skills": _t("not-graph"), "aletheore_search_skills": _t("not-graph"),
+    "aletheore_column_use": _t("not-graph", "reads migrations and source on demand"),
     "aletheore_scan": _t("not-graph", "writes the evidence and the index"), "aletheore_search": _t("not-graph", "literal text search"),
     "aletheore_search_codebase": _t("not-graph", "semantic search over its own store"),
     "aletheore_lsp_references": _t("not-graph", "live language-server analysis"),
+    "aletheore_dast": _t(_FED, "reads mapped routes; sends bounded authorized HTTP requests and saves a report"),
 }
 
 # Tools that walk `repository.call_graph`, so they read the evidence with `read_evidence(..., calls=True)` (the ask tool only
 # when it routes to tests-for). Every other tool skips rebuilding the call graph from the index, which was most of the
 # first-call cost of a fresh server. `tests/test_mcp_index_coverage.py` checks this list against the tools' code.
-READS_CALL_GRAPH = frozenset({"aletheore_ask", "aletheore_calls", "aletheore_change_impact", "aletheore_managed_audit"})
+READS_CALL_GRAPH = frozenset({"aletheore_ask", "aletheore_calls", "aletheore_change_impact"})

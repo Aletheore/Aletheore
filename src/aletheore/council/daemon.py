@@ -601,17 +601,24 @@ class WorkerDaemon:
                                          {"subtype": "turn_failed", "turn_id": turn_id, "note": f"no local runner for agent {agent}"}))
             return 1
         worktree, _ = self.room._worktree(agent)
+        raw_instruction = body.get("instruction", "")
+        instruction = raw_instruction if isinstance(raw_instruction, str) else ""
         result = runner.run(
-            clip_text(body.get("instruction", "")), worktree, self.room._mcp_config(self.me, agent),
+            clip_text(instruction), worktree, self.room._mcp_config(self.me, agent),
             self.room._identity(self.me, agent), self.task_timeout_s, read_only=True,
         )
         if not result.ok:
             self.store.append(EventDraft(self.room.room_id, f"turn:{turn_id}", e.thread_id, EventType.SYSTEM, self.me, agent, None,
                                          {"subtype": "turn_failed", "turn_id": turn_id, "note": clip_text(result.final_text, 500)}))
             return 1
-        etype = EventType.CLAIM if int(body.get("round", 1)) == 1 else EventType.CHALLENGE
+        raw_round = body.get("round", 1)
+        try:
+            round_no = 1 if isinstance(raw_round, bool) or raw_round is None else int(raw_round)
+        except (ValueError, TypeError, OverflowError):
+            round_no = 1
+        etype = EventType.CLAIM if round_no == 1 else EventType.CHALLENGE
         self.store.append(EventDraft(self.room.room_id, f"turn:{turn_id}", e.thread_id, etype, self.me, agent, None,
-                                     {"text": clip_text(result.final_text), "round": body.get("round", 1), "turn_id": turn_id,
+                                     {"text": clip_text(result.final_text), "round": round_no, "turn_id": turn_id,
                                       **({"kind": "answer"} if body.get("post_kind") == "answer" else {})}))
         return 1
 

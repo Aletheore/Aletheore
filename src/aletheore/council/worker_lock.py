@@ -79,10 +79,14 @@ class WorkerLock:
             raise WorkerAlreadyRunning(
                 f"a worker for this person in this room is already running{where}; stop it first, or it will answer the same requests"
             ) from None
-        fh.seek(0)
-        fh.truncate()
-        fh.write(str(os.getpid()).encode())
-        fh.flush()
+        try:
+            fh.seek(0)
+            fh.truncate()
+            fh.write(str(os.getpid()).encode())
+            fh.flush()
+        except BaseException:
+            fh.close()
+            raise
         self._fh = fh
 
     def release(self) -> None:

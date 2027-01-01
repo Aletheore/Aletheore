@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -69,6 +69,8 @@ def last_seen_label(iso: str | None, now: datetime) -> str:
         then = datetime.fromisoformat(iso.replace("Z", "+00:00"))
     except ValueError:
         return "not seen yet"
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
     secs = int((now - then).total_seconds())
     if secs < 300:
         return "active now"

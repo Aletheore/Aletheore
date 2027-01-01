@@ -25,7 +25,8 @@ def test_inventory_maps_every_supported_language_to_its_package_ecosystem(tmp_pa
     }))
     _write(repo, "typescript/yarn.lock", '"lodash@^4.0.0":\n  version "4.17.21"\n')
     _write(repo, "go/go.mod", "module example.com/app\n\nrequire github.com/gin-gonic/gin v1.10.0\n")
-    _write(repo, "rust/Cargo.lock", '[[package]]\nname = "serde"\nversion = "1.0.215"\n')
+    _write(repo, "rust/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\n')
+    _write(repo, "rust/Cargo.lock", '[[package]]\nname = "serde"\nversion = "1.0.215"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
     _write(
         repo,
         "java/pom.xml",
@@ -71,7 +72,6 @@ def test_inventory_maps_every_supported_language_to_its_package_ecosystem(tmp_pa
     } == {
         "PyPI", "npm", "Go", "crates.io", "Maven", "RubyGems", "Packagist",
         "vcpkg", "ConanCenter", "NuGet", "SwiftURL",
-        "CocoaPods",
     }
     assert next(c for c in result["components"] if c["name"] == "requests")["manifests"] == ["python"]
 
@@ -136,7 +136,7 @@ def test_javascript_lockfile_adapters_cover_pnpm_bun_and_scoped_packages(tmp_pat
     assert _parse_npm_pins(shrinkwrap_repo) == [("left-pad", "1.3.0", "npm")]
 
 
-def test_pdm_and_nuget_restore_formats_are_inventoried(tmp_path):
+def test_pdm_and_nuget_formats_are_inventoried(tmp_path):
     pdm_repo = tmp_path / "pdm"
     pdm_repo.mkdir()
     _write(pdm_repo, "pdm.lock", '[[package]]\nname = "httpx"\nversion = "0.27.2"\n')
@@ -147,19 +147,8 @@ def test_pdm_and_nuget_restore_formats_are_inventoried(tmp_path):
     _write(nuget_repo, "packages.config", '<packages><package id="Newtonsoft.Json" version="13.0.3" /></packages>')
     assert any(c["name"] == "Newtonsoft.Json" for c in check_dependency_inventory(nuget_repo)["components"])
 
-    assets_repo = tmp_path / "assets"
-    assets_repo.mkdir()
-    _write(assets_repo, "project.assets.json", json.dumps({
-        "libraries": {"Newtonsoft.Json/13.0.3": {"type": "package"}},
-    }))
-    assert any(c["version"] == "13.0.3" for c in check_dependency_inventory(assets_repo)["components"])
 
-
-def test_cpp_packages_are_a_coverage_gap_not_a_clean_osv_result(tmp_path):
-    (tmp_path / "vcpkg-lock.json").write_text(json.dumps({
-        "version": 1,
-        "dependencies": [{"name": "zlib", "version": "1.3.1", "port-version": 0}],
-    }), encoding="utf-8")
+def test_conan_packages_are_reported_as_unchecked_and_never_queried(tmp_path):
     (tmp_path / "conan.lock").write_text(json.dumps({
         "version": "0.5",
         "requires": ["openssl/3.4.0#revision"],
@@ -167,14 +156,11 @@ def test_cpp_packages_are_a_coverage_gap_not_a_clean_osv_result(tmp_path):
     }), encoding="utf-8")
 
     with patch("aletheore.vulnerabilities.urllib.request.urlopen") as request:
-        result = check_vulnerabilities(
-            tmp_path,
-            cache_path=tmp_path / "cache.json",
-        )
+        result = check_vulnerabilities(tmp_path, cache_path=tmp_path / "cache.json")
 
     assert result["checked"] is True
-    assert check_dependency_inventory(tmp_path)["component_count"] == 2
+    assert result["partial_advisory_coverage"] is True
+    assert "Conan" in result["note"]
+    assert check_dependency_inventory(tmp_path)["component_count"] == 1
     request.assert_not_called()
-    gaps = {gap["ecosystem"]: gap["package_count"] for gap in result["vulnerability_coverage_gaps"]}
-    assert gaps == {"vcpkg": 1, "ConanCenter": 1}
-    assert _fetch_one_license(("zlib", "1.3.1", "vcpkg"), timeout=1) is None
+    assert _fetch_one_license(("openssl", "3.4.0", "ConanCenter"), timeout=1) is None

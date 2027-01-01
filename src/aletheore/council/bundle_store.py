@@ -50,8 +50,12 @@ class LocalBundleStore:
 
     def put_bundle(self, room_id: str, sha256: str, path: Path) -> None:
         target = self._path(room_id, sha256)
-        data = Path(path).read_bytes()
-        if len(data) > MAX_BUNDLE_BYTES + (OBJECT_SLACK if self.opaque else 0):
+        src = Path(path)
+        limit = MAX_BUNDLE_BYTES + (OBJECT_SLACK if self.opaque else 0)
+        if src.stat().st_size > limit:
+            raise ValueError("bundle too large")
+        data = src.read_bytes()
+        if len(data) > limit:
             raise ValueError("bundle too large")
         if not self.opaque and hashlib.sha256(data).hexdigest() != sha256:
             raise ValueError("bundle does not match its sha-256")
@@ -76,8 +80,12 @@ class LocalBundleStore:
         from aletheore.council.attachments import MAX_IMAGE_BYTES, sniff_image
 
         check_ids(room_id, sha256)
-        data = Path(path).read_bytes()
-        if len(data) > MAX_IMAGE_BYTES + (OBJECT_SLACK if self.opaque else 0):
+        src = Path(path)
+        limit = MAX_IMAGE_BYTES + (OBJECT_SLACK if self.opaque else 0)
+        if src.stat().st_size > limit:
+            raise ValueError("image too large")
+        data = src.read_bytes()
+        if len(data) > limit:
             raise ValueError("image too large")
         if not self.opaque:
             if hashlib.sha256(data).hexdigest() != sha256:

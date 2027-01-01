@@ -116,3 +116,16 @@ def test_unscoped_report_is_unchanged(tmp_path):
     from aletheore.cycles import cycles_report
 
     assert "1 circular dependency group(s) found" in cycles_report(_evidence_with_cycle(), tmp_path)
+
+
+def test_files_changed_since_scan_treats_naive_scanned_at_as_utc(tmp_path):
+    import os
+    from datetime import datetime, timezone
+    from aletheore.cycles import _files_changed_since_scan
+
+    f = tmp_path / "a.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    ts = datetime(2026, 1, 2, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    os.utime(f, (ts, ts))
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T12:00:00") == []
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T11:59:59") == ["a.py"]

@@ -429,3 +429,15 @@ def test_function_callers_stay_approximate_without_a_call_graph(tmp_path):
     (tmp_path / "a.py").write_text("def helper():\n    pass\n\n\nhelper()\n")
     got = impact(_fn_ev(None), tmp_path, kind="function", target="helper", direction="breaks")
     assert got["exact_callers"] == 0 and all(c["confidence"] == "approximate" for c in got["callers"])
+
+
+def test_function_callers_treat_scip_exact_confidence_2_as_exact(tmp_path):
+    from aletheore.map_detail import impact
+
+    (tmp_path / "a.py").write_text("def helper():\n    pass\n")
+    (tmp_path / "b.py").write_text("from a import helper\n\n\ndef run():\n    helper()\n")
+    graph = {"checked": True, "files": ["a.py", "b.py"], "edges": [[1, "run", 5, 0, "helper", 1, 2]]}
+    got = impact(_fn_ev(graph), tmp_path, kind="function", target="helper", direction="breaks")
+    by_site = {(c["path"], c["line"]): c["confidence"] for c in got["callers"]}
+    assert by_site[("b.py", 5)] == "exact"
+    assert got["exact_callers"] == 1 and got["exact"] is False

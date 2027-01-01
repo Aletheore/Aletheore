@@ -13,14 +13,13 @@ import sys
 import threading
 from collections.abc import Callable
 from typing import Any
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from aletheore.adapters.base import AgentAdapter
 from aletheore.answer import answer_question
-from aletheore.credentials import get_api_key
 from aletheore.evidence import (
     EvidenceWriteError,
     IncompatibleEvidenceVersionError,
@@ -30,9 +29,10 @@ from aletheore.evidence import (
     write_evidence,
 )
 from aletheore.healthcheck import run_healthcheck, save_healthcheck
+from aletheore.dast import require_agent_dast_target, run_dast, save_dast
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
-from aletheore.managed_audit_client import run_managed_audit_request
+from aletheore.column_use import ColumnUseError, column_use
 from aletheore.mcp_budget import BudgetError, apply_budget, budget_chars
 from aletheore.query import (
     BranchNotFoundInEvidenceError,
@@ -53,11 +53,11 @@ from aletheore.query import (
     list_clusters,
     list_modules,
 )
-from aletheore.repo_config import load_repo_config
+from aletheore.repo_config import load_repo_config, path_glob_matcher
 from aletheore.secrets import iter_all_files
+from aletheore.safe_io import read_text_or_none
 from aletheore.search_index import (
     EmbeddingProviderUnavailableError,
-    HostedEmbeddingUnavailableError,
     IndexDimensionMismatchError,
     IndexNotFoundError,
     search_index,
@@ -92,7 +92,7 @@ def read_evidence(repo_path: Path, calls: bool = False) -> dict:
     """The scan evidence, with imports and the fact sections from the code graph index when it is from this very scan.
 
     calls: also rebuild `repository.call_graph` from the index. Only tools that walk calls ask for it (change impact,
-    tests-for through `aletheore_ask`, the `aletheore_calls` fallback, the managed audit upload); the rebuild decodes
+    tests-for through `aletheore_ask`, the `aletheore_calls` fallback); the rebuild decodes
     every edge, which made the first call of a fresh server several times slower for tools that never read it. Without
     it the section is the one `air.json` holds, which the index gate found identical."""
     evidence_path = repo_path / ".aletheore" / "air.json"
@@ -505,9 +505,13 @@ _SEVERITY_RANK = {
 }
 
 
-def _severity_key(finding: object) -> int:
+def _severity_key(finding: object) -> tuple[int, int]:
+    if isinstance(finding, dict) and finding.get("hint") is True:
+        # Keep low-precision candidates in the detailed tail of budgeted
+        # results, even when their nominal rule severity is high.
+        return 1, 0
     severity = finding.get("severity") if isinstance(finding, dict) else None
-    return _SEVERITY_RANK.get(str(severity).lower(), 5)
+    return 0, _SEVERITY_RANK.get(str(severity).lower(), 5)
 
 
 _QUERY_BUDGET_SORT_BY = {"static-analysis": {"findings": _severity_key}}
@@ -558,6 +562,7 @@ _SEARCH_STARTUP_TIMEOUT_SECONDS = 60.0
 # per-line cap without an aggregate budget too.
 _SEARCH_LINE_MAX_CHARS = 500
 _SEARCH_TOTAL_CHAR_BUDGET = 100_000
+_MAX_REPO_SEARCH_FILE_BYTES = 10 * 1024 * 1024
 
 
 def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | None) -> dict:
@@ -569,14 +574,19 @@ def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | N
     truncated = False
     total_chars = 0
     ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    glob_matches = path_glob_matcher(path_glob) if path_glob is not None else None
 
     for path in iter_all_files(repo_path, ignored_paths):
         rel_path = path.relative_to(repo_path).as_posix()
-        if path_glob is not None and not PurePath(rel_path).match(path_glob):
+        if glob_matches is not None and not glob_matches(rel_path):
             continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        text = read_text_or_none(
+            path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=_MAX_REPO_SEARCH_FILE_BYTES,
+        )
+        if text is None:
             continue
 
         # split("\n"), never splitlines() - same real bug class already
@@ -658,7 +668,7 @@ def _stop_search_process(process) -> None:
 # reach the network, or transmit this repository's evidence to a third party.
 # Until this, nothing distinguished them - an agent driving the server saw one
 # undifferentiated list and could trigger a scan, a live HTTP probe, or an
-# upload to the hosted audit service without anyone having agreed to it.
+# upload to a third party without anyone having agreed to it.
 #
 # Two mechanisms, because one alone isn't enough:
 #
@@ -685,10 +695,7 @@ _ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL, EFFECT_
 #
 # `external` is the one class off by default. Scanning and indexing are what a
 # tool called "aletheore" is for, and their effects stay on this machine; the
-# genuinely surprising action is this repository's evidence leaving it. That
-# happens with no launch-time consent step today, because the managed-audit
-# tool silently resolves a token from the OS keychain - a user who once ran
-# `aletheore login` has an agent that can upload without ever being asked.
+# genuinely surprising action is this repository's evidence leaving it.
 #
 # (aletheore_answer also reaches an LLM: TOOL_REQUIRED_EFFECTS lists only
 # `network` for it, since a `requires_consent=False` local CLI adapter never
@@ -856,6 +863,13 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         for name, kind in _TOOL_NAME_TO_QUERY_KIND.items()
         if only is None or name in only
     }
+    if pageable and only is None:
+        # Reads migrations and code instead of the scan evidence, so its first argument is unused.
+        pageable["aletheore_column_use"] = (lambda _evidence, target: column_use(repo_path, target), True, False, "column-use")
+    if only is None:
+        # This report reads the repository itself rather than AIR, but its output
+        # uses the same budget and paging path as the evidence queries.
+        pageable["aletheore_decisions"] = (None, True, False, "decisions")
     if pageable:
         _register_page_tool(mcp_instance, repo_path, pageable, query_budget_chars)
 
@@ -944,10 +958,15 @@ def _register_page_tool(mcp_instance: MCPServer, repo_path: Path, pageable: dict
         func, requires_target, optional_target, kind = entry
         if requires_target and not optional_target and not target:
             return _error_result({"error": f"{tool} needs a target: pass the same target you gave it"})
-        evidence = read_evidence(repo_path)
         try:
-            result = func(evidence, target if (requires_target or optional_target) else None)
-        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
+            if func is None:  # aletheore_decisions: needs no scan evidence
+                from aletheore.decisions import find_decisions
+
+                result = find_decisions(repo_path, target)
+            else:
+                evidence = None if tool == "aletheore_column_use" else read_evidence(repo_path)
+                result = func(evidence, target if (requires_target or optional_target) else None)
+        except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, ColumnUseError, ValueError) as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(
             repo_path, result,
@@ -1126,6 +1145,24 @@ def _register_neighborhood_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         )
 
 
+def _register_decisions_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_decisions", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_decisions(target: str) -> str:
+        """Why `target` (repo-relative file) is built this way: ADRs, commit reasons, WHY/NOTE/DECISION comments, each
+        with evidence. possibly_stale: the file changed a lot since. Empty means none found.
+        """
+        from aletheore.decisions import find_decisions
+
+        try:
+            result = find_decisions(repo_path, target)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        return _metered_budget(
+            repo_path, result, budget_chars=budget_chars(),
+            how_to_get_more=_how_to_page("aletheore_decisions", target),
+        )
+
+
 def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_get_blast_radius", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1137,18 +1174,17 @@ def _register_blast_radius_tool(mcp_instance: MCPServer, repo_path: Path) -> Non
         existing layer-boundary violations already touching a module in
         that blast radius.
 
-        Pass `symbol` (a function/class name defined in target) to also get
-        confirmed_callers: which of the direct dependents actually CALL
-        that symbol, verified against their real file content - not just
-        "imports the file", which says nothing about which of possibly
-        many exported names is actually used.
+        Pass `symbol` (a function name defined in target) to also get
+        symbol_callers: the functions that reach it through resolved calls, up
+        to 3 deep and in any file, each with its call site and confidence.
+        It says when it cannot answer; an empty list is not proof that nothing
+        calls the symbol. confirmed_callers is the older, narrower check: which
+        direct dependents have `symbol(` in their text.
 
         layer_violations are EXISTING violations already on record, not a
-        prediction of what a signature change to `symbol` would newly
-        break - this repo has no per-call-site type/signature data to
-        simulate that against.
+        prediction of what a change to `symbol` would newly break.
         """
-        evidence = read_evidence(repo_path)
+        evidence = read_evidence(repo_path, calls=symbol is not None)
         try:
             return _toon_result(find_blast_radius(evidence, repo_path, target, symbol))
         except ModuleNotFoundInEvidenceError as exc:
@@ -1287,7 +1323,7 @@ def _register_ask_tool(
             evidence = read_evidence(repo_path, calls=True)
         result = tool_router.answer(
             question, target, evidence, repo_path,
-            semantic=EFFECT_NETWORK in effects, allow_hosted=EFFECT_EXTERNAL in effects,
+            semantic=EFFECT_NETWORK in effects,
         )
         text = _toon_result(result)
         if len(text) > tool_router.ANSWER_MAX_CHARS:
@@ -1406,11 +1442,8 @@ def _register_skill_hub_tools(
 def _register_add_custom_skill_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     # Writes under the user's home config directory (not under repo_path -
     # custom skills are local-user-scoped, not repo-scoped), but it's still a
-    # filesystem write an agent could trigger unprompted, and when a Skill
-    # Hub personal token is saved it also pushes the skill over the network,
-    # so it's gated the same way aletheore_scan/aletheore_index are: behind
-    # the `write` and `network` effects, absent (not merely refusing) unless
-    # both are permitted.
+    # filesystem write an agent could trigger unprompted, so it is absent
+    # (not merely refusing) unless the `write` effect is permitted.
     @mcp_instance.tool(
         name="aletheore_add_custom_skill",
         # Matches aletheore_scan's annotations: every gated (effectful) tool in
@@ -1427,48 +1460,37 @@ def _register_add_custom_skill_tool(mcp_instance: MCPServer, repo_path: Path) ->
         and '_' (no path separators)."""
         try:
             warnings = skill_hub.custom_skill_warnings(content)
-            skill_id, note = skill_hub.add_custom_skill_with_sync(name, content)
+            skill_id = skill_hub.add_custom_skill(name, content)
         except ValueError as exc:
             return str(exc)
         message = f"Saved custom skill as '{skill_id}'."
         for warning in warnings:
             message += f" WARNING: {warning}."
-        if note:
-            message += f" {note}"
         return message
 
 
 def _register_remove_custom_skill_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
-    # Same gating as _register_add_custom_skill_tool above: this also writes
-    # under the user's home config directory and makes a best-effort network
-    # call (skill_hub_sync.delete_custom_skill_best_effort) when a Hallbook
-    # personal token is saved, so it's gated behind the same `write` and
-    # `network` effects.
+    # Same gating as _register_add_custom_skill_tool above.
     @mcp_instance.tool(
         name="aletheore_remove_custom_skill",
-        # Destructive: it deletes the local file (a <name>.md.deleted-<time>.bak copy is kept) and
-        # the account copy on the server when signed in, which cannot be
-        # undone from here. Otherwise matches aletheore_add_custom_skill's
-        # annotations - see test_effectful_tools_are_distinguishable_from_read_only_ones.
+        # Destructive: it deletes the local file (a <name>.md.deleted-<time>.bak copy is kept).
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True
         ),
     )
     def aletheore_remove_custom_skill(name: str) -> str:
-        """Deletes a custom skill by name: the local file (a <name>.md.deleted-<time>.bak
-        copy is kept next to it) and, when signed in, the copy on your
-        account, which is removed for every machine. Returns a clean message
+        """Deletes a custom skill by name (a <name>.md.deleted-<time>.bak
+        copy is kept next to it). Returns a clean message
         either way - deleting a name that was never added (or already
         removed) is not an error. name must contain only letters, digits,
         '-', and '_' (no path separators)."""
         try:
-            existed, note = skill_hub.remove_custom_skill_with_sync(name)
+            existed = skill_hub.remove_custom_skill(name)
         except ValueError as exc:
             return str(exc)
-        message = (
+        return (
             f"Removed custom skill custom/{name}." if existed else f"custom/{name} was not present - nothing to remove."
         )
-        return f"{message} {note}" if note else message
 
 
 def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
@@ -1479,6 +1501,11 @@ def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             return _error_result({"error": "pattern must not be empty or whitespace-only"})
         if path_glob is not None and not path_glob.strip():
             return _error_result({"error": "path_glob must not be empty"})
+        if path_glob is not None:
+            try:
+                path_glob_matcher(path_glob)
+            except re.error as exc:
+                return _error_result({"error": f"invalid path_glob: {exc}"})
         if not regex:
             return _toon_result(_search_files(repo_path, pattern, regex, path_glob))
 
@@ -1732,10 +1759,22 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
         return _toon_result(result)
 
 
+def _register_column_use_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_column_use", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_column_use(column: str) -> str:
+        """Code that uses a database column (Django, SQLAlchemy, Rails, Laravel)."""
+        try:
+            result = column_use(repo_path, column)
+        except ColumnUseError as exc:
+            return _error_result({"error": str(exc)})
+        return _metered_budget(repo_path, result, budget_chars=budget_chars(),
+                               how_to_get_more=_how_to_page("aletheore_column_use", column))
+
+
 def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_explain", annotations=READ_ONLY_ANNOTATIONS)
     def aletheore_explain(symbol: str) -> str:
-        """One symbol: callers, callees, tests, churn, owners and what the scan found inside it."""
+        """One symbol: callers, callees, tests, churn, owners, what the scan found inside it and what it does (calls, guards, returns)."""
         from aletheore.code_graph import queries
         from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
 
@@ -1760,6 +1799,9 @@ def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
                     return _toon_result({"definitions": [{"id": s.id, "kind": s.kind, "line": s.start_line} for s in found[:20]],
                                          "note": "several definitions; call again with one id", "freshness": fresh})
                 answer = dict(queries.explain(store, found[0]))
+                card = _function_card(repo_path, found[0])
+                if card:
+                    answer["facts"] = card
                 if fresh.get("stale"):
                     answer["stale"] = True
                     answer["stale_reason"] = fresh.get("reason")
@@ -1768,11 +1810,26 @@ def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             store.close()
 
 
+def _function_card(repo_path: Path, symbol) -> str | None:
+    """The function-facts card for a definition, or None (not a function, or the index holds no facts)."""
+    try:
+        from aletheore.function_facts import store as facts_store
+        from aletheore.function_facts.render import render_function
+
+        for f in facts_store.load(repo_path, symbol.path):
+            same = [fn for fn in f.functions if fn.qualified_name == symbol.qualname]
+            if same:      # decorated or nested definitions can disagree on the start line: take the closest
+                return render_function(min(same, key=lambda fn: abs(fn.start_line - symbol.start_line)), budget_chars=3000)
+    except Exception:  # noqa: BLE001 - facts are an extra
+        return None
+    return None
+
+
 def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
     def aletheore_runtime_error(trace: str, commit: str = "") -> str:
-        """Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."""
+        """Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, .NET, pytest): maps frames to repo functions, with confidence."""
         from aletheore.runtime_resolve import CommitError, resolve_runtime_error
 
         try:
@@ -1836,9 +1893,6 @@ def _scan_summary(evidence: dict) -> dict:
         "vulnerabilities": {
             "checked": evidence["security"]["dependency_vulnerabilities"]["checked"],
             "finding_count": len(evidence["security"]["dependency_vulnerabilities"]["findings"]),
-            "coverage_gaps": evidence["security"]["dependency_vulnerabilities"].get(
-                "vulnerability_coverage_gaps", []
-            ),
         },
         "layer_violations": {
             "convention_detected": evidence["architecture"]["layer_violations"][
@@ -1867,6 +1921,8 @@ def _register_scan_tool(
         scan_git_history: bool = True,
         check_licenses: bool = True,
         map_endpoints: bool = True,
+        check_infrastructure: bool = False,
+        check_language_tools: bool = False,
     ) -> str:
         """Run the deterministic Aletheore scanner and save evidence for this repository."""
         # Shared with the background watcher's rebuilds so the two never write
@@ -1878,6 +1934,8 @@ def _register_scan_tool(
                 scan_git_history=scan_git_history,
                 check_licenses=check_licenses,
                 map_endpoints=map_endpoints,
+                run_infrastructure=check_infrastructure,
+                run_language_tools=check_language_tools,
             )
             try:
                 write_evidence(evidence, repo_path)
@@ -1917,12 +1975,52 @@ def _register_healthcheck_tool(mcp_instance: MCPServer, repo_path: Path) -> None
         return _toon_result(result)
 
 
+def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(
+        name="aletheore_dast",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+        ),
+    )
+    @_guard_evidence_read_errors
+    def aletheore_dast(
+        base_url: str,
+        crawl: bool = False,
+        render_javascript: bool = False,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        """Run low-impact DAST checks against an authorized running app using mapped routes."""
+        try:
+            require_agent_dast_target(base_url)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        evidence = read_evidence(repo_path)
+        endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+        try:
+            result = run_dast(
+                endpoints,
+                base_url,
+                crawl=crawl,
+                render_javascript=render_javascript,
+                max_pages=max_pages,
+                max_depth=max_depth,
+                headers=headers,
+            )
+            output_path = save_dast(result, repo_path)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        except OSError as exc:
+            return _error_result({"error": f"could not save DAST results: {exc}"})
+        return _toon_result({"saved_to": str(output_path), "scan": result})
+
+
 def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: frozenset[str]) -> None:
     @mcp_instance.tool(
         name="aletheore_index",
         # Writes the vector index and sends code chunks to the embedding
-        # provider - Aletheore's hosted endpoint if entitled and permitted,
-        # else local Ollama, else OpenAI on fallback.
+        # provider: local Ollama, else OpenAI on a confirmed fallback.
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True
         ),
@@ -1931,10 +2029,7 @@ def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: froz
     def aletheore_index() -> str:
         """Build the semantic search index for this repo's evidence, required
         before aletheore_search_codebase or aletheore_answer can be used.
-        Embeds via Aletheore's hosted endpoint if this session has permission
-        to transmit evidence externally and a token is available, else a
-        local Ollama instance, falling back to OpenAI if that's unavailable
-        too."""
+        Embeds with a local Ollama instance."""
         from aletheore.search_index import build_index
 
         # Read inside the lock, not before it: the background watcher can
@@ -1948,8 +2043,6 @@ def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: froz
             try:
                 count = build_index(
                     repo_path, evidence,
-                    allow_hosted=EFFECT_EXTERNAL in effects,
-                    already_consented=EFFECT_EXTERNAL in effects,
                 )
             except Exception as exc:  # noqa: BLE001
                 return _error_result({"error": str(exc)})
@@ -1996,13 +2089,12 @@ def _register_search_codebase_tool(
                 query,
                 k=k,
                 language=language,
-                allow_hosted=EFFECT_EXTERNAL in effects,
             )
         except IndexNotFoundError:
             return _error_result(_no_index_error(effects))
         except IndexDimensionMismatchError as exc:
             return _error_result({"error": str(exc)})
-        except (EmbeddingProviderUnavailableError, HostedEmbeddingUnavailableError) as exc:
+        except EmbeddingProviderUnavailableError as exc:
             return _error_result({"error": str(exc)})
         return _metered_budget(repo_path, results, budget_chars=search_budget_chars)
 
@@ -2024,44 +2116,15 @@ def _register_answer_tool(
         try:
             return _toon_result(
                 answer_question(
-                    repo_path, question, answer_adapter, k=k, allow_hosted=EFFECT_EXTERNAL in effects
+                    repo_path, question, answer_adapter, k=k
                 )
             )
         except IndexNotFoundError:
             return _error_result(_no_index_error(effects))
         except IndexDimensionMismatchError as exc:
             return _error_result({"error": str(exc)})
-        except (EmbeddingProviderUnavailableError, HostedEmbeddingUnavailableError) as exc:
+        except EmbeddingProviderUnavailableError as exc:
             return _error_result({"error": str(exc)})
-
-
-def _register_managed_audit_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
-    @mcp_instance.tool(
-        name="aletheore_managed_audit",
-        # Uploads this repository's full evidence to the hosted service.
-        annotations=ToolAnnotations(
-            readOnlyHint=True, destructiveHint=False, idempotentHint=False, openWorldHint=True
-        ),
-    )
-    @_guard_evidence_read_errors
-    def aletheore_managed_audit(token: str | None = None) -> str:
-        """Run a full audit report using Aletheore's managed audit service."""
-        # Same resolution the CLI's own `aletheore audit --managed` uses -
-        # before this fix, this only checked the raw env var, so a user who
-        # ran `aletheore login` (saved to the OS keychain/credentials file,
-        # no env var set) got a false "no token available" through MCP even
-        # though the CLI itself worked. prompt_fn is a no-op: an MCP tool
-        # call is driven by an agent, not a human at a terminal, and must
-        # never block waiting for interactive input.
-        resolved_token = token or get_api_key(
-            "ALETHEORE_API_TOKEN", "aletheore-managed-audit", prompt_fn=lambda _: ""
-        )
-        if not resolved_token:
-            return _error_result(
-                {"error": "no managed-audit token available (run 'aletheore login', set ALETHEORE_API_TOKEN, or pass token)"}
-            )
-        evidence = read_evidence(repo_path, calls=True)  # the whole evidence is uploaded, call graph included
-        return _toon_result({"report": run_managed_audit_request(evidence, resolved_token)})
 
 
 """What each effectful tool needs permission to do.
@@ -2097,18 +2160,15 @@ def _watch_report(message: str) -> None:
         pass
 
 
-def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
+def ensure_watcher(repo_path: Path, allow_network: bool = True) -> None:
     """Start the background watcher for this repository if it is not running.
 
     Safe to call repeatedly (after every scan). A start that was refused for a
     reason that will not change on its own (too many files, another process
     already watching) is remembered so it is not re-announced on every scan.
 
-    allow_hosted must be the operator's actual `external` effect grant, not
-    just left at its True default here - see build_server's watching setup
-    (Strix security review, 2026-10-15: the watcher used to always allow
-    hosted embedding on every edit-triggered reindex regardless of whether
-    `external` was denied).
+    allow_network is the `network` grant, for the
+    dependency checks a manifest or lock file edit runs again.
     """
     with _watchers_lock:
         existing = _watchers.get(repo_path)
@@ -2117,7 +2177,8 @@ def ensure_watcher(repo_path: Path, allow_hosted: bool = True) -> None:
         if repo_path in _watch_declined:
             return
         had_evidence = (repo_path / ".aletheore" / "air.json").exists()
-        watcher = start_background_watch(repo_path, _watch_report, allow_hosted=allow_hosted)
+        watcher = start_background_watch(
+            repo_path, _watch_report, allow_network=allow_network)
         if watcher is not None:
             _watchers[repo_path] = watcher
         elif had_evidence:
@@ -2139,17 +2200,12 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_search_codebase": frozenset({EFFECT_NETWORK}),
     "aletheore_scan": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_healthcheck": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
+    "aletheore_dast": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
-    "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
     "aletheore_lsp_references": frozenset({EFFECT_EXEC}),
-    # Network too: skill_hub.add_custom_skill pushes the skill to the user's
-    # Hallbook account whenever a personal token is saved.
-    "aletheore_add_custom_skill": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
-    # Same reasoning: skill_hub.remove_custom_skill also makes a best-effort
-    # network call (skill_hub_sync.delete_custom_skill_best_effort) whenever a
-    # personal token is saved.
-    "aletheore_remove_custom_skill": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
+    "aletheore_add_custom_skill": frozenset({EFFECT_WRITE}),
+    "aletheore_remove_custom_skill": frozenset({EFFECT_WRITE}),
 }
 
 
@@ -2312,6 +2368,7 @@ def build_server(
     _register_changes_tool(mcp_instance, repo_path)
     _register_neighborhood_tool(mcp_instance, repo_path)
     _register_blast_radius_tool(mcp_instance, repo_path)
+    _register_decisions_tool(mcp_instance, repo_path)
     _register_symbol_path_tool(mcp_instance, repo_path)
     _register_list_tool(mcp_instance, repo_path)
     _register_overview_tool(mcp_instance, repo_path)
@@ -2325,6 +2382,7 @@ def build_server(
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_runtime_error_tool(mcp_instance, repo_path)
     _register_change_impact_tool(mcp_instance, repo_path)
+    _register_column_use_tool(mcp_instance, repo_path)
     _register_explain_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 
@@ -2342,24 +2400,24 @@ def build_server(
             f"file watching off: it rewrites .aletheore/ and the write effect is not permitted (see {_ALLOW_ENV_VAR})"
         )
 
-    allow_hosted = EFFECT_EXTERNAL in effects
+    grants = {"allow_network": EFFECT_NETWORK in effects}
 
     if permitted("aletheore_scan"):
         _register_scan_tool(
             mcp_instance,
             repo_path,
             after_scan=(
-                (lambda path: ensure_watcher(path, allow_hosted=allow_hosted)) if watching else None
+                (lambda path: ensure_watcher(path, **grants)) if watching else None
             ),
         )
     if permitted("aletheore_healthcheck"):
         _register_healthcheck_tool(mcp_instance, repo_path)
+    if permitted("aletheore_dast"):
+        _register_dast_tool(mcp_instance, repo_path)
     if permitted("aletheore_index"):
         _register_index_tool(mcp_instance, repo_path, effects)
     if permitted("aletheore_search_codebase"):
         _register_search_codebase_tool(mcp_instance, repo_path, effects)
-    if permitted("aletheore_managed_audit"):
-        _register_managed_audit_tool(mcp_instance, repo_path)
     if permitted("aletheore_add_custom_skill"):
         _register_add_custom_skill_tool(mcp_instance, repo_path)
     if permitted("aletheore_remove_custom_skill"):
@@ -2370,7 +2428,7 @@ def build_server(
         _register_lsp_references_tool(mcp_instance, repo_path)
 
     if watching:
-        ensure_watcher(repo_path, allow_hosted=allow_hosted)
+        ensure_watcher(repo_path, **grants)
 
     if withheld:
         # stderr, not stdout: stdout is the MCP transport. The operator is the

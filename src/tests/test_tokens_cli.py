@@ -52,6 +52,8 @@ def test_audit_rejects_an_unknown_compare_profile_before_spending_anything(tmp_p
     monkeypatch.setattr(tp, "run_audit", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not run")))
     r = runner.invoke(app, ["tokens", "audit", "--project", str(tmp_path), "--compare", "turbo", "--yes"])
     assert r.exit_code == 1 and "unknown profile" in r.output
+    r_off = runner.invoke(app, ["tokens", "audit", "--project", str(tmp_path), "--compare", "off", "--yes"])
+    assert r_off.exit_code == 1 and "unknown profile" in r_off.output
 
 
 def test_audit_asks_before_spending(tmp_path, monkeypatch):

@@ -56,7 +56,10 @@ def _shallow_signature(repo_path: Path) -> str:
     shallow_file = Path(repo_path) / result.stdout.strip() if result.returncode == 0 else None
     if shallow_file is None or not shallow_file.exists():
         return "full"
-    return hashlib.blake2b(shallow_file.read_bytes(), digest_size=16).hexdigest()
+    try:
+        return hashlib.blake2b(shallow_file.read_bytes(), digest_size=16).hexdigest()
+    except OSError:
+        return "full"
 
 
 def _meta_path(repo_path: Path) -> Path:

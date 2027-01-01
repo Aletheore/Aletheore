@@ -1,0 +1,801 @@
+[
+ {
+  "id": "ruby-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which handler serves updating an article, and what does it respond with if the caller is not the author?",
+  "gold_facts": [
+   {
+    "fact": "PUT/PATCH /api/articles/:slug is routed through resources :articles with param :slug",
+    "evidence": "config/routes.rb:13"
+   },
+   {
+    "fact": "ArticlesController#update loads the article with find_by_slug!",
+    "evidence": "app/controllers/articles_controller.rb:42"
+   },
+   {
+    "fact": "It only updates when article.user_id equals @current_user_id",
+    "evidence": "app/controllers/articles_controller.rb:44-45"
+   },
+   {
+    "fact": "Otherwise it renders errors {article: ['not owned by user']} with status forbidden (403)",
+    "evidence": "app/controllers/articles_controller.rb:49"
+   }
+  ],
+  "answer_summary": "ArticlesController#update handles it and returns 403 with 'not owned by user' for non-authors.",
+  "files_needed": [
+   "app/controllers/articles_controller.rb",
+   "config/routes.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-02",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What auth does DELETE of a comment need and what happens when a different user tries it?",
+  "gold_facts": [
+   {
+    "fact": "CommentsController requires authenticate_user! for everything except index",
+    "evidence": "app/controllers/comments_controller.rb:2"
+   },
+   {
+    "fact": "destroy finds the comment within the article's comments by params[:id]",
+    "evidence": "app/controllers/comments_controller.rb:17"
+   },
+   {
+    "fact": "If comment.user_id != @current_user_id it renders errors {comment: ['not owned by user']} with 403",
+    "evidence": "app/controllers/comments_controller.rb:19;app/controllers/comments_controller.rb:23"
+   },
+   {
+    "fact": "On success it destroys the comment and renders an empty JSON object",
+    "evidence": "app/controllers/comments_controller.rb:20-21"
+   }
+  ],
+  "answer_summary": "Needs a valid token; non-owners get 403 'not owned by user', owners get {}.",
+  "files_needed": [
+   "app/controllers/comments_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-03",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "How is the login endpoint routed and which controller serves it, and what does it return on bad credentials?",
+  "gold_facts": [
+   {
+    "fact": "devise_for :users maps the sessions controller to SessionsController",
+    "evidence": "config/routes.rb:3"
+   },
+   {
+    "fact": "path_names renames sign_in to login, all inside scope :api",
+    "evidence": "config/routes.rb:2;config/routes.rb:4"
+   },
+   {
+    "fact": "SessionsController#create looks the user up by email from sign_in_params",
+    "evidence": "app/controllers/sessions_controller.rb:3"
+   },
+   {
+    "fact": "Invalid credentials render errors {'email or password' => ['is invalid']} with 422",
+    "evidence": "app/controllers/sessions_controller.rb:8"
+   }
+  ],
+  "answer_summary": "POST /api/users/login goes to SessionsController#create which returns 422 with 'email or password is invalid' on failure.",
+  "files_needed": [
+   "app/controllers/sessions_controller.rb",
+   "config/routes.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-04",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Which routes exist for favoriting an article and what do they render?",
+  "gold_facts": [
+   {
+    "fact": "favorite is a singular nested resource of articles with only create and destroy",
+    "evidence": "config/routes.rb:14"
+   },
+   {
+    "fact": "FavoritesController requires authenticate_user! for both actions",
+    "evidence": "app/controllers/favorites_controller.rb:2"
+   },
+   {
+    "fact": "The article is found via find_by_slug! on params[:article_slug]",
+    "evidence": "app/controllers/favorites_controller.rb:20"
+   },
+   {
+    "fact": "create calls current_user.favorite and both actions render 'articles/show'",
+    "evidence": "app/controllers/favorites_controller.rb:6-8;app/controllers/favorites_controller.rb:12-14"
+   }
+  ],
+  "answer_summary": "POST/DELETE /api/articles/:article_slug/favorite call favorite/unfavorite then render the article.",
+  "files_needed": [
+   "app/controllers/favorites_controller.rb",
+   "config/routes.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-05",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What is the route for the personalised feed and what does the handler query?",
+  "gold_facts": [
+   {
+    "fact": "feed is a GET collection route on articles",
+    "evidence": "config/routes.rb:16"
+   },
+   {
+    "fact": "feed requires auth because authenticate_user! excludes only index and show",
+    "evidence": "app/controllers/articles_controller.rb:2"
+   },
+   {
+    "fact": "It selects articles where user is in current_user.following_users",
+    "evidence": "app/controllers/articles_controller.rb:17"
+   },
+   {
+    "fact": "It renders the index template",
+    "evidence": "app/controllers/articles_controller.rb:23"
+   }
+  ],
+  "answer_summary": "GET /api/articles/feed returns articles by followed users via the index view.",
+  "files_needed": [
+   "app/controllers/articles_controller.rb",
+   "config/routes.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-06",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does request authentication work in ApplicationController, and when does a request get 401?",
+  "gold_facts": [
+   {
+    "fact": "authenticate_user runs as a before_action on every controller",
+    "evidence": "app/controllers/application_controller.rb:10"
+   },
+   {
+    "fact": "It only does anything if the Authorization header is present",
+    "evidence": "app/controllers/application_controller.rb:19"
+   },
+   {
+    "fact": "It decodes the token as JWT with Rails.application.secrets.secret_key_base and stores payload['id'] in @current_user_id",
+    "evidence": "app/controllers/application_controller.rb:22-24"
+   },
+   {
+    "fact": "Expired, verification or decode errors give head :unauthorized",
+    "evidence": "app/controllers/application_controller.rb:25-26"
+   },
+   {
+    "fact": "authenticate_user! gives 401 unless signed_in?, which means @current_user_id is present",
+    "evidence": "app/controllers/application_controller.rb:33;app/controllers/application_controller.rb:41"
+   }
+  ],
+  "answer_summary": "A JWT in the Authorization header sets @current_user_id; bad tokens give 401, and protected actions give 401 when no id is set.",
+  "files_needed": [
+   "app/controllers/application_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-07",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the articles index do with its query parameters?",
+  "gold_facts": [
+   {
+    "fact": "tag filters with tagged_with when present",
+    "evidence": "app/controllers/articles_controller.rb:7"
+   },
+   {
+    "fact": "author filters with authored_by when present",
+    "evidence": "app/controllers/articles_controller.rb:8"
+   },
+   {
+    "fact": "favorited filters with favorited_by when present",
+    "evidence": "app/controllers/articles_controller.rb:9"
+   },
+   {
+    "fact": "articles_count is computed before ordering and paging",
+    "evidence": "app/controllers/articles_controller.rb:11"
+   },
+   {
+    "fact": "Results are ordered by created_at desc with offset default 0 and limit default 20",
+    "evidence": "app/controllers/articles_controller.rb:13"
+   }
+  ],
+  "answer_summary": "Optional tag, author, favorited filters, count taken before paging, newest first, offset 0 and limit 20 by default.",
+  "files_needed": [
+   "app/controllers/articles_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-08",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens when a user follows themselves through the follow endpoint?",
+  "gold_facts": [
+   {
+    "fact": "FollowsController requires authenticate_user!",
+    "evidence": "app/controllers/follows_controller.rb:2"
+   },
+   {
+    "fact": "The target user is found by find_by_username! on params[:profile_username]",
+    "evidence": "app/controllers/follows_controller.rb:5"
+   },
+   {
+    "fact": "follow is only called if current_user.id != @user.id",
+    "evidence": "app/controllers/follows_controller.rb:7"
+   },
+   {
+    "fact": "The profile show template is rendered regardless",
+    "evidence": "app/controllers/follows_controller.rb:9"
+   }
+  ],
+  "answer_summary": "The follow is silently skipped and the profile is rendered normally.",
+  "files_needed": [
+   "app/controllers/follows_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-09",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How is an article slug generated and what constraints apply to it?",
+  "gold_facts": [
+   {
+    "fact": "A before_validation block sets slug only when nil using ||=",
+    "evidence": "app/models/article.rb:17-18"
+   },
+   {
+    "fact": "The slug is title.parameterize plus a dash and rand(36**6) in base 36",
+    "evidence": "app/models/article.rb:18"
+   },
+   {
+    "fact": "slug must be unique",
+    "evidence": "app/models/article.rb:13"
+   },
+   {
+    "fact": "slug may not be 'feed'",
+    "evidence": "app/models/article.rb:13"
+   },
+   {
+    "fact": "The database also has a unique index on slug",
+    "evidence": "db/schema.rb:27"
+   }
+  ],
+  "answer_summary": "Slug is parameterized title with random base36 suffix, unique, not 'feed'; DB unique index too.",
+  "files_needed": [
+   "app/models/article.rb",
+   "db/schema.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-10",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does create article do on validation failure?",
+  "gold_facts": [
+   {
+    "fact": "Article.new uses article_params and the user is set to current_user",
+    "evidence": "app/controllers/articles_controller.rb:27-28"
+   },
+   {
+    "fact": "On save success it renders show",
+    "evidence": "app/controllers/articles_controller.rb:30-31"
+   },
+   {
+    "fact": "On failure it renders {errors: @article.errors} with status unprocessable_entity",
+    "evidence": "app/controllers/articles_controller.rb:33"
+   },
+   {
+    "fact": "title and body must be present",
+    "evidence": "app/models/article.rb:11-12"
+   },
+   {
+    "fact": "article_params permits title, body, description and tag_list array",
+    "evidence": "app/controllers/articles_controller.rb:68"
+   }
+  ],
+  "answer_summary": "422 with errors when title or body is missing, otherwise the article is rendered.",
+  "files_needed": [
+   "app/controllers/articles_controller.rb",
+   "app/models/article.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-11",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens in PUT /user when validation fails?",
+  "gold_facts": [
+   {
+    "fact": "UsersController requires authentication",
+    "evidence": "app/controllers/users_controller.rb:2"
+   },
+   {
+    "fact": "update calls current_user.update_attributes(user_params)",
+    "evidence": "app/controllers/users_controller.rb:8"
+   },
+   {
+    "fact": "Permitted keys are username, email, password, bio, image",
+    "evidence": "app/controllers/users_controller.rb:18"
+   },
+   {
+    "fact": "Failure renders {errors: current_user.errors} with 422",
+    "evidence": "app/controllers/users_controller.rb:11"
+   }
+  ],
+  "answer_summary": "Success renders the user; failure returns 422 with errors.",
+  "files_needed": [
+   "app/controllers/users_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-12",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does ArticlesController#update behave when the article's own update fails validation?",
+  "gold_facts": [
+   {
+    "fact": "It checks ownership first via user_id == @current_user_id",
+    "evidence": "app/controllers/articles_controller.rb:44"
+   },
+   {
+    "fact": "It calls update_attributes without checking its return value",
+    "evidence": "app/controllers/articles_controller.rb:45"
+   },
+   {
+    "fact": "It then renders :show unconditionally, so a failed update returns 200 with the article",
+    "evidence": "app/controllers/articles_controller.rb:47"
+   }
+  ],
+  "answer_summary": "Invalid updates are ignored silently and the response is still the show view.",
+  "files_needed": [
+   "app/controllers/articles_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-13",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the unfavorite method on User return and do?",
+  "gold_facts": [
+   {
+    "fact": "It destroys all favorites matching the article",
+    "evidence": "app/models/user.rb:31"
+   },
+   {
+    "fact": "It then reloads the article",
+    "evidence": "app/models/user.rb:33"
+   },
+   {
+    "fact": "favorite uses find_or_create_by so repeated favoriting does not duplicate",
+    "evidence": "app/models/user.rb:27"
+   },
+   {
+    "fact": "Favorite has counter_cache: true on article",
+    "evidence": "app/models/favorite.rb:3"
+   }
+  ],
+  "answer_summary": "unfavorite destroys favorites and reloads the article so favorites_count is fresh.",
+  "files_needed": [
+   "app/models/favorite.rb",
+   "app/models/user.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-14",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What are the constraints on a username?",
+  "gold_facts": [
+   {
+    "fact": "Unique with case_sensitive true",
+    "evidence": "app/models/user.rb:15"
+   },
+   {
+    "fact": "Format must match /\\A[a-zA-Z0-9]+\\z/",
+    "evidence": "app/models/user.rb:16"
+   },
+   {
+    "fact": "Presence required",
+    "evidence": "app/models/user.rb:17"
+   },
+   {
+    "fact": "Unique index on username in schema",
+    "evidence": "db/schema.rb:104"
+   }
+  ],
+  "answer_summary": "Alphanumeric, present, case-sensitively unique, DB unique index.",
+  "files_needed": [
+   "app/models/user.rb",
+   "db/schema.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-15",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What fields does the user JSON include and how is the token produced?",
+  "gold_facts": [
+   {
+    "fact": "Fields id, email, username, bio, image",
+    "evidence": "app/views/users/_user.json.jbuilder:1"
+   },
+   {
+    "fact": "token comes from user.generate_jwt",
+    "evidence": "app/views/users/_user.json.jbuilder:2"
+   },
+   {
+    "fact": "generate_jwt encodes id and exp of 60 days from now",
+    "evidence": "app/models/user.rb:21-22"
+   },
+   {
+    "fact": "It is signed with secret_key_base",
+    "evidence": "app/models/user.rb:23"
+   }
+  ],
+  "answer_summary": "User JSON has id, email, username, bio, image and a JWT valid 60 days.",
+  "files_needed": [
+   "app/models/user.rb",
+   "app/views/users/_user.json.jbuilder"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-16",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What does a profile render for image and following?",
+  "gold_facts": [
+   {
+    "fact": "image falls back to the smiley-cyrus.jpg URL when nil",
+    "evidence": "app/views/profiles/_profile.json.jbuilder:2"
+   },
+   {
+    "fact": "following is current_user.following?(user) if signed in, otherwise false",
+    "evidence": "app/views/profiles/_profile.json.jbuilder:3"
+   },
+   {
+    "fact": "username and bio are included",
+    "evidence": "app/views/profiles/_profile.json.jbuilder:1"
+   }
+  ],
+  "answer_summary": "Profile has username, bio, defaulted image and a following flag false for anonymous.",
+  "files_needed": [
+   "app/views/profiles/_profile.json.jbuilder"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-17",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What does the article JSON contain, including favorited and favorites_count for anonymous callers?",
+  "gold_facts": [
+   {
+    "fact": "Includes title, slug, body, created_at, updated_at, description, tag_list",
+    "evidence": "app/views/articles/_article.json.jbuilder:1"
+   },
+   {
+    "fact": "author is rendered from the profile partial",
+    "evidence": "app/views/articles/_article.json.jbuilder:2"
+   },
+   {
+    "fact": "favorited is false when not signed in",
+    "evidence": "app/views/articles/_article.json.jbuilder:3"
+   },
+   {
+    "fact": "favorites_count defaults to 0 when nil",
+    "evidence": "app/views/articles/_article.json.jbuilder:4"
+   },
+   {
+    "fact": "The index wraps articles in an array and adds articles_count",
+    "evidence": "app/views/articles/index.json.jbuilder:1-5"
+   }
+  ],
+  "answer_summary": "Article partial with author profile, favorited flag and zero-defaulted count.",
+  "files_needed": [
+   "app/views/articles/_article.json.jbuilder",
+   "app/views/articles/index.json.jbuilder"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-18",
+  "kind": "data",
+  "difficulty": "hard",
+  "question": "What does the follows table look like and what defaults and nullability does it have?",
+  "gold_facts": [
+   {
+    "fact": "followable and follower both have id and type columns, not null",
+    "evidence": "db/schema.rb:52-55"
+   },
+   {
+    "fact": "blocked is boolean default false not null",
+    "evidence": "db/schema.rb:56"
+   },
+   {
+    "fact": "Indexes fk_followables and fk_follows exist",
+    "evidence": "db/schema.rb:61-62"
+   },
+   {
+    "fact": "Follow model is polymorphic on followable and follower",
+    "evidence": "app/models/follow.rb:7-8"
+   }
+  ],
+  "answer_summary": "Polymorphic follows with blocked flag defaulting false.",
+  "files_needed": [
+   "app/models/follow.rb",
+   "db/schema.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-19",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What are the comments table columns and indexes?",
+  "gold_facts": [
+   {
+    "fact": "body is text",
+    "evidence": "db/schema.rb:31"
+   },
+   {
+    "fact": "user_id and article_id are integers",
+    "evidence": "db/schema.rb:32-33"
+   },
+   {
+    "fact": "Indexes on article_id and user_id",
+    "evidence": "db/schema.rb:38-39"
+   },
+   {
+    "fact": "Comment requires a non-blank body",
+    "evidence": "app/models/comment.rb:5"
+   }
+  ],
+  "answer_summary": "Comments have text body, two foreign ids indexed.",
+  "files_needed": [
+   "app/models/comment.rb",
+   "db/schema.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-20",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What password rules and email normalisation are configured for users?",
+  "gold_facts": [
+   {
+    "fact": "password_length is 6..128",
+    "evidence": "config/initializers/devise.rb:157"
+   },
+   {
+    "fact": "email is a case-insensitive key",
+    "evidence": "config/initializers/devise.rb:49"
+   },
+   {
+    "fact": "email whitespace is stripped",
+    "evidence": "config/initializers/devise.rb:54"
+   },
+   {
+    "fact": "User includes validatable, so email format and password are validated",
+    "evidence": "app/models/user.rb:4-5"
+   }
+  ],
+  "answer_summary": "Devise passwords 6-128, email lowercased and stripped.",
+  "files_needed": [
+   "app/models/user.rb",
+   "config/initializers/devise.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-21",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "What would break if authenticate_user! in ApplicationController stopped relying on signed_in?, and which controllers use it?",
+  "gold_facts": [
+   {
+    "fact": "Defined as head :unauthorized unless signed_in?",
+    "evidence": "app/controllers/application_controller.rb:33"
+   },
+   {
+    "fact": "ArticlesController uses it except index and show",
+    "evidence": "app/controllers/articles_controller.rb:2"
+   },
+   {
+    "fact": "CommentsController uses it except index",
+    "evidence": "app/controllers/comments_controller.rb:2"
+   },
+   {
+    "fact": "FavoritesController, FollowsController and UsersController use it for all actions",
+    "evidence": "app/controllers/favorites_controller.rb:2;app/controllers/follows_controller.rb:2;app/controllers/users_controller.rb:2"
+   },
+   {
+    "fact": "Views also call signed_in?",
+    "evidence": "app/views/articles/_article.json.jbuilder:3;app/views/profiles/_profile.json.jbuilder:3"
+   }
+  ],
+  "answer_summary": "All write endpoints and the views depend on signed_in?.",
+  "files_needed": [
+   "app/controllers/application_controller.rb",
+   "app/controllers/articles_controller.rb",
+   "app/controllers/comments_controller.rb",
+   "app/controllers/favorites_controller.rb",
+   "app/controllers/follows_controller.rb",
+   "app/controllers/users_controller.rb",
+   "app/views/articles/_article.json.jbuilder",
+   "app/views/profiles/_profile.json.jbuilder"
+  ],
+  "repo": "rw-ruby",
+  "verified": false
+ },
+ {
+  "id": "ruby-22",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "Where does the key transformation of incoming params happen and what is its effect on controllers?",
+  "gold_facts": [
+   {
+    "fact": "underscore_params! runs before every action",
+    "evidence": "app/controllers/application_controller.rb:8"
+   },
+   {
+    "fact": "It deep-transforms keys with underscore",
+    "evidence": "app/controllers/application_controller.rb:45"
+   },
+   {
+    "fact": "So camelCase keys like tagList become tag_list before article_params permits them",
+    "evidence": "app/controllers/articles_controller.rb:68"
+   }
+  ],
+  "answer_summary": "CamelCase request keys are converted to snake_case before strong params.",
+  "files_needed": [
+   "app/controllers/application_controller.rb",
+   "app/controllers/articles_controller.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": false
+ },
+ {
+  "id": "ruby-23",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where is the JWT created and where is it verified?",
+  "gold_facts": [
+   {
+    "fact": "Creation is User#generate_jwt",
+    "evidence": "app/models/user.rb:20-24"
+   },
+   {
+    "fact": "Verification is in ApplicationController#authenticate_user with JWT.decode",
+    "evidence": "app/controllers/application_controller.rb:22"
+   }
+  ],
+  "answer_summary": "Created in User model, verified in ApplicationController.",
+  "files_needed": [
+   "app/controllers/application_controller.rb",
+   "app/models/user.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-24",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Which controller serves the tag list and what does it return?",
+  "gold_facts": [
+   {
+    "fact": "Routed by resources :tags, only index",
+    "evidence": "config/routes.rb:19"
+   },
+   {
+    "fact": "TagsController#index renders tags as names of Article.tag_counts.most_used",
+    "evidence": "app/controllers/tags_controller.rb:3"
+   }
+  ],
+  "answer_summary": "TagsController#index returns {tags: [...]} of most used tag names.",
+  "files_needed": [
+   "app/controllers/tags_controller.rb",
+   "config/routes.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ },
+ {
+  "id": "ruby-25",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where is the profile lookup by username done and what happens when the user does not exist?",
+  "gold_facts": [
+   {
+    "fact": "profiles use param :username",
+    "evidence": "config/routes.rb:9"
+   },
+   {
+    "fact": "ProfilesController#show uses find_by_username, the non-bang version",
+    "evidence": "app/controllers/profiles_controller.rb:3"
+   },
+   {
+    "fact": "So @user can be nil and the profile view would then fail on nil",
+    "evidence": "app/views/profiles/show.json.jbuilder:2;app/views/profiles/_profile.json.jbuilder:1"
+   }
+  ],
+  "answer_summary": "Unlike follows, profile show does not raise not-found; nil user breaks rendering.",
+  "files_needed": [
+   "app/controllers/profiles_controller.rb",
+   "app/views/profiles/_profile.json.jbuilder",
+   "app/views/profiles/show.json.jbuilder",
+   "config/routes.rb"
+  ],
+  "repo": "rw-ruby",
+  "verified": false
+ },
+ {
+  "id": "ruby-26",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How are comments listed and created for an article?",
+  "gold_facts": [
+   {
+    "fact": "find_article! runs before all comment actions using params[:article_slug]",
+    "evidence": "app/controllers/comments_controller.rb:3;app/controllers/comments_controller.rb:34"
+   },
+   {
+    "fact": "index orders comments by created_at descending",
+    "evidence": "app/controllers/comments_controller.rb:6"
+   },
+   {
+    "fact": "create sets the comment user to current_user",
+    "evidence": "app/controllers/comments_controller.rb:11"
+   },
+   {
+    "fact": "On save failure it renders errors with 422, otherwise the create view renders",
+    "evidence": "app/controllers/comments_controller.rb:13;app/views/comments/create.json.jbuilder:1-3"
+   }
+  ],
+  "answer_summary": "Newest first listing; create assigns the user and returns 422 on blank body.",
+  "files_needed": [
+   "app/controllers/comments_controller.rb",
+   "app/views/comments/create.json.jbuilder"
+  ],
+  "repo": "rw-ruby",
+  "verified": true
+ }
+]

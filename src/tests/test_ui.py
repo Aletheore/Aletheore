@@ -402,11 +402,11 @@ def test_connect_submenu_passes_the_chosen_agent_and_all_means_no_target(monkeyp
     assert ran[1] == ["mcp-install", "."]
 
 
-def test_account_submenu_runs_status_login_or_logout(monkeypatch):
+def test_status_row_runs_status(monkeypatch):
     ran = []
     monkeypatch.setattr(cli, "_run_cli", lambda args: ran.append(args) or 0)
-    account = [i[0] for i in cli._MAIN_MENU].index("account")
-    cli._run_menu(read_key=_keys(*((DOWN,) * account), ENTER, ENTER, "q"), pause=lambda: None)
+    status = [i[0] for i in cli._MAIN_MENU].index("status")
+    cli._run_menu(read_key=_keys(*((DOWN,) * status), ENTER, "q"), pause=lambda: None)
     assert ran == [["status"]]
 
 
@@ -436,7 +436,7 @@ def test_every_banner_command_is_in_the_picker_exactly_once_with_the_banner_desc
     for name, description in cli._COMMAND_SUMMARIES:
         assert cli._COMMAND_DESCRIPTIONS[name] == description
     assert [title for title, _ in cli._COMMAND_GROUPS] == [
-        "Scan and explore", "Dataflow, intent and services", "Agents and skills", "Dashboard and watch", "Account"]
+        "Scan and explore", "Dataflow, intent and services", "Agents and skills", "Dashboard and watch", "Setup and status"]
 
 
 def test_every_picker_command_has_an_action():
@@ -457,7 +457,6 @@ def test_every_picker_command_has_an_action():
         ("init", ["init", "."]),
         ("index", ["index", "."]),
         ("watch", ["watch", "."]),
-        ("login", ["login"]),
         ("logout", ["logout"]),
         ("status", ["status"]),
     ],
@@ -480,6 +479,7 @@ def test_enter_on_a_command_that_needs_nothing_runs_it_directly(monkeypatch, nam
         ("usages", ["parse_config"], ["usages", "parse_config"]),
         ("dependents", ["src/example.py"], ["dependents", "src/example.py"]),
         ("tests-for", ["src/example.py"], ["tests-for", "src/example.py"]),
+        ("cloud-report", ["posture.json"], ["cloud-report", "posture.json"]),
     ],
 )
 def test_commands_with_one_required_argument_ask_for_it_and_pass_it_on(monkeypatch, name, answers, expected):

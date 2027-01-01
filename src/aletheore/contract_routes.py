@@ -14,7 +14,6 @@ from urllib.parse import unquote, urlsplit
 
 _NAME = re.compile(r"^(openapi|swagger)[\w.\-]*\.(jsonc?|ya?ml)$", re.I)
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
-_MAX_BYTES = 4_000_000
 _MAX_ENTRIES = 20_000
 
 
@@ -52,7 +51,7 @@ def _server_bases(*levels: dict) -> list[str]:
         base = '/' + parsed.path.strip('/') if parsed.path.strip('/') else ''
         if base not in bases:
             bases.append(base)
-    return bases
+    return bases or ['']
 
 
 def _local_path_item(document: dict, item: dict, rel_path: str, loader=None) -> tuple[dict, bool, list[str]]:
@@ -104,8 +103,6 @@ def _local_path_item(document: dict, item: dict, rel_path: str, loader=None) -> 
 
 
 def parse_contract_document(text: str, rel_path: str):
-    if len(text) > _MAX_BYTES:
-        return None
     try:
         if rel_path.lower().endswith((".json", ".jsonc")):
             try:

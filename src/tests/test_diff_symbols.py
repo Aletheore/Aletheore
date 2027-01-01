@@ -146,6 +146,47 @@ def test_a_rename_path_ending_in_a_space_keeps_it():
     assert (change.path, change.old_path, change.status) == ("b/x.py ", "a/x.py", "renamed")
 
 
+def test_no_prefix_diff_preserves_directories_named_a_and_b():
+    diff = (
+        "diff --git a/x.py a/x.py\nindex 111..222 100644\n"
+        "--- a/x.py\n+++ a/x.py\n@@ -1 +1 @@\n-old\n+new\n"
+        "diff --git b/y.py b/y.py\nindex 111..222 100644\n"
+        "--- b/y.py\t\n+++ b/y.py\t\n@@ -2 +2 @@\n-a\n+b\n"
+        "diff --git a/new.py a/new.py\nnew file mode 100644\nindex 0000000..333\n"
+        "--- /dev/null\n+++ a/new.py\n@@ -0,0 +1 @@\n+hi\n"
+        "diff --git b/old.py b/old.py\ndeleted file mode 100644\nindex 333..0000000\n"
+        "--- b/old.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
+        "diff --git a/empty.py a/empty.py\nnew file mode 100644\nindex 0000000..e69de29\n"
+    )
+
+    changes = parse_unified_diff(diff)
+
+    assert [(c.path, c.old_path, c.status, c.hunks) for c in changes] == [
+        ("a/x.py", "a/x.py", "modified", [Hunk(1, 1, 1, 1)]),
+        ("b/y.py", "b/y.py", "modified", [Hunk(2, 1, 2, 1)]),
+        ("a/new.py", None, "added", [Hunk(0, 0, 1, 1)]),
+        ("b/old.py", "b/old.py", "deleted", [Hunk(1, 1, 0, 0)]),
+        ("a/empty.py", None, "added", []),
+    ]
+
+
+def test_no_prefix_rename_with_edit_between_a_and_b_preserves_paths():
+    diff = (
+        "diff --git a/x.py b/y.py\nsimilarity index 80%\n"
+        "rename from a/x.py\nrename to b/y.py\nindex 111..222 100644\n"
+        "--- a/x.py\n+++ b/y.py\n@@ -1 +1 @@\n-old\n+new\n"
+    )
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status, change.hunks) == (
+        "b/y.py",
+        "a/x.py",
+        "renamed",
+        [Hunk(1, 1, 1, 1)],
+    )
+
+
 def test_binary_and_mode_only_changes_are_skipped():
     assert parse_unified_diff(BINARY_AND_MODE) == []
 
@@ -206,6 +247,21 @@ def test_git_diff_text_against_head_sees_working_tree_and_index_edits(repo):
     assert [(c.path, c.hunks) for c in changes] == [("a.py", [Hunk(2, 1, 2, 1)])]
 
 
+def test_git_diff_text_preserves_a_dir_when_diff_noprefix_is_enabled(repo):
+    (repo / "a").mkdir()
+    (repo / "a" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "a/x.py")
+    _git(repo, "commit", "-q", "-m", "add a/x.py")
+    _git(repo, "config", "diff.noprefix", "true")
+    (repo / "a" / "x.py").write_text("x = 2\n", encoding="utf-8")
+
+    changes = git_changes(repo, None)
+
+    assert [(c.path, c.old_path, c.status, c.hunks) for c in changes] == [
+        ("a/x.py", "a/x.py", "modified", [Hunk(1, 1, 1, 1)])
+    ]
+
+
 def test_git_diff_text_against_a_base_compares_base_to_head_and_ignores_the_working_tree(repo):
     base = _git(repo, "rev-parse", "HEAD").strip()
     (repo / "a.py").write_text("def f():\n    return 2\n", encoding="utf-8")
@@ -254,3 +310,22 @@ def test_unknown_ref_raises_diff_error_with_gits_message(repo):
 def test_not_a_git_repo_raises_diff_error(tmp_path):
     with pytest.raises(DiffError):
         git_diff_text(tmp_path, None)
+
+
+def test_parse_unified_diff_unquotes_c_escaped_header_for_empty_added_or_deleted_file():
+    added = (
+        'diff --git "a/caf\\303\\251.py" "b/caf\\303\\251.py"\n'
+        "new file mode 100644\n"
+        "index 0000000..e69de29\n"
+    )
+    deleted = (
+        'diff --git "a/dir \\"q\\"/caf\\303\\251.py" "b/dir \\"q\\"/caf\\303\\251.py"\n'
+        "deleted file mode 100644\n"
+        "index e69de29..0000000\n"
+    )
+    assert [(c.path, c.old_path, c.status, c.hunks) for c in parse_unified_diff(added)] == [
+        ("café.py", None, "added", [])
+    ]
+    assert [(c.path, c.old_path, c.status, c.hunks) for c in parse_unified_diff(deleted)] == [
+        ('dir "q"/café.py', 'dir "q"/café.py', "deleted", [])
+    ]
