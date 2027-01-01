@@ -2324,12 +2324,13 @@ def _conanfile_py_references(source: str) -> list[str]:
         if isinstance(node, ast.Call):
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
             values = node.args[:1] if called in names else []
-        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
-            value = node.value
-            values = value.elts if isinstance(value, (ast.Tuple, ast.List)) else [value]
-        else:
-            continue
-        found.extend(v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str))
+            found.extend(v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str))
+        elif isinstance(node, ast.ClassDef):
+            for stmt in node.body:
+                if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in stmt.targets):
+                    value = stmt.value
+                    values = value.elts if isinstance(value, (ast.Tuple, ast.List)) else [value]
+                    found.extend(v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str))
     return found
 
 
