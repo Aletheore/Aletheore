@@ -663,12 +663,6 @@ def scan_repository(
     _nested_git_roots.cache_clear()
     git_visible_paths.cache_clear()
 
-    # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
-    # Suppression warnings go first: the PR comment shows only the first 20.
-    config_warnings = [*describe_suppressions(repo_path, repo_config)["warnings"], *config_warnings]
-    for problem in config_warnings:
-        warnings.warn(problem, UserWarning, stacklevel=2)
-
     # Must run before any file-counting walk below (detect_languages is the
     # first one), not after the scan in write_evidence as before - creating
     # or appending to .gitignore here is itself a countable file-system
@@ -682,6 +676,13 @@ def scan_repository(
     # so counts are stable and reproducible from the first call onward.
     if edit_gitignore:
         _ensure_aletheore_dir_gitignored(repo_path)
+
+    # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
+    # Suppression warnings go first: the PR comment shows only the first 20.
+    config_warnings = [*describe_suppressions(repo_path, repo_config)["warnings"], *config_warnings]
+    for problem in config_warnings:
+        warnings.warn(problem, UserWarning, stacklevel=2)
+
     # Created up front (it's gitignored by now) so the per-file cache in
     # file_cache.py can fill on the very first scan rather than the second.
     try:

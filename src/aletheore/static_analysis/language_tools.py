@@ -14,10 +14,12 @@ import re
 import shutil
 import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
 import tempfile
+from bisect import bisect_left
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+from aletheore import tree_walk
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.static_analysis._exclusions import excluded_dir_names
 from aletheore.subprocess_utils import command_argv
@@ -46,6 +48,7 @@ _C_INCLUDE = re.compile(r"^[ \t]*(?:%:|#)[ \t]*(include_next|include|import|embe
 _C_INCLUDE_TARGET = re.compile(r'^\s*(?:"([^"\n]*)"|<([^>\n]*)>)')
 _OUTSIDE_FINDING_ID = "source-reads-outside-repository"
 _MAX_INCLUDE_CLOSURE = 1_000
+_MAX_RUST_MODULE_FILES = 20_000
 # Strings and character literals are matched first so that a "/*" inside one is not taken for a comment.
 _C_LIKE_TOKEN = re.compile(
     r'r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|(/\*[\s\S]*?\*/|//[^\n]*)'
@@ -87,12 +90,19 @@ def _outside_include_hazards(language: str, source: Path, repo: Path) -> list[tu
     return sorted(set(find(text, source, repo)) | set(find(_without_comments(text), source, repo)))
 
 
+def _line_numbers(text: str):
+    """offset -> 1-based line, without rescanning the file for every directive."""
+    breaks = [index for index, char in enumerate(text) if char == "\n"]
+    return lambda offset: bisect_left(breaks, offset) + 1
+
+
 def _rust_hazards(text: str, source: Path, repo: Path) -> list[tuple[int, str]]:
     hazards: list[tuple[int, str]] = []
     literal_spans = {m.start(): m.group(1) for m in _RUST_LITERAL_INCLUDE.finditer(text)}
     literal_spans.update({m.start(): m.group(1) for m in _RUST_LITERAL_PATH.finditer(text)})
+    line_of = _line_numbers(text)
     for match in _RUST_INCLUDE.finditer(text):
-        line = text.count("\n", 0, match.start()) + 1
+        line = line_of(match.start())
         reference = literal_spans.get(match.start())
         if reference is None or not _path_stays_inside(reference, source, repo):
             hazards.append((line, "include path is not a plain relative path inside the repository"))
@@ -101,8 +111,9 @@ def _rust_hazards(text: str, source: Path, repo: Path) -> list[tuple[int, str]]:
 
 def _c_hazards(text: str, source: Path, repo: Path) -> list[tuple[int, str]]:
     hazards: list[tuple[int, str]] = []
+    line_of = _line_numbers(text)
     for match in _C_INCLUDE.finditer(text):
-        line = text.count("\n", 0, match.start()) + 1
+        line = line_of(match.start())
         target = _C_INCLUDE_TARGET.match(match.group(2))
         if target is None:
             hazards.append((line, "include target is built by a macro"))
@@ -137,6 +148,7 @@ def _included_hazard(language: str, source: Path, repo: Path) -> tuple[int, str]
             text = _without_comments(current.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return (top_line or 1, "an included file could not be read")
+        line_of = _line_numbers(text)
         for start, reference in _included_files(language, text):
             # Resolve the directory but not the file name: the compiler looks up a symlinked header's own
             # includes beside the link, not beside its target.
@@ -148,13 +160,47 @@ def _included_hazard(language: str, source: Path, repo: Path) -> tuple[int, str]
                 continue
             if (child, real) in seen or not real.is_file() or repo not in real.parents:
                 continue
-            line = top_line or text.count("\n", 0, start) + 1
+            line = top_line or line_of(start)
             if len(seen) >= _MAX_INCLUDE_CLOSURE:
                 return (line, "too many included files to check")
             seen.add((child, real))
             if _outside_include_hazards(language, child, repo):
                 return (line, "an included file reads outside the repository")
             pending.append((child, line))
+    return None
+
+
+def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
+    """A hazard in any file `mod` could load. The inventory skips build, dist and the like; `rustc` does not."""
+    files: list[Path] = []
+    target_dirs: list[Path] = []
+    for current, dirs, names in tree_walk.walk(repo, followlinks=False):
+        here = Path(current)
+        for name in list(dirs):
+            if name == ".git":
+                dirs.remove(name)
+            elif name == "target":  # cargo's output, read only if some module is called that
+                dirs.remove(name)
+                target_dirs.append(here / name)
+            elif (here / name).is_symlink() and repo not in (here / name).resolve().parents:
+                return here / name, "a directory link leaves the repository"
+        files.extend(here / name for name in names if name.endswith(".rs"))
+        if len(files) > _MAX_RUST_MODULE_FILES:
+            return repo, "too many Rust files to check"
+    mod_target = re.compile(r"\bmod\s+target\b")
+    for index, path in enumerate(files):
+        if path.is_symlink() and repo not in path.resolve().parents:
+            return path, "a module link leaves the repository"
+        try:
+            text = _without_comments(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return path, "unreadable source"
+        if target_dirs and mod_target.search(text):
+            for directory in target_dirs:
+                files.extend(directory.rglob("*.rs"))
+            target_dirs = []
+        if _outside_include_hazards("rust", path, repo) or _included_hazard("rust", path, repo):
+            return path, "a module reads outside the repository"
     return None
 
 
@@ -180,6 +226,17 @@ def _drop_hazardous_sources(inventory: dict[str, list[Path]], repo: Path) -> lis
                            "the file was not passed to the compiler.",
                 "hint": False,
             })
+        if language == "rust" and safe and not dropped:
+            unlisted = _unlisted_rust_hazard(repo)
+            if unlisted:
+                dropped = True
+                findings.append({
+                    "tool": "language_tools", "rule_id": _OUTSIDE_FINDING_ID, "severity": "major", "type": "security",
+                    "path": unlisted[0].relative_to(repo).as_posix(), "line": 1,
+                    "message": f"Compile-time include may read files outside the repository ({unlisted[1]}); "
+                               "no Rust file was passed to the compiler.",
+                    "hint": False,
+                })
         # A Rust module file is pulled in by `mod`, so leaving it off the command line does not keep the
         # compiler away from it: compile none of the crate.
         inventory[language] = [] if dropped and language == "rust" else safe

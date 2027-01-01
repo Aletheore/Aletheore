@@ -973,27 +973,36 @@ def _tracked_files_in_skipped_dirs(repo_path: Path, ignored_paths: list[str], al
         completed = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
             [git_executable(absolute_path_only=True), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo_path), "ls-files", "-z", "--cached"],
             capture_output=True, timeout=60, check=False,
+            # An inherited GIT_DIR or GIT_INDEX_FILE would override -C and list some other repository.
+            env={k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")},
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
     if completed.returncode != 0:
         return []
+    root = repo_path.resolve()
+    seen: set[str] = set()
     extras: list[tuple[Path, str]] = []
     for raw in completed.stdout.split(b"\0"):
         if not raw:
             continue
         rel = raw.decode("utf-8", "surrogateescape").replace(os.sep, "/")
-        if rel in already or not (set(rel.split("/")[:-1]) & IGNORED_DIRS) or rel.startswith(".git/"):
+        if rel in already or rel in seen or not (set(rel.split("/")[:-1]) & IGNORED_DIRS) or rel.startswith(".git/"):
             continue
         if Path(rel).suffix in BINARY_EXTENSIONS or is_ignored(rel, ignored_paths):
             continue
         full = repo_path / rel
         try:
+            # A parent directory replaced by a symlink must not lead the scan elsewhere.
+            if full.parent.resolve() != root / Path(rel).parent:
+                continue
             if not stat.S_ISREG(os.lstat(full).st_mode):
                 continue
-        except OSError:
+        except (OSError, RuntimeError):
             continue
-        extras.append((full, rel))
+        seen.add(rel)
+        # The reported path must be valid text even when the file name is not.
+        extras.append((full, rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")))
         if len(extras) >= _TRACKED_EXTRA_FILE_LIMIT:
             record_unreadable(repo_path, f"secrets scan stopped adding committed files from skipped directories after {_TRACKED_EXTRA_FILE_LIMIT}")
             break

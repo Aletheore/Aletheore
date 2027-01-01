@@ -8,6 +8,7 @@ the config into numbers, and a warning when the effect is broad.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from aletheore.repo_config import is_ignored
@@ -18,6 +19,13 @@ from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 SECURITY_CHECKS = ("static_analysis", "secrets_history", "vulnerabilities")
 CATCH_ALL_PATTERNS = {"*", "**", "**/*", "/**", ".", "./", "/", "*/", "**/"}
 BROAD_SHARE = 0.25
+
+
+def _pattern_label(patterns: list[str]) -> str:
+    # Names the patterns so that swapping one for another is a change, even when the counts stay the same.
+    digest = hashlib.sha256("\0".join(sorted(patterns)).encode("utf-8", "replace")).hexdigest()[:8]
+    shown = ", ".join(sorted(patterns)[:5])
+    return f"patterns: {shown[:200]}; set {digest}"
 
 
 def _source_files(repo_path: Path) -> list[str]:
@@ -58,7 +66,8 @@ def describe_suppressions(repo_path: Path, config: dict) -> dict:
         if catch_all or (sources and result["ignored_share"] >= BROAD_SHARE):
             warnings.append(
                 f".aletheore.json ignored_paths hides {len(ignored_any)} of {len(sources)} source files "
-                f"({round(100 * result['ignored_share'])}%) from every check; findings in them are not reported"
+                f"({round(100 * result['ignored_share'])}%) from every check; findings in them are not reported "
+                f"({_pattern_label(patterns)})"
             )
     blinded = [check for check in disabled if check in SECURITY_CHECKS]
     if blinded:

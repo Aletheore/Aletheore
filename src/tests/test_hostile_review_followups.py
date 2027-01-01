@@ -1,3 +1,8 @@
+import os
+import stat
+import subprocess
+
+from aletheore import secrets
 from aletheore.config_suppression import describe_suppressions
 from aletheore.static_analysis import language_tools
 
@@ -121,3 +126,60 @@ def test_acceptance_warning_survives_a_flood_of_other_warnings():
 
     noise = [f"unknown key {i}" for i in range(30)]
     assert _order_config_warnings(noise, ["accepted"])[0] == "accepted"
+
+
+def test_swapping_ignored_patterns_changes_the_warning(tmp_path):
+    _write(tmp_path / "safe.py", "x = 1\n")
+    _write(tmp_path / "creds.py", "x = 1\n")
+    first = describe_suppressions(tmp_path, {"ignored_paths": ["safe.py"]})["warnings"]
+    second = describe_suppressions(tmp_path, {"ignored_paths": ["creds.py"]})["warnings"]
+    assert first and second and first != second
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_tracked_build_output_with_odd_names_and_links(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    _write(repo / "dist" / "key.txt", 'KEY = "AKIAABCDEFGHIJKLMNOP"\n')
+    _write(repo / "lib" / "x.txt", "x\n")
+    _write(repo / "build" / "k.txt", "x\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-f", ".")
+    # A tracked directory later replaced by a link out of the repository must not be followed.
+    _write(tmp_path / "outside" / "k.txt", "x\n")
+    (repo / "build" / "k.txt").unlink()
+    (repo / "build").rmdir()
+    (repo / "build").symlink_to(tmp_path / "outside")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "empty-index"))
+    extras = secrets._tracked_files_in_skipped_dirs(repo, [], set())
+    assert [rel for _, rel in extras] == ["dist/key.txt"]
+
+
+def test_undecodable_tracked_name_has_a_printable_path(monkeypatch, tmp_path):
+    (tmp_path / ".git").mkdir()
+    listed = subprocess.CompletedProcess([], 0, stdout=b"dist/bad_\xff.js\0dist/bad_\xff.js\0")
+    monkeypatch.setattr(secrets.subprocess, "run", lambda *a, **k: listed)
+    monkeypatch.setattr(secrets.os, "lstat", lambda path: os.stat_result((stat.S_IFREG, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
+    extras = secrets._tracked_files_in_skipped_dirs(tmp_path, [], set())
+    assert len(extras) == 1
+    extras[0][1].encode("utf-8")
+
+
+def test_rust_module_in_an_excluded_directory_is_checked(tmp_path):
+    repo = tmp_path.resolve()
+    root = _write(repo / "lib.rs", "mod build;\n")
+    _write(repo / "build" / "mod.rs", 'const X: &str = include_str!("/etc/passwd");\n')
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_cargo_build_output_alone_does_not_stop_rust_checks(tmp_path):
+    repo = tmp_path.resolve()
+    root = _write(repo / "lib.rs", "fn f() {}\n")
+    _write(repo / "target" / "debug" / "gen.rs", 'include!("/abs/gen.rs");\n')
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo) == []
+    assert inventory["rust"] == [root]
