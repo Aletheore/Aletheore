@@ -177,20 +177,43 @@ def _leaves_repo(path: Path, repo: Path) -> bool:
         return True
 
 
+_RUST_MOD_DECL = re.compile(r"\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;")
+
+
+def _outside_rust_mod_dir(path: Path, text: str, outside_dirs: set[Path], repo: Path) -> Path | None:
+    """Return an outside-leaving directory symlink reachable from a `mod` declaration in `path`."""
+    if not outside_dirs:
+        return None
+    bases = [path.parent]
+    if path.name not in {"mod.rs", "lib.rs", "main.rs"}:
+        bases.append(path.parent / path.stem)
+    for mod_name in _RUST_MOD_DECL.findall(text):
+        for base in bases:
+            for candidate in (base, base / mod_name):
+                if candidate in outside_dirs:
+                    return candidate
+                if candidate.is_symlink() and _leaves_repo(candidate, repo):
+                    return candidate
+    return None
+
+
 def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
     """A hazard in any file `mod` could load. The inventory skips build, dist and the like; `rustc` does not."""
     files: list[Path] = []
     target_dirs: list[Path] = []
+    outside_dirs: set[Path] = set()
     for current, dirs, names in tree_walk.walk(repo, followlinks=False):
         here = Path(current)
         for name in list(dirs):
+            child = here / name
             if name == ".git":
                 dirs.remove(name)
+            elif child.is_symlink() and _leaves_repo(child, repo):
+                dirs.remove(name)
+                outside_dirs.add(child)
             elif name == "target":  # cargo's output, read only if some module is called that
                 dirs.remove(name)
-                target_dirs.append(here / name)
-            elif (here / name).is_symlink() and _leaves_repo(here / name, repo):
-                return here / name, "a directory link leaves the repository"
+                target_dirs.append(child)
         files.extend(here / name for name in names if name.endswith(".rs"))
         if len(files) > _MAX_RUST_MODULE_FILES:
             return repo, "too many Rust files to check"
@@ -206,6 +229,9 @@ def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
             for directory in target_dirs:
                 files.extend(directory.rglob("*.rs"))
             target_dirs = []
+        outside_dir = _outside_rust_mod_dir(path, text, outside_dirs, repo)
+        if outside_dir is not None:
+            return outside_dir, "a directory link leaves the repository"
         if _outside_include_hazards("rust", path, repo) or _included_hazard("rust", path, repo):
             return path, "a module reads outside the repository"
     return None

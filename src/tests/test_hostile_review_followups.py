@@ -2,6 +2,8 @@ import os
 import stat
 import subprocess
 
+import pytest
+
 from aletheore import secrets
 from aletheore.config_suppression import describe_suppressions
 from aletheore.static_analysis import language_tools
@@ -198,3 +200,35 @@ def test_a_self_linking_rust_file_is_a_finding_not_a_crash(tmp_path):
     (repo / "unused.rs").symlink_to(repo / "unused.rs")
     inventory = {"rust": [root]}
     language_tools._drop_hazardous_sources(inventory, repo)
+
+
+def test_unrelated_directory_link_does_not_stop_rust_checks(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "fn f() {}\n")
+    try:
+        (repo / "docs").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo) == []
+    assert inventory["rust"] == [root]
+
+
+def test_rust_module_reaching_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "mod foo;\n")
+    _write(repo / "src" / "foo.rs", "pub mod bar;\n")
+    try:
+        (repo / "src" / "foo" / "bar").parent.mkdir(parents=True, exist_ok=True)
+        (repo / "src" / "foo" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    findings = language_tools._drop_hazardous_sources(inventory, repo)
+    assert findings
+    assert "directory link leaves the repository" in findings[0]["message"]
+    assert inventory["rust"] == []
