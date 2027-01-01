@@ -3,6 +3,7 @@ from pathlib import Path
 
 from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
+from aletheore.static_analysis.binary_artifact_scanner import check_binary_artifacts
 from aletheore.static_analysis.build_hook_scanner import check_build_hooks
 from aletheore.static_analysis.source_integrity_scanner import check_source_integrity
 from aletheore.static_analysis.source_payload_scanner import check_source_payloads
@@ -58,6 +59,7 @@ _SCANNERS = (
     ("bandit", check_bandit),
     ("trivy", check_trivy),
     ("pmd", check_pmd),
+    ("binary_artifacts", check_binary_artifacts),
     ("build_hooks", check_build_hooks),
     ("source_integrity", check_source_integrity),
     ("source_payloads", check_source_payloads),
@@ -154,7 +156,8 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     for finding in findings:
         path = finding.get("path")
         line = finding.get("line")
-        if isinstance(path, str) and path and isinstance(line, int):
+        # A binary finding's "line 1" names the file, not a line: never read an artifact into memory as text.
+        if isinstance(path, str) and path and isinstance(line, int) and finding.get("tool") != "binary_artifacts":
             finding["content_fingerprint"] = _content_fingerprint(repo_path, path, line, file_cache)
         else:
             finding["content_fingerprint"] = None
