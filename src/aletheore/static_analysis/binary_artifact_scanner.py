@@ -79,6 +79,9 @@ def _run_probe(path: Path, display: str) -> tuple[list[dict] | None, str | None]
         return None, f"could not start the analyzer ({type(error).__name__})"
     if completed.returncode != 0:
         reason = "the analyzer crashed" if completed.returncode < 0 else f"the analyzer exited {completed.returncode}"
+        lines = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+        if lines:
+            reason += f": {lines[-1][:200]}"
         return None, reason
     try:
         return json.loads(completed.stdout.decode("utf-8", "replace"))["facts"], None
