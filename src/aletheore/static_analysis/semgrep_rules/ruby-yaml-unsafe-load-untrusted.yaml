@@ -5,11 +5,12 @@ rules:
     metadata:
       category: security
       cwe:
-        "CWE-502: Deserialization of Untrusted Data"
+        "CWE-502"
       confidence: MEDIUM
       references:
         - https://docs.ruby-lang.org/en/master/Psych.html#method-c-unsafe_load
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+      fix: 'Use YAML.safe_load with an explicit permitted-class list and validate the resulting structure.'
     message: >
       YAML.unsafe_load/Psych.unsafe_load on data that came from a request,
       cookie or a file at a non-literal path (or unsafe_load_file on such a
@@ -130,11 +131,12 @@ rules:
     metadata:
       category: security
       cwe:
-        "CWE-502: Deserialization of Untrusted Data"
+        "CWE-502"
       confidence: LOW
       references:
         - https://docs.ruby-lang.org/en/master/Psych.html#method-c-load
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+      fix: 'Use YAML.safe_load with an explicit permitted-class list and validate the resulting structure.'
     message: >
       YAML.load/Psych.load on data that came from a request, cookie or file.
       Before Psych 4 (bundled with Ruby 3.1) YAML.load is the same as

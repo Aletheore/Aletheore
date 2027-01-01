@@ -49,6 +49,7 @@ EVIDENCE_COVERAGE: dict[str, dict] = {
     "security.dependency_vulnerabilities": _e("in-index", note="stored whole (package-level)", optional=True),
     "security.dependency_licenses": _e("in-index", note="stored whole (package-level)", optional=True),
     "security.static_analysis": _e("in-index", note="findings as facts by file and line"),
+    "security.network_access_audit": _e("not-graph", optional=True),
     "architecture.clusters": _e("in-index", note="computed from the index's import edges and stored inputs (architecture_from_index)"),
     "architecture.cross_cluster_edges": _e("in-index", note="computed with the clusters"),
     "architecture.layer_violations": _e("in-index", note="computed from the index's import edges and the stored layer markers"),

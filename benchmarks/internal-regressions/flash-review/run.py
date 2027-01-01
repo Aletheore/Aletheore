@@ -191,7 +191,7 @@ def run_case(case_dir: Path, repo: Path, adapter_factory, runs: int, dry: bool, 
         print(f"[{case['id']}] scanning the head checkout for evidence ...", file=sys.stderr)
         evidence = scan_repository(
             checkout, check_vulnerabilities=False, scan_git_history=False, check_licenses=False,
-            map_endpoints=True, map_schema=True, progress=None,
+            map_endpoints=True, map_schema=True, run_language_tools=False, progress=None,
         )
 
         def fetch_symbol_source(file_path: str, start_line: int, end_line: int):

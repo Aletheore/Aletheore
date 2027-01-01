@@ -1,0 +1,50 @@
+rules:
+  - id: test-skipped-without-reason
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://martinfowler.com/articles/nonDeterminism.html
+      fix: "This test is disabled without an explanatory reason. Add a reason or tracking issue so the skipped coverage can be restored deliberately."
+    message: >
+      This test is disabled without an explanatory reason. Add a reason or
+      tracking issue so the skipped coverage can be restored deliberately.
+    paths:
+      include:
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/skipped-tests/**"
+        - "**/__tests__/**"
+        - "**/*.test.c"
+        - "**/*.test.cpp"
+        - "**/*.test.h"
+        - "**/*.test.cs"
+        - "**/*.test.swift"
+        - "**/*.spec.c"
+        - "**/*.spec.cpp"
+        - "**/*.spec.h"
+        - "**/*.spec.cs"
+        - "**/*.spec.swift"
+        - "**/test_*.py"
+        - "**/*_test.py"
+        - "**/*_test.go"
+        - "**/*_test.rs"
+        - "**/*Test.java"
+        - "**/*Tests.cs"
+        - "**/*.spec.js"
+        - "**/*.spec.jsx"
+        - "**/*.spec.ts"
+        - "**/*.spec.tsx"
+        - "**/*.test.js"
+        - "**/*.test.jsx"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"
+        - "**/*_spec.rb"
+        - "**/*Test.php"
+        - "**/*Tests.swift"
+        - "**/*Test.kt"
+        - "**/*_test.kt"
+    pattern-regex: >-
+      (?m)(?:@pytest\.mark\.(?:skip|xfail)(?!\s*\()|@pytest\.mark\.(?:skip|xfail)\(\s*\)|#\[ignore\](?!\s*=)|\bt\.Skip(?:f)?\s*\(\s*\)|@Ignore(?!\s*\()|@Ignore\(\s*\)|\[\s*(?:Fact|Theory)\s*\(\s*Skip\s*=\s*[\"\']{2}\s*\)\s*\]|\bGTEST_SKIP\s*\(\s*\)\s*;|\bTEST_IGNORE\s*\(\s*\)\s*;|\bmarkTestSkipped\s*\(\s*\)|\bskip\s*(?:#.*)?$|\bXCTSkip\s*\(\s*\)|\b(?:it|test|describe)\.(?:skip|only)\s*\(\s*[\"'][^\"']*[\"']\s*,\s*(?:\(\s*\)\s*=>|function\b))

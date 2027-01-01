@@ -60,11 +60,16 @@ def declared_servlets(root: Node, source: bytes) -> dict[str, list[tuple[str, st
             for cls in _classes(root) if (name := cls.child_by_field_name("name")) is not None}
 
 
-def _entries(path: str, class_name: str, found: list[tuple[str, str]], rel_path: str, line: int) -> list[dict]:
+def _entries(
+    path: str, class_name: str, found: list[tuple[str, str]], rel_path: str, line: int,
+    *, unresolved: bool = False,
+) -> list[dict]:
     short = class_name.rsplit(".", 1)[-1]
     pairs = [(method, f"{short}.{handler}") for method, handler in found] or [("ANY", class_name)]
     return [{"method": method, "path": path, "framework": "servlet", "file": rel_path, "line": line,
-             "handler": handler, "unresolved": False, "note": None} for method, handler in pairs]
+             "handler": handler, "unresolved": unresolved,
+             "note": "@WebServlet path is empty or not a string literal" if unresolved else None}
+            for method, handler in pairs]
 
 
 def annotation_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -76,19 +81,38 @@ def annotation_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
             if name is None or args is None or _text(name, source).rsplit(".", 1)[-1] != "WebServlet":
                 continue
             paths: list[str] = []
+            saw_path_argument = False
+            unresolved_path = False
             for arg in args.named_children:
                 if arg.type == "element_value_pair":
                     key = arg.child_by_field_name("key")
                     if key is not None and _text(key, source) in ("value", "urlPatterns"):
-                        paths += _strings(arg.child_by_field_name("value"), source)
+                        saw_path_argument = True
+                        value = arg.child_by_field_name("value")
+                        strings = _strings(value, source)
+                        paths += strings
+                        unresolved_path |= not strings or value is None or (
+                            value.type == "element_value_array_initializer"
+                            and any(child.type != "string_literal" for child in value.named_children)
+                        ) or (value is not None and value.type != "element_value_array_initializer"
+                              and value.type != "string_literal")
                 else:
-                    paths += _strings(arg, source)
+                    saw_path_argument = True
+                    strings = _strings(arg, source)
+                    paths += strings
+                    unresolved_path |= not strings or (
+                        arg.type == "element_value_array_initializer"
+                        and any(child.type != "string_literal" for child in arg.named_children)
+                    ) or arg.type not in {"element_value_array_initializer", "string_literal"}
             class_name = cls.child_by_field_name("name")
             if class_name is None:
                 continue
+            unresolved = not saw_path_argument or unresolved_path or not paths
+            if unresolved:
+                paths = ["/"]
             for path in paths:
                 entries += _entries(path, _text(class_name, source), handlers(cls, source), rel_path,
-                                    ann.start_point[0] + 1)
+                                    ann.start_point[0] + 1, unresolved=unresolved)
     return entries
 
 

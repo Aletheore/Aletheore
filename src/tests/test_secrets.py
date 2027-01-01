@@ -70,6 +70,29 @@ def test_provider_token_detection_and_near_misses(
     assert all(value not in f["match_preview"] for f in findings)
 
 
+def test_infisical_service_token_detection_and_redaction(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    token = "st.123e4567-e89b-12d3-a456-426614174000.0123456789abcdef0123456789abcdef"
+    (repo / "config.txt").write_text(
+        f"INFISICAL_TOKEN={token}\n"
+        f"https://example.org/{token}\n"
+        f"{token[:-1]}\n"
+        f"{token}x\n"
+        "st.not-a-uuid.0123456789abcdef0123456789abcdef\n"
+        "st.123e4567-e89b-12d3-a456-426614174000.0123456789abcdef\n"
+    )
+
+    findings = find_secrets(repo)["findings"]
+
+    assert [(finding["line"], finding["pattern"]) for finding in findings] == [
+        (1, "infisical_service_token"),
+        (2, "infisical_service_token"),
+    ]
+    assert all(finding["match_preview"].startswith("sha256:") for finding in findings)
+    assert all(token not in finding["match_preview"] for finding in findings)
+
+
 def test_grafana_service_account_and_cloud_tokens(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -416,6 +439,39 @@ def test_find_secrets_does_not_flag_a_long_genuinely_random_secret_as_repeated(t
     result = find_secrets(repo)
 
     assert result["findings"][0]["likely_placeholder"] is False
+
+
+def test_find_secrets_scans_a_very_large_single_line_and_redacts_the_full_value(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    value = "A7b9c2D4e6F8" * 100_000
+    (repo / "settings.env").write_text(f"API_KEY={value}\n", encoding="utf-8")
+
+    findings = find_secrets(repo)["findings"]
+
+    finding, = findings
+    assert finding["pattern"] == "generic_credential_assignment"
+    assert finding["line"] == 1
+    assert finding["match_preview"] == secrets_module._redact(
+        value, "settings.env:generic_credential_assignment",
+    )
+    assert value not in finding["match_preview"]
+    assert finding["likely_placeholder"] is False
+
+
+def test_find_secrets_preserves_universal_cr_line_boundaries(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "settings.env").write_bytes(
+        b"ordinary text\rpassword: mysecretvalue1234567890\rAPI_KEY=abcdefghijklmnopqrstuvwx1234\r\n"
+    )
+
+    findings = find_secrets(repo)["findings"]
+
+    assert [(item["line"], item["pattern"]) for item in findings] == [
+        (2, "generic_credential_assignment"),
+        (3, "generic_credential_assignment"),
+    ]
 
 
 def test_value_looks_synthetically_repeated_is_scoped_to_a_validated_length_range():
@@ -1034,21 +1090,16 @@ def test_find_secrets_ignores_ignored_dirs_and_binary_extensions(tmp_path):
     assert result["scanned_files"] == 1
 
 
-def test_find_secrets_skips_files_over_the_size_cap(tmp_path, monkeypatch):
-    # A single unusually large committed file (a data dump, a vendored
-    # bundle) read in full would risk OOMing the shared scan-worker
-    # container - files over the cap are excluded from the walk entirely,
-    # the same way binary extensions already are.
-    monkeypatch.setattr(secrets_module, "MAX_SCANNED_FILE_BYTES", 10)
+def test_find_secrets_scans_file_after_former_size_cap(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "huge.py").write_text('KEY = "AKIAABCDEFGHIJKLMNOP"\n' * 5)
+    (repo / "huge.py").write_text("# " + ("x" * (10 * 1024 * 1024)) + '\nKEY = "AKIAABCDEFGHIJKLMNOP"\n')
     (repo / "small.py").write_text("x = 1\n")
 
     result = find_secrets(repo)
 
-    assert result["scanned_files"] == 1
-    assert result["findings"] == []
+    assert result["scanned_files"] == 2
+    assert any(item["path"] == "huge.py" for item in result["findings"])
 
 
 def test_find_secrets_no_matches_in_ordinary_file(tmp_path):

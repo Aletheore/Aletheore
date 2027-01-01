@@ -1,0 +1,19 @@
+rules:
+  - id: swift-nosql-injection
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      taint_source_models: [swift.external_input]
+      cwe: "CWE-943"
+      references:
+        - https://cwe.mitre.org/data/definitions/943.html
+        - https://owasp.org/www-community/attacks/NoSQL_injection
+      fix: "Do not decode client-controlled BSON documents as MongoDB filters; validate scalar fields and build filters from server-owned keys."
+    message: Request-controlled BSON query structure reaches a MongoDB collection operation; validate scalar fields and construct filters server-side.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: try await $COLLECTION.find($FILTER, ...)
+          - pattern: try await $COLLECTION.findOne($FILTER, ...)

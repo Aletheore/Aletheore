@@ -80,6 +80,26 @@ func main() {
     ]
 
 
+def test_fiber_route_unwraps_handler_and_ignores_header_get(tmp_path):
+    (tmp_path / "main.go").write_text('''package main
+import "github.com/gofiber/fiber/v2"
+func Verify(ctx fiber.Ctx) error {
+	authorization := ctx.Get("Authorization")
+	_ = authorization
+	return nil
+}
+func main() {
+	app := fiber.New()
+	app.Get("/users/:id", controllers.ProcessHandlers(controller.GetUser, auth))
+}
+''')
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+
+    assert len(endpoints) == 1
+    assert endpoints[0]["path"] == "/users/:id"
+    assert endpoints[0]["handler"] == "controller.GetUser"
+
+
 def test_gin_file_is_unchanged_by_the_framework_split(tmp_path):
     code = 'package main\nimport "github.com/gin-gonic/gin"\nfunc main() {\n\tr := gin.Default()\n\tr.GET("/x", h)\n}\n'
     assert _routes(tmp_path, code) == [("gin", "GET", "/x")]

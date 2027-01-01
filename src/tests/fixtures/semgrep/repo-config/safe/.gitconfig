@@ -1,0 +1,3 @@
+[user]
+    name = Example # ok: git-config-code-execution
+    email = example@example.test

@@ -1,0 +1,10 @@
+element.innerHTML = userInput; // ruleid: raw-html-output
+element.textContent = userInput; // ok: raw-html-output
+element.innerHTML = ''; // ok: raw-html-output
+element.innerHTML = '<p>constant</p>'; // ok: raw-html-output
+element.innerHTML = 'static'; console.log(userInput); // ok: raw-html-output
+if (enabled) { element.innerHTML = 'static in a block' } // ok: raw-html-output
+element.innerHTML = 'don\'t'; // ok: raw-html-output
+element.innerHTML = 'constant ' + 'concatenation'; // ok: raw-html-output
+element.innerHTML = `<p>${userInput}</p>`; // ruleid: raw-html-output
+element.innerHTML = '<p>' + userInput + '</p>'; // ruleid: raw-html-output

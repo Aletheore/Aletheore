@@ -6,7 +6,9 @@ exclude = [
   "^https://github.com",
   "^https://www.linkedin.com/company/aletheore$",
   "^https://www.aletheore.com",
-  "^https://aletheore.com"
+  "^https://aletheore.com",
+  # Answers 202 to automated requests.
+  "^https://www.rubydoc.info"
 ]
 accept = [200, 204, 206, 301, 302, 307, 308, 429]
 # More patience for a transient blip on a third-party host: 5 retries at a 5s

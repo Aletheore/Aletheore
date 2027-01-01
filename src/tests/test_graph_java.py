@@ -416,15 +416,15 @@ def test_build_module_graph_reparses_each_java_file_in_the_main_loop(tmp_path):
     # just updated to match.
     repo = make_java_repo(tmp_path)
 
-    real_read_bytes = Path.read_bytes
+    real_open = Path.open
     read_counts: dict[str, int] = {}
 
-    def counting_read_bytes(self):
+    def counting_open(self, *args, **kwargs):
         if self.suffix == ".java":
             read_counts[str(self)] = read_counts.get(str(self), 0) + 1
-        return real_read_bytes(self)
+        return real_open(self, *args, **kwargs)
 
-    with patch.object(Path, "read_bytes", counting_read_bytes):
+    with patch.object(Path, "open", counting_open):
         build_module_graph(repo)
 
     assert read_counts

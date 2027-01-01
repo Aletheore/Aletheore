@@ -221,6 +221,7 @@ def test_rebuild_refreshes_evidence_and_skips_the_slow_checks(tmp_path):
         "check_hotspots": False,
         "map_call_edges": False,
         "check_static_analysis": False,
+        "run_language_tools": False,
         "edit_gitignore": True,
     }
 

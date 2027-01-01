@@ -15,13 +15,13 @@ from .spec import _REGISTRY, LanguageSpec, spec_for
 from .spots import Hidden
 from .work import TooMuchWork
 
-MAX_FILE_BYTES = 1_000_000          # larger files are almost always generated or vendored
+MAX_FILE_BYTES: int | None = None   # source files are indexed regardless of byte size
 MAX_LINE_BYTES = 2_000              # a file whose average line is this long is minified
 
 
 def _skip(source: bytes) -> str:
     """Why a file is not worth reading, or ""."""
-    if len(source) > MAX_FILE_BYTES:
+    if MAX_FILE_BYTES is not None and len(source) > MAX_FILE_BYTES:
         return "too_large"
     lines = source.count(b"\n") + 1
     return "minified" if len(source) / lines > MAX_LINE_BYTES / 4 and len(source) > 20_000 else ""

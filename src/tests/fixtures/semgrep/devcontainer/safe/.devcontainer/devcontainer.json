@@ -1,0 +1,5 @@
+{
+  "name": "Manual setup project",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu", // ok: devcontainer-lifecycle-command
+  "customizations": {"vscode": {"extensions": ["ms-python.python"]}}
+}

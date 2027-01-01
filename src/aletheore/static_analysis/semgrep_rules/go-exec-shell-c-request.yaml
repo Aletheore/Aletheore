@@ -4,11 +4,12 @@ rules:
     severity: ERROR
     metadata:
       category: security
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       confidence: HIGH
       references:
         - https://pkg.go.dev/os/exec
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: 'Avoid sh -c; invoke a fixed executable with separate arguments and validate each argument.'
     message: >-
       Request data flows into a shell command passed to `exec.Command` or
       `exec.CommandContext` via `sh -c` or `bash -c`. Passing attacker-controlled

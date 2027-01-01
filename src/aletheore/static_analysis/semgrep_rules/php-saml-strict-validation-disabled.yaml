@@ -1,0 +1,31 @@
+rules:
+  - id: php-saml-strict-validation-disabled
+    languages: [php]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-347"
+      references:
+        - https://cwe.mitre.org/data/definitions/347.html
+        - https://github.com/SAML-Toolkits/php-saml
+      fix: "Enable strict mode for php-saml in production and validate SAML messages against trusted IdP metadata."
+    message: php-saml strict validation is explicitly disabled; unsigned or structurally invalid messages may be accepted.
+    pattern-sources:
+      - pattern-either:
+          - pattern: "[... , 'strict' => false, ...]"
+          - pattern: '[... , "strict" => false, ...]'
+          - pattern: "array(..., 'strict' => false, ...)"
+          - pattern: 'array(..., "strict" => false, ...)'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new OneLogin_Saml2_Settings($SETTINGS, ...)
+              - pattern: new OneLogin_Saml2_Auth($SETTINGS, ...)
+              - pattern: 'new \OneLogin\Saml2\Settings($SETTINGS, ...)'
+              - pattern: 'new \OneLogin\Saml2\Auth($SETTINGS, ...)'
+              - pattern: 'new OneLogin\Saml2\Settings($SETTINGS, ...)'
+              - pattern: 'new OneLogin\Saml2\Auth($SETTINGS, ...)'
+          - focus-metavariable: $SETTINGS

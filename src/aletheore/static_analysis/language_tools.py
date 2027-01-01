@@ -1,0 +1,457 @@
+"""Run installed language checkers without loading project build configuration.
+
+Only compiler/type-checker front ends are invoked. Commands use explicit
+source paths, generated empty configuration where supported, no build-system
+targets, no test execution, and no network-dependent package resolution. This
+keeps the useful L1-L3 diagnostics available without running repository hooks.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis._exclusions import excluded_dir_names
+from aletheore.subprocess_utils import command_argv
+
+_MAX_FILES = 500
+_MAX_OUTPUT_CHARS = 2_000_000
+_TIMEOUT_SECONDS = 60
+_SOURCE_LANGUAGES = (
+    "python", "javascript", "typescript", "go", "rust", "java", "kotlin",
+    "ruby", "php", "c", "cpp", "csharp", "swift",
+)
+_EXTENSIONS_BY_LANGUAGE: dict[str, set[str]] = {}
+for _extension, (_language, _grammar) in LANGUAGE_BY_EXTENSION.items():
+    if _language in _SOURCE_LANGUAGES:
+        _EXTENSIONS_BY_LANGUAGE.setdefault(_language, set()).add(_extension)
+
+
+def _source_inventory(repo: Path) -> tuple[dict[str, list[Path]], list[str]]:
+    excluded = excluded_dir_names(repo)
+    result: dict[str, list[Path]] = {language: [] for language in _SOURCE_LANGUAGES}
+    skipped: list[str] = []
+    omitted_skips = 0
+    total_files = 0
+
+    def record_skip(message: str) -> None:
+        nonlocal omitted_skips
+        if len(skipped) < 100:
+            skipped.append(message)
+        else:
+            omitted_skips += 1
+
+    for current, dirs, files in os.walk(repo, followlinks=False):
+        dirs.sort()
+        files.sort()
+        dirs[:] = [name for name in dirs if name not in excluded and not (Path(current) / name).is_symlink()]
+        for name in files:
+            path = Path(current) / name
+            extension = path.suffix.lower()
+            language_info = LANGUAGE_BY_EXTENSION.get(extension)
+            if language_info is None or language_info[0] not in _SOURCE_LANGUAGES:
+                continue
+            if path.is_symlink():
+                record_skip(f"{path.relative_to(repo).as_posix()}: symlinked source is not passed to language checkers")
+                continue
+            try:
+                path.stat()
+            except OSError:
+                record_skip(f"{path.relative_to(repo).as_posix()}: source size could not be read")
+                continue
+            if total_files >= _MAX_FILES:
+                record_skip(f"{path.relative_to(repo).as_posix()}: language checker inventory limit of {_MAX_FILES} source files reached")
+                continue
+            result[language_info[0]].append(path)
+            total_files += 1
+    if omitted_skips:
+        skipped.append(f"{omitted_skips} additional language checker inventory skips omitted")
+    return result, skipped
+
+
+def _bounded_skips(skipped: list[str]) -> list[str]:
+    visible = skipped[:100]
+    omitted = len(skipped) - len(visible)
+    if omitted:
+        visible.append(f"{omitted} additional language checker skips omitted")
+    return visible
+
+
+def _numeric_version(path: Path) -> tuple[int, ...]:
+    parts = re.findall(r"\d+", path.name)
+    return tuple(int(part) for part in parts)
+
+
+def _commands(language: str, files: list[Path], scratch: Path) -> list[tuple[str, list[str], dict[str, str]]]:
+    paths = [str(path) for path in files]
+    env = {"PYTHONDONTWRITEBYTECODE": "1", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "CGO_ENABLED": "0"}
+    if language == "python":
+        config = scratch / "mypy.ini"
+        config.write_text("[mypy]\nfollow_imports = skip\nignore_missing_imports = True\nno_incremental = True\n", encoding="utf-8")
+        return [
+            ("mypy", ["mypy", "--config-file", str(config), "--no-error-summary", *paths], env),
+            ("ruff", ["ruff", "check", "--isolated", "--output-format", "json", *paths], env),
+        ]
+    if language in {"javascript", "typescript"}:
+        commands = []
+        eslint_files = [p for p in paths if Path(p).suffix.lower() in {".js", ".jsx", ".mjs", ".cjs"}]
+        commands.append(("eslint", ["eslint", "--no-config-lookup", "--no-ignore", "--no-inline-config", "--format", "json", "--rule", "no-constant-binary-expression:error", *eslint_files], env))
+        ts_files = [p for p in paths if Path(p).suffix.lower() in {".ts", ".tsx", ".mts", ".cts"}]
+        if ts_files:
+            commands.append(("tsc", ["tsc", "--strict", "--noEmit", "--skipLibCheck", "--noResolve", "--pretty", "false", *ts_files], env))
+        return commands
+    if language == "go":
+        return [("go vet", ["go", "vet", *paths], env)]
+    if language == "rust":
+        common = ["--crate-type", "lib", "--emit", "metadata", "--cap-lints", "warn"]
+        output = str(scratch / "rust.rmeta")
+        return [
+            ("rustc", ["rustc", *common, "-o", output, *paths], env),
+            ("clippy", ["clippy-driver", *common, "-o", output, *paths], env),
+        ]
+    if language == "java":
+        (scratch / "classes").mkdir(exist_ok=True)
+        return [("javac", ["javac", "-proc:none", "-Xlint:all", "-d", str(scratch / "classes"), *paths], env)]
+    if language == "kotlin":
+        return [("kotlinc", ["kotlinc", "-Werror", "-d", str(scratch / "kotlin.jar"), *paths], env)]
+    if language == "swift":
+        cache = scratch / "swift-module-cache"
+        cache.mkdir(exist_ok=True)
+        return [("swiftc", ["swiftc", "-typecheck", "-warnings-as-errors", "-module-cache-path", str(cache), *paths], env)]
+    if language == "ruby":
+        config = scratch / "rubocop.yml"
+        config.write_text("AllCops:\n  NewCops: disable\n", encoding="utf-8")
+        return [("rubocop", ["rubocop", "--config", str(config), "--format", "json", *paths], env)]
+    if language == "php":
+        config = scratch / "phpstan.neon"
+        config.write_text("parameters:\n  level: 5\n  paths: []\n", encoding="utf-8")
+        return [("phpstan", ["phpstan", "analyse", "--debug", "--no-progress", "--configuration", str(config), "--error-format=json", *paths], env)]
+    if language in {"c", "cpp"}:
+        compiler = "clang++" if language == "cpp" else "clang"
+        return [(compiler, [compiler, "-fsyntax-only", "-Wall", "-Wextra", "-Wpedantic", *paths], env)]
+    if language == "csharp":
+        dotnet = shutil.which("dotnet")
+        if not dotnet:
+            return []
+        dotnet_root = Path(dotnet).resolve().parent
+        compilers = sorted(
+            (dotnet_root / "sdk").glob("*/Roslyn/bincore/csc.dll"),
+            key=lambda path: _numeric_version(path.parents[2]),
+            reverse=True,
+        )
+        reference_packs = sorted(
+            (dotnet_root / "packs" / "Microsoft.NETCore.App.Ref").glob("*/ref/net*"),
+            key=lambda path: (_numeric_version(path.parents[1]), _numeric_version(path)),
+            reverse=True,
+        )
+        if not compilers or not reference_packs:
+            return []
+        references = sorted(reference_packs[0].glob("*.dll"))
+        response = scratch / "csharp.rsp"
+        # Quoted: the SDK lives under "C:\\Program Files\\dotnet" on Windows, and an unquoted space splits a
+        # reference path in two, so csc failed on missing metadata files and never reached the sources.
+        response.write_text(
+            "\n".join([
+                "/noconfig", "/nostdlib", "/warn:4", "/target:library",
+                f'/out:"{scratch / "csharp.dll"}"',
+                *[f'/reference:"{reference}"' for reference in references],
+                *[f'"{path}"' for path in paths],
+            ]),
+            encoding="utf-8",
+        )
+        return [("csc", ["dotnet", "exec", str(compilers[0]), f"@{response}"], env)]
+    return []
+
+
+def _go_directory_commands(files: list[Path]) -> list[tuple[str, list[str], dict[str, str], Path]]:
+    """Run package-level Go analyzers once per source directory, offline."""
+    groups: dict[Path, list[Path]] = {}
+    for source_path in files:
+        groups.setdefault(source_path.parent, []).append(source_path)
+    commands = []
+    for directory, source_files in groups.items():
+        commands.append(("go vet", ["go", "vet", *[path.name for path in source_files]], {
+            "PYTHONDONTWRITEBYTECODE": "1", "GOTOOLCHAIN": "local", "GOPROXY": "off",
+            "GOSUMDB": "off", "CGO_ENABLED": "0",
+        }, directory))
+        commands.append(("staticcheck", ["staticcheck", "-f", "json", "."], {
+            "PYTHONDONTWRITEBYTECODE": "1", "GOTOOLCHAIN": "local", "GOPROXY": "off",
+            "GOSUMDB": "off", "CGO_ENABLED": "0",
+        }, directory))
+    return commands
+
+
+_DIAGNOSTIC_RE = re.compile(
+    r"^(?P<path>.+?)\((?P<line>\d+)(?:,(?P<column>\d+))?\):\s*(?P<severity>error|warning|info)\s*(?P<code>[A-Z]+\d+)?\s*:?[ ]*(?P<message>.*)$|"
+    r"^(?P<path2>.+?):(?P<line2>\d+)(?::(?P<column2>\d+))?:\s*(?P<severity2>error|warning|info):\s*(?P<message2>.*)$",
+    re.I,
+)
+
+
+def _finding(repo: Path, path_raw: str, line: int, severity_raw: str, message: str, command_name: str, base_dir: Path | None = None) -> dict | None:
+    try:
+        diagnostic_path = Path(path_raw)
+        if not diagnostic_path.is_absolute():
+            diagnostic_path = (base_dir or repo) / diagnostic_path
+        path = diagnostic_path.resolve().relative_to(repo.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+    return {
+        "tool": "language_tools",
+        "rule_id": command_name,
+        "severity": "major" if severity_raw.lower() == "error" else "minor",
+        "type": "bug",
+        "path": path,
+        "line": line,
+        "message": message[:1000],
+        # Tool outputs are advisory until the same public-repository
+        # precision gate is established for these tool/rule pairs.
+        "hint": True,
+    }
+
+
+def _parse_json_diagnostics(text: str, repo: Path, command_name: str, base_dir: Path | None = None) -> list[dict]:
+    try:
+        # PHPStan's --debug mode prints one line per rule and file before its
+        # JSON report. Keep the tail so the bounded parser retains the report
+        # even when a large repository produces more than the output budget.
+        payload = text[-_MAX_OUTPUT_CHARS:] if command_name == "phpstan" else text[:_MAX_OUTPUT_CHARS]
+        if command_name == "phpstan":
+            marker = re.search(r'\{\s*"totals"\s*:', payload)
+            if marker:
+                data, _ = json.JSONDecoder().raw_decode(payload, marker.start())
+            else:
+                return []
+        elif command_name == "staticcheck":
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                # Some Staticcheck releases format JSON as one object per
+                # line; tolerate that stream format as well as a JSON array.
+                data = []
+                for line in payload.splitlines():
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(item, dict):
+                        data.append(item)
+        else:
+            data = json.loads(payload)
+    except (json.JSONDecodeError, RecursionError):
+        return []
+    findings = []
+    entries = data if isinstance(data, list) else []
+    if command_name == "eslint":
+        entries = [
+            {**message, "filename": report.get("filePath")}
+            for report in entries
+            if isinstance(report, dict)
+            for message in report.get("messages", [])
+            if isinstance(message, dict)
+        ]
+    if command_name == "rubocop" and isinstance(data, dict):
+        entries = [
+            {**offense, "filename": report.get("path")}
+            for report in data.get("files", [])
+            if isinstance(report, dict)
+            for offense in report.get("offenses", [])
+            if isinstance(offense, dict)
+        ]
+    if command_name == "phpstan" and isinstance(data, dict):
+        entries = [
+            {**message, "file": path}
+            for path, details in (data.get("files") or {}).items()
+            if isinstance(details, dict)
+            for message in details.get("messages", [])
+            if isinstance(message, dict)
+        ]
+    if command_name == "staticcheck" and isinstance(data, dict):
+        entries = [data]
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if command_name in {"ruff", "eslint", "rubocop"}:
+            path_raw = item.get("filename")
+            if command_name == "ruff":
+                location = item.get("location") or {}
+                line = (location.get("row") or 0) if isinstance(location, dict) else 0
+                message = item.get("message", "")
+                severity = "warning"
+            elif command_name == "eslint":
+                line = item.get("line", 0)
+                message = item.get("message", "")
+                severity = "error" if item.get("severity") == 2 else "warning"
+            else:
+                location = item.get("location") or {}
+                line = location.get("start_line", 0) if isinstance(location, dict) else 0
+                message = item.get("message", "")
+                severity = "error" if item.get("severity") in {"error", "fatal"} else "warning"
+        elif command_name == "phpstan":
+            path_raw = item.get("file")
+            line = item.get("line", 0)
+            message = item.get("message", "")
+            severity = "error"
+        else:
+            position = item.get("position") or item.get("location") or {}
+            path_raw = position.get("file") if isinstance(position, dict) else None
+            line = position.get("line", 0) if isinstance(position, dict) else 0
+            message = item.get("message", "")
+            severity = item.get("severity", "warning")
+        if isinstance(path_raw, str) and isinstance(line, int) and line > 0:
+            rule_id = item.get("cop_name") if command_name == "rubocop" else command_name
+            finding = _finding(repo, path_raw, line, str(severity), str(message), str(rule_id), base_dir)
+            if finding:
+                findings.append(finding)
+    return findings
+
+
+def _parse_diagnostics(text: str, repo: Path, command_name: str, base_dir: Path | None = None) -> list[dict]:
+    if command_name in {"ruff", "eslint", "rubocop", "phpstan", "staticcheck"}:
+        return _parse_json_diagnostics(text, repo, command_name, base_dir)
+    findings = []
+    active_rust_diagnostic: tuple[str, str] | None = None
+    rust_findings = []
+    for raw in text[:_MAX_OUTPUT_CHARS].splitlines():
+        if command_name == "kotlinc":
+            kotlin_match = re.match(
+                r"^[ewi]:\s+(?P<path>.+?):\s+\((?P<line>\d+),\s*\d+\):\s*"
+                r"(?P<severity>error|warning):\s*(?P<message>.*)$",
+                raw,
+                re.I,
+            )
+            if kotlin_match:
+                raw_path = kotlin_match.group("path")
+                if raw_path.startswith("file:"):
+                    # url2pathname, not the bare URL path: on Windows file:///C:/x/Main.kt has the path
+                    # /C:/x/Main.kt, which is not a usable Windows path; url2pathname also unquotes.
+                    raw_path = url2pathname(urlsplit(raw_path).path)
+                finding = _finding(
+                    repo, raw_path, int(kotlin_match.group("line")),
+                    kotlin_match.group("severity"), kotlin_match.group("message"),
+                    command_name, base_dir,
+                )
+                if finding:
+                    findings.append(finding)
+                continue
+        if command_name in {"rustc", "clippy"}:
+            header = re.match(r"^(error|warning)(?:\[[^]]+\])?:\s*(.*)$", raw.strip())
+            if header:
+                active_rust_diagnostic = (header.group(1), header.group(2))
+            position = re.match(r"^\s*-->\s+(.+?):(\d+):\d+", raw)
+            if position and active_rust_diagnostic:
+                finding = _finding(repo, position.group(1), int(position.group(2)), active_rust_diagnostic[0], active_rust_diagnostic[1], command_name, base_dir)
+                if finding:
+                    rust_findings.append(finding)
+                active_rust_diagnostic = None
+            continue
+        match = _DIAGNOSTIC_RE.match(raw.strip())
+        if match is None and command_name in {"go vet", "staticcheck"}:
+            match = re.match(r"^(?:vet:\s*)?(?P<path>.+?):(?P<line>\d+)(?::\d+)?:\s*(?P<message>.+)$", raw.strip())
+        if not match:
+            continue
+        groups = match.groupdict()
+        path_raw = groups.get("path") or groups.get("path2")
+        line = int(groups.get("line") or groups.get("line2"))
+        severity_raw = (groups.get("severity") or groups.get("severity2") or "warning").lower()
+        message = (groups.get("message") or groups.get("message2") or "").strip()
+        finding = _finding(repo, path_raw, line, severity_raw, message, command_name, base_dir)
+        if finding:
+            findings.append(finding)
+    return findings + rust_findings
+
+
+def check_language_tools(repo_path: Path) -> dict:
+    repo = Path(repo_path).resolve()
+    inventory, inventory_skips = _source_inventory(repo)
+    if not any(inventory.values()):
+        if inventory_skips:
+            return {
+                "checked": False,
+                "reason": "; ".join(inventory_skips[:12]),
+                "findings": [],
+                "tools_skipped": _bounded_skips(inventory_skips),
+            }
+        return {"checked": True, "reason": None, "findings": [], "not_applicable": "no supported source files"}
+
+    findings: list[dict] = []
+    commands_run: list[str] = []
+    skipped: list[str] = list(inventory_skips)
+    with tempfile.TemporaryDirectory(prefix="aletheore-language-tools-") as scratch_dir:
+        scratch = Path(scratch_dir)
+        for language, files in inventory.items():
+            if not files:
+                continue
+            if language == "rust":
+                language_commands = []
+                for index, source_path in enumerate(files[:25]):
+                    for label, argv, env in _commands(language, [source_path], scratch):
+                        output_index = argv.index("-o") + 1
+                        suffix = ".rmeta" if "--emit" in argv else ".out"
+                        argv[output_index] = str(scratch / f"{language}-{index}-{label}{suffix}")
+                        language_commands.append((label, argv, env, scratch))
+                if len(files) > 25:
+                    skipped.append("rust: bounded to first 25 source files")
+            elif language == "go":
+                language_commands = _go_directory_commands(files)
+            else:
+                language_commands = [(*command, scratch) for command in _commands(language, files, scratch)]
+            if not language_commands:
+                skipped.append(f"{language}: no isolated checker configured")
+                continue
+            for label, argv, extra_env, run_cwd in language_commands:
+                executable = shutil.which(argv[0])
+                if executable is None:
+                    skipped.append(f"{language}: {label} not installed")
+                    continue
+                argv[0] = os.path.abspath(executable)
+                environment = dict(os.environ)
+                environment.update(extra_env)
+                try:
+                    result = subprocess.run(  # nosec B603 - PATH-resolved tool; argv list, shell=False
+                        command_argv(*argv, cwd=run_cwd),
+                        cwd=run_cwd,
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=_TIMEOUT_SECONDS,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    skipped.append(f"{language}: {label} timed out after {_TIMEOUT_SECONDS}s")
+                    continue
+                except OSError as exc:
+                    skipped.append(f"{language}: {label} failed to run ({type(exc).__name__})")
+                    continue
+                combined = (result.stdout or "") + "\n" + (result.stderr or "")
+                parsed = _parse_diagnostics(combined, repo, label, run_cwd)
+                if result.returncode != 0 and not parsed:
+                    skipped.append(f"{language}: {label} exited {result.returncode} without parseable diagnostics")
+                    continue
+                commands_run.append(f"{language}:{label}")
+                findings.extend(parsed)
+
+    if not commands_run:
+        return {
+            "checked": False,
+            "reason": "; ".join(skipped[:12]) or "no compatible language checker installed",
+            "findings": [],
+            "tools_skipped": _bounded_skips(skipped),
+        }
+    return {
+        "checked": True,
+        "reason": None,
+        "findings": findings,
+        "tools_run": commands_run,
+        "tools_skipped": _bounded_skips(skipped),
+    }

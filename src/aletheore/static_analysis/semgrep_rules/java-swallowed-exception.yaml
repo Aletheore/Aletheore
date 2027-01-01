@@ -1,0 +1,50 @@
+rules:
+  - id: java-swallowed-exception
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-390"
+      category: correctness
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/390.html
+      fix: "This catch block discards the failure. Handle the expected error, add context, or rethrow it so callers can respond correctly."
+    message: >
+      This catch block discards the failure. Handle the expected error, add
+      context, or rethrow it so callers can respond correctly.
+    patterns:
+      - pattern: |
+          try { ... } catch ($TYPE $ERR) { }
+      # The UTF-8 charset is required by the Java runtime, so this legacy
+      # checked-exception catch cannot occur for these explicit calls.
+      - pattern-not-inside: |
+          try {
+            ...
+            URLDecoder.decode(..., "UTF-8");
+            ...
+          } catch (UnsupportedEncodingException $ERR) { }
+      # ClassUtils intentionally tries the source-style inner class name,
+      # then rethrows the original lookup failure if that fallback misses.
+      - pattern-not-inside: |
+          $RET $FUNC(...) {
+            ...
+            try { ... } catch (ClassNotFoundException $ORIGINAL) {
+              ...
+              try { ... } catch (ClassNotFoundException $FALLBACK) { }
+              ...
+              throw $ORIGINAL;
+            }
+            ...
+          }
+      # A denied context-classloader lookup deliberately falls back to the
+      # class's own loader and returns the non-null result.
+      - pattern-not-inside: |
+          public static ClassLoader getDefaultClassLoader() {
+            ...
+            try { ... } catch (Throwable $ERR) { }
+            ...
+            if ($LOADER == null) { ... }
+            ...
+            return $LOADER;
+          }

@@ -1,5 +1,6 @@
 import os
 import stat
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -74,6 +75,30 @@ def test_outside_a_scope_nothing_is_cached(tmp_path):
     (root / "new.txt").write_text("x")
     assert any("new.txt" in names for _d, _dirs, names in _collect(tree_walk.walk, root))
     assert first != _collect(tree_walk.walk, root)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="deep directory setup uses dirfd syscalls")
+def test_walk_outside_a_scope_handles_trees_deeper_than_python_recursion_limit(tmp_path):
+    root = tmp_path / "deep"
+    root.mkdir()
+    depth = 256  # short enough for macOS's smaller path limit, deep under the lowered test recursion limit
+    directory_fd = os.open(root, os.O_RDONLY)
+    try:
+        for _ in range(depth):
+            os.mkdir("d", dir_fd=directory_fd)
+            child_fd = os.open("d", os.O_RDONLY, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = child_fd
+    finally:
+        os.close(directory_fd)
+
+    previous_limit = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(128)
+        visited = sum(1 for _ in tree_walk.walk(root, followlinks=False))
+    finally:
+        sys.setrecursionlimit(previous_limit)
+    assert visited == depth + 1
 
 
 def test_a_new_scope_starts_with_an_empty_cache(tmp_path):

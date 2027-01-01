@@ -4,13 +4,12 @@ rules:
     severity: WARNING
     metadata:
       category: security
-      cwe:
-        "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command
-        Injection')"
+      cwe: "CWE-78"
       confidence: LOW
       references:
         - https://nodejs.org/api/child_process.html#child_processexeccommand-options-callback
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: 'Use execFile or spawn with a fixed executable and a separate argument array.'
     message: >
       Passing a shell command built from request data to child_process.exec or
       execSync allows command injection. Prefer execFile or spawn with an

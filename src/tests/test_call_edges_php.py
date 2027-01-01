@@ -66,6 +66,23 @@ def test_use_function_and_group_use(tmp_path):
     assert len([e for e in g.edges if e.callee == "go"]) == 2
 
 
+def test_module_level_calls_resolve_to_repository_functions(tmp_path):
+    g = _graph(tmp_path, {
+        "composer.json": '{"bin":["bin/console"]}',
+        "bin/console": "<?php\nnamespace App;\nfunction start() {}\nif (true) { start(); }\n",
+    })
+
+    assert ("<module>", "bin/console", "start") in _pairs(g)
+
+
+def test_module_level_call_scan_does_not_enter_nested_functions(tmp_path):
+    g = _graph(tmp_path, {
+        "app.php": "<?php\nfunction outer() { function inner() { target(); } }\nfunction target() {}\n",
+    })
+
+    assert not any(edge.caller == "<module>" and edge.callee == "target" for edge in g.edges)
+
+
 def test_assignments_do_not_leak_across_position_or_scope(tmp_path):
     g = _graph(tmp_path, {"a.php": (
         "<?php\nclass A { public function go() {} }\nclass B { public function go() {} }\n"

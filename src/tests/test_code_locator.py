@@ -92,6 +92,76 @@ def test_locate_finds_the_file_that_defines_the_named_symbol(tmp_path):
     assert all("test" not in c.path for c in cands)
 
 
+def test_locate_and_render_stream_source_past_one_megabyte(tmp_path, monkeypatch):
+    padding = "#" + ("x" * (1_000_001)) + "\n"
+    files = {"src/large.py": padding + "def distinctive_symbol():\n    return distinctive_marker\n"}
+    repo = make_repo(tmp_path, files)
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("code locator must stream source instead of copying the full file")
+
+    monkeypatch.setattr(Path, "read_text", reject_whole_file_read)
+    candidates = locate(
+        "distinctive_symbol distinctive_marker", repo, modules_for(files), all_words=True, min_score=1.0
+    )
+    assert candidates and candidates[0].path == "src/large.py"
+    rendered = render_locate(candidates, repo)
+    assert "def distinctive_symbol" in rendered
+    assert "distinctive_marker" in rendered
+
+
+def test_non_git_locate_streams_identifier_search(tmp_path, monkeypatch):
+    files = {"src/large.py": "# " + ("padding " * 20_000) + "\ndef distinctive_symbol():\n    return distinctive_marker\n"}
+    # Write the tree without `git init`: removing a .git directory fails on
+    # Windows, where git marks its object files read-only.
+    repo = tmp_path / "repo"
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("non-git locator must search source in bounded chunks")
+
+    monkeypatch.setattr(Path, "read_text", reject_whole_file_read)
+    candidates = locate("distinctive_symbol distinctive_marker", repo, modules_for(files), all_words=True, min_score=1.0)
+
+    assert candidates and candidates[0].path == "src/large.py"
+
+
+def test_non_git_locate_scans_each_file_once_for_all_identifiers(tmp_path, monkeypatch):
+    import aletheore.code_locator as code_locator
+
+    files = {
+        "src/first.py": "def distinctive_symbol():\n    return distinctive_marker\n",
+        "src/second.py": "def related_helper():\n    return feature_flag\n",
+    }
+    repo = tmp_path / "repo"
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    scanned: list[str] = []
+    original = code_locator._iter_identifier_hits
+
+    def tracked(path, identifiers, **kwargs):
+        scanned.append(path.relative_to(repo).as_posix())
+        yield from original(path, identifiers, **kwargs)
+
+    monkeypatch.setattr(code_locator, "_iter_identifier_hits", tracked)
+    candidates = locate(
+        "distinctive_symbol distinctive_marker feature_flag",
+        repo,
+        modules_for(files),
+        all_words=True,
+        min_score=1.0,
+    )
+
+    assert candidates and candidates[0].path == "src/first.py"
+    assert sorted(scanned) == ["src/first.py", "src/second.py"]
+
+
 def test_locate_returns_nothing_for_a_query_that_matches_nothing(tmp_path):
     repo = make_repo(tmp_path, FILES)
     assert locate("nonexistent_function_name", repo, modules_for(FILES), all_words=True) == []
@@ -185,6 +255,25 @@ def test_locate_keeps_partial_results_when_a_later_git_call_fails(tmp_path, monk
     assert len(seen) == 2
     assert cands and cands[0].path == "src/fmt.py"
 
+
+def test_identifier_at_scan_window_boundary_keeps_its_preceding_character(tmp_path):
+    from aletheore import code_locator
+
+    path = tmp_path / "boundary.py"
+    identifier = "target_name"
+    overlap = len(identifier) + 2
+    safe_end = code_locator._FILE_SCAN_CHARS - overlap
+    glued = "a" * (safe_end - 1) + "x" + identifier + "\n"
+    path.write_text(glued + "\n" * code_locator._FILE_SCAN_CHARS)
+    assert list(code_locator._iter_identifier_hits(path, [identifier])) == []
+
+    standalone = "a" * (safe_end - 1) + " " + identifier + "\n"
+    path.write_text(standalone + "\n" * code_locator._FILE_SCAN_CHARS)
+    assert list(code_locator._iter_identifier_hits(path, [identifier])) == [(1, identifier)]
+
+    later_line = "\n" * (safe_end - 1) + " " + identifier + "\n"
+    path.write_text(later_line + "\n" * code_locator._FILE_SCAN_CHARS)
+    assert list(code_locator._iter_identifier_hits(path, [identifier])) == [(safe_end, identifier)]
 
 def test_locate_path_mention_requires_segment_boundary(tmp_path):
     files = {

@@ -1,0 +1,23 @@
+rules:
+  - id: wall-clock-for-duration-or-naive-time
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: LOW
+      references:
+        - https://docs.python.org/3/library/time.html#time.monotonic
+      fix: "Review wall-clock use here. Use a monotonic clock for elapsed durations, and an explicit timezone for timestamps that represent an instant."
+    message: >
+      Review wall-clock use here. Use a monotonic clock for elapsed durations,
+      and an explicit timezone for timestamps that represent an instant.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.java"
+    pattern-regex: >-
+      (?i)(?:\b(?:datetime\.)?datetime\.now\s*\(\s*\)|\bdatetime\.now\s*\(\s*\)|\bdatetime\.utcnow\s*\(\s*\)|\btime\.time\s*\(\s*\)\s*-\s*[A-Za-z_]\w*|\bDate\.now\s*\(\s*\)\s*-\s*[A-Za-z_]\w*|\bSystem\.currentTimeMillis\s*\(\s*\)\s*-\s*[A-Za-z_]\w*)

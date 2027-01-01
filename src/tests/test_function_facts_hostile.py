@@ -38,8 +38,8 @@ def test_a_hostile_file_is_given_up_on(tmp_path, path, source):
     assert time.process_time() - start < LIMIT and facts.skipped in ("", "failed")       # it was read, not skipped for its shape
 
 
-def test_a_php_file_over_the_limit_is_not_searched_for_scripts(tmp_path):
+def test_a_php_file_over_one_megabyte_is_still_searched_for_scripts(tmp_path):
     (tmp_path / "big.php").write_text("<script>\n" * 130_000)
     start = time.process_time()
     [facts] = extract_repo(tmp_path)
-    assert facts.skipped == "too_large" and time.process_time() - start < LIMIT
+    assert facts.skipped != "too_large" and time.process_time() - start < LIMIT

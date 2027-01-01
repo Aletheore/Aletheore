@@ -45,6 +45,8 @@ five external deterministic scanners - see the changelog entry below.
 Version `0.7.0` adds `git.recently_updated`, a recency-ranked file list -
 see the changelog entry below.
 
+Version `0.25.0` adds optional `security.cloud_posture`, imported from operator-run JSON-OCSF posture reports. It stores redacted provider/status summaries and failed-check hints without resource identifiers. `aletheore scan` and `aletheore audit` accept `--cloud-posture-report PATH`; import never accesses cloud credentials or calls cloud APIs.
+
 Version `0.22.0` adds WebSocket client calls and route candidates to `repository.http_clients`, and `repository.api_protocol_clients` for generated gRPC calls and GraphQL operation fields linked to protocol contracts. Links remain static candidates, with ambiguity and source locations preserved. It also adds repository-local AsyncAPI reference-resolution coverage; remote references are never fetched. Version `0.21.0` adds local AsyncAPI 2.x and 3.x send/receive operations to `repository.event_messaging.asyncapi_contracts`; contract claims remain distinct from code sites and observed delivery. Version `0.20.0` adds local `repository.service_catalog` entities from Backstage catalog files, including ownership, system and explicit dependency references. Version `0.19.0` adds optional `consumer` endpoint metadata and imports Pact HTTP interactions as contract expectations, not server routes. Version `0.18.0` adds optional `protocol` and `service` fields to API endpoints and maps GraphQL schema operations and Protocol Buffer service methods. Protocol Buffers describe the service interface; the transport is not inferred. Version `0.17.0` adds optional Joern source-to-sink paths to `security.static_analysis.dataflow_paths`. Version `0.16.0` adds optional `git.symbol_intent`, linking current symbols to blame-grounded commits, explicit issue/PR references in commit subjects, and named ADRs. Version `0.15.0` adds optional `repository.event_messaging`, with statically extracted literal destinations and cautious same-name producer/consumer candidates. Version `0.14.0` adds optional OpenAPI operation metadata and contract drift candidates to `repository.api_endpoints`; the comparison reports static unmatched candidates and preserves schema references without reading example values.
 
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
@@ -69,7 +71,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.26`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.30`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 Version `0.26.0` declares optional `method` and `client` on entries in
@@ -100,7 +102,7 @@ Regenerate the published schema with:
 
 ```bash
 cd src && python3 -c "import json, pathlib; from aletheore.air_schema import AIR_JSON_SCHEMA; \
-pathlib.Path('../schemas/air.schema.json').write_text(json.dumps(AIR_JSON_SCHEMA, indent=2, sort_keys=True) + '\n')"
+pathlib.Path('../schemas/air.schema.json').write_text(json.dumps(AIR_JSON_SCHEMA, indent=2) + '\n')"
 ```
 
 ## What is enforced, and where
@@ -141,6 +143,10 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.30.0` | Added optional `tools_skipped` to `repository.error_handling`, listing files whose source changed or could not be mapped during analysis; those files contribute no partial findings. Evidence through `0.26.x` remains readable. |
+| `0.29.0` | Added optional `security.static_analysis.guarded_flows` to retain graph findings whose path-sensitive guard proof establishes safety, while excluding them from actionable findings. The CLI summary reports the proven-safe flow count. Evidence through `0.25.x` remains readable. |
+| `0.28.0` | Added optional `security.cloud_posture` for redacted JSON-OCSF posture reports. `scan` and `audit` accept `--cloud-posture-report`; imported failed checks remain hints without source-file locations. No report leaves the key absent, and evidence through `0.24.x` remains readable. |
+| `0.27.0` | Added optional confidence, category, canonical CWE, fix guidance, references and hint metadata to normalized static-analysis findings; added HIGH/MEDIUM/INFO tier counts and per-category finding counts. Existing findings without these fields remain valid. |
 | `0.26.0` | Declared optional Python unresolved HTTP call evidence: `method` (string or null) and `client` (static call name). Older additive minors remain readable. |
 | `0.25.0` | Added optional `repository.call_graph.carried_from`: the `scanned_at` of the full scan the calls were read in, set when a quick rescan (`aletheore watch`, the MCP server's watcher) kept that scan's call graph. Edges of files and symbols that are gone are dropped and lines follow functions that moved; calls added or removed since are not known. |
 | `0.24.0` | Added optional `repository.dead_code.reachable_by_call`: files that nothing imports but a resolved or exact call reaches from a file in use, each with the call site. They are no longer in `unreachable_modules`. A finding whose only callers are inferred stays and carries `inferred_caller`. |

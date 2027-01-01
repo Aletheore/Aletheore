@@ -2,9 +2,13 @@
 
 import re
 
+from aletheore.finding_tiers import finding_tier
+
 COMMENT_MARKER = "<!-- aletheore-diff -->"
 
 FILE_OVERVIEW_TRUNCATION_CAP = 20
+STATIC_FINDING_COMMENT_CAP = 20
+STATIC_HINT_COMMENT_CAP = 100
 
 
 def _secret_suffix(finding: dict) -> str:
@@ -13,6 +17,11 @@ def _secret_suffix(finding: dict) -> str:
     if finding.get("likely_placeholder"):
         return " - likely placeholder"
     return ""
+
+
+def _inline_code(value: object) -> str:
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    return "`" + text.replace("`", "\\`") + "`"
 
 
 def _bullets(title: str, entries: dict, formatter) -> list[str]:
@@ -24,6 +33,52 @@ def _bullets(title: str, entries: dict, formatter) -> list[str]:
     lines = [f"**{title}**"]
     lines += [f"- 🆕 {formatter(item)}" for item in new]
     lines += [f"- ✅ resolved: {formatter(item)}" for item in resolved]
+    lines.append("")
+    return lines
+
+
+def _static_analysis_section(diff: dict) -> list[str]:
+    """Render new static findings with compact tier counts and folded hints."""
+    section = diff.get("static_analysis")
+    if not isinstance(section, dict):
+        return []
+    findings = [item for item in section.get("new", []) if isinstance(item, dict)]
+    resolved = [item for item in section.get("resolved", []) if isinstance(item, dict)]
+    if not findings and not resolved and not section.get("unexpected_tool_skips"):
+        return []
+
+    tiers = {tier: sum(finding_tier(item) == tier for item in findings)
+             for tier in ("HIGH", "MEDIUM", "INFO")}
+    confirmed = [item for item in findings if finding_tier(item) != "INFO"]
+    hints = [item for item in findings if finding_tier(item) == "INFO"]
+    lines = ["**Static analysis**", (
+        f"New findings: HIGH {tiers['HIGH']} · MEDIUM {tiers['MEDIUM']} · INFO {tiers['INFO']}"
+    )]
+    if resolved:
+        lines.append(f"- ✅ {len(resolved)} static-analysis finding(s) resolved")
+    for finding in confirmed[:STATIC_FINDING_COMMENT_CAP]:
+        location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
+        rule = finding.get("rule_id", finding.get("tool", "static analysis"))
+        guard = finding.get("guard")
+        guard_status = guard.get("status") if isinstance(guard, dict) else None
+        guard_text = f" · Guard: {guard_status}" if guard_status in {"proven", "unguarded", "unknown"} else ""
+        lines.append(f"- **{finding_tier(finding)}** `{location}` ({rule}): {finding.get('message', '')}{guard_text}")
+    if len(confirmed) > STATIC_FINDING_COMMENT_CAP:
+        lines.append(f"- {len(confirmed) - STATIC_FINDING_COMMENT_CAP} additional confirmed finding(s) omitted")
+    if hints:
+        lines.extend(["", f"<details><summary>{len(hints)} INFO hint(s) (collapsed)</summary>", ""])
+        for finding in hints[:STATIC_HINT_COMMENT_CAP]:
+            location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
+            rule = finding.get("rule_id", finding.get("tool", "static analysis"))
+            lines.append(f"- `{location}` ({rule}): {finding.get('message', '')}")
+        if len(hints) > STATIC_HINT_COMMENT_CAP:
+            lines.append(f"- {len(hints) - STATIC_HINT_COMMENT_CAP} additional hint(s) omitted")
+        lines.extend(["", "</details>"])
+    skips = section.get("unexpected_tool_skips", [])
+    for skip in skips[:20]:
+        lines.append(f"- ⚠️ Partial static-analysis coverage: {skip}")
+    if len(skips) > 20:
+        lines.append(f"- {len(skips) - 20} additional coverage warning(s) omitted")
     lines.append("")
     return lines
 
@@ -203,6 +258,34 @@ def format_diff_comment(diff: dict, file_overview: str = "", change_diagram: str
         diff.get("layer_violations", {}),
         lambda f: f"`{f.get('from')}` -> `{f.get('to')}`: {f.get('reason')}",
     )
+    body += _static_analysis_section(diff)
+
+    route_impact = diff.get("removed_route_callers")
+    if isinstance(route_impact, dict):
+        body.append("**Removed API route callers**")
+        if not route_impact.get("checked"):
+            body.append("- Caller matching could not run.")
+        else:
+            findings = route_impact.get("findings", [])
+            if findings:
+                for finding in findings[:100]:
+                    route = f"{finding.get('endpoint_method')} {finding.get('endpoint_path')}"
+                    caller = f"{finding.get('client_method')} {finding.get('client_path')}"
+                    scope = "cross-service client" if finding.get("cross_service") else "same-service client"
+                    location = f"{finding.get('file')}:{finding.get('line')}"
+                    body.append(
+                        f"- Removed route contract {_inline_code(route)} may have a {scope} reference in "
+                        f"{_inline_code(finding.get('client_service'))} at "
+                        f"{_inline_code(location)} "
+                        f"({_inline_code(caller)})."
+                    )
+                if len(findings) > 100:
+                    body.append(f"- {len(findings) - 100} additional caller(s) omitted from this comment.")
+            else:
+                body.append("- No exact literal callers in another detected service were found.")
+        for reason in route_impact.get("tools_skipped", []):
+            body.append(f"- Caller matching was partial: {reason}")
+        body.append("")
 
     deltas = diff.get("aggregate_deltas", {})
     if any(deltas.get(k, 0) for k in ("module_count", "dependency_graph_edge_count", "total_commits")):
