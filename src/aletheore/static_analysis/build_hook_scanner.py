@@ -19,7 +19,7 @@ import fnmatch
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
@@ -60,27 +60,29 @@ class _Span:
         return self._text[self._start:self._end]
 
 
+def piped_downloads(text: str, downloader_words: re.Pattern[str] = _DOWNLOADER) -> Iterator[_Span]:
+    """Find downloader-to-shell pipelines of any length in linear time."""
+    boundary = 0
+    for pipe in _PIPE_TO_SHELL.finditer(text):
+        start = max(boundary, *(text.rfind(mark, boundary, pipe.start()) + 1 for mark in "\n|;"))
+        boundary = pipe.start() + 1
+        downloader = downloader_words.search(text, start, pipe.start())
+        if downloader:
+            yield _Span(text, downloader.start(), pipe.end())
+
+
 class _DownloadAndRun:
-    """`curl ... | sh` of any length in linear time, plus the other download-and-run shapes."""
+    """Downloader-to-shell pipelines and the other download-and-run shapes."""
 
     def __init__(self, others: re.Pattern[str]) -> None:
         self._others = others
 
-    def _piped(self, text: str):
-        boundary = 0
-        for pipe in _PIPE_TO_SHELL.finditer(text):
-            start = max(boundary, *(text.rfind(mark, boundary, pipe.start()) + 1 for mark in "\n|;"))
-            boundary = pipe.start() + 1
-            downloader = _DOWNLOADER.search(text, start, pipe.start())
-            if downloader:
-                yield _Span(text, downloader.start(), pipe.end())
-
     def finditer(self, text: str):
-        found = [*self._piped(text), *self._others.finditer(text)]
+        found = [*piped_downloads(text), *self._others.finditer(text)]
         return iter(sorted(found, key=lambda match: match.start()))
 
     def search(self, text: str):
-        return next(self._piped(text), None) or self._others.search(text)
+        return next(piped_downloads(text), None) or self._others.search(text)
 
 
 _SIGNATURES: dict[str, re.Pattern[str] | _DownloadAndRun] = {
