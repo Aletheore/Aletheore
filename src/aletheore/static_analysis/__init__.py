@@ -21,6 +21,10 @@ from aletheore.static_analysis.environment_variable_scanner import check_environ
 from aletheore.static_analysis.event_contract_scanner import check_event_contracts
 from aletheore.static_analysis.file_read_in_loop_scanner import check_file_reads_in_loops
 from aletheore.static_analysis.feature_flag_scanner import check_feature_flag_drift
+from aletheore.static_analysis.binary_artifact_scanner import check_binary_artifacts
+from aletheore.static_analysis.build_hook_scanner import check_build_hooks
+from aletheore.static_analysis.source_integrity_scanner import check_source_integrity
+from aletheore.static_analysis.source_payload_scanner import check_source_payloads
 from aletheore.static_analysis.gosec_scanner import check_gosec
 from aletheore.static_analysis.infrastructure_scanner import check_infrastructure
 from aletheore.static_analysis.internationalization_scanner import check_internationalization
@@ -138,6 +142,10 @@ _SCANNERS = (
     ("migration_safety", check_migration_safety),
     ("internationalization", check_internationalization),
     ("vendored_code", check_vendored_code),
+    ("binary_artifacts", check_binary_artifacts),
+    ("build_hooks", check_build_hooks),
+    ("source_integrity", check_source_integrity),
+    ("source_payloads", check_source_payloads),
 )
 
 
@@ -243,7 +251,8 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     for finding in findings:
         path = finding.get("path")
         line = finding.get("line")
-        if isinstance(path, str) and path and isinstance(line, int):
+        # A binary finding's "line 1" names the file, not a line: never read an artifact into memory as text.
+        if isinstance(path, str) and path and isinstance(line, int) and finding.get("tool") != "binary_artifacts":
             finding["content_fingerprint"] = _content_fingerprint(repo_path, path, line, file_cache)
         else:
             finding["content_fingerprint"] = None
@@ -1502,10 +1511,10 @@ def check_static_analysis(
         elif result["checked"]:
             tools_run.append(name)
             findings.extend(result["findings"])
-            tools_skipped.extend(
-                {"tool": name, "reason": reason}
-                for reason in result.get("tools_skipped", [])
-            )
+            for note in result.get("tools_skipped") or []:  # a scanner that ran but hit a limit
+                if isinstance(note, str):
+                    note = {"tool": name, "reason": note.removeprefix(f"{name}: ")}
+                tools_skipped.append(note)
         else:
             tools_skipped.append({"tool": name, "reason": result["reason"]})
 

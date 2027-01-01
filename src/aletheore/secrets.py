@@ -903,6 +903,63 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     return findings
 
 
+def _scan_lines_for_secrets(
+    lines: list[str], rel_path: str, first_line: int = 1, emit_until: int | None = None,
+) -> list[dict]:
+    """Findings for lines[:emit_until]; later lines are only lookahead context."""
+    findings: list[dict] = []
+    for index, line in enumerate(lines[:emit_until]):
+        line_no = first_line + index
+        claimed_spans: list[tuple[int, int]] = []
+        for pattern_name, pattern, value_group in SECRET_PATTERNS:
+            for match in pattern.finditer(line):
+                value_span = match.span(value_group)
+                if pattern_name == "generic_credential_assignment" and _overlaps_a_specific_pattern_match(
+                    value_span, claimed_spans
+                ):
+                    # A dedicated pattern (github_token, aws_access_key_id, ...)
+                    # already matched this exact value on this line - e.g.
+                    # "token: ghs_..." matches both github_token AND, now that
+                    # TOKEN is a generic keyword, generic_credential_assignment
+                    # too. Without this, one real secret produced two findings
+                    # for the same value under two different pattern names,
+                    # which reads as the scanner double-counting rather than as
+                    # two real, independent secrets.
+                    continue
+                claimed_spans.append(value_span)
+                value = match.group(value_group)
+                match_preview = _redact(value, f"{rel_path}:{pattern_name}")
+                likely_placeholder = _is_likely_placeholder(rel_path, value, pattern_name)
+                # Only find_secrets (a full-file, current-tree scan) has
+                # convenient access to the lines following a match -
+                # find_secrets_in_history streams individual diff-added
+                # lines and doesn't have this context, so this check is
+                # scoped to here rather than folded into
+                # _is_likely_placeholder itself.
+                if (
+                    not likely_placeholder
+                    and pattern_name == "private_key_header"
+                    and _private_key_header_has_no_body(lines, index + 1, match.end())
+                ):
+                    likely_placeholder = True
+                findings.append(
+                    {
+                        "path": rel_path,
+                        "line": line_no,
+                        "pattern": pattern_name,
+                        "match_preview": match_preview,
+                        "likely_placeholder": likely_placeholder,
+                        # Filled in by find_secrets from the baseline, so this per-file
+                        # result can be cached independent of it.
+                        "accepted": False,
+                    }
+                )
+    return findings
+
+
+_TRACKED_EXTRA_FILE_LIMIT = 50_000
+
+
 def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
     from aletheore.file_cache import cached_per_file, code_version
 
