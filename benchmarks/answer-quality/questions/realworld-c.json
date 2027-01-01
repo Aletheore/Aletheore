@@ -1,0 +1,1304 @@
+[
+  {
+    "id": "c-01",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How does the per-input processing routine in the jq command line decide the status it returns for one input, including what happens when the jq program calls halt or raises an uncaught error?",
+    "gold_facts": [
+      {
+        "fact": "The status starts as JQ_OK_NO_OUTPUT (-4), meaning no valid results.",
+        "evidence": "src/main.c:176"
+      },
+      {
+        "fact": "Each non-raw result sets the status to JQ_OK_NULL_KIND (-1) if it is false or null, otherwise JQ_OK (0).",
+        "evidence": "src/main.c:195-198"
+      },
+      {
+        "fact": "A string printed under raw output sets the status to JQ_OK regardless of its content.",
+        "evidence": "src/main.c:180-192"
+      },
+      {
+        "fact": "If the program halted, the exit code is JQ_OK when no exit code was given, the number itself when it is a number, and JQ_ERROR_UNKNOWN (5) for any other kind.",
+        "evidence": "src/main.c:213-218"
+      },
+      {
+        "fact": "An uncaught jq error prints 'jq: error (at <position>): <message>' to stderr and sets the status to JQ_ERROR_UNKNOWN.",
+        "evidence": "src/main.c:233-245"
+      }
+    ],
+    "answer_summary": "process() starts at -4 and updates the status per output: -1 for false/null, 0 otherwise. A halt overrides it with the given numeric exit code, and an uncaught error prints a message and sets 5.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-02",
+    "kind": "data",
+    "difficulty": "medium",
+    "question": "What numeric exit codes does the jq executable use, and how does the final exit statement change with and without the --exit-status option?",
+    "gold_facts": [
+      {
+        "fact": "The named statuses are JQ_OK 0, JQ_OK_NULL_KIND -1, JQ_ERROR_SYSTEM 2, JQ_ERROR_COMPILE 3, JQ_OK_NO_OUTPUT -4 and JQ_ERROR_UNKNOWN 5.",
+        "evidence": "src/main.c:164-171"
+      },
+      {
+        "fact": "Without --exit-status the process exits with the status only when it is positive, otherwise 0.",
+        "evidence": "src/main.c:173; src/main.c:728-729"
+      },
+      {
+        "fact": "With --exit-status a status other than JQ_OK_NO_OUTPUT exits with its absolute value.",
+        "evidence": "src/main.c:172; src/main.c:719-721"
+      },
+      {
+        "fact": "With --exit-status and no-output status, it depends on the last result: none gives 4, a false or null last result gives 1, otherwise 0.",
+        "evidence": "src/main.c:722-727"
+      }
+    ],
+    "answer_summary": "Statuses are 0, -1, 2, 3, -4 and 5. Plain runs exit with the positive ones only, while -e exits with abs(status), mapping 'no output' to 4 and a false/null last output to 1.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-03",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "What does the --indent option check and do in the jq command line parser, and what happens when the value is invalid or missing?",
+    "gold_facts": [
+      {
+        "fact": "If --indent is the last argument, it prints 'jq: --indent takes one parameter' and calls die().",
+        "evidence": "src/main.c:432-435"
+      },
+      {
+        "fact": "die() prints two lines of help hints to stderr and exits with code 2.",
+        "evidence": "src/main.c:119-123"
+      },
+      {
+        "fact": "The value is parsed with strtol in base 10 and rejected if errno is set, it is below -1 or above 7, it starts with whitespace, nothing was parsed, or trailing characters remain.",
+        "evidence": "src/main.c:436-440"
+      },
+      {
+        "fact": "An invalid value prints 'jq: --indent takes a number between -1 and 7' and calls die().",
+        "evidence": "src/main.c:441-442"
+      },
+      {
+        "fact": "On success the tab and indent flags are cleared and JV_PRINT_INDENT_FLAGS(indent) is set; the following argument is consumed.",
+        "evidence": "src/main.c:444-446"
+      },
+      {
+        "fact": "JV_PRINT_INDENT_FLAGS maps a value outside 0 to 7 (so -1) to tab plus pretty printing.",
+        "evidence": "src/jv.h:231-232"
+      }
+    ],
+    "answer_summary": "--indent takes the next argument, validates it as an integer between -1 and 7 and exits 2 through die() otherwise. The accepted value replaces earlier indent or tab flags, with -1 meaning tabs.",
+    "files_needed": [
+      "src/main.c",
+      "src/jv.h"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-04",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "In the jq command line, how are --arg, --argjson, --slurpfile and --rawfile handled when the same name is given twice or when the value is bad?",
+    "gold_facts": [
+      {
+        "fact": "--arg needs two following arguments; otherwise it prints 'jq: --arg takes two parameters' and dies.",
+        "evidence": "src/main.c:461-465"
+      },
+      {
+        "fact": "--arg only sets the named argument if that name is not already present, so the first definition wins.",
+        "evidence": "src/main.c:466-467"
+      },
+      {
+        "fact": "--argjson parses its value with jv_parse and an invalid value prints 'jq: invalid JSON text passed to --argjson' and calls die().",
+        "evidence": "src/main.c:474-479"
+      },
+      {
+        "fact": "--rawfile and --slurpfile share one branch that loads the file with jv_load_file, raw only for rawfile.",
+        "evidence": "src/main.c:483-491"
+      },
+      {
+        "fact": "If loading fails it prints 'jq: Bad JSON in --<which> <name> <file>: <message>', sets the status to JQ_ERROR_SYSTEM and jumps to the cleanup label.",
+        "evidence": "src/main.c:492-498"
+      },
+      {
+        "fact": "Each of these options skips two arguments after the option itself.",
+        "evidence": "src/main.c:468; src/main.c:482; src/main.c:502"
+      }
+    ],
+    "answer_summary": "Named arguments are first-wins, each consumes two following arguments, and errors differ: argjson dies with exit 2 via die(), while rawfile/slurpfile failures set the system error status and go to out.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-05",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "How does the jq main function decide which command line words are the program, files, or positional --args values, and what is the default input when no files are given?",
+    "gold_facts": [
+      {
+        "fact": "A word is treated as a non-option if args_done is set or it does not look like an option (starts with '-' followed by '-' or a letter).",
+        "evidence": "src/main.c:125-127; src/main.c:348"
+      },
+      {
+        "fact": "The first non-option word is the program text.",
+        "evidence": "src/main.c:349-350"
+      },
+      {
+        "fact": "After --args, later non-option words become string entries in the positional ARGS array; after --jsonargs they are parsed as JSON.",
+        "evidence": "src/main.c:351-359"
+      },
+      {
+        "fact": "An invalid JSON word after --jsonargs prints 'jq: invalid JSON text passed to --jsonargs' and calls die().",
+        "evidence": "src/main.c:355-358"
+      },
+      {
+        "fact": "Otherwise a word is added as an input file and nfiles is incremented.",
+        "evidence": "src/main.c:360-363"
+      },
+      {
+        "fact": "A bare '--' sets args_done so every later word is a non-option.",
+        "evidence": "src/main.c:364-365"
+      },
+      {
+        "fact": "If no files were given, '-' (stdin) is added as the input.",
+        "evidence": "src/main.c:672-673"
+      }
+    ],
+    "answer_summary": "The first plain word is the program; later plain words are strings, JSON values or files depending on --args, --jsonargs, with '--' ending option processing. With no files, stdin is used.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-06",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "What does jq do when it is started with no filter argument, and with what exit status does it print its short usage?",
+    "gold_facts": [
+      {
+        "fact": "When the build has isatty support, no program is given, --from-file is not set, and stdout or stdin is not a terminal, the program defaults to '.'.",
+        "evidence": "src/main.c:593-594"
+      },
+      {
+        "fact": "If there is still no program, jq calls usage(2, 1).",
+        "evidence": "src/main.c:597"
+      },
+      {
+        "fact": "usage with a non-zero code writes to stderr, and only stdout when the code is 0.",
+        "evidence": "src/main.c:50-54"
+      },
+      {
+        "fact": "With keep_it_short set it prints only the first part plus 'For listing the command options, use jq --help.'.",
+        "evidence": "src/main.c:68-69"
+      },
+      {
+        "fact": "usage exits with the code passed, except that a failed write for code 0 gives 2.",
+        "evidence": "src/main.c:116"
+      }
+    ],
+    "answer_summary": "Without a filter and with a piped stdin or stdout jq runs '.'; at an interactive terminal it prints short usage to stderr and exits 2.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-07",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How does the jq option parser handle bundled short options and unknown options, and how does -L accept its value?",
+    "gold_facts": [
+      {
+        "fact": "isoption in short mode compares the first remaining character with the option letter, advances the text pointer, and sets it to NULL when no characters remain.",
+        "evidence": "src/main.c:129-135"
+      },
+      {
+        "fact": "In long mode it requires strcmp equality with the option name and sets the text pointer to NULL.",
+        "evidence": "src/main.c:136-140"
+      },
+      {
+        "fact": "The loop continues while text is not NULL, so several short flags in one word are parsed one by one.",
+        "evidence": "src/main.c:380-381"
+      },
+      {
+        "fact": "-L with an attached value (-Lname) appends the realpath of the remainder and stops the word.",
+        "evidence": "src/main.c:410-412"
+      },
+      {
+        "fact": "-L without an attached value and no following argument prints '-L takes a parameter' and dies; otherwise it uses and skips argv[i+1].",
+        "evidence": "src/main.c:413-419"
+      },
+      {
+        "fact": "An unknown option prints 'jq: Unknown option -<c>' for short or 'jq: Unknown option --<name>' for long and calls die().",
+        "evidence": "src/main.c:527-533"
+      }
+    ],
+    "answer_summary": "Short flags are consumed one character at a time off the same word until it is empty; -L takes either the rest of the word or the next argv entry. Unknown options die with exit 2.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-08",
+    "kind": "data",
+    "difficulty": "medium",
+    "question": "What is jq's default library search path list and which attributes does main set so that modules and '$ORIGIN' paths can be resolved?",
+    "gold_facts": [
+      {
+        "fact": "When no -L option is given the search paths default to '~/.jq', '$ORIGIN/../lib/jq' and '$ORIGIN/../lib'.",
+        "evidence": "src/main.c:571-576"
+      },
+      {
+        "fact": "The list is stored as the JQ_LIBRARY_PATH attribute.",
+        "evidence": "src/main.c:577"
+      },
+      {
+        "fact": "JQ_ORIGIN is set to the directory name of argv[0].",
+        "evidence": "src/main.c:579-584"
+      },
+      {
+        "fact": "PROGRAM_ORIGIN is the real path of the program file's directory under -f, otherwise of '.'.",
+        "evidence": "src/main.c:623; src/main.c:635"
+      },
+      {
+        "fact": "A path starting with '$ORIGIN/' is rewritten by the linker to the jq origin directory plus the rest.",
+        "evidence": "src/linker.c:73-76"
+      },
+      {
+        "fact": "default_search prepends '.' to the system list when the dependency specified no search path.",
+        "evidence": "src/linker.c:241-245"
+      }
+    ],
+    "answer_summary": "Defaults are ~/.jq, $ORIGIN/../lib/jq and $ORIGIN/../lib, stored in JQ_LIBRARY_PATH; JQ_ORIGIN comes from argv[0]'s dirname and the linker expands $ORIGIN, while imports without a search path also look in '.' first.",
+    "files_needed": [
+      "src/main.c",
+      "src/linker.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-09",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "What happens in the jq main loop when the input contains a JSON parse error, and how does --seq change it?",
+    "gold_facts": [
+      {
+        "fact": "The loop runs while there are no input file errors and next input is either a valid value or an invalid value carrying a message.",
+        "evidence": "src/main.c:679-680"
+      },
+      {
+        "fact": "A valid value is passed to process(); the last_result flag is updated only when the returned status is at most 0 and not JQ_OK_NO_OUTPUT.",
+        "evidence": "src/main.c:681-684"
+      },
+      {
+        "fact": "The loop stops after a value if the program halted.",
+        "evidence": "src/main.c:685-686"
+      },
+      {
+        "fact": "Without --seq a parse error prints 'jq: parse error: <msg>', sets the status to JQ_ERROR_UNKNOWN and breaks.",
+        "evidence": "src/main.c:691-696"
+      },
+      {
+        "fact": "With --seq the error is reported as 'jq: ignoring parse error' and the loop continues.",
+        "evidence": "src/main.c:698-700"
+      },
+      {
+        "fact": "After the loop, any input-file error sets the status to JQ_ERROR_SYSTEM.",
+        "evidence": "src/main.c:704-705"
+      }
+    ],
+    "answer_summary": "A parse error terminates the run with status 5 unless --seq is set, in which case the error is only reported and reading continues. File open errors override the final status with 2.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-10",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How do -r, -j, -a, --raw-output0 and --seq change what jq writes for each output, including the case of a string that contains a NUL byte?",
+    "gold_facts": [
+      {
+        "fact": "--raw-output0 sets RAW_OUTPUT, RAW_NO_LF and RAW_OUTPUT0, while -j sets RAW_OUTPUT and RAW_NO_LF.",
+        "evidence": "src/main.c:385-388"
+      },
+      {
+        "fact": "With raw output and ASCII output, a string is dumped through jv_dumpf with JV_PRINT_ASCII (quoted JSON), before the NUL check is made.",
+        "evidence": "src/main.c:181-183"
+      },
+      {
+        "fact": "With RAW_OUTPUT0, a string whose C length differs from its byte length makes jq replace the result with the error 'Cannot dump a string containing NUL with --raw-output0 option' and leave the loop.",
+        "evidence": "src/main.c:183-187"
+      },
+      {
+        "fact": "A newline is written after each output unless RAW_NO_LF is set.",
+        "evidence": "src/main.c:203-204"
+      },
+      {
+        "fact": "With RAW_OUTPUT0 a NUL byte is written after each output.",
+        "evidence": "src/main.c:205-206"
+      },
+      {
+        "fact": "With --seq a record separator (0x1e) is written before non-raw-string outputs.",
+        "evidence": "src/main.c:199-200"
+      }
+    ],
+    "answer_summary": "-j drops the newline, --raw-output0 drops it and emits NUL instead, and refuses strings containing NUL by turning the result into an error. --seq prefixes JSON outputs with RS.",
+    "files_needed": [
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-11",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "What do the halt and halt_error builtins do inside the interpreter and how does the jq command line then print the message and choose the exit code?",
+    "gold_facts": [
+      {
+        "fact": "halt calls jq_halt with an invalid exit code and invalid message and returns true.",
+        "evidence": "src/builtin.c:1313-1317"
+      },
+      {
+        "fact": "halt_error/1 requires a number for the exit code and otherwise returns the error 'halt_error/1: number required'.",
+        "evidence": "src/builtin.c:1319-1323"
+      },
+      {
+        "fact": "halt_error/0 is defined in jq as halt_error(5).",
+        "evidence": "src/builtin.jq:1"
+      },
+      {
+        "fact": "jq_next returns an invalid value immediately once the state is halted.",
+        "evidence": "src/execute.c:352-356"
+      },
+      {
+        "fact": "In main, a string message is written to stderr as is, with no prefix and no added newline.",
+        "evidence": "src/main.c:221-224"
+      },
+      {
+        "fact": "A null message prints nothing, and any other valid message is dumped as JSON followed by a newline.",
+        "evidence": "src/main.c:225-229"
+      },
+      {
+        "fact": "The exit code is the given number, 0 when none was given, and 5 for a non-number.",
+        "evidence": "src/main.c:213-218"
+      }
+    ],
+    "answer_summary": "halt_error stores the number and the input as halt state; main prints strings raw, null as nothing and other values as JSON, then exits with the number (default 5 for halt_error/0, 0 for plain halt).",
+    "files_needed": [
+      "src/builtin.c",
+      "src/builtin.jq",
+      "src/execute.c",
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-12",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "What does the + operator do for each pair of JSON kinds in jq, and what does the error message for an unsupported pair look like?",
+    "gold_facts": [
+      {
+        "fact": "null plus anything returns the other operand, in either order.",
+        "evidence": "src/builtin.c:85-90"
+      },
+      {
+        "fact": "Two numbers are added as doubles.",
+        "evidence": "src/builtin.c:91-96"
+      },
+      {
+        "fact": "Two strings are concatenated and two arrays are concatenated.",
+        "evidence": "src/builtin.c:97-100"
+      },
+      {
+        "fact": "Two objects are merged with jv_object_merge, where keys from the right operand are set over the left.",
+        "evidence": "src/builtin.c:101-102; src/jv.c:1908-1913"
+      },
+      {
+        "fact": "Any other combination returns type_error2 with the text 'cannot be added'.",
+        "evidence": "src/builtin.c:103-105"
+      },
+      {
+        "fact": "type_error2 formats '<kind1> (<value1>) and <kind2> (<value2>) <msg>' with each value truncated into a 30-byte buffer.",
+        "evidence": "src/builtin.c:61-70"
+      }
+    ],
+    "answer_summary": "+ is defined for null, number, string, array and object pairs, with null as identity; everything else raises a message like 'string (\"a\") and number (1) cannot be added'.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/jv.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-13",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "How are division and modulo implemented for numbers in jq and what errors or special results do they give for zero, NaN and very large values?",
+    "gold_facts": [
+      {
+        "fact": "Division of numbers with a zero divisor returns an error ending 'cannot be divided because the divisor is zero'.",
+        "evidence": "src/builtin.c:352-356"
+      },
+      {
+        "fact": "Dividing two strings splits the first by the second.",
+        "evidence": "src/builtin.c:360-361"
+      },
+      {
+        "fact": "Modulo returns NaN if either operand is NaN.",
+        "evidence": "src/builtin.c:372-376"
+      },
+      {
+        "fact": "The divisor is converted to an intmax_t with saturation (dtoi) before checking for zero, so a divisor below 1 in magnitude gives the error 'cannot be divided (remainder) because the divisor is zero'.",
+        "evidence": "src/builtin.c:367; src/builtin.c:377-379"
+      },
+      {
+        "fact": "A divisor of -1 yields 0 directly to avoid overflow with the smallest dividend.",
+        "evidence": "src/builtin.c:380-381"
+      },
+      {
+        "fact": "Non-number operands give 'cannot be divided (remainder)'.",
+        "evidence": "src/builtin.c:385-387"
+      }
+    ],
+    "answer_summary": "/ errors on a zero divisor; % converts both numbers to saturated integers and errors when the integer divisor is 0, returns 0 for -1, and returns NaN if an operand is NaN.",
+    "files_needed": [
+      "src/builtin.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-14",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How does multiplication behave in jq for a string and a number, for negative or huge counts, and for two objects?",
+    "gold_facts": [
+      {
+        "fact": "A string with a number (either order) goes to jv_string_repeat with the count taken from the number.",
+        "evidence": "src/builtin.c:333-344"
+      },
+      {
+        "fact": "A negative or NaN count is passed as -1 and a count above INT_MAX is clamped to INT_MAX.",
+        "evidence": "src/builtin.c:344"
+      },
+      {
+        "fact": "jv_string_repeat returns null for a negative count.",
+        "evidence": "src/jv.c:1376-1379"
+      },
+      {
+        "fact": "It fails with 'Repeat string result too long' when the byte length times n reaches the INT_MAX limit.",
+        "evidence": "src/jv.c:1381-1385"
+      },
+      {
+        "fact": "A zero resulting length gives the empty string.",
+        "evidence": "src/jv.c:1386-1389"
+      },
+      {
+        "fact": "Two objects are merged recursively via jv_object_merge_recursive.",
+        "evidence": "src/builtin.c:345-346"
+      },
+      {
+        "fact": "Recursive merging fails with 'Object merge too deep' once depth exceeds 10000.",
+        "evidence": "src/jv.c:1918-1930"
+      }
+    ],
+    "answer_summary": "string * n repeats via jv_string_repeat: null for negative or NaN, empty for 0, error when too long. Object * object merges recursively with a depth cap of 10000.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/jv.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-15",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How is try/catch compiled and executed in jq so that an error raised after the try body does not get caught by it?",
+    "gold_facts": [
+      {
+        "fact": "gen_try emits TRY_BEGIN, the body, TRY_END, a JUMP past the handler, then the handler.",
+        "evidence": "src/compile.c:1049-1050"
+      },
+      {
+        "fact": "If the handler is empty it is replaced by a DUP and POP pair.",
+        "evidence": "src/compile.c:1045-1046"
+      },
+      {
+        "fact": "When execution backtracks into TRY_END with a raised error, the error is wrapped in another invalid value.",
+        "evidence": "src/execute.c:866-870"
+      },
+      {
+        "fact": "When TRY_BEGIN is backtracked into without an error, it pops one value and backtracks further.",
+        "evidence": "src/execute.c:828-836"
+      },
+      {
+        "fact": "If the error held by TRY_BEGIN is a wrapped error (an invalid value with a message), it is unwrapped and re-raised instead of caught.",
+        "evidence": "src/execute.c:846-850"
+      },
+      {
+        "fact": "Otherwise the handler runs: the input is dropped, the error message is pushed, the error is cleared and the pc jumps by the handler offset.",
+        "evidence": "src/execute.c:859-863"
+      }
+    ],
+    "answer_summary": "TRY_END wraps errors raised downstream of the try body. TRY_BEGIN unwraps and re-raises wrapped ones, and only an unwrapped error from the body jumps to the handler with its message.",
+    "files_needed": [
+      "src/compile.c",
+      "src/execute.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-16",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How do label/break and the limit and first builtins work in jq, and what error does limit give for a negative count?",
+    "gold_facts": [
+      {
+        "fact": "gen_label binds the label via a GENLABEL value and wraps the body in a try that handles errors by comparing them to the label.",
+        "evidence": "src/compile.c:1057-1069"
+      },
+      {
+        "fact": "The handler backtracks (yielding no output) when the caught error equals the label and re-raises the error otherwise.",
+        "evidence": "src/compile.c:1066-1069"
+      },
+      {
+        "fact": "GENLABEL pushes an object with key '__jq' and a counter, incrementing next_label.",
+        "evidence": "src/execute.c:419-421"
+      },
+      {
+        "fact": "limit with n > 0 uses label and foreach, emitting items and doing break $out once the count reaches 0.",
+        "evidence": "src/builtin.jq:143-144"
+      },
+      {
+        "fact": "limit with n == 0 yields empty without evaluating the generator.",
+        "evidence": "src/builtin.jq:145"
+      },
+      {
+        "fact": "limit with a negative n raises error 'limit doesn't support negative count'.",
+        "evidence": "src/builtin.jq:146"
+      },
+      {
+        "fact": "first(g) is defined as label $out | g | ., break $out.",
+        "evidence": "src/builtin.jq:156"
+      }
+    ],
+    "answer_summary": "break is an error carrying the label object, caught by the label's try. limit counts down in foreach and breaks, errors on negative counts, and first(g) is limit-1 style via label/break.",
+    "files_needed": [
+      "src/compile.c",
+      "src/execute.c",
+      "src/builtin.jq"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-17",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How does jq detect an invalid path expression such as path(.a | reverse | .b), and what messages does it give?",
+    "gold_facts": [
+      {
+        "fact": "PATH_BEGIN resets the tracked path to an empty array and records the starting value as value_at_path.",
+        "evidence": "src/execute.c:637-639"
+      },
+      {
+        "fact": "path_intact tests with jv_identical whether the value being indexed is the value_at_path, when no subexpression is active and a path is being tracked.",
+        "evidence": "src/execute.c:225-228"
+      },
+      {
+        "fact": "INDEX fails with 'Invalid path expression near attempt to access element <key> of <value>' when the path is not intact.",
+        "evidence": "src/execute.c:685-692"
+      },
+      {
+        "fact": "EACH fails with 'Invalid path expression near attempt to iterate through <value>'.",
+        "evidence": "src/execute.c:732-737"
+      },
+      {
+        "fact": "PATH_END fails with 'Invalid path expression with result <value>' if the final value is not the value at path.",
+        "evidence": "src/execute.c:646-651"
+      },
+      {
+        "fact": "getpath extends the tracked path through _jq_path_append only if its input is identical to value_at_path.",
+        "evidence": "src/builtin.c:1452-1454; src/execute.c:258-267"
+      }
+    ],
+    "answer_summary": "jq keeps the path and the value at that path; any index or iteration on a value that is not the identical tracked value (because a function transformed it) raises an 'Invalid path expression' error.",
+    "files_needed": [
+      "src/execute.c",
+      "src/builtin.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-18",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "How does indexing with .[k] behave in jq for objects, arrays, null and unsupported combinations?",
+    "gold_facts": [
+      {
+        "fact": "Indexing an object with a string returns the value, or null if the key is missing.",
+        "evidence": "src/jv_aux.c:100-105"
+      },
+      {
+        "fact": "Indexing an array with a NaN number gives null.",
+        "evidence": "src/jv_aux.c:106-110"
+      },
+      {
+        "fact": "An array index is clamped to the int range, a negative index counts from the end, and an out of range index gives null.",
+        "evidence": "src/jv_aux.c:111-122"
+      },
+      {
+        "fact": "Indexing an array or string with a slice object calls parse_slice and then slices.",
+        "evidence": "src/jv_aux.c:124-141"
+      },
+      {
+        "fact": "Indexing an array with an array gives the list of positions where the sub-array occurs.",
+        "evidence": "src/jv_aux.c:142-143"
+      },
+      {
+        "fact": "null indexed with a string, number or object gives null.",
+        "evidence": "src/jv_aux.c:144-150"
+      },
+      {
+        "fact": "Anything else fails with 'Cannot index <kind> with <kind> (<value>)'.",
+        "evidence": "src/jv_aux.c:151-157"
+      }
+    ],
+    "answer_summary": "jv_get returns null for missing keys and out of range indices, supports negative indices, slices and array-in-array search, and raises 'Cannot index X with Y (...)' for other combinations.",
+    "files_needed": [
+      "src/jv_aux.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-19",
+    "kind": "data",
+    "difficulty": "hard",
+    "question": "What rules does the slice index normalisation in jq use for null, negative, fractional and out-of-range bounds?",
+    "gold_facts": [
+      {
+        "fact": "A null start becomes 0 and a null end becomes the length.",
+        "evidence": "src/jv_aux.c:41-44; src/jv_aux.c:60-63"
+      },
+      {
+        "fact": "Non-numeric bounds fail with 'Array/string slice indices must be integers'.",
+        "evidence": "src/jv_aux.c:64-69"
+      },
+      {
+        "fact": "The length of a string is counted in codepoints.",
+        "evidence": "src/jv_aux.c:48-49"
+      },
+      {
+        "fact": "A negative start has the length added, then it is clamped to 0 and to the length.",
+        "evidence": "src/jv_aux.c:77-80"
+      },
+      {
+        "fact": "A negative end has the length added and becomes the start if still negative.",
+        "evidence": "src/jv_aux.c:84-85"
+      },
+      {
+        "fact": "The end bound is rounded up when fractional (while the start is rounded down).",
+        "evidence": "src/jv_aux.c:88"
+      },
+      {
+        "fact": "If end is less than start, end is set to start, so the slice is empty.",
+        "evidence": "src/jv_aux.c:91"
+      }
+    ],
+    "answer_summary": "parse_slice defaults null bounds, adds the length to negatives, clamps, rounds the start down and the end up, and never lets end precede start.",
+    "files_needed": [
+      "src/jv_aux.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-20",
+    "kind": "data",
+    "difficulty": "medium",
+    "question": "What limits and error messages does jq's JSON parser define for nesting depth, bad literals and bad object syntax?",
+    "gold_facts": [
+      {
+        "fact": "MAX_PARSING_DEPTH is 10000.",
+        "evidence": "src/jv_parse.c:14-16"
+      },
+      {
+        "fact": "Opening a '[' or '{' at that depth fails with 'Exceeds depth limit for parsing'.",
+        "evidence": "src/jv_parse.c:160-161; src/jv_parse.c:166-167"
+      },
+      {
+        "fact": "A colon whose key is not a string fails with 'Object keys must be strings'.",
+        "evidence": "src/jv_parse.c:177-178"
+      },
+      {
+        "fact": "A token starting with a single quote fails with the message 'Invalid string literal; expected \", but got ''.",
+        "evidence": "src/jv_parse.c:520-521"
+      },
+      {
+        "fact": "true, false and null must match exactly, otherwise the error is 'Invalid literal'.",
+        "evidence": "src/jv_parse.c:528-532"
+      },
+      {
+        "fact": "A token that is not a valid number fails with 'Invalid numeric literal'.",
+        "evidence": "src/jv_parse.c:538-541"
+      },
+      {
+        "fact": "At EOF with an incomplete value the message is 'Unfinished JSON term at EOF at line <n>, column <n>'.",
+        "evidence": "src/jv_parse.c:846-848"
+      }
+    ],
+    "answer_summary": "The parser caps nesting at 10000 and reports specific messages for bad keys, quotes, literals and numbers, with 'Unfinished JSON term at EOF' for truncated input.",
+    "files_needed": [
+      "src/jv_parse.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-21",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "What does fromjson do when its input is not a single JSON text, and how does the underlying parser report errors from a string?",
+    "gold_facts": [
+      {
+        "fact": "fromjson raises 'only strings can be parsed' for a non-string input.",
+        "evidence": "src/builtin.c:454-455"
+      },
+      {
+        "fact": "It calls jv_parse_sized with the string bytes.",
+        "evidence": "src/builtin.c:456-457"
+      },
+      {
+        "fact": "If a second JSON value follows the first, the error is 'Unexpected extra JSON values'.",
+        "evidence": "src/jv_parse.c:874-880"
+      },
+      {
+        "fact": "An empty text gives 'Expected JSON value'.",
+        "evidence": "src/jv_parse.c:889-894"
+      },
+      {
+        "fact": "Any parse error message gets the suffix '(while parsing '<text>')'.",
+        "evidence": "src/jv_parse.c:898-904"
+      }
+    ],
+    "answer_summary": "fromjson requires a string and parses exactly one value; extra values, empty input and syntax errors all become errors, with the input text appended to the message.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/jv_parse.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-22",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How is $ENV populated in a jq program and how does that differ from the env builtin?",
+    "gold_facts": [
+      {
+        "fact": "An unbound variable reference named ENV is replaced at compile time by a constant (LOADK).",
+        "evidence": "src/compile.c:1133-1135"
+      },
+      {
+        "fact": "make_env reuses the already built environment object if one exists, otherwise it builds a new object from environ.",
+        "evidence": "src/compile.c:1111-1124"
+      },
+      {
+        "fact": "For an environ entry without '=', make_env deletes the key.",
+        "evidence": "src/compile.c:1119-1120"
+      },
+      {
+        "fact": "The env builtin builds a fresh object each time it is called.",
+        "evidence": "src/builtin.c:1298-1310"
+      },
+      {
+        "fact": "For an entry without '=' the env builtin sets the key to null.",
+        "evidence": "src/builtin.c:1305-1306"
+      }
+    ],
+    "answer_summary": "$ENV is a compile-time constant shared by all uses in the program and drops malformed entries; env is computed at runtime and keeps malformed entries as null.",
+    "files_needed": [
+      "src/compile.c",
+      "src/builtin.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-23",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "What happens when a jq program references an undefined function or variable, or has no main expression, and what exit status does the command line give?",
+    "gold_facts": [
+      {
+        "fact": "An unresolved variable reports 'jq: error: $<name> is not defined'.",
+        "evidence": "src/compile.c:1142-1143"
+      },
+      {
+        "fact": "An unresolved function reports 'jq: error: <name>/<arity> is not defined'.",
+        "evidence": "src/compile.c:1144-1145"
+      },
+      {
+        "fact": "A break without an enclosing label reports 'break used outside labeled control structure'.",
+        "evidence": "src/compile.c:1140-1141"
+      },
+      {
+        "fact": "After compilation errors jq reports 'jq: <n> compile error(s)', pluralised when n is above one.",
+        "evidence": "src/execute.c:1252-1253"
+      },
+      {
+        "fact": "A program consisting only of definitions fails with 'Top-level program not given (try \".\")'.",
+        "evidence": "src/linker.c:443-447"
+      },
+      {
+        "fact": "When compilation fails main sets JQ_ERROR_COMPILE (3) and jumps to cleanup.",
+        "evidence": "src/main.c:645-648; src/main.c:168"
+      }
+    ],
+    "answer_summary": "Undefined names and misplaced breaks are reported per occurrence, then a count line, and the command line exits with status 3. A program with only definitions is a separate compile error.",
+    "files_needed": [
+      "src/compile.c",
+      "src/execute.c",
+      "src/linker.c",
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-24",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "How do join and flatten treat their inputs in jq's builtin definitions, including null, numbers and negative depth?",
+    "gold_facts": [
+      {
+        "fact": "join folds the array starting from null; an empty array yields the empty string through '// \"\"'.",
+        "evidence": "src/builtin.jq:66-69"
+      },
+      {
+        "fact": "A null accumulator starts as '', otherwise the separator is appended before each element.",
+        "evidence": "src/builtin.jq:67"
+      },
+      {
+        "fact": "Booleans and numbers in the array are converted with tostring, and other elements use './/\"\"', so null becomes the empty string.",
+        "evidence": "src/builtin.jq:68"
+      },
+      {
+        "fact": "flatten with a negative depth raises 'flatten depth must not be negative'.",
+        "evidence": "src/builtin.jq:71"
+      },
+      {
+        "fact": "flatten without arguments calls _flatten(-1), and _flatten recurses into arrays unless the depth is 0.",
+        "evidence": "src/builtin.jq:70; src/builtin.jq:72"
+      }
+    ],
+    "answer_summary": "join stringifies numbers and booleans and turns null into an empty string; flatten recurses with a depth counter and rejects negatives.",
+    "files_needed": [
+      "src/builtin.jq"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-25",
+    "kind": "data",
+    "difficulty": "medium",
+    "question": "How do the @csv and @tsv formats in jq render each JSON kind, and what are the errors for non-array input and nested values?",
+    "gold_facts": [
+      {
+        "fact": "@csv wraps strings in double quotes and doubles any quote inside.",
+        "evidence": "src/builtin.c:634-636; src/builtin.c:667-671"
+      },
+      {
+        "fact": "@tsv leaves strings unquoted and escapes tab, carriage return, newline and backslash.",
+        "evidence": "src/builtin.c:640-642"
+      },
+      {
+        "fact": "null is rendered as an empty field, and NaN numbers also as an empty field.",
+        "evidence": "src/builtin.c:651-654; src/builtin.c:659-663"
+      },
+      {
+        "fact": "Booleans and other numbers are rendered as their JSON text.",
+        "evidence": "src/builtin.c:655-658; src/builtin.c:664"
+      },
+      {
+        "fact": "An input that is not an array fails with 'cannot be csv-formatted, only array' or the tsv counterpart.",
+        "evidence": "src/builtin.c:633; src/builtin.c:638; src/builtin.c:645-646"
+      },
+      {
+        "fact": "An array or object element fails with 'is not valid in a csv row'.",
+        "evidence": "src/builtin.c:673-676"
+      },
+      {
+        "fact": "An unknown format name fails with '<name> is not a valid format'.",
+        "evidence": "src/builtin.c:840-842"
+      }
+    ],
+    "answer_summary": "@csv quotes strings and doubles quotes, @tsv escapes control characters, null/NaN become empty, nested containers are an error, and the input must be an array.",
+    "files_needed": [
+      "src/builtin.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-26",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How are sub and gsub built on match in jq's builtin library, including how the global flag is added and what happens if nothing matches?",
+    "gold_facts": [
+      {
+        "fact": "sub/3 reduces over every match, collecting result strings and tracking the end of the previous match.",
+        "evidence": "src/builtin.jq:117-118"
+      },
+      {
+        "fact": "Named captures are turned into an object that is the input of the replacement expression, which may yield several strings.",
+        "evidence": "src/builtin.jq:121-122"
+      },
+      {
+        "fact": "Multiple outputs of the replacement are accumulated per index in the result array.",
+        "evidence": "src/builtin.jq:123"
+      },
+      {
+        "fact": "The text after the final match is appended to each result.",
+        "evidence": "src/builtin.jq:124-125"
+      },
+      {
+        "fact": "If there are no matches the result array stays empty and the alternative operator returns the original input.",
+        "evidence": "src/builtin.jq:125-126"
+      },
+      {
+        "fact": "gsub/3 calls sub with the flags string plus 'g'; gsub/2 uses just 'g'; sub/2 uses an empty flags string.",
+        "evidence": "src/builtin.jq:128-131"
+      }
+    ],
+    "answer_summary": "sub folds over matches keeping an array of partial results (one per replacement output), appends the tail, falls back to the input when nothing matched, and gsub just adds the g flag.",
+    "files_needed": [
+      "src/builtin.jq"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-27",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "What does the regex matching primitive behind match, test and capture accept and produce, including modifiers, zero-width matches and offset units?",
+    "gold_facts": [
+      {
+        "fact": "A non-string input fails with 'cannot be matched, as it is not a string', and a non-string regex with 'is not a string'.",
+        "evidence": "src/builtin.c:974-984"
+      },
+      {
+        "fact": "The accepted modifier letters are g, i, x, m, s, p, l and n.",
+        "evidence": "src/builtin.c:992-1015"
+      },
+      {
+        "fact": "An unknown modifier gives '<modifiers> is not a valid modifier string'.",
+        "evidence": "src/builtin.c:1016-1021"
+      },
+      {
+        "fact": "The regex is compiled with Oniguruma using the ONIG_SYNTAX_PERL_NG syntax and capture-group option.",
+        "evidence": "src/builtin.c:986; src/builtin.c:1034-1036"
+      },
+      {
+        "fact": "A compile error returns 'Regex failure: <message>'.",
+        "evidence": "src/builtin.c:1037-1044"
+      },
+      {
+        "fact": "In test mode the first match returns true immediately.",
+        "evidence": "src/builtin.c:1057-1059"
+      },
+      {
+        "fact": "A zero-width match yields length 0 and an empty string and advances the search start past the whole next codepoint.",
+        "evidence": "src/builtin.c:1062-1071; src/builtin.c:1093-1096"
+      },
+      {
+        "fact": "Offsets and lengths are counted in codepoints, not bytes.",
+        "evidence": "src/builtin.c:1104-1107"
+      }
+    ],
+    "answer_summary": "_match_impl validates types and modifiers, compiles with Perl-NG syntax, and builds match objects in codepoint units; zero-width matches advance by a codepoint, and test mode stops at the first match.",
+    "files_needed": [
+      "src/builtin.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-28",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "How does jq's inputs builtin end, and what does the input builtin return when there is no more data?",
+    "gold_facts": [
+      {
+        "fact": "input returns the error message 'break' when no input callback is set.",
+        "evidence": "src/builtin.c:1470-1471"
+      },
+      {
+        "fact": "It calls the callback and returns the value if it is valid or an invalid with a message (a parse error).",
+        "evidence": "src/builtin.c:1472-1474"
+      },
+      {
+        "fact": "If the callback gives an invalid without a message, input returns the error 'break'.",
+        "evidence": "src/builtin.c:1475"
+      },
+      {
+        "fact": "inputs repeats input and catches the error, yielding nothing when the error equals 'break' and re-raising it otherwise.",
+        "evidence": "src/builtin.jq:189"
+      },
+      {
+        "fact": "In main the callback is jq_util_input_next_input_cb, set with jq_set_input_cb.",
+        "evidence": "src/main.c:664"
+      }
+    ],
+    "answer_summary": "input signals end of data by raising the string 'break', which inputs catches to stop; other errors, including parse errors from the input callback, propagate.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/builtin.jq",
+      "src/main.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-29",
+    "kind": "behavior",
+    "difficulty": "hard",
+    "question": "How does jq read raw input lines and slurped input in its input utility, and where does it track file name and line number for error messages?",
+    "gold_facts": [
+      {
+        "fact": "The input state holds a 4096-byte buffer, the current file name and the current line count.",
+        "evidence": "src/util.c:182-196"
+      },
+      {
+        "fact": "A file that cannot be opened reports 'jq: error: Could not open file <name>: <reason>' and increments failures.",
+        "evidence": "src/util.c:198-200; src/util.c:284-289"
+      },
+      {
+        "fact": "The name '-' means stdin, whose displayed file name is '<stdin>'.",
+        "evidence": "src/util.c:280-283"
+      },
+      {
+        "fact": "In raw mode a buffer ending with a newline returns the line without the newline as a string; otherwise partial data is concatenated until a newline.",
+        "evidence": "src/util.c:412-421"
+      },
+      {
+        "fact": "In slurp mode with raw input the pieces are concatenated into one string; with a parser the values are appended to an array.",
+        "evidence": "src/util.c:408-411; src/util.c:429-432"
+      },
+      {
+        "fact": "The position used in the uncaught error message is '<filename>:<line>', or '<unknown>' if no file name is a string.",
+        "evidence": "src/util.c:367-371"
+      }
+    ],
+    "answer_summary": "The input layer reads 4 KiB chunks, splits raw input on newlines, slurps into one string or array when asked, and tracks the filename and line used in 'jq: error (at file:line)' messages.",
+    "files_needed": [
+      "src/util.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-30",
+    "kind": "impact",
+    "difficulty": "medium",
+    "question": "Where in jq's C sources does a call to jv_parse or jv_parse_sized come from (outside the unit tests), i.e. what changes if its error text changes?",
+    "gold_facts": [
+      {
+        "fact": "The fromjson builtin calls jv_parse_sized.",
+        "evidence": "src/builtin.c:456"
+      },
+      {
+        "fact": "The lexer parses JSON literals in jq programs with jv_parse_sized.",
+        "evidence": "src/lexer.c:1394; src/lexer.c:1428"
+      },
+      {
+        "fact": "The --jsonargs option calls jv_parse on each word.",
+        "evidence": "src/main.c:354"
+      },
+      {
+        "fact": "The --argjson option calls jv_parse on its value.",
+        "evidence": "src/main.c:475"
+      },
+      {
+        "fact": "jv_parse itself wraps jv_parse_sized, which wraps jv_parse_sized_custom_flags that appends '(while parsing ...)' to errors.",
+        "evidence": "src/jv_parse.c:898-904; src/jv_parse.c:909-915"
+      }
+    ],
+    "answer_summary": "Callers are fromjson, the lexer's literal handling, and the --argjson and --jsonargs options; all inherit the error suffix added in jv_parse_sized_custom_flags.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/lexer.c",
+      "src/main.c",
+      "src/jv_parse.c"
+    ],
+    "repo": "rw-c",
+    "verified": false
+  },
+  {
+    "id": "c-31",
+    "kind": "impact",
+    "difficulty": "medium",
+    "question": "Which places in the jq sources build their error text through jv_dump_string_trunc, and what truncation does it apply?",
+    "gold_facts": [
+      {
+        "fact": "type_error and type_error2 in the builtins use it with a 30-byte buffer.",
+        "evidence": "src/builtin.c:54-57; src/builtin.c:61-69"
+      },
+      {
+        "fact": "The INSERT opcode uses it for 'Cannot use <kind> (<value>) as object key'.",
+        "evidence": "src/execute.c:499-503"
+      },
+      {
+        "fact": "INDEX, EACH and PATH_END use it for the 'Invalid path expression' errors and EACH also for 'Cannot iterate over'.",
+        "evidence": "src/execute.c:649-650; src/execute.c:688-691; src/execute.c:733-736; src/execute.c:773-776"
+      },
+      {
+        "fact": "jv_get uses it for 'Cannot index <kind> with <kind> (<value>)'.",
+        "evidence": "src/jv_aux.c:152-157"
+      },
+      {
+        "fact": "For strings longer than the buffer it first slices to bufsize; if the dump still exceeds bufsize-1 it ends with '...' plus a closing delimiter for strings, arrays or objects.",
+        "evidence": "src/jv_print.c:413-416; src/jv_print.c:420-435"
+      }
+    ],
+    "answer_summary": "Runtime error messages in builtins, the interpreter and jv_get all truncate values to 30 bytes via jv_dump_string_trunc, ending with '...' and the closing quote or bracket.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/execute.c",
+      "src/jv_aux.c",
+      "src/jv_print.c"
+    ],
+    "repo": "rw-c",
+    "verified": false
+  },
+  {
+    "id": "c-32",
+    "kind": "navigation",
+    "difficulty": "easy",
+    "question": "Where are jq's built-in functions that are written in the jq language itself defined, and how are they merged with the C-coded builtins when a program is compiled?",
+    "gold_facts": [
+      {
+        "fact": "The jq-coded builtins are in src/builtin.jq, included into builtin.c as the jq_builtins string via builtin.inc.",
+        "evidence": "src/builtin.c:2133-2137"
+      },
+      {
+        "fact": "builtins_bind parses that source as a library, then binds the bytecoded builtins (empty, not, path, last, range) and the C function list.",
+        "evidence": "src/builtin.c:2146-2152"
+      },
+      {
+        "fact": "It also adds a builtins/0 function listing every name, then binds referenced definitions into the program.",
+        "evidence": "src/builtin.c:2139-2142; src/builtin.c:2153-2155"
+      },
+      {
+        "fact": "jq_compile_args calls builtins_bind only when loading the program had no errors.",
+        "evidence": "src/execute.c:1243-1246"
+      }
+    ],
+    "answer_summary": "builtin.jq is compiled into the binary as a string and parsed at each compile by builtins_bind, which adds bytecoded and C builtins and a builtins/0 list before block_compile.",
+    "files_needed": [
+      "src/builtin.c",
+      "src/execute.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-33",
+    "kind": "navigation",
+    "difficulty": "medium",
+    "question": "Where is the jq tail-call optimisation implemented, and under what condition is a call turned into a tail call?",
+    "gold_facts": [
+      {
+        "fact": "optimize walks every subfunction and rewrites CALL_JQ opcodes found in the code.",
+        "evidence": "src/execute.c:1190-1213"
+      },
+      {
+        "fact": "tail_call_analyze returns TAIL_CALL_JQ only if no closure (including the callee) has level 0 and the next instruction is RET or a JUMP chain to RET.",
+        "evidence": "src/execute.c:1177-1188"
+      },
+      {
+        "fact": "ret_follows implements the chain-of-JUMPs check.",
+        "evidence": "src/execute.c:1145-1151"
+      },
+      {
+        "fact": "jq_compile_args runs optimize on the compiled bytecode.",
+        "evidence": "src/execute.c:1254-1255"
+      },
+      {
+        "fact": "At run time TAIL_CALL_JQ pops the current frame before pushing the new one and reuses its return address.",
+        "evidence": "src/execute.c:966-971"
+      }
+    ],
+    "answer_summary": "optimize() in execute.c rewrites eligible CALL_JQ to TAIL_CALL_JQ when no closure refers to the current frame and a RET follows; the interpreter then pops the current frame first.",
+    "files_needed": [
+      "src/execute.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  },
+  {
+    "id": "c-34",
+    "kind": "behavior",
+    "difficulty": "medium",
+    "question": "How does the jq C function dispatcher call a builtin and what happens if it returns an error or an invalid value without a message?",
+    "gold_facts": [
+      {
+        "fact": "CALL_BUILTIN pops nargs values and calls the function pointer according to its arity (1 to 4).",
+        "evidence": "src/execute.c:906-920"
+      },
+      {
+        "fact": "If the result is invalid and has a message, it is stored as the current error with set_error and execution backtracks.",
+        "evidence": "src/execute.c:922-924; src/execute.c:927"
+      },
+      {
+        "fact": "If it is invalid without a message, the value is freed and execution just backtracks (acts as empty).",
+        "evidence": "src/execute.c:925-927"
+      },
+      {
+        "fact": "Otherwise the result is pushed on the stack.",
+        "evidence": "src/execute.c:930"
+      },
+      {
+        "fact": "The binary operators are exposed as C functions named _plus, _minus and so on through the BINOP macro.",
+        "evidence": "src/builtin.c:43-48; src/builtin.c:1983"
+      }
+    ],
+    "answer_summary": "Builtins return a value, an error (invalid with message, raised) or a bare invalid (backtrack/empty); the interpreter pushes, raises or backtracks accordingly.",
+    "files_needed": [
+      "src/execute.c",
+      "src/builtin.c"
+    ],
+    "repo": "rw-c",
+    "verified": true
+  }
+]

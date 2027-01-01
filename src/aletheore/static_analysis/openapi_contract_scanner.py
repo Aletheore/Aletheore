@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tree_sitter import Parser
+
 from aletheore.endpoint_clients import (
     _COMPILED_CALLS,
     _METHODS as _CLIENT_METHODS,
@@ -22,17 +24,13 @@ from aletheore import safe_yaml
 
 _MAX_SPEC_FILES = 1_000
 _MAX_DIRECTORIES = 20_000
-_MAX_SPEC_BYTES = 1_000_000
-_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _MAX_YAML_NODES = 100_000
 _MAX_YAML_DEPTH = 80
 _METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
 _SPEC_NAME = re.compile(r"(?:openapi|swagger|api[-_.]spec|.*\.openapi)\.(?:json|ya?ml)$", re.I)
 _PATH_PARAMETER = re.compile(r"\{([^/{}]+)\}|<([^/<>]+)>|:([A-Za-z_][A-Za-z0-9_]*)")
 _MAX_CLIENT_FILES = 4_000
-_MAX_CLIENT_BYTES = 512_000
 _MAX_CLIENT_FINDINGS = 1_000
-_MAX_HANDLER_BYTES = 128_000
 _BODY_CHUNK_PATTERNS = {
     "python": (re.compile(r"\b(?:json|data)\s*=\s*(\{[^{}]{0,4096}\})"),),
     "javascript": (
@@ -99,7 +97,7 @@ _RESPONSE_ACCESS_PATTERNS = {
 _HANDLER_DECLARATIONS = {
     "python": r"(?m)^\s*(?:async\s+)?def\s+{name}\s*\(",
     "javascript": r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+{name}\s*\(|^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*=",
-    "typescript": r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+{name}\s*\(|^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*=",
+    "typescript": r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+{name}\s*\(|^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*=|^\s*(?:@[\w.]+(?:\([^;\n{}]*\))?\s*)*(?:(?:public|private|protected|static|async|readonly|override)\s+)*{name}\s*\([^;{}]*\)\s*(?::\s*[^{}]+)?\s*\{",
     "go": r"(?m)^\s*func\s+(?:\([^)]*\)\s*)?{name}\s*\(",
     "rust": r"(?m)^\s*(?:pub\s+)?(?:async\s+)?fn\s+{name}\s*\(",
     "java": r"(?m)^\s*(?:public|protected|private|static|final|synchronized|\w+)\s+(?:[\w<>?,.\[\] ]+\s+)?{name}\s*\(",
@@ -263,8 +261,12 @@ def _assigned_response_variable(language: str, text: str, call_start: int) -> st
     return match.group(1) if match else None
 
 
-def _handler_body(language: str, text: str, handler: object) -> str | None:
-    """Return a bounded named handler body when a route mapper identified one."""
+def _handler_body(
+    language: str,
+    text: str,
+    handler: object,
+) -> str | None:
+    """Return the complete body of a named handler."""
     if not isinstance(handler, str) or not handler or any(token in handler for token in ("<", "...", "lambda", "=>")):
         return None
     name = re.split(r"[.:#]", handler.strip())[-1]
@@ -280,26 +282,48 @@ def _handler_body(language: str, text: str, handler: object) -> str | None:
         indent = len(text[line_start:start])
         body_start = text.find("\n", match.end())
         if body_start < 0:
-            return text[start:start + _MAX_HANDLER_BYTES]
+            return text[start:]
         lines = text[body_start + 1:].splitlines(keepends=True)
         collected = []
         for line in lines:
             if line.strip() and len(line) - len(line.lstrip()) <= indent:
                 break
             collected.append(line)
-            if sum(map(len, collected)) >= _MAX_HANDLER_BYTES:
-                break
         return "".join(collected)
     if language == "ruby":
-        tail = text[match.end():match.end() + _MAX_HANDLER_BYTES]
+        tail = text[match.end():]
         end_match = re.search(r"(?m)^\s*end\b", tail)
         return tail[:end_match.start()] if end_match else None
+    kotlin_close = text.find(")", match.end(), match.end() + 2048) if language == "kotlin" else -1
+    kotlin_tail = text[kotlin_close + 1:kotlin_close + 2049] if kotlin_close >= 0 else ""
+    kotlin_equal = kotlin_tail.find("=")
+    kotlin_brace = kotlin_tail.find("{")
+    if language == "kotlin" and kotlin_equal >= 0 and (kotlin_brace < 0 or kotlin_equal < kotlin_brace):
+        source = text.encode("utf-8")
+        try:
+            tree = Parser(LANGUAGE_BY_EXTENSION[".kt"][1]).parse(source)
+        except (RecursionError, ValueError, TypeError):
+            return None
+        name_offset = match.start() + match.group(0).rfind(name)
+        byte_offset = len(text[:name_offset].encode("utf-8"))
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.start_byte <= byte_offset < node.end_byte:
+                if node.type == "function_declaration":
+                    body = next((child for child in node.named_children if child.type == "function_body"), None)
+                    if body is not None:
+                        body_text = source[body.start_byte:body.end_byte].decode("utf-8", errors="ignore").strip()
+                        if body_text.startswith("="):
+                            return "return " + body_text[1:].strip()
+                        return body_text
+                stack.extend(reversed(node.named_children))
+        return None
     opening = match.end() - 1 if text[match.end() - 1:match.end()] == "{" else text.find("{", match.end(), match.end() + 2048)
     if opening < 0:
         return None
     depth = 0
-    limit = min(len(text), opening + _MAX_HANDLER_BYTES)
-    for index in range(opening, limit):
+    for index in range(opening, len(text)):
         char = text[index]
         if char == "{":
             depth += 1
@@ -404,7 +428,6 @@ def _inventory(repo: Path) -> tuple[list[Path], list[str]]:
     excluded = excluded_dir_names(repo)
     files = []
     skipped = []
-    total_bytes = 0
     directories_seen = 0
 
     def on_walk_error(error: OSError) -> None:
@@ -453,18 +476,13 @@ def _inventory(repo: Path) -> tuple[list[Path], list[str]]:
             try:
                 if path.is_symlink():
                     continue
-                size = path.stat().st_size
             except OSError:
                 skipped.append(f"{path.relative_to(repo).as_posix()}: could not inspect API specification")
                 continue
-            if size > _MAX_SPEC_BYTES:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: API specification exceeds the file size limit")
-                continue
-            if len(files) >= _MAX_SPEC_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
-                skipped.append("OpenAPI inventory reached its file or total byte cap")
+            if len(files) >= _MAX_SPEC_FILES:
+                skipped.append("OpenAPI inventory reached its file cap")
                 return files, skipped[:100]
             files.append(path)
-            total_bytes += size
     return files, skipped[:100]
 
 
@@ -554,9 +572,7 @@ def _check_client_request_shapes(
                 continue
             server_language_info = LANGUAGE_BY_EXTENSION.get(server_path.suffix.lower())
             server_language = server_language_info[0] if server_language_info else ""
-            server_text = read_text_or_none(
-                server_path, encoding="utf-8", errors="strict", max_bytes=_MAX_CLIENT_BYTES
-            ) if server_language else None
+            server_text = read_text_or_none(server_path, encoding="utf-8", errors="strict") if server_language else None
             handler_body = _handler_body(server_language, server_text, endpoint.get("handler")) if server_text else None
             if handler_body is None and len(handler_skipped) < 100:
                 reason = f"{file_name}: handler request body could not be isolated for {method} {route_path}"
@@ -588,16 +604,7 @@ def _check_client_request_shapes(
         relative = _rel(repo, source_path)
         if relative is None or is_test_path(relative):
             continue
-        try:
-            if source_path.stat().st_size > _MAX_CLIENT_BYTES:
-                skipped.append(f"{relative}: exceeds the OpenAPI client-shape source size limit")
-                continue
-        except OSError:
-            skipped.append(f"{relative}: could not stat client source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_CLIENT_BYTES
-        )
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{relative}: could not read client source as UTF-8")
             continue
@@ -747,9 +754,7 @@ def _check_client_response_shapes(
             if properties is not None:
                 server_language_info = LANGUAGE_BY_EXTENSION.get(server_path.suffix.lower())
                 server_language = server_language_info[0] if server_language_info else ""
-                server_text = read_text_or_none(
-                    server_path, encoding="utf-8", errors="strict", max_bytes=_MAX_CLIENT_BYTES
-                ) if server_language else None
+                server_text = read_text_or_none(server_path, encoding="utf-8", errors="strict") if server_language else None
                 handler_body = _handler_body(server_language, server_text, endpoint.get("handler")) if server_text else None
                 if handler_body is None and len(handler_skipped) < 100:
                     reason = f"{file_name}: handler response body could not be isolated for {method} {route_path}"
@@ -780,16 +785,7 @@ def _check_client_response_shapes(
         relative = _rel(repo, source_path)
         if relative is None or is_test_path(relative):
             continue
-        try:
-            if source_path.stat().st_size > _MAX_CLIENT_BYTES:
-                skipped.append(f"{relative}: exceeds the OpenAPI response-shape source size limit")
-                continue
-        except OSError:
-            skipped.append(f"{relative}: could not stat client source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_CLIENT_BYTES
-        )
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{relative}: could not read client source as UTF-8")
             continue
@@ -884,7 +880,7 @@ def check_openapi_contracts(repo_path: Path, endpoints: list[dict]) -> dict:
     ] = {}
     for path in spec_files:
         rel = path.relative_to(repo).as_posix()
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_SPEC_BYTES)
+        text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if text is None:
             tools_skipped.append(f"{rel}: could not read UTF-8 API specification")
             continue

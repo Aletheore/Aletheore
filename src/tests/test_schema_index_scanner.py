@@ -25,6 +25,41 @@ def test_reports_unindexed_where_column_but_respects_declared_index(tmp_path):
     assert "users.status" in findings[0]["message"]
 
 
+def test_schema_index_scanner_reads_sql_file_beyond_previous_two_megabyte_cap(tmp_path):
+    schema = tmp_path / "schema.sql"
+    schema.write_text(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, state TEXT);\n"
+        + "-- large schema padding\n" * 100_000
+        + "SELECT id FROM users WHERE state = 'active';\n",
+        encoding="utf-8",
+    )
+    assert schema.stat().st_size > 2 * 1024 * 1024
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert len(findings) == 1
+    assert "users.state" in findings[0]["message"]
+
+
+def test_schema_index_scanner_parses_orm_model_beyond_previous_two_megabyte_cap(tmp_path):
+    model = tmp_path / "models.py"
+    model.write_text(
+        "# large ORM model padding\n" * 100_000
+        + "from sqlalchemy import Column, String\n"
+        + "class Account(Base):\n"
+        + "    __tablename__ = 'accounts'\n"
+        + "    email = Column(String)\n"
+        + "session.query(Account).filter_by(email='x')\n",
+        encoding="utf-8",
+    )
+    assert model.stat().st_size > 2 * 1024 * 1024
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert len(findings) == 1
+    assert "accounts.email" in findings[0]["message"]
+
+
 def test_resolves_aliases_and_composite_index_leftmost_column(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE orders (id INTEGER PRIMARY KEY, account_id INTEGER, state TEXT);\n"
@@ -148,6 +183,23 @@ def test_understands_postgres_and_sql_server_index_ddl_forms(tmp_path):
     (tmp_path / "query.sql").write_text(
         "SELECT id FROM accounting.entries e WHERE e.tenant_id = 7 AND e.state = 'open';\n"
         "SELECT id FROM [sales].[orders] o WHERE o.state = 'open';\n"
+    )
+
+    assert check_schema_indexes(tmp_path)["findings"] == []
+
+
+def test_understands_postgres_concurrent_and_partitioned_index_ddl(tmp_path):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE accounting.events (id BIGINT, tenant_id BIGINT, state TEXT);\n"
+        "CREATE INDEX CONCURRENTLY events_tenant_state "
+        "ON ONLY accounting.events USING btree (tenant_id, state);\n"
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS events_id_unique "
+        "ON ONLY accounting.events (id);\n"
+        "CREATE INDEX CONCURRENTLY ON ONLY accounting.events (state);\n"
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT id FROM accounting.events WHERE tenant_id = 7 AND state = 'open';\n"
+        "SELECT id FROM accounting.events WHERE id = 7;\n"
     )
 
     assert check_schema_indexes(tmp_path)["findings"] == []

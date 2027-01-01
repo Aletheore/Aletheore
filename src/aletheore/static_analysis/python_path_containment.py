@@ -97,10 +97,11 @@ def _call_name(node: ast.AST) -> str | None:
 def _commonpath_pair(test: ast.AST, candidate: str, scope: ast.AST, line: int) -> tuple[ast.AST, ast.AST] | None:
     """Return (root, checked path) for a positive commonpath == root guard."""
     if isinstance(test, ast.BoolOp):
-        for value in test.values:
-            pair = _commonpath_pair(value, candidate, scope, line)
-            if pair is not None:
-                return pair
+        pairs = [_commonpath_pair(value, candidate, scope, line) for value in test.values]
+        if isinstance(test.op, ast.And):
+            return next((pair for pair in pairs if pair is not None), None)
+        if isinstance(test.op, ast.Or) and pairs and all(pair is not None for pair in pairs):
+            return pairs[0]
         return None
     if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], (ast.Eq, ast.Is)):
         return None
@@ -121,7 +122,10 @@ def _commonpath_pair(test: ast.AST, candidate: str, scope: ast.AST, line: int) -
 
 def _relative_to_guard(test: ast.AST, candidate: str, scope: ast.AST, line: int) -> bool:
     if isinstance(test, ast.BoolOp):
-        return any(_relative_to_guard(value, candidate, scope, line) for value in test.values)
+        proofs = [_relative_to_guard(value, candidate, scope, line) for value in test.values]
+        if isinstance(test.op, ast.And):
+            return any(proofs)
+        return isinstance(test.op, ast.Or) and bool(proofs) and all(proofs)
     if not isinstance(test, ast.Call) or _call_name(test) != "is_relative_to" or len(test.args) != 1:
         return False
     path = test.func.value if isinstance(test.func, ast.Attribute) else None
@@ -225,16 +229,33 @@ def _reassigned_between(scope: ast.AST, candidate: str, after: int, before: int)
     return False
 
 
-def _safe_guard(scope: ast.AST, candidate: str, sink_line: int) -> bool:
+def _guard_proof(
+    scope: ast.AST, candidate: str, sink_line: int, allow_early_exit: bool = False
+) -> tuple[int, str] | None:
+    """Return the exact guard that proves containment at ``sink_line``.
+
+    Keep proof selection and evidence reporting together so callers cannot
+    validate one guard and then accidentally report a different one.
+    """
     for node in _walk(scope):
-        if isinstance(node, ast.If) and any(_contains_line(statement, sink_line) for statement in node.body):
-            if not _is_resolved_before(scope, candidate, node.lineno):
-                continue
-            if (
-                (_commonpath_pair(node.test, candidate, scope, node.lineno) is not None or _relative_to_guard(node.test, candidate, scope, node.lineno))
-                and not _reassigned_between(scope, candidate, node.lineno, sink_line)
-            ):
-                return True
+        if isinstance(node, ast.If) and _is_resolved_before(scope, candidate, node.lineno):
+            sink_in_body = any(_contains_line(statement, sink_line) for statement in node.body)
+            if sink_in_body and (
+                _commonpath_pair(node.test, candidate, scope, node.lineno) is not None
+                or _relative_to_guard(node.test, candidate, scope, node.lineno)
+            ) and not _reassigned_between(scope, candidate, node.lineno, sink_line):
+                return node.test.lineno, ast.unparse(node.test)
+            rejects_unsafe = _rejects_unsafe_containment(node.test, candidate, scope, node.lineno)
+            exits = bool(node.body) and isinstance(node.body[-1], (ast.Return, ast.Raise))
+            # Only an unconditional top-level statement can dominate code
+            # after it. A check nested under a branch, loop, or inner function
+            # leaves a path to the sink that bypasses the validation.
+            direct_statement = isinstance(scope, ast.Module) and node in scope.body or (
+                isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and node in scope.body
+            )
+            if allow_early_exit and direct_statement and node.end_lineno is not None and node.end_lineno < sink_line and exits and rejects_unsafe \
+                    and not _reassigned_between(scope, candidate, node.end_lineno, sink_line):
+                return node.test.lineno, ast.unparse(node.test)
         try_nodes = (ast.Try, getattr(ast, "TryStar", ast.Try))
         if isinstance(node, try_nodes) and any(
             _contains_line(statement, sink_line) for statement in node.body
@@ -248,7 +269,25 @@ def _safe_guard(scope: ast.AST, candidate: str, sink_line: int) -> bool:
                 for child in _walk(statement)
             )
             if validation_before_sink and not _reassigned_between(scope, candidate, node.lineno, sink_line):
-                return True
+                validation = next(
+                    child for statement in node.body for child in _walk(statement)
+                    if _is_relative_to_validation(child, candidate, scope, getattr(child, "lineno", sink_line))
+                    and getattr(child, "lineno", sink_line) < sink_line
+                )
+                return validation.lineno, ast.unparse(validation)
+    return None
+
+
+def _safe_guard(scope: ast.AST, candidate: str, sink_line: int, allow_early_exit: bool = False) -> bool:
+    return _guard_proof(scope, candidate, sink_line, allow_early_exit) is not None
+
+
+def _rejects_unsafe_containment(test: ast.AST, candidate: str, scope: ast.AST, line: int) -> bool:
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _relative_to_guard(test.operand, candidate, scope, line)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.NotEq):
+        equality = ast.Compare(left=test.left, ops=[ast.Eq()], comparators=test.comparators)
+        return _commonpath_pair(equality, candidate, scope, line) is not None
     return False
 
 
@@ -287,3 +326,22 @@ def finding_uses_proven_python_path_containment(path: Path, line: int) -> bool:
         if candidate and _safe_guard(scope, candidate, line):
             return True
     return False
+
+
+def source_path_containment_check(source: bytes | str, line: int, candidate: str) -> tuple[int, str] | None:
+    """Return the exact resolved containment check protecting ``candidate`` at a sink line.
+
+    This shared entry point lets graph guard facts reuse the path traversal
+    scanner's proof requirements without relying on call spelling alone.
+    """
+    text = source.decode("utf-8", errors="replace") if isinstance(source, bytes) else source
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    scopes = [
+        node for node in _walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _contains_line(node, line)
+    ]
+    scope: ast.AST = min(scopes, key=lambda node: getattr(node, "end_lineno", line) - node.lineno) if scopes else tree
+    return _guard_proof(scope, candidate, line, allow_early_exit=True)

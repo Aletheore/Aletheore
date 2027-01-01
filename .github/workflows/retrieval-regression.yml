@@ -47,9 +47,8 @@ jobs:
         working-directory: src
         run: pip install -e "."
 
-      # Local, not hosted - build_fixture.py's `aletheore index` and
-      # score.py's search_index() both call with allow_hosted=False, so
-      # this gate never depends on an API key and never costs money.
+      # Local - build_fixture.py's `aletheore index` and score.py's
+      # search_index() both embed through Ollama on the runner, so this gate never depends on an API key and never costs money.
       #
       # Pinned release + verified sha256, extracted directly rather than
       # piping ollama.com/install.sh into a shell - the prior version did
@@ -104,4 +103,13 @@ jobs:
 
       - name: Score retrieval and gate on a real MRR regression
         working-directory: benchmarks/retrieval-regression
-        run: python3 score.py
+        run: python3 score.py --ranks ranks.jsonl
+
+      # So the next unexplained shift has rankings to compare against.
+      - name: Keep this run's rankings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: retrieval-ranks
+          path: benchmarks/retrieval-regression/ranks.jsonl
+          if-no-files-found: ignore

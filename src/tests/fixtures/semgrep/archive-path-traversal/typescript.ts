@@ -13,5 +13,5 @@ function writeGeneratedName(entry: { fileName: string }, destination: string) {
 
 function writeMemberBasename(entry: { fileName: string }, destination: string) {
   const output = path.join(destination, path.basename(entry.fileName));
-  writeFileSync(output, "data"); // ok: javascript-archive-path-traversal
+  writeFileSync(output, "data"); // ruleid: javascript-archive-path-traversal
 }

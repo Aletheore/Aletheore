@@ -5,7 +5,7 @@ rules:
     metadata:
       cwe: "CWE-502"
       category: security
-      confidence: HIGH
+      confidence: MEDIUM
       references:
         - https://cwe.mitre.org/data/definitions/502.html
       fix: "BinaryFormatter can construct attacker-controlled .NET objects. Replace it with a data-only serializer and explicit type validation."

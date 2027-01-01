@@ -24,6 +24,8 @@ def _age_days(iso: str, now: float) -> float | None:
 
 def remove_room_files(bundle_dir: Path, room_id: str) -> int:
     """Delete a room's bundles and images. Returns how many files went. The room id is checked so it cannot point outside the folder."""
+    if not isinstance(room_id, str) or not room_id or "\x00" in room_id:
+        return 0
     target = (Path(bundle_dir) / room_id).resolve()
     root = Path(bundle_dir).resolve()
     if root not in target.parents or not target.is_dir():
@@ -58,29 +60,6 @@ def archive_old_events(store, settings: ServerSettings, clock: Callable[[], floa
         n = store.archive_before(room.room_id, target)
         if n:
             moved[room.room_id] = n
-    return moved
-    now = clock()
-    for room in store.all_rooms():
-        snap = latest_snapshot(store, room.room_id, room.host)
-        if snap is None:
-            continue
-        target = snap[0] - settings.archive_keep_events
-        if target <= store.horizon(room.room_id) + 1000:
-            continue  # not worth a pass yet
-        # only events older than the minimum age: find the newest old-enough seq at or below the target
-        events = [e for e in store.read_after(room.room_id, store.horizon(room.room_id), 1) if not is_horizon(e)]
-        limit_seq = target
-        while limit_seq > store.horizon(room.room_id):
-            probe = store.read_after(room.room_id, limit_seq - 1, 1)
-            probe = [e for e in probe if not is_horizon(e)]
-            age = _age_days(probe[0].created_at, now) if probe else None
-            if age is not None and age >= settings.archive_min_age_days:
-                break
-            limit_seq -= max(1000, (limit_seq - store.horizon(room.room_id)) // 2)
-        if limit_seq > store.horizon(room.room_id):
-            n = store.archive_before(room.room_id, limit_seq)
-            if n:
-                moved[room.room_id] = n
     return moved
 
 

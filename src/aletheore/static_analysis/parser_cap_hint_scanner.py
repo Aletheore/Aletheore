@@ -10,10 +10,9 @@ from tree_sitter import Parser
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files
+from aletheore.static_analysis.native_file_cache import cached_findings
 
 _MAX_FILES = 5_000
-_MAX_FILE_BYTES = 2 * 1024 * 1024
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_FINDINGS = 200
 _FUNCTION_NODES = {
     "function_definition", "function_declaration", "function_item", "method_declaration",
@@ -86,56 +85,75 @@ def _has_cap(function, source: bytes) -> bool:
     )
 
 
+def _analyze_file(path: Path, relative: str) -> tuple[list[dict], str | None]:
+    info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+    if info is None:
+        return [], None
+    source = read_bytes_or_none(path)
+    if source is None:
+        return [], "parser source could not be read"
+    language, grammar = info
+    records = [{"cache_record": "file", "bytes": len(source), "language": language}]
+    try:
+        tree = Parser(grammar).parse(source)
+    except (RecursionError, ValueError) as exc:
+        return records, f"source could not be parsed ({type(exc).__name__})"
+    if tree.root_node.has_error:
+        return records, "syntax errors prevent parser-cap analysis"
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in _FUNCTION_NODES:
+            name = _function_name(node, source)
+            suffix = _FORMAT_SUFFIX.match(name)
+            if suffix and _PARSER_VERB.search(suffix.group("base")):
+                base = suffix.group("base").strip("_-")
+                records.append({
+                    "cache_record": "parser",
+                    "path": relative,
+                    "base": base,
+                    "name": name,
+                    "line": node.start_point.row + 1,
+                    "has_cap": _has_cap(node, source),
+                })
+        stack.extend(reversed(node.named_children))
+    return records, None
+
+
 def find_sibling_parser_cap_gaps(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
-    parser_by_language: dict[str, Parser] = {}
-    siblings: dict[tuple[str, str], list[tuple[str, int, bool]]] = defaultdict(list)
-    skipped: list[str] = []
-    checked_languages: set[str] = set()
-    files = total_bytes = 0
-
+    jobs = []
+    capped = False
     for path in _iter_source_files(repo):
-        info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
-        if info is None:
+        if path.suffix.lower() not in LANGUAGE_BY_EXTENSION:
             continue
-        if files >= _MAX_FILES:
-            skipped.append(f"parser-cap hint scan reached its {_MAX_FILES}-file cap")
+        if len(jobs) >= _MAX_FILES:
+            capped = True
             break
-        try:
-            size = path.stat().st_size
-        except OSError:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat parser source")
-            continue
-        if size > _MAX_FILE_BYTES or total_bytes + size > _MAX_TOTAL_BYTES:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: parser-cap source budget exceeded")
-            continue
-        source = read_bytes_or_none(path, max_bytes=_MAX_FILE_BYTES)
-        if source is None:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: parser source could not be read")
-            continue
-        files += 1
-        total_bytes += size
-        language, grammar = info
-        checked_languages.add(language)
-        parser = parser_by_language.get(language)
-        if parser is None:
-            parser = parser_by_language[language] = Parser(grammar)
-        tree = parser.parse(source)
-        if tree.root_node.has_error:
-            skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent parser-cap analysis")
-            continue
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
-            if node.type in _FUNCTION_NODES:
-                name = _function_name(node, source)
-                suffix = _FORMAT_SUFFIX.match(name)
-                if suffix and _PARSER_VERB.search(suffix.group("base")):
-                    base = suffix.group("base").strip("_-")
-                    key = (path.relative_to(repo).as_posix(), base)
-                    siblings[key].append((name, node.start_point.row + 1, _has_cap(node, source)))
-            stack.extend(reversed(node.named_children))
-
+        jobs.append((path, path.relative_to(repo).as_posix()))
+    result = cached_findings(
+        repo,
+        kind="static_parser_cap_hints",
+        module_file=__file__,
+        jobs=jobs,
+        analyze=_analyze_file,
+        failure_label="parser-cap hint",
+    )
+    siblings: dict[tuple[str, str], list[tuple[str, int, bool]]] = defaultdict(list)
+    skipped = list(result["tools_skipped"])
+    files = total_bytes = 0
+    checked_languages: set[str] = set()
+    for record in result["findings"]:
+        if record.get("cache_record") == "file":
+            files += 1
+            total_bytes += int(record.get("bytes") or 0)
+            if isinstance(record.get("language"), str):
+                checked_languages.add(record["language"])
+        elif record.get("cache_record") == "parser":
+            key = (record["path"], record["base"])
+            siblings[key].append((record["name"], record["line"], bool(record["has_cap"])))
+    if capped:
+        skipped.append(f"parser-cap hint scan reached its {_MAX_FILES}-file cap")
     findings: list[dict] = []
     for (relative, base), parser_group in sorted(siblings.items()):
         capped = sorted(name for name, _line, has_cap in parser_group if has_cap)

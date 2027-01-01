@@ -35,6 +35,9 @@ rules:
       fix: "Keep template source static and pass untrusted values only as escaped template context data."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Template_Injection", "https://cwe.mitre.org/data/definitions/1336.html"]
     message: Untrusted input may be compiled or rendered as template source; keep templates static and pass data as context.
+    paths:
+      exclude:
+        - "**/assets/**"
     pattern-sinks:
       - pattern-either:
           - pattern: Handlebars.compile($TEMPLATE)

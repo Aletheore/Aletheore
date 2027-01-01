@@ -5,7 +5,7 @@ rules:
     metadata:
       cwe: "CWE-502"
       category: security
-      confidence: HIGH
+      confidence: MEDIUM
       references:
         - https://cwe.mitre.org/data/definitions/502.html
       fix: "Marshal can construct attacker-controlled Ruby objects. Do not load untrusted data with Marshal; use a data-only format with validation."

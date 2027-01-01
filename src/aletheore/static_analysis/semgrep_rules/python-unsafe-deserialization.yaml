@@ -5,7 +5,7 @@ rules:
     metadata:
       cwe: "CWE-502"
       category: security
-      confidence: HIGH
+      confidence: MEDIUM
       references:
         - https://cwe.mitre.org/data/definitions/502.html
       fix: "This deserializer can construct attacker-controlled objects. Do not use it on untrusted data; choose a data-only format or a restricted parser."
@@ -17,5 +17,8 @@ rules:
       - pattern: pickle.loads(...)
       - pattern: dill.load(...)
       - pattern: dill.loads(...)
+      # PyZMQ's recv_pyobj() unpickles the received message before returning.
+      # Keep the receiver unrestricted so indexed socket aliases are covered.
+      - pattern: $SOCKET.recv_pyobj(...)
       - pattern: yaml.load(..., Loader=yaml.Loader, ...)
       - pattern: yaml.load(..., Loader=yaml.UnsafeLoader, ...)

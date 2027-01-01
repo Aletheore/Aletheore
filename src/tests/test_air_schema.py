@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "5f8f37212525183d"
-EXPECTED_EVIDENCE_VERSION = "0.25.0"
+EXPECTED_SCHEMA_FINGERPRINT = "a46836765bc05b1f"
+EXPECTED_EVIDENCE_VERSION = "0.30.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -176,6 +176,16 @@ def test_scan_without_static_analysis_keeps_the_schema_shape(tmp_path):
     assert static_analysis['dataflow_paths'] == []
 
 
+def test_schema_accepts_path_sensitive_guarded_flow_evidence(scanned_repo):
+    _repo, evidence = scanned_repo
+    evidence['security']['static_analysis']['guarded_flows'] = [{
+        'rule_id': 'python-graph-cross-file-path-traversal',
+        'guard': {'status': 'proven', 'checks': []},
+    }]
+
+    assert validate_evidence(evidence, deep=True) == []
+
+
 def test_schema_covers_every_path_consumers_index(scanned_repo):
     """Guards the other direction: a schema that omitted a key consumers
     depend on would pass every conformance check while protecting nothing.
@@ -292,3 +302,20 @@ def test_published_schema_file_matches_the_module():
     published = Path(__file__).resolve().parents[2] / "schemas" / "air.schema.json"
     assert published.exists(), f"{published} is missing - regenerate it from AIR_JSON_SCHEMA"
     assert json.loads(published.read_text()) == AIR_JSON_SCHEMA
+
+
+def test_http_client_unresolved_metadata_is_optional_and_typed():
+    evidence = _valid_evidence()
+    http_clients = {
+        "checked": True, "routes_checked": True, "calls": [], "matches": [],
+        "coverage": {"unresolved_calls": [
+            {"file": "app.py", "line": 2, "reason": "dynamic or unsupported URL"},
+            {"method": "GET", "client": "get", "reason": "dynamic or unsupported URL"},
+            {"method": None, "client": "request"},
+        ]},
+    }
+    evidence["repository"]["http_clients"] = http_clients
+    assert validate_evidence(evidence, deep=True) == []
+    http_clients["coverage"]["unresolved_calls"][1]["method"] = 7
+    assert any("unresolved_calls" in error and "method" in error
+               for error in validate_evidence(evidence, deep=True))

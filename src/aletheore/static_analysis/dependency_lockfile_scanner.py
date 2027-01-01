@@ -27,7 +27,6 @@ from aletheore.manifests import discover_manifests
 from aletheore.safe_io import read_text_or_none
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 
-_MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 _PUBLIC_REGISTRY_TIMEOUT_SECONDS = 2
 _PUBLIC_REGISTRY_MAX_NAMES = 40
 _PUBLIC_REGISTRY_MAX_WORKERS = 8
@@ -47,7 +46,7 @@ _COMMON_PYPI_PACKAGES = frozenset({
 
 
 def _read(path: Path) -> str | None:
-    return read_text_or_none(path, max_bytes=_MAX_MANIFEST_BYTES)
+    return read_text_or_none(path)
 
 
 def _lockfile_exists(repo: Path, directory: Path, names: tuple[str, ...]) -> bool:
@@ -74,6 +73,37 @@ def _json_has_dependencies(path: Path, keys: tuple[str, ...]) -> bool:
     except (json.JSONDecodeError, RecursionError):
         return False
     return isinstance(data, dict) and any(isinstance(data.get(key), dict) and data[key] for key in keys)
+
+
+def _deno_config_data(path: Path) -> dict:
+    """Read a Deno JSON/JSONC config without treating comments as dependencies."""
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        from aletheore.scanner.js_resolve import _strip_jsonc
+
+        data = json.loads(_strip_jsonc(text))
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _deno_has_external_dependencies(data: dict) -> bool:
+    """Check Deno import aliases for registry or remote dependencies."""
+    def external(value: object) -> bool:
+        return isinstance(value, str) and value.strip().casefold().startswith(("npm:", "jsr:", "http://", "https://"))
+
+    imports = data.get("imports")
+    if isinstance(imports, dict) and any(external(value) for value in imports.values()):
+        return True
+    scopes = data.get("scopes")
+    if isinstance(scopes, dict):
+        return any(
+            isinstance(entries, dict) and any(external(value) for value in entries.values())
+            for entries in scopes.values()
+        )
+    return False
 
 
 def _toml_data(path: Path) -> dict:
@@ -116,8 +146,162 @@ def _has_nuget_dependencies(path: Path) -> bool:
     return any(element.tag.rsplit("}", 1)[-1] == "PackageReference" for element in root.iter())
 
 
+def _maven_lockfile_name(path: Path) -> str | None:
+    """Return the configured Maven-Lockfile output name, if the plugin is enabled.
+
+    Maven has no built-in dependency lockfile. Only require/read the optional
+    lock format when the project explicitly configures the Maven-Lockfile
+    plugin; otherwise ordinary POMs would all be reported as missing a lock.
+    """
+    text = _read(path)
+    if text is None:
+        return None
+    try:
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, RecursionError):
+        return None
+
+    def child_text(node, name: str) -> str | None:
+        for child in node:
+            if child.tag.rsplit("}", 1)[-1] == name and child.text:
+                return child.text.strip()
+        return None
+
+    for plugin in root.iter():
+        if plugin.tag.rsplit("}", 1)[-1] != "plugin":
+            continue
+        if child_text(plugin, "artifactId") != "maven-lockfile":
+            continue
+        if child_text(plugin, "groupId") != "io.github.chains-project":
+            continue
+        configured_name = None
+        for child in plugin:
+            if child.tag.rsplit("}", 1)[-1] != "configuration":
+                continue
+            configured_name = child_text(child, "lockfileName")
+            break
+        if not configured_name:
+            return "lockfile.json"
+        # This scanner only accepts a JSON lockfile in the manifest directory.
+        # Never resolve a repository-controlled lock name outside that scope
+        # or let it alias the POM/frozen POM itself.
+        if (
+            Path(configured_name).name != configured_name
+            or configured_name in {".", "..", "pom.xml", "pom.lockfile.xml"}
+            or Path(configured_name).suffix.casefold() != ".json"
+        ):
+            return "lockfile.json"
+        return configured_name
+    return None
+
+
+def _maven_locked_versions(path: Path) -> dict[str, set[str]]:
+    """Extract Maven coordinates from Maven-Lockfile JSON v1/v2."""
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        return {}
+    if not isinstance(data, dict) or data.get("lockFileVersion") not in {1, 2}:
+        return {}
+
+    versions: dict[str, set[str]] = {}
+    artifacts = data.get("artifacts")
+    artifact_table = artifacts if isinstance(artifacts, dict) else {}
+    pending = []
+    for key in ("dependencies", "mavenPlugins", "mavenExtensions", "boms"):
+        value = data.get(key)
+        if isinstance(value, list):
+            pending.extend(value)
+    visited: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if not isinstance(item, dict) or id(item) in visited:
+            continue
+        visited.add(id(item))
+        if item.get("included") is False:
+            continue
+        artifact = artifact_table.get(item.get("artifact"), {})
+        artifact = artifact if isinstance(artifact, dict) else {}
+        package = item.get("artifact")
+        package_name = None
+        package_group = None
+        package_version = None
+        if isinstance(package, str) and package.startswith("pkg:maven/"):
+            coordinate = package.removeprefix("pkg:maven/").split("?", 1)[0]
+            coordinate, _, package_version = coordinate.partition("@")
+            parts = coordinate.split("/")
+            package_name = urllib.parse.unquote(parts[-1]) if parts else None
+            package_group = urllib.parse.unquote("/".join(parts[:-1])) if len(parts) > 1 else None
+        artifact_id = item.get("artifactId") or artifact.get("artifactId") or package_name
+        group_id = item.get("groupId") or artifact.get("groupId") or package_group
+        coordinate_name = f"{group_id}:{artifact_id}" if group_id and artifact_id else artifact_id
+        selected_version = (
+            item.get("selectedVersion") or item.get("version") or artifact.get("version") or package_version
+        )
+        # Maven group IDs are coordinates, not package-name aliases: preserve
+        # their dots and case when constructing the groupId:artifactId key.
+        if isinstance(coordinate_name, str) and isinstance(selected_version, str) and selected_version:
+            versions.setdefault(coordinate_name, set()).add(selected_version.lstrip("v"))
+        for key in ("children", "dependencies", "boms"):
+            value = item.get(key)
+            if isinstance(value, list):
+                pending.extend(value)
+    return versions
+
+
+def _maven_frozen_pom_versions(path: Path) -> dict[str, set[str]]:
+    """Extract explicit frozen dependency versions from Maven's generated POM."""
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, RecursionError):
+        return {}
+    versions: dict[str, set[str]] = {}
+    for dependency in root.iter():
+        if dependency.tag.rsplit("}", 1)[-1] != "dependency":
+            continue
+        group_id = artifact_id = version = None
+        for child in dependency:
+            name = child.tag.rsplit("}", 1)[-1]
+            value = child.text.strip() if child.text else ""
+            if name == "groupId":
+                group_id = value
+            elif name == "artifactId":
+                artifact_id = value
+            elif name == "version":
+                version = value
+        if group_id and artifact_id and version and "${" not in version:
+            versions.setdefault(f"{group_id}:{artifact_id}", set()).add(version.lstrip("v"))
+    return versions
+
+
 def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list[tuple[str, tuple[str, ...]]]:
     declarations = []
+    for deno_manifest in ("deno.json", "deno.jsonc"):
+        if deno_manifest not in filenames:
+            continue
+        data = _deno_config_data(directory / deno_manifest)
+        lock_config = data.get("lock", True)
+        if lock_config is False or not _deno_has_external_dependencies(data):
+            continue
+        # Deno's default lockfile is deno.lock. Honour a configured simple
+        # relative filename; unsafe paths are not followed outside the project.
+        lock_name = "deno.lock"
+        if isinstance(lock_config, dict) and isinstance(lock_config.get("path"), str):
+            configured = Path(lock_config["path"])
+            if not configured.is_absolute() and ".." not in configured.parts and configured.parts:
+                lock_name = configured.as_posix().removeprefix("./")
+        declarations.append((deno_manifest, (lock_name,)))
+    if "pom.xml" in filenames:
+        maven_lockfile = _maven_lockfile_name(directory / "pom.xml")
+        if maven_lockfile is not None:
+            declarations.append(("pom.xml", tuple(dict.fromkeys((maven_lockfile, "pom.lockfile.xml")))))
+
     if "package.json" in filenames:
         path = directory / "package.json"
         if _json_has_dependencies(path, ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")):
@@ -143,7 +327,7 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
 
     if "pubspec.yaml" in filenames:
         try:
-            data = safe_yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+            data = safe_yaml.safe_load_file(directory / "pubspec.yaml")
         except (OSError, ValueError, yaml.YAMLError, RecursionError):
             data = None
         if isinstance(data, dict) and any(
@@ -770,7 +954,7 @@ def _resolved_consistency_finding(
 
 def _pubspec_manifest_dependencies(directory: Path) -> dict[str, str | None]:
     try:
-        data = safe_yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+        data = safe_yaml.safe_load_file(directory / "pubspec.yaml")
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return {}
     declarations: dict[str, str | None] = {}
@@ -1092,7 +1276,7 @@ def _pipfile_locked_versions(path: Path) -> dict[str, set[str]]:
 
 def _yaml_locked_versions(path: Path, *, key: str) -> dict[str, set[str]]:
     try:
-        data = safe_yaml.safe_load(_read(path) or "")
+        data = safe_yaml.safe_load_file(path)
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return {}
     versions: dict[str, set[str]] = {}
@@ -1149,6 +1333,10 @@ def _lockfile_versions(directory: Path, filenames: list[str]) -> list[tuple[str,
             lockfiles.append((name, _yaml_locked_versions(path, key="PODS")))
         elif name == "mix.lock":
             lockfiles.append((name, _mix_locked_versions(path)))
+        elif "pom.xml" in filenames and _maven_lockfile_name(directory / "pom.xml") == name:
+            lockfiles.append((name, _maven_locked_versions(path)))
+        elif name == "pom.lockfile.xml" and "pom.xml" in filenames and _maven_lockfile_name(directory / "pom.xml") is not None:
+            lockfiles.append((name, _maven_frozen_pom_versions(path)))
     return lockfiles
 
 
@@ -1205,8 +1393,28 @@ def check_dependency_lockfiles(repo_path: Path) -> dict:
         registry_candidates_truncated |= truncated
         findings.extend(_dependency_consistency_findings(repo_path, rel_dir, directory, filenames))
         findings.extend(_duplicate_major_findings(rel_dir, directory, filenames))
+        for deno_manifest in ("deno.json", "deno.jsonc"):
+            if deno_manifest not in filenames:
+                continue
+            deno_config = _deno_config_data(directory / deno_manifest)
+            if deno_config.get("lock") is False and _deno_has_external_dependencies(deno_config):
+                rel_path = deno_manifest if rel_dir == "." else f"{rel_dir}/{deno_manifest}"
+                findings.append(_finding(
+                    rel_path,
+                    "dependency-lockfile-disabled",
+                    "Deno external dependencies are declared while lockfile integrity is explicitly disabled.",
+                ))
         for manifest, lockfiles in _dependency_lock_declarations(directory, filenames):
-            if _lockfile_exists(repo_path, directory, lockfiles):
+            if manifest == "pom.xml":
+                # Maven-Lockfile generates one lockfile per module; a root
+                # module's file does not cover a nested module's dependency tree.
+                lock_exists = any(
+                    (directory / name).is_file() and not (directory / name).is_symlink()
+                    for name in lockfiles
+                )
+            else:
+                lock_exists = _lockfile_exists(repo_path, directory, lockfiles)
+            if lock_exists:
                 continue
             rel_path = manifest if rel_dir == "." else f"{rel_dir}/{manifest}"
             expected = ", ".join(lockfiles)

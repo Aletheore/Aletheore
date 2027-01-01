@@ -1,0 +1,48 @@
+name: Refresh wrapper hashes
+
+# The committed-binary scanner verifies Gradle and Maven wrapper jars against the vendors' published
+# hashes. New wrapper versions ship regularly, so this regenerates the table weekly and opens a PR
+# when it changes. A human reviews and merges it; nothing is pushed to master directly.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    name: Regenerate wrapper_hashes.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Regenerate
+        run: |
+          pip install certifi
+          python scripts/refresh_wrapper_hashes.py
+      - name: Open a pull request if the table changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet -- src/aletheore/static_analysis/wrapper_hashes.py; then
+            echo "wrapper hashes are current"
+            exit 0
+          fi
+          branch="chore/refresh-wrapper-hashes-$(date +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add src/aletheore/static_analysis/wrapper_hashes.py
+          git commit -m "chore: refresh Gradle and Maven wrapper hashes"
+          git push origin "$branch"
+          gh pr create --title "chore: refresh Gradle and Maven wrapper hashes" \
+            --body "Regenerated from the vendors' published checksums by scripts/refresh_wrapper_hashes.py. Review the added hashes, then merge."

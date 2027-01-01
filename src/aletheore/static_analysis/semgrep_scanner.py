@@ -11,10 +11,18 @@ import tempfile
 import time
 from pathlib import Path
 
+import certifi
 import yaml
 
 from aletheore.subprocess_utils import command_argv
-from aletheore.static_analysis._exclusions import count_real_files, excluded_dir_names, filter_findings
+from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.static_analysis.source_normalization import (
+    escape_jsx_url_attribute_ampersands,
+    normalize_javascript_html_comment_regexes,
+    mask_typescript_type_star_exports,
+    mask_typescript_variance_annotations,
+)
 
 # Matches the real, live-verified invocation from tonight's evaluation
 # (docs/audits/deterministic_scanner_evaluation.md): `--config=auto` pulls
@@ -28,21 +36,10 @@ logger = logging.getLogger(__name__)
 _CUSTOM_RULES_DIR = Path(__file__).parent / "semgrep_rules"
 _TAINT_MODELS_PATH = Path(__file__).with_name("taint_models.yaml")
 
-# Real bug found by an independent benchmark run the same night: a flat
-# 180s (this package's original default) was fast enough for this repo's
-# own ~3,331-file tree (12.8s, real-measured) but timed out on every real
-# full-scan pass against a genuinely monorepo-scale Go repo
-# (grafana/grafana) - the same "fast on a moderate repo, not fast on a
-# huge one" gap already found and fixed for Bearer. Scaled the same way,
-# generously over the one real rate this package has measured (~3.8ms/file
-# at 3331 files/12.8s) rather than a tight fit to it - Semgrep is on by
-# default (unlike Bearer/Joern), so under-scaling here silently degrades
-# every large-repo scan's coverage, not just an opt-in one's.
-SEMGREP_BASE_TIMEOUT_SECONDS = 60
-SEMGREP_PER_FILE_SECONDS = 0.05
-# The outer deadline scales with repository size without a fixed ceiling.
-# Per-rule Semgrep timeouts and visible omission reporting bound individual
-# rules while allowing large repositories the time their file count needs.
+# Real-repository runs can take much longer than a file-count estimate suggests:
+# a 1,596-file Go repository took 585s for the local catalog. Do not impose an
+# outer Semgrep deadline. Per-rule timeouts and visible omission reporting bound
+# individual checks while allowing the whole repository pass to finish.
 # Semgrep's detected-core default caused wall-clock contention between taint
 # fixpoints on a 4,397-file Django checkout: 8 fixpoint timeout events (2
 # surfaced as errors) at the default job count versus none with four workers,
@@ -52,7 +49,10 @@ SEMGREP_MAX_JOBS = 4
 # Semgrep applies this per rule/file pair. Keep its per-file rule timeout
 # explicit so a rule that cannot finish is reported as a partial result,
 # rather than silently losing coverage behind Semgrep's implicit default.
-SEMGREP_RULE_TIMEOUT_SECONDS = 10
+# A pinned public TypeScript monorepo hit one repeatable taint fixpoint timeout
+# at 10s (`open-redirect-javascript-hint` in a large adapter file). Give each
+# rule/file pair twice that budget; timeouts still surface as skipped coverage.
+SEMGREP_RULE_TIMEOUT_SECONDS = 20
 SEMGREP_TIMEOUT_THRESHOLD = 3
 
 # Semgrep's own three-level severity (ERROR/WARNING/INFO) has no
@@ -63,6 +63,7 @@ SEMGREP_TIMEOUT_THRESHOLD = 3
 # look, not a settled taxonomy - revisit if it misranks real findings once
 # results start flowing through PR review.
 _SEVERITY_MAP = {"ERROR": "critical", "WARNING": "major", "INFO": "minor"}
+_NATIVE_GRAPH_RULE_IDS = {"java-raw-html-printer-parameter"}
 
 # Semgrep rule metadata.category is a free-text field maintained per-rule by
 # rule authors, not a closed enum - this covers the values actually seen in
@@ -83,14 +84,24 @@ _CATEGORY_COUNT_BUCKETS = {
 }
 
 
-def _scaled_timeout(repo_path: Path) -> int:
-    file_count = count_real_files(repo_path)
-    return int(SEMGREP_BASE_TIMEOUT_SECONDS + file_count * SEMGREP_PER_FILE_SECONDS)
-
-
 _SEMGREP_CACHE_KIND = "semgrep-custom-rules"
 _SEMGREP_CACHE_MAX_MISSING_FILES = 1000
 _SEMGREP_CACHE_MAX_TARGET_BYTES = 96_000
+
+
+def _repo_has_java_files(repo_path: Path) -> bool:
+    """Say whether the repository holds a Java file outside excluded folders.
+
+    The Java call-graph enrichment builds a whole call graph, so it only runs
+    when there is Java to look at.
+    """
+    root = repo_path.resolve()
+    excluded = set(excluded_dir_names(root))
+    for _dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if name not in excluded]
+        if any(filename.endswith(".java") for filename in filenames):
+            return True
+    return False
 
 
 def _cache_candidate_files(repo_path: Path) -> list[tuple[Path, str]]:
@@ -138,7 +149,7 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
     """Hash all local inputs that can change custom-rule results or target selection."""
     try:
         version_result = subprocess.run(  # nosec B603 - located executable and fixed version argument
-            command_argv(binary, "--version"), capture_output=True, text=True,
+            command_argv(binary, "--disable-version-check", "--version"), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -154,6 +165,7 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
         Path(__file__).parents[1] / "repo_config.py",
         Path(__file__).parents[1] / "file_cache.py",
         Path(__file__).with_name("taint_models.py"),
+        Path(__file__).with_name("java_crypto_config.py"),
         _TAINT_MODELS_PATH,
         *_CUSTOM_RULES_DIR.glob("*.yaml"),
     ]
@@ -173,8 +185,6 @@ def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
             if Path(path[1]).name not in config_names and path[1] != ".aletheore.json":
                 continue
             candidate = path[0]
-            if candidate.stat().st_size > 1024 * 1024:
-                return None
             hasher.update(path[1].encode("utf-8"))
             hasher.update(candidate.read_bytes())
     except OSError:
@@ -310,7 +320,7 @@ def _relative_path(raw_path: str, repo_path: Path) -> str:
     # comparisons instead of raising anything.
     try:
         return Path(raw_path).resolve().relative_to(repo_path.resolve()).as_posix()
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
         return raw_path
 
 
@@ -338,6 +348,52 @@ def _is_test_source(path: str) -> bool:
     )
 
 
+def _inline_test_spans(repo_path: Path, relative_path: str) -> list[tuple[int, int]]:
+    """Return line spans for test functions/modules embedded in source files."""
+    from tree_sitter import Parser
+
+    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+    from aletheore.static_analysis.test_assertion_scanner import (
+        _FUNCTION_NODES,
+        _function_name,
+        _is_test_node,
+    )
+    from aletheore.source_io import read_source_bytes
+
+    path = repo_path / relative_path
+    info = LANGUAGE_BY_EXTENSION.get(path.suffix.lower())
+    if info is None:
+        return []
+    language, grammar = info
+    try:
+        source = read_source_bytes(path)
+    except OSError:
+        return []
+    tree = Parser(grammar).parse(source)
+    if tree.root_node.has_error:
+        return []
+
+    spans: list[tuple[int, int]] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        is_test = False
+        if node.type in _FUNCTION_NODES or (language == "ruby" and node.type in {"block", "do_block"}):
+            is_test = _is_test_node(node, source, language, _function_name(node, source))
+            if language == "ruby" and node.type in {"block", "do_block"}:
+                parent = node.parent
+                method = parent.child_by_field_name("method") if parent is not None else None
+                if method is not None:
+                    is_test = is_test or source[method.start_byte:method.end_byte] in {b"it", b"specify"}
+        elif language == "rust" and node.type == "mod_item":
+            prefix = source[max(0, node.start_byte - 384):node.start_byte].decode("utf-8", errors="ignore")
+            is_test = bool(re.search(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", prefix))
+        if is_test:
+            spans.append((node.start_point[0] + 1, node.end_point[0] + 1))
+        stack.extend(reversed(node.named_children))
+    return spans
+
+
 _TEST_DIRECTORY_HINT_RULE = "test-network-or-clock-dependency"
 _TEST_HINT_EXTENSIONS = frozenset({
     ".c", ".cc", ".cpp", ".cs", ".cxx", ".go", ".h", ".java", ".js",
@@ -346,7 +402,7 @@ _TEST_HINT_EXTENSIONS = frozenset({
 
 
 def _run_test_directory_hint_scan(
-    binary: str, repo_path: Path, timeout: int
+    binary: str, repo_path: Path, timeout: int | None
 ) -> tuple[dict | None, str | None]:
     """Scan conventional test directories despite Semgrep's built-in exclusions.
 
@@ -499,8 +555,8 @@ def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
     return last_segment if last_segment in custom_rule_ids else check_id
 
 
-def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) -> list[dict]:
-    """Drop Java SQL/LDAP hits whose only local flow assignment is proven dead.
+def _filter_proven_dead_java_findings(results: list[dict], repo_path: Path) -> list[dict]:
+    """Drop Java taint hits whose only local flow assignment is proven dead.
 
     This is intentionally limited to a structural proof implemented by
     java_constant_branch. Parse failures, unsupported syntax, and ambiguous
@@ -513,7 +569,10 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
     removed = 0
     for item in results:
         if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] not in {
-            "sql-injection-java-hint", "jvm-ldap-injection",
+            "sql-injection-java-hint", "jvm-ldap-injection", "java-xss-taint",
+            "java-xpath-injection",
+            "path-traversal-java-hint", "java-graph-route-path-traversal",
+            "java-runtime-exec-command-injection",
         }:
             filtered.append(item)
             continue
@@ -532,12 +591,21 @@ def _filter_proven_dead_java_sql_findings(results: list[dict], repo_path: Path) 
         except (OSError, ValueError):
             filtered.append(item)
             continue
-        if candidate.suffix.lower() != ".java" or not finding_uses_only_proven_dead_java_input(candidate, line):
+        sink_method_names = (
+            {"evaluate", "compile"}
+            if str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xpath-injection"
+            else None
+        )
+        xss_output_only = str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xss-taint"
+        if candidate.suffix.lower() != ".java" or not finding_uses_only_proven_dead_java_input(
+            candidate, line, sink_method_names=sink_method_names,
+            xss_output_only=xss_output_only,
+        ):
             filtered.append(item)
             continue
         removed += 1
     if removed:
-        logger.debug("suppressed %s Java SQL finding(s) proven to flow only from constant-dead branches", removed)
+        logger.debug("suppressed %s Java finding(s) proven to flow only from constant-dead branches", removed)
     return filtered
 
 
@@ -574,6 +642,41 @@ def _filter_proven_python_path_containment_findings(results: list[dict], repo_pa
     return filtered
 
 
+def _filter_proven_java_crypto_config_findings(results: list[dict], repo_path: Path) -> list[dict]:
+    """Drop ECB fallback hints only when a unique local Java properties override proves a safe mode."""
+    from aletheore.static_analysis.java_crypto_config import finding_uses_proven_safe_java_crypto_override
+
+    root = repo_path.resolve()
+    filtered: list[dict] = []
+    removed = 0
+    for item in results:
+        if not isinstance(item, dict) or str(item.get("check_id") or "").rsplit(".", 1)[-1] != "weak-crypto-ecb":
+            filtered.append(item)
+            continue
+        raw_path = item.get("path")
+        line = (item.get("start") or {}).get("line")
+        if not isinstance(raw_path, str) or not isinstance(line, int) or line < 1:
+            filtered.append(item)
+            continue
+        relative = _relative_path(raw_path, root)
+        candidate = Path(relative)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            candidate = candidate.resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            filtered.append(item)
+            continue
+        if candidate.suffix.lower() != ".java" or not finding_uses_proven_safe_java_crypto_override(candidate, line, root):
+            filtered.append(item)
+            continue
+        removed += 1
+    if removed:
+        logger.debug("suppressed %s Java ECB fallback finding(s) with a unique safe properties override", removed)
+    return filtered
+
+
 _DISABLE_ENV = "ALETHEORE_DISABLE_SEMGREP"
 _FALSE_VALUES = {"", "0", "false", "no", "off"}
 
@@ -582,7 +685,11 @@ def _semgrep_disabled() -> bool:
     return os.environ.get(_DISABLE_ENV, "").strip().lower() not in _FALSE_VALUES
 
 
-def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_path: Path) -> list[str]:
+def _semgrep_command(
+    binary: str, configs: list[str], targets: list[str], repo_path: Path,
+    project_root: Path | None = None,
+    *, rule_timeout_seconds: int | None = None,
+) -> list[str]:
     command = [binary]
     for config in configs:
         if config == "auto":
@@ -590,8 +697,12 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
         else:
             command += ["--config", config]
     command += [
+        # Version/banner checks perform an unrelated network request and can
+        # stall scanner startup for minutes on restricted hosts. Rule registry
+        # resolution (when `auto` is configured) remains enabled independently.
+        "--disable-version-check",
         "--jobs", str(min(SEMGREP_MAX_JOBS, os.cpu_count() or 1)),
-        "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
+        "--timeout", str(rule_timeout_seconds or SEMGREP_RULE_TIMEOUT_SECONDS),
         "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
         # Scan large source files too; Semgrep's 1 MB target default silently
         # omits generated-but-readable code and data-backed source files.
@@ -607,6 +718,8 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
     # no such constraint and should not emit usage metrics.
     if "auto" not in configs:
         command.append("--metrics=off")
+    if project_root is not None:
+        command += ["--project-root", str(project_root)]
     command += targets
     for name in excluded_dir_names(repo_path):
         command.append(f"--exclude={name}")
@@ -655,8 +768,28 @@ def _include_fixpoint_timeouts_as_errors(payload: dict) -> None:
         existing.add((path, rule_id))
 
 
-def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int) -> tuple[dict | None, str | None]:
-    command = _semgrep_command(binary, configs, targets, repo_path)
+def _run_semgrep_payload(
+    binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int | None,
+    project_root: Path | None = None,
+    *, rule_timeout_seconds: int | None = None,
+) -> tuple[dict | None, str | None]:
+    command = _semgrep_command(
+        binary, configs, targets, repo_path, project_root,
+        rule_timeout_seconds=rule_timeout_seconds,
+    )
+    # Semgrep's OCaml TLS stack can start with an empty trust store on macOS
+    # and some minimal containers even when Python's certifi bundle is
+    # installed. It fails before local-only rules run, so registry fallback
+    # cannot recover. Give it the same maintained CA bundle used by the rest
+    # of this package unless the caller explicitly selected a trust store.
+    environment = os.environ.copy()
+    if not environment.get("SSL_CERT_FILE") and not environment.get("SSL_CERT_DIR"):
+        environment["SSL_CERT_FILE"] = certifi.where()
+    # Semgrep's default ~/.semgrep/semgrep.log may be unwritable in hosted
+    # workers and sandboxed developer environments. Keep diagnostics on stderr
+    # and structured JSON; respect an explicit log destination from the caller.
+    if not environment.get("SEMGREP_LOG_FILE"):
+        environment["SEMGREP_LOG_FILE"] = os.devnull
     try:
         result = subprocess.run(
             command_argv(*command, cwd=repo_path),  # nosec B603 - absolute tool, validated argv; unsupported batch launchers rejected
@@ -666,12 +799,13 @@ def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], re
             errors="replace",
             timeout=timeout,
             cwd=repo_path,
+            env=environment,
         )
     except subprocess.TimeoutExpired:
         return None, f"semgrep timed out after {timeout}s"
     except OSError as exc:
         return None, f"semgrep failed to run: {exc}"
-    if result.returncode not in (0, 1):
+    if result.returncode not in (0, 1, 2):
         return None, f"semgrep exited {result.returncode}: {(result.stderr or result.stdout)[-500:]}"
     if not result.stdout.strip():
         return None, f"semgrep exited {result.returncode} without any output: {(result.stderr or '')[-500:]}"
@@ -680,16 +814,526 @@ def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], re
     except json.JSONDecodeError:
         return None, f"semgrep produced unparseable output: {(result.stderr or '')[:300]}"
     if not isinstance(payload, dict):
-        return None, "semgrep produced a JSON payload with an unexpected shape"
+        return None, f"semgrep produced a non-object report: {type(payload).__name__}"
+    if not isinstance(payload.get("results"), (list, type(None))):
+        return None, "semgrep produced a report whose result list is not a list"
+    errors = payload.get("errors")
+    if result.returncode == 2 and (not isinstance(errors, list) or not errors):
+        return None, f"semgrep exited 2 without structured scan errors: {(result.stderr or result.stdout)[-500:]}"
     _include_fixpoint_timeouts_as_errors(payload)
     return payload, None
 
 
-def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: dict) -> tuple[dict | None, str | None]:
+def _retry_local_fixpoint_timeout_files(
+    binary: str,
+    custom_rules_config: Path,
+    repo_path: Path,
+    timeout: int | None,
+    payload: dict,
+    custom_rule_ids: set[str],
+) -> dict:
+    """Retry locally incomplete files without unrelated rules competing for time.
+
+    Semgrep can exhaust taint fixpoint work on a file during a broad parallel
+    catalog pass even though the same file and rules finish when isolated. A
+    targeted full-local-catalog retry recovers those findings while retaining
+    any errors the retry itself cannot resolve.
+    """
+    errors = payload.get("errors")
+    if not isinstance(errors, list):
+        return payload
+    timed_out_paths: set[str] = set()
+    for error in errors:
+        if not isinstance(error, dict) or _semgrep_error_type(error) != "timeout":
+            continue
+        rule_id = str(error.get("rule_id") or "").rsplit(".", 1)[-1]
+        raw_path = error.get("path")
+        if rule_id not in custom_rule_ids or not isinstance(raw_path, str) or not raw_path:
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = repo_path / candidate
+        try:
+            resolved = candidate.resolve()
+            resolved.relative_to(repo_path.resolve())
+        except (OSError, ValueError):
+            continue
+        timed_out_paths.add(str(resolved))
+
+    if not timed_out_paths:
+        return payload
+
+    results = payload.get("results")
+    if not isinstance(results, list):
+        results = []
+    retry_errors: list[dict] = []
+    retried: set[str] = set()
+    scanned = {
+        item for item in ((payload.get("paths") or {}).get("scanned") or [])
+        if isinstance(item, str)
+    }
+    for raw_path in sorted(timed_out_paths):
+        retry_payload, retry_error = _run_semgrep_payload(
+            binary, [str(custom_rules_config)], [raw_path], repo_path, timeout,
+        )
+        if retry_error or retry_payload is None:
+            retry_errors.append({
+                "type": "Timeout",
+                "path": raw_path,
+                "rule_id": "local-catalog-retry",
+                "message": retry_error or "Semgrep produced no retry payload",
+            })
+            continue
+
+        retried.add(raw_path)
+        retry_results = retry_payload.get("results") or []
+        retry_errors.extend(retry_payload.get("errors") or [])
+        scanned.update((retry_payload.get("paths") or {}).get("scanned") or [])
+        retry_relative_path = _relative_path(raw_path, repo_path)
+        results = [
+            item for item in results
+            if not (
+                isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] in custom_rule_ids
+                and isinstance(item.get("path"), str)
+                and _relative_path(item["path"], repo_path) == retry_relative_path
+            )
+        ]
+        results.extend(
+            item for item in retry_results
+            if isinstance(item, dict)
+            and str(item.get("check_id") or "").rsplit(".", 1)[-1] in custom_rule_ids
+        )
+
+        # A whole-catalog retry may still starve one taint rule because other
+        # rules compete for fixpoint work on the same large file. Run each
+        # remaining local rule/file pair alone; successful results replace
+        # only that pair, while unresolved timeout evidence stays visible.
+        for timeout_error in retry_payload.get("errors") or []:
+            if not isinstance(timeout_error, dict) or _semgrep_error_type(timeout_error) != "timeout":
+                continue
+            timed_out_rule = str(timeout_error.get("rule_id") or "").rsplit(".", 1)[-1]
+            timeout_path = timeout_error.get("path")
+            if timed_out_rule not in custom_rule_ids or not isinstance(timeout_path, str) or not timeout_path:
+                continue
+            timeout_candidate = Path(timeout_path)
+            if not timeout_candidate.is_absolute():
+                timeout_candidate = repo_path / timeout_candidate
+            try:
+                timeout_resolved = str(timeout_candidate.resolve())
+            except OSError:
+                continue
+            if timeout_resolved != raw_path:
+                continue
+            isolated_rule = _custom_rule_document(custom_rules_config, timed_out_rule)
+            if isolated_rule is None:
+                continue
+            with tempfile.TemporaryDirectory(prefix="aletheore-semgrep-timeout-") as temp_dir:
+                isolated_config = Path(temp_dir) / "rule.yaml"
+                isolated_config.write_text(
+                    yaml.safe_dump({"rules": [isolated_rule]}, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+                isolated_payload, isolated_error = _run_semgrep_payload(
+                    binary, [str(isolated_config)], [raw_path], repo_path, timeout,
+                    rule_timeout_seconds=max(SEMGREP_RULE_TIMEOUT_SECONDS * 3, 60),
+                )
+            if isolated_error or isolated_payload is None:
+                continue
+            pair_relative_path = _relative_path(raw_path, repo_path)
+            results = [
+                item for item in results
+                if not (
+                    isinstance(item, dict)
+                    and str(item.get("check_id") or "").rsplit(".", 1)[-1] == timed_out_rule
+                    and isinstance(item.get("path"), str)
+                    and _relative_path(item["path"], repo_path) == pair_relative_path
+                )
+            ]
+            results.extend(
+                item for item in isolated_payload.get("results") or []
+                if isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] == timed_out_rule
+            )
+            retry_errors = [
+                item for item in retry_errors
+                if not (
+                    isinstance(item, dict)
+                    and _semgrep_error_type(item) == "timeout"
+                    and str(item.get("rule_id") or "").rsplit(".", 1)[-1] == timed_out_rule
+                    and isinstance(item.get("path"), str)
+                    and _relative_path(item["path"], repo_path) == pair_relative_path
+                )
+            ]
+            retry_errors.extend(isolated_payload.get("errors") or [])
+            scanned.update((isolated_payload.get("paths") or {}).get("scanned") or [])
+
+    remaining_errors = []
+    for error in errors:
+        if not isinstance(error, dict) or _semgrep_error_type(error) != "timeout":
+            remaining_errors.append(error)
+            continue
+        rule_id = str(error.get("rule_id") or "").rsplit(".", 1)[-1]
+        if rule_id not in custom_rule_ids:
+            remaining_errors.append(error)
+            continue
+        raw_path = error.get("path")
+        candidate = Path(raw_path) if isinstance(raw_path, str) else None
+        if candidate is not None and not candidate.is_absolute():
+            candidate = repo_path / candidate
+        try:
+            resolved = str(candidate.resolve()) if candidate is not None else ""
+        except OSError:
+            resolved = ""
+        if resolved not in retried:
+            remaining_errors.append(error)
+    payload["results"] = results
+    payload["errors"] = remaining_errors + retry_errors
+    if isinstance(payload.get("paths"), dict):
+        payload["paths"]["scanned"] = sorted(scanned)
+    return payload
+
+
+def _custom_rule_document(custom_rules_config: Path, rule_id: str) -> dict | None:
+    """Return one compiled Semgrep rule from the combined local configuration."""
+    try:
+        document = yaml.safe_load(custom_rules_config.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    rules = document.get("rules") if isinstance(document, dict) else None
+    if not isinstance(rules, list):
+        return None
+    return next(
+        (
+            rule for rule in rules
+            if isinstance(rule, dict) and rule.get("id") == rule_id
+        ),
+        None,
+    )
+
+
+def _semgrep_error_type(error: dict) -> str:
+    value = error.get("type")
+    if isinstance(value, list) and value:
+        value = value[0]
+    return str(value or "").casefold()
+
+
+def _semgrep_result_identity(item: dict, repo_path: Path) -> tuple | None:
+    """Return a stable identity for the same rule hit across parser retries."""
+    check_id = item.get("check_id")
+    raw_path = item.get("path")
+    start = item.get("start") or {}
+    end = item.get("end") or {}
+    if not isinstance(check_id, str) or not check_id or not isinstance(raw_path, str):
+        return None
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    start_line, start_col = start.get("line"), start.get("col")
+    end_line, end_col = end.get("line"), end.get("col")
+    if not all(type(value) is int and value >= 1 for value in (start_line, start_col, end_line, end_col)):
+        return None
+    start_offset, end_offset = start.get("offset"), end.get("offset")
+    if any(value is not None and type(value) is not int for value in (start_offset, end_offset)):
+        return None
+    extra = item.get("extra") or {}
+    if not isinstance(extra, dict):
+        extra = {}
+    return (
+        check_id,
+        _relative_path(raw_path, repo_path),
+        start_line,
+        start_col,
+        start_offset,
+        end_line,
+        end_col,
+        end_offset,
+        extra.get("message"),
+        json.dumps(extra.get("metavars"), sort_keys=True, ensure_ascii=False),
+    )
+
+
+def _semgrep_error_identity(error: dict, repo_path: Path) -> tuple | None:
+    """Identify one file-scoped parser/tool error across a normalized retry."""
+    error_type = _semgrep_error_type(error)
+    raw_path = error.get("path")
+    code = error.get("code")
+    if not error_type or not isinstance(raw_path, str) or not raw_path:
+        return None
+    if code is not None and type(code) not in (int, str):
+        return None
+    position = error.get("start") or error.get("location") or {}
+    if not isinstance(position, dict):
+        position = {}
+    line = position.get("line")
+    column = position.get("col", position.get("column"))
+    if type(line) is not int or line < 1:
+        line = None
+    if type(column) is not int or column < 1:
+        column = None
+    message = error.get("message")
+    if not isinstance(message, str):
+        message = None
+    return error_type, _relative_path(raw_path, repo_path), code, line, column, message
+
+
+def _retry_normalized_javascript_partials(
+    binary: str, configs: list[str], repo_path: Path, timeout: int | None, payload: dict,
+) -> tuple[dict, str | None]:
+    """Retry parser-skipped JavaScript/TypeScript after safe source normalization.
+
+    Semgrep's parser has rejected TypeScript's non-runtime ``export type *``
+    syntax in otherwise useful files, and can mistake the common HTML-comment
+    sanitizing regex literal for an HTML comment. Normalize only those known
+    equivalent forms. Stage normalized copies outside the repository, retain
+    their original relative paths for rule path filters, then map result paths
+    and offsets back to the untouched source.
+    """
+    errors = payload.get("errors") or []
+    partials: list[tuple[dict, str, Path, bytes, tuple[tuple[tuple[int, ...], int], ...], bytes]] = []
+    root = repo_path.resolve()
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        if _semgrep_error_type(error) != "partialparsing":
+            continue
+        raw_path = error.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            continue
+        relative = _relative_path(raw_path, repo_path)
+        relative_path = Path(relative)
+        suffix = relative_path.suffix.casefold()
+        if relative_path.is_absolute() or ".." in relative_path.parts or suffix not in {
+            ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+        }:
+            continue
+        source_path = root / relative_path
+        try:
+            if source_path.is_symlink() or not source_path.resolve().is_relative_to(root):
+                continue
+        except (OSError, RuntimeError):
+            continue
+        source = read_bytes_or_none(source_path)
+        if source is None:
+            continue
+        normalized = mask_typescript_variance_annotations(source) if suffix in {".ts", ".tsx", ".mts", ".cts"} else source
+        if suffix in {".ts", ".tsx", ".mts", ".cts"}:
+            normalized = mask_typescript_type_star_exports(normalized)
+        normalized, html_regex_insertions = normalize_javascript_html_comment_regexes(normalized)
+        normalized, jsx_ampersand_insertions = escape_jsx_url_attribute_ampersands(normalized)
+        position_transforms = tuple(
+            (positions, delta)
+            for positions, delta in ((html_regex_insertions, 3), (jsx_ampersand_insertions, 4))
+            if positions
+        )
+        if normalized != source:
+            partials.append((error, relative, relative_path, normalized, position_transforms, source))
+    if not partials:
+        return payload, None
+
+    result_payload = dict(payload)
+    try:
+        with tempfile.TemporaryDirectory(prefix="aletheore-semgrep-ts-normalized-") as temp_name:
+            project_root = Path(temp_name)
+            path_map: dict[str, str] = {}
+            targets: list[str] = []
+            for _error, relative, relative_path, normalized, _transforms, _original in partials:
+                staged = project_root / relative_path
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(normalized)
+                path_map[str(staged.resolve())] = relative
+                targets.append(str(staged))
+            retry, retry_error = _run_semgrep_payload(
+                binary, configs, targets, repo_path, timeout, project_root=project_root,
+            )
+            if retry is None or retry_error:
+                return result_payload, f"normalized TypeScript retry failed: {retry_error or 'no result payload'}"
+
+            retry_errors = retry.get("errors") or []
+            unresolved: set[str] = set()
+            for error in retry_errors:
+                if not isinstance(error, dict):
+                    unresolved.update(relative for _item, relative, _path, _source, _transforms, _original in partials)
+                    continue
+                raw_path = error.get("path")
+                if isinstance(raw_path, str):
+                    try:
+                        relative = path_map.get(str(Path(raw_path).resolve()))
+                    except (OSError, RuntimeError):
+                        relative = None
+                    if relative:
+                        unresolved.add(relative)
+                        error["path"] = str(root / relative)
+                else:
+                    unresolved.update(relative for _item, relative, _path, _source, _transforms, _original in partials)
+            scanned_paths = (retry.get("paths") or {}).get("scanned") or []
+            scanned = set()
+            for raw_path in scanned_paths:
+                if isinstance(raw_path, str):
+                    try:
+                        relative = path_map.get(str(Path(raw_path).resolve()))
+                    except (OSError, RuntimeError):
+                        relative = None
+                    if relative:
+                        scanned.add(relative)
+            candidates = {relative for _item, relative, _path, _source, _transforms, _original in partials}
+            recovered = candidates & scanned - unresolved
+            retained_errors = [
+                error for error in errors
+                if not (
+                    isinstance(error, dict)
+                    and _semgrep_error_type(error) == "partialparsing"
+                    and isinstance(error.get("path"), str)
+                    and _relative_path(error["path"], repo_path) in recovered
+                )
+            ]
+            merged_errors: list = []
+            error_positions: dict[tuple, int] = {}
+            for error in [*retained_errors, *retry_errors]:
+                if not isinstance(error, dict):
+                    merged_errors.append(error)
+                    continue
+                identity = _semgrep_error_identity(error, repo_path)
+                if identity is not None and identity in error_positions:
+                    # Keep the retry's mapped error, which describes the
+                    # source path and parser state after normalization.
+                    merged_errors[error_positions[identity]] = error
+                    continue
+                if identity is not None:
+                    error_positions[identity] = len(merged_errors)
+                merged_errors.append(error)
+            result_payload["errors"] = merged_errors
+            insertion_maps = {
+                relative: (transforms, original)
+                for _item, relative, _path, _normalized, transforms, original in partials
+            }
+            mapped_results = []
+            for item in retry.get("results") or []:
+                if not isinstance(item, dict):
+                    continue
+                normalized_item = dict(item)
+                raw_path = normalized_item.get("path")
+                if isinstance(raw_path, str):
+                    try:
+                        relative = path_map.get(str(Path(raw_path).resolve()))
+                    except (OSError, RuntimeError):
+                        relative = None
+                    if relative is not None:
+                        normalized_item["path"] = str(root / relative)
+                        transforms, original_source = insertion_maps.get(relative, ((), b""))
+                        if transforms:
+                            _restore_normalized_positions(normalized_item, original_source, transforms)
+                mapped_results.append(normalized_item)
+            merged_results = []
+            seen_results = set()
+            for item in [*(payload.get("results") or []), *mapped_results]:
+                if not isinstance(item, dict):
+                    continue
+                identity = _semgrep_result_identity(item, repo_path)
+                if identity is not None and identity in seen_results:
+                    continue
+                if identity is not None:
+                    seen_results.add(identity)
+                merged_results.append(item)
+            result_payload["results"] = merged_results
+            paths = dict(payload.get("paths") or {})
+            original_scanned = list(paths.get("scanned") or [])
+            original_scanned.extend(str(root / relative) for relative in sorted(recovered))
+            paths["scanned"] = list(dict.fromkeys(original_scanned))
+            result_payload["paths"] = paths
+    except OSError as exc:
+        return result_payload, f"normalized TypeScript retry could not stage files: {type(exc).__name__}"
+    return result_payload, None
+
+
+def _restore_normalized_positions(
+    item: dict,
+    original_source: bytes,
+    transforms: tuple[tuple[tuple[int, ...], int], ...],
+) -> None:
+    """Map Semgrep locations from escaped temporary regexes to original bytes."""
+    def map_offset(normalized_offset: int, stages: tuple[tuple[tuple[int, ...], int], ...]) -> int:
+        offset = normalized_offset
+        for positions, delta in reversed(stages):
+            shift = 0
+            for position in positions:
+                normalized_start = position + shift
+                if offset < normalized_start:
+                    break
+                if offset < normalized_start + 1 + delta:
+                    offset = position
+                    break
+                offset -= delta
+                shift += delta
+        return max(0, offset)
+
+    def original_offset(normalized_offset: int) -> int:
+        return map_offset(normalized_offset, transforms)
+
+    def line_column(offset: int) -> tuple[int, int]:
+        prefix = original_source[:max(0, min(offset, len(original_source)))]
+        line = prefix.count(b"\n") + 1
+        line_start = prefix.rfind(b"\n") + 1
+        column = len(prefix[line_start:].decode("utf-8", errors="replace")) + 1
+        return line, column
+
+    insertion_lines = []
+    for stage_index, (positions, delta) in enumerate(transforms):
+        previous_stages = transforms[:stage_index]
+        for position in positions:
+            original_position = map_offset(position, previous_stages)
+            insertion_lines.append((original_position, delta, *line_column(original_position)))
+    insertion_lines.sort(key=lambda item: (item[2], item[3]))
+
+    def visit(value):
+        if isinstance(value, dict):
+            if isinstance(value.get("line"), int) and ("offset" in value or "col" in value or "column" in value):
+                offset = value.get("offset")
+                if isinstance(offset, int):
+                    mapped = original_offset(offset)
+                    line, _original_column = line_column(mapped)
+                    value["offset"] = mapped
+                    value["line"] = line
+                    for column_key in ("col", "column"):
+                        column = value.get(column_key)
+                        if not isinstance(column, int):
+                            continue
+                        shift = 0
+                        for _position, delta, insertion_line, insertion_column in insertion_lines:
+                            if line != insertion_line:
+                                continue
+                            normalized_column = insertion_column + shift
+                            if column >= normalized_column + 1 + delta:
+                                column -= delta
+                                shift += delta
+                            elif column >= normalized_column:
+                                column = insertion_column
+                        value[column_key] = column
+                else:
+                    line = value["line"]
+                    column_key = "col" if "col" in value else "column"
+                    column = value.get(column_key)
+                    if isinstance(column, int):
+                        shift = 0
+                        for _position, delta, insertion_line, insertion_column in insertion_lines:
+                            if line == insertion_line and column >= insertion_column + 1 + delta + shift:
+                                column -= delta
+                                shift += delta
+                        value[column_key] = column
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(item)
+
+
+def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int | None, plan: dict) -> tuple[dict | None, str | None]:
     """Run registry rules repository-wide and local rules only on changed files."""
     from aletheore.file_cache import _hash_one
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout if timeout is not None else None
     registry_payload, error = _run_semgrep_payload(binary, ["auto"], [str(repo_path)], repo_path, timeout)
     if error:
         return None, error
@@ -713,7 +1357,7 @@ def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: d
     local_payload = {"results": [], "errors": [], "paths": {"scanned": []}}
     local_targets = plan["missing"] + changed_hits
     if local_targets:
-        remaining = max(1, int(deadline - time.monotonic()))
+        remaining = max(1, int(deadline - time.monotonic())) if deadline is not None else None
         targets = [str(path) for path, _relative in local_targets]
         local_payload, error = _run_semgrep_payload(
             binary,
@@ -753,9 +1397,6 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     # 2026-10-15).
     binary = os.path.abspath(binary)
 
-    if timeout is None:
-        timeout = _scaled_timeout(repo_path)
-
     has_custom_rules = any(_CUSTOM_RULES_DIR.glob("*.yaml"))
     if not has_custom_rules:
         logger.warning("semgrep custom rules not found at %s; running registry rules only", _CUSTOM_RULES_DIR)
@@ -777,12 +1418,32 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             }
     custom_rules_config = custom_rules_dir.with_suffix(".yaml") if has_custom_rules else None
     cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
+    registry_fallback_reason = None
     if cache_plan and cache_plan["incremental"]:
         cache_plan["custom_rules_config"] = custom_rules_config
+        active_configs = ["auto", str(custom_rules_config)]
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
     else:
         configs = ["auto", str(custom_rules_config)] if has_custom_rules else ["auto"]
+        active_configs = configs
         payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
+    if error and has_custom_rules:
+        # Registry rules require Semgrep's remote auto-config. In offline or
+        # restricted environments that can fail before the local catalog is
+        # scanned; keep Aletheore's deterministic rules available and report
+        # the lost registry coverage explicitly instead of dropping every
+        # Semgrep result.
+        registry_error = error
+        active_configs = [str(custom_rules_config)]
+        local_payload, local_error = _run_semgrep_payload(
+            binary, [str(custom_rules_config)], [str(repo_path)], repo_path, timeout
+        )
+        if local_payload is not None and not local_error:
+            payload = local_payload
+            error = None
+            registry_fallback_reason = (
+                f"registry rules unavailable; local catalog completed: {registry_error}"
+            )
     if error:
         return {
             "checked": False,
@@ -791,6 +1452,17 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         }
     if payload is None:
         return {"checked": False, "reason": "semgrep produced no result payload", "findings": []}
+
+    if has_custom_rules and custom_rules_config:
+        payload = _retry_local_fixpoint_timeout_files(
+            binary, custom_rules_config, repo_path, timeout, payload, custom_rule_ids,
+        )
+
+    normalized_retry_reason = None
+    if has_custom_rules and custom_rules_config:
+        payload, normalized_retry_reason = _retry_normalized_javascript_partials(
+            binary, active_configs, repo_path, timeout, payload,
+        )
 
     if cache_plan is not None and has_custom_rules:
         _cache_custom_results(repo_path, cache_plan, payload, custom_rule_ids)
@@ -802,16 +1474,89 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             payload["results"].extend(test_payload.get("results") or [])
             payload["errors"].extend(test_payload.get("errors") or [])
 
-    payload["results"] = _filter_proven_dead_java_sql_findings(payload.get("results") or [], repo_path)
+    payload["results"] = _filter_proven_dead_java_findings(payload.get("results") or [], repo_path)
     payload["results"] = _filter_proven_python_path_containment_findings(payload.get("results") or [], repo_path)
+    payload["results"] = _filter_proven_java_crypto_config_findings(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
 
+    payload["results"] = filter_proven_java_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.swift_recursion_filter import filter_proven_swift_overload_recursion
+
+    payload["results"] = filter_proven_swift_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.kotlin_recursion_filter import filter_proven_kotlin_overload_recursion
+
+    payload["results"] = filter_proven_kotlin_overload_recursion(payload.get("results") or [], repo_path)
+    from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
+
+    payload["results"] = filter_go_ssrf_non_http_get_findings(payload.get("results") or [], repo_path)
+
+    # Graph findings carry a cross-file source-to-sink proof. Apply local
+    # dead-input filtering to Semgrep's candidates first, then add graph hits
+    # so the weaker single-file proof cannot discard the stronger graph result.
+    if "java-xss-taint" in custom_rule_ids and _repo_has_java_files(repo_path):
+        try:
+            from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings
+
+            existing_java_xss = {
+                (
+                    _relative_path(str(item.get("path") or ""), repo_path),
+                    (item.get("start") or {}).get("line"),
+                )
+                for item in payload.get("results") or []
+                if isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-xss-taint"
+            }
+            payload.setdefault("results", []).extend(
+                item for item in java_graph_xss_findings(repo_path)
+                if (_relative_path(item["path"], repo_path), item["start"]["line"]) not in existing_java_xss
+            )
+        except Exception:  # noqa: BLE001 - graph enrichment cannot fail the Semgrep scan
+            logger.debug("Java call-graph XSS enrichment skipped", exc_info=True)
+
+    if _repo_has_java_files(repo_path):
+        try:
+            from aletheore.static_analysis.java_graph_taint import java_raw_html_printer_findings
+
+            existing_raw_printer = {
+                (
+                    _relative_path(str(item.get("path") or ""), repo_path),
+                    (item.get("start") or {}).get("line"),
+                )
+                for item in payload.get("results") or []
+                if isinstance(item, dict)
+                and str(item.get("check_id") or "").rsplit(".", 1)[-1] == "java-raw-html-printer-parameter"
+            }
+            payload.setdefault("results", []).extend(
+                item for item in java_raw_html_printer_findings(repo_path)
+                if (_relative_path(item["path"], repo_path), item["start"]["line"]) not in existing_raw_printer
+            )
+        except Exception:  # noqa: BLE001 - a native Java AST candidate cannot fail the Semgrep scan
+            logger.debug("Java raw HTML printer scan skipped", exc_info=True)
+
+    if not isinstance(payload, dict):
+        return {
+            "checked": False,
+            "reason": f"semgrep produced a non-object report: {type(payload).__name__}",
+            "findings": [],
+        }
+
+    raw_results = payload.get("results")
+    if raw_results is None:
+        raw_results = []
+    if not isinstance(raw_results, list):
+        return {"checked": False, "reason": "semgrep produced a report whose result list is not a list", "findings": []}
+
+    custom_rule_ids = _custom_rule_ids()
     findings = []
+    inline_test_spans_by_path: dict[str, list[tuple[int, int]]] = {}
     # Semgrep can report one sink from both the registry and a local rule.
     # Collapse only findings with the same path, line, CWE/category and
     # overlapping source spans; line-only merging would hide distinct sinks
     # written on the same line.
     finding_spans: dict[tuple[str, tuple[str, ...], str, int], list[tuple[int, int, int]]] = {}
-    for item in payload.get("results", []):
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
         # `or {}`, not a bare .get(key, {}) default: semgrep can emit an
         # explicit `null` for a present key (not just omit it), and dict.get's
         # default only ever applies when the key is absent - a real bug found
@@ -827,16 +1572,22 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         category = metadata.get("category", "")
         normalized_rule_id = _clean_rule_id(item.get("check_id", ""), custom_rule_ids)
         relative_path = _relative_path(item.get("path", ""), repo_path)
+        line = (item.get("start") or {}).get("line", 0)
         finding = {
-            "tool": "semgrep",
+            "tool": "aletheore_graph" if normalized_rule_id in _NATIVE_GRAPH_RULE_IDS else "semgrep",
             "rule_id": normalized_rule_id,
             "severity": _SEVERITY_MAP.get(severity, "minor"),
             "type": _CATEGORY_TYPE_MAP.get(category, "bug"),
             "path": relative_path,
-            "line": (item.get("start") or {}).get("line", 0),
+            "line": line,
             "message": (extra.get("message") or "").strip(),
         }
+        start_column = (item.get("start") or {}).get("col")
+        if type(start_column) is int and start_column > 0:
+            finding["column"] = start_column
         rule_evidence = custom_rule_metadata.get(normalized_rule_id, {}).get("evidence_type")
+        if not rule_evidence and normalized_rule_id in _NATIVE_GRAPH_RULE_IDS:
+            rule_evidence = metadata.get("evidence_type")
         if rule_evidence:
             finding["evidence_type"] = rule_evidence
         if custom_rule_metadata.get(normalized_rule_id, {}).get("request_input_flow"):
@@ -886,6 +1637,15 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
                 or finding.get("confidence") == "LOW"):
             finding["hint"] = True
         if _is_test_source(relative_path):
+            is_test_code = True
+        else:
+            if relative_path not in inline_test_spans_by_path:
+                inline_test_spans_by_path[relative_path] = _inline_test_spans(repo_path, relative_path)
+            is_test_code = any(
+                start_line <= line <= end_line
+                for start_line, end_line in inline_test_spans_by_path[relative_path]
+            )
+        if is_test_code:
             # Test code is useful context, but a hit there does not establish
             # that production callers can reach the same operation. Keep the
             # evidence visible while collapsing it with other review hints.
@@ -929,12 +1689,50 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         primary["also_matched_by"] = sorted(rule_ids - {primary["rule_id"]})
         findings[duplicate_index] = primary
 
+    jwt_comment_scan = None
+    if "jwt-inline-claims-missing-expiry-hint" in custom_rule_ids:
+        try:
+            from aletheore.static_analysis.jwt_expiry_scanner import check_jwt_expiry_comments
+
+            jwt_scanned_paths = (payload.get("paths") or {}).get("scanned")
+            if cache_plan and isinstance(cache_plan.get("jobs"), list):
+                # Incremental Semgrep scans only changed custom-rule targets.
+                # The native supplement must still consult every current source
+                # file so cached comment-hidden findings remain visible.
+                jwt_scanned_paths = [str(path) for path, _relative in cache_plan["jobs"]]
+            jwt_comment_scan = check_jwt_expiry_comments(
+                repo_path,
+                jwt_scanned_paths,
+            )
+            existing_jwt = {
+                (item.get("path"), item.get("line"))
+                for item in findings
+                if item.get("rule_id") == "jwt-inline-claims-missing-expiry-hint"
+            }
+            for item in jwt_comment_scan.get("findings", []):
+                identity = (item.get("path"), item.get("line"))
+                if identity in existing_jwt:
+                    continue
+                existing_jwt.add(identity)
+                findings.append(item)
+        except Exception:  # noqa: BLE001 - optional AST enrichment must not fail Semgrep
+            logger.debug("JWT expiry comment enrichment skipped", exc_info=True)
+
     # Semgrep emits partial parse and per-rule timeout details in JSON while
     # still returning a successful scan status. Preserve those omissions in
     # the scanner summary so downstream coverage checks never call a partial
     # run clean. Include rule and file for timeouts; cap display volume while
     # retaining an overflow count for very large repositories.
     skipped: list[str] = []
+    if isinstance(jwt_comment_scan, dict):
+        skipped.extend(
+            reason for reason in jwt_comment_scan.get("tools_skipped", [])
+            if isinstance(reason, str) and reason
+        )
+    if registry_fallback_reason:
+        skipped.append(registry_fallback_reason)
+    if normalized_retry_reason:
+        skipped.append(normalized_retry_reason)
     if test_directory_error:
         skipped.append(f"test-directory hint scan skipped: {test_directory_error}")
     errors = payload.get("errors") or []

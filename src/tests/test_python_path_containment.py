@@ -1,4 +1,7 @@
-from aletheore.static_analysis.python_path_containment import finding_uses_proven_python_path_containment
+from aletheore.static_analysis.python_path_containment import (
+    finding_uses_proven_python_path_containment,
+    source_path_containment_check,
+)
 
 
 def _check(tmp_path, body: str, sink_line: int) -> bool:
@@ -30,6 +33,60 @@ def test_is_relative_to_positive_guard_proves_containment(tmp_path):
         "    root = Path('/srv/data')\n"
         "    candidate = (root / request.args['file']).resolve()\n"
         "    if candidate.is_relative_to(root.resolve()):\n"
+        "        return open(candidate)\n",
+        6,
+    )
+
+
+def test_relative_to_or_bypass_does_not_prove_containment(tmp_path):
+    assert not _check(
+        tmp_path,
+        "from pathlib import Path\n"
+        "def download(name, allow):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if candidate.is_relative_to(root) or allow:\n"
+        "        return open(candidate)\n",
+        6,
+    )
+
+
+def test_commonpath_or_bypass_does_not_prove_containment(tmp_path):
+    assert not _check(
+        tmp_path,
+        "import os\n"
+        "from pathlib import Path\n"
+        "def download(name, allow):\n"
+        "    root = Path('/srv/data')\n"
+        "    candidate = (root / name).resolve()\n"
+        "    resolved_root = root.resolve()\n"
+        "    if os.path.commonpath([str(resolved_root), str(candidate)]) == str(resolved_root) or allow:\n"
+        "        return open(candidate)\n",
+        8,
+    )
+
+
+def test_and_guard_with_containment_proves_containment(tmp_path):
+    assert _check(
+        tmp_path,
+        "from pathlib import Path\n"
+        "def download(name, enabled):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if candidate.is_relative_to(root) and enabled:\n"
+        "        return open(candidate)\n",
+        6,
+    )
+
+
+def test_or_guard_requires_every_arm_to_prove_containment(tmp_path):
+    assert _check(
+        tmp_path,
+        "from pathlib import Path\n"
+        "def download(name):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if candidate.is_relative_to(root) or candidate.is_relative_to(root):\n"
         "        return open(candidate)\n",
         6,
     )
@@ -188,3 +245,49 @@ def test_unrelated_realpath_guard_does_not_prove_candidate_containment(tmp_path)
         "        return open(candidate)\n",
         7,
     )
+
+
+def test_nested_early_exit_does_not_dominate_sink(tmp_path):
+    source = (
+        "from pathlib import Path\n"
+        "def download(name, condition):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if condition:\n"
+        "        if not candidate.is_relative_to(root):\n"
+        "            raise PermissionError()\n"
+        "    return open(candidate)\n"
+    )
+    assert not _check(tmp_path, source, 7)
+    assert source_path_containment_check(source, 7, "candidate") is None
+
+
+def test_early_exit_in_nested_function_does_not_guard_outer_sink(tmp_path):
+    source = (
+        "from pathlib import Path\n"
+        "def download(name):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    def validate():\n"
+        "        if not candidate.is_relative_to(root):\n"
+        "            raise PermissionError()\n"
+        "    return open(candidate)\n"
+    )
+    assert not _check(tmp_path, source, 7)
+    assert source_path_containment_check(source, 7, "candidate") is None
+
+
+def test_evidence_is_from_the_guard_that_survives_reassignment(tmp_path):
+    source = (
+        "from pathlib import Path\n"
+        "def download(name, other):\n"
+        "    root = Path('/srv/data').resolve()\n"
+        "    candidate = (root / name).resolve()\n"
+        "    if not candidate.is_relative_to(root):\n"
+        "        raise PermissionError()\n"
+        "    candidate = (root / other).resolve()\n"
+        "    if candidate.is_relative_to(root):\n"
+        "        return open(candidate)\n"
+    )
+    evidence = source_path_containment_check(source, 9, "candidate")
+    assert evidence == (8, "candidate.is_relative_to(root)")

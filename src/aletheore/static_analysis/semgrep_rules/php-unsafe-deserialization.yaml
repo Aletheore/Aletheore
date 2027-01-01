@@ -1,15 +1,17 @@
 rules:
   - id: php-unsafe-deserialization
     languages: [php]
-    severity: WARNING
+    severity: INFO
     metadata:
       cwe: "CWE-502"
       category: security
-      confidence: HIGH
+      confidence: LOW
+      hint: true
       references:
         - https://cwe.mitre.org/data/definitions/502.html
-      fix: "unserialize can construct attacker-controlled PHP objects. Do not use it on untrusted data; prefer JSON or restrict allowed_classes."
+      fix: "Verify the data source before unserialize; use JSON or restrict allowed_classes for untrusted input."
     message: >
-      unserialize can construct attacker-controlled PHP objects. Do not use
-      it on untrusted data; prefer JSON or restrict allowed_classes.
+      Review whether unserialize receives untrusted data. This syntax match
+      does not establish attacker control; request-to-sink flow is reported by
+      php-unserialize-user-input.
     pattern: unserialize(...)

@@ -17,3 +17,23 @@ rules:
       - pattern: httpx.$CLIENT(..., verify=False, ...)
       - pattern: aiohttp.TCPConnector(..., ssl=False, ...)
       - pattern: $SESSION.verify = False
+      - pattern: ssl._create_unverified_context(...)
+      - patterns:
+          - pattern: urllib3.$POOL(..., cert_reqs=$REQS, ...)
+          - metavariable-regex:
+              metavariable: $POOL
+              regex: "^(?:PoolManager|HTTPSConnectionPool)$"
+          - metavariable-regex:
+              metavariable: $REQS
+              regex: "^(?:ssl\\.CERT_NONE|CERT_NONE|\"CERT_NONE\"|'CERT_NONE'|0)$"
+
+      - patterns:
+          - pattern: $POOL(..., cert_reqs=$REQS, ...)
+          - pattern-inside: from urllib3 import $POOL, ...
+          - metavariable-regex:
+              metavariable: $POOL
+              regex: "^(?:PoolManager|HTTPSConnectionPool)$"
+          - metavariable-regex:
+              metavariable: $REQS
+              regex: "^(?:ssl\\.CERT_NONE|CERT_NONE|\"CERT_NONE\"|'CERT_NONE'|0)$"
+

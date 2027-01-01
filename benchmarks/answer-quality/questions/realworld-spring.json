@@ -1,0 +1,762 @@
+[
+ {
+  "id": "spring-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which method handles `POST /users/login`, what does it return on success, and what is thrown (with what message) on bad credentials?",
+  "gold_facts": [
+   {
+    "fact": "UsersApi.userLogin handles POST /users/login (method-level @RequestMapping path=\"/users/login\", method=POST; class has no prefix)",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:47"
+   },
+   {
+    "fact": "It looks up the user by email via userRepository.findByEmail and checks passwordEncoder.matches against the stored password",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:49-51"
+   },
+   {
+    "fact": "On success returns 200 OK with a map {\"user\": UserWithToken} containing a JWT from jwtService.toToken",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:52-54"
+   },
+   {
+    "fact": "Otherwise throws InvalidAuthenticationException",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:56"
+   },
+   {
+    "fact": "InvalidAuthenticationException message is \"invalid email or password\"",
+    "evidence": "src/main/java/io/spring/api/exception/InvalidAuthenticationException.java:6"
+   }
+  ],
+  "answer_summary": "UsersApi.userLogin serves POST /users/login. It finds the user by email and checks the password with the PasswordEncoder, returning 200 with {user: UserWithToken}. Bad credentials throw InvalidAuthenticationException (\"invalid email or password\").",
+  "files_needed": [
+   "src/main/java/io/spring/api/UsersApi.java",
+   "src/main/java/io/spring/api/exception/InvalidAuthenticationException.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-02",
+  "kind": "route",
+  "difficulty": "hard",
+  "question": "Which HTTP routes can be called without authentication and which require it, and where/how is this enforced (including how the user identity is established from the request)?",
+  "gold_facts": [
+   {
+    "fact": "WebSecurityConfig.configure permits OPTIONS, /graphiql and /graphql",
+    "evidence": "src/main/java/io/spring/api/security/WebSecurityConfig.java:49-54"
+   },
+   {
+    "fact": "GET /articles/feed requires authentication (declared before the GET /articles/** permitAll rule)",
+    "evidence": "src/main/java/io/spring/api/security/WebSecurityConfig.java:55-56"
+   },
+   {
+    "fact": "POST /users and POST /users/login are permitAll",
+    "evidence": "src/main/java/io/spring/api/security/WebSecurityConfig.java:57-58"
+   },
+   {
+    "fact": "GET /articles/**, GET /profiles/**, GET /tags are permitAll",
+    "evidence": "src/main/java/io/spring/api/security/WebSecurityConfig.java:59-60"
+   },
+   {
+    "fact": "anyRequest().authenticated() for everything else; unauthenticated entry point returns 401",
+    "evidence": "src/main/java/io/spring/api/security/WebSecurityConfig.java:43,61-62"
+   },
+   {
+    "fact": "JwtTokenFilter is added before UsernamePasswordAuthenticationFilter and reads the Authorization header, splitting on space and taking the second part as the token",
+    "evidence": "src/main/java/io/spring/api/security/WebSecurityConfig.java:64; src/main/java/io/spring/api/security/JwtTokenFilter.java:28,54-58"
+   },
+   {
+    "fact": "Filter resolves the token's subject via jwtService.getSubFromToken, loads the user with userRepository.findById, and sets a UsernamePasswordAuthenticationToken in SecurityContextHolder",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:29-42"
+   }
+  ],
+  "answer_summary": "WebSecurityConfig permits OPTIONS, graphiql, graphql, POST /users, POST /users/login and GET on /articles/**, /profiles/**, /tags, but GET /articles/feed and any other request need authentication (401 otherwise). JwtTokenFilter parses the Authorization header, resolves the user id from the JWT and sets the authentication.",
+  "files_needed": [
+   "src/main/java/io/spring/api/security/WebSecurityConfig.java",
+   "src/main/java/io/spring/api/security/JwtTokenFilter.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-03",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What is the full path and HTTP method of the route that deletes a comment, which method handles it, who is allowed to delete, and what is returned or thrown in the success, forbidden and not-found cases?",
+  "gold_facts": [
+   {
+    "fact": "CommentsApi has class-level @RequestMapping path=\"/articles/{slug}/comments\"",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:33"
+   },
+   {
+    "fact": "deleteComment is mapped with path \"{id}\" and RequestMethod.DELETE, so DELETE /articles/{slug}/comments/{id}",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:67-68"
+   },
+   {
+    "fact": "Article not found by slug throws ResourceNotFoundException",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:72-73"
+   },
+   {
+    "fact": "Permission check AuthorizationService.canWriteComment(user, article, comment): true if user is the article author or the comment author",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:78; src/main/java/io/spring/core/service/AuthorizationService.java:12-13"
+   },
+   {
+    "fact": "If not permitted throws NoAuthorizationException (annotated @ResponseStatus FORBIDDEN, i.e. 403)",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:79; src/main/java/io/spring/api/exception/NoAuthorizationException.java:6"
+   },
+   {
+    "fact": "On success removes the comment and returns 204 No Content; if the comment isn't found throws ResourceNotFoundException (404)",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:74-84; src/main/java/io/spring/api/exception/ResourceNotFoundException.java:6"
+   }
+  ],
+  "answer_summary": "DELETE /articles/{slug}/comments/{id} is CommentsApi.deleteComment. The article author or the comment author may delete; others get 403 (NoAuthorizationException). Success returns 204; unknown article/comment gives 404.",
+  "files_needed": [
+   "src/main/java/io/spring/api/CommentsApi.java",
+   "src/main/java/io/spring/core/service/AuthorizationService.java",
+   "src/main/java/io/spring/api/exception/NoAuthorizationException.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-04",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Which method handles `GET /articles/feed`, what query parameters does it take with what defaults, and what does it call to build the response?",
+  "gold_facts": [
+   {
+    "fact": "ArticlesApi has class-level @RequestMapping path=\"/articles\"",
+    "evidence": "src/main/java/io/spring/api/ArticlesApi.java:22"
+   },
+   {
+    "fact": "ArticlesApi.getFeed is @GetMapping(path=\"feed\")",
+    "evidence": "src/main/java/io/spring/api/ArticlesApi.java:40-41"
+   },
+   {
+    "fact": "Query params offset (default 0) and limit (default 20)",
+    "evidence": "src/main/java/io/spring/api/ArticlesApi.java:42-43"
+   },
+   {
+    "fact": "Takes the @AuthenticationPrincipal User and returns ResponseEntity.ok(articleQueryService.findUserFeed(user, new Page(offset, limit)))",
+    "evidence": "src/main/java/io/spring/api/ArticlesApi.java:44-45"
+   },
+   {
+    "fact": "findUserFeed returns an empty ArticleDataList with count 0 when the user follows nobody",
+    "evidence": "src/main/java/io/spring/application/ArticleQueryService.java:113-116"
+   }
+  ],
+  "answer_summary": "ArticlesApi.getFeed serves GET /articles/feed with offset=0 and limit=20 defaults and delegates to ArticleQueryService.findUserFeed(user, Page), which returns an empty list when the user follows no one.",
+  "files_needed": [
+   "src/main/java/io/spring/api/ArticlesApi.java",
+   "src/main/java/io/spring/application/ArticleQueryService.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-05",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Which methods handle updating the current user (`PUT /user`) and fetching the current user (`GET /user`)? What do they return, and what is passed to the user-update logic?",
+  "gold_facts": [
+   {
+    "fact": "CurrentUserApi class-level @RequestMapping path=\"/user\"",
+    "evidence": "src/main/java/io/spring/api/CurrentUserApi.java:24"
+   },
+   {
+    "fact": "GET /user is currentUser: finds UserData by currentUser id and returns it as UserWithToken with the token taken from the Authorization header (split(\" \")[1])",
+    "evidence": "src/main/java/io/spring/api/CurrentUserApi.java:31-37"
+   },
+   {
+    "fact": "PUT /user is updateProfile with @Valid @RequestBody UpdateUserParam",
+    "evidence": "src/main/java/io/spring/api/CurrentUserApi.java:40-44"
+   },
+   {
+    "fact": "updateProfile calls userService.updateUser(new UpdateUserCommand(currentUser, updateUserParam))",
+    "evidence": "src/main/java/io/spring/api/CurrentUserApi.java:46"
+   },
+   {
+    "fact": "Response is the refreshed UserData wrapped in UserWithToken reusing the same token from the Authorization header",
+    "evidence": "src/main/java/io/spring/api/CurrentUserApi.java:47-48"
+   }
+  ],
+  "answer_summary": "CurrentUserApi (/user): currentUser handles GET, updateProfile handles PUT. Update wraps the principal and UpdateUserParam in an UpdateUserCommand passed to UserService.updateUser, then returns the user data with the original token reused from the header.",
+  "files_needed": [
+   "src/main/java/io/spring/api/CurrentUserApi.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-06",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where is the JWT service interface defined, which class implements it, and which main-source classes have it injected as a field?",
+  "gold_facts": [
+   {
+    "fact": "Interface JwtService (toToken, getSubFromToken) is in core/service",
+    "evidence": "src/main/java/io/spring/core/service/JwtService.java:8-12"
+   },
+   {
+    "fact": "Implemented by DefaultJwtService in infrastructure/service",
+    "evidence": "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java:18"
+   },
+   {
+    "fact": "Injected in UsersApi",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:36"
+   },
+   {
+    "fact": "Injected in JwtTokenFilter",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:21"
+   },
+   {
+    "fact": "Injected in graphql MeDatafetcher",
+    "evidence": "src/main/java/io/spring/graphql/MeDatafetcher.java:25"
+   }
+  ],
+  "answer_summary": "JwtService is an interface in core/service implemented by DefaultJwtService; main-source users are UsersApi, JwtTokenFilter and MeDatafetcher.",
+  "files_needed": [
+   "src/main/java/io/spring/core/service/JwtService.java",
+   "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java",
+   "src/main/java/io/spring/api/UsersApi.java",
+   "src/main/java/io/spring/api/security/JwtTokenFilter.java",
+   "src/main/java/io/spring/graphql/MeDatafetcher.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-07",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where is the `isEmpty` string helper defined, and which classes/methods call it?",
+  "gold_facts": [
+   {
+    "fact": "Util.isEmpty(String) defined in io.spring.Util; returns value == null || value.isEmpty()",
+    "evidence": "src/main/java/io/spring/Util.java:4-5"
+   },
+   {
+    "fact": "Called by User.update for email, username, password, bio, image",
+    "evidence": "src/main/java/io/spring/core/user/User.java:30-46"
+   },
+   {
+    "fact": "Called by Article.update for title, description, body",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:52-61"
+   },
+   {
+    "fact": "No other main or test caller (only User and Article)",
+    "evidence": "src/main/java/io/spring/Util.java:4"
+   }
+  ],
+  "answer_summary": "Util.isEmpty in io.spring.Util is only used by User.update and Article.update to ignore null/empty fields.",
+  "files_needed": [
+   "src/main/java/io/spring/Util.java",
+   "src/main/java/io/spring/core/user/User.java",
+   "src/main/java/io/spring/core/article/Article.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-08",
+  "kind": "navigation",
+  "difficulty": "hard",
+  "question": "Where is the SQL that looks up a tag by name defined, which Java mapper method declares it, and which repository method calls it (and why)?",
+  "gold_facts": [
+   {
+    "fact": "SQL select id=\"findTag\": select id, name from tags where name = #{tagName}",
+    "evidence": "src/main/resources/mapper/ArticleMapper.xml:57-59"
+   },
+   {
+    "fact": "Declared as Tag findTag(@Param(\"tagName\") String tagName) in ArticleMapper interface",
+    "evidence": "src/main/java/io/spring/infrastructure/mybatis/mapper/ArticleMapper.java:14"
+   },
+   {
+    "fact": "Called from MyBatisArticleRepository.createNew for each article tag to reuse an existing tag, inserting via insertTag only if absent",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java:30-37"
+   },
+   {
+    "fact": "Only other caller is a test: ArticleRepositoryTransactionTest",
+    "evidence": "src/test/java/io/spring/infrastructure/article/ArticleRepositoryTransactionTest.java:38"
+   }
+  ],
+  "answer_summary": "findTag SQL is in resources/mapper/ArticleMapper.xml, declared in ArticleMapper.java, and used by MyBatisArticleRepository.createNew to avoid duplicate tags (inserting a new tag only when missing).",
+  "files_needed": [
+   "src/main/resources/mapper/ArticleMapper.xml",
+   "src/main/java/io/spring/infrastructure/mybatis/mapper/ArticleMapper.java",
+   "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-09",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where is the ArticleFavoriteRepository interface defined, what class implements it, and which main-source classes inject it?",
+  "gold_facts": [
+   {
+    "fact": "Interface in core/favorite/ArticleFavoriteRepository.java",
+    "evidence": "src/main/java/io/spring/core/favorite/ArticleFavoriteRepository.java:5"
+   },
+   {
+    "fact": "Implemented by MyBatisArticleFavoriteRepository",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisArticleFavoriteRepository.java:11"
+   },
+   {
+    "fact": "Injected in ArticleFavoriteApi (REST)",
+    "evidence": "src/main/java/io/spring/api/ArticleFavoriteApi.java:25"
+   },
+   {
+    "fact": "Injected in graphql ArticleMutation",
+    "evidence": "src/main/java/io/spring/graphql/ArticleMutation.java:32"
+   }
+  ],
+  "answer_summary": "Interface in core/favorite, MyBatis implementation in infrastructure/repository; used by REST ArticleFavoriteApi and GraphQL ArticleMutation.",
+  "files_needed": [
+   "src/main/java/io/spring/core/favorite/ArticleFavoriteRepository.java",
+   "src/main/java/io/spring/infrastructure/repository/MyBatisArticleFavoriteRepository.java",
+   "src/main/java/io/spring/api/ArticleFavoriteApi.java",
+   "src/main/java/io/spring/graphql/ArticleMutation.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-10",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "Explain step by step what JwtTokenFilter.doFilterInternal does with an incoming request, including what happens when the header is missing, malformed or the token invalid.",
+  "gold_facts": [
+   {
+    "fact": "Reads the Authorization header and extracts the token via getTokenString",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:28"
+   },
+   {
+    "fact": "getTokenString returns empty if header null, or if split on space has fewer than 2 parts; else the second part",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:50-60"
+   },
+   {
+    "fact": "Token passed to jwtService.getSubFromToken; invalid tokens give Optional.empty (DefaultJwtService catches exceptions)",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:29; src/main/java/io/spring/infrastructure/service/DefaultJwtService.java:46-47"
+   },
+   {
+    "fact": "Only if SecurityContext authentication is null does it look up userRepository.findById(id) and set a UsernamePasswordAuthenticationToken(user, null, emptyList) with web auth details",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:32-42"
+   },
+   {
+    "fact": "Always continues the chain with filterChain.doFilter (never rejects itself)",
+    "evidence": "src/main/java/io/spring/api/security/JwtTokenFilter.java:47"
+   }
+  ],
+  "answer_summary": "The filter pulls the token from the Authorization header, validates it through JwtService, loads the user and populates the SecurityContext if empty. Missing/invalid input just skips authentication; the filter always continues the chain.",
+  "files_needed": [
+   "src/main/java/io/spring/api/security/JwtTokenFilter.java",
+   "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-11",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What exactly does Article.update(title, description, body) do, in particular regarding the slug and updatedAt timestamp, and how does the constructor derive the slug?",
+  "gold_facts": [
+   {
+    "fact": "Each of title, description, body is applied only if !Util.isEmpty(value)",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:52,57,61"
+   },
+   {
+    "fact": "Updating title also regenerates slug via toSlug(title)",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:53-54"
+   },
+   {
+    "fact": "Each applied field sets updatedAt = new DateTime()",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:55,59,63"
+   },
+   {
+    "fact": "Constructor sets slug = toSlug(title), assigns UUID id, dedupes tags via HashSet, updatedAt = createdAt",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:40-48"
+   },
+   {
+    "fact": "toSlug lowercases the title and replaces runs of certain punctuation/whitespace/CJK-range characters with '-'",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:67-68"
+   }
+  ],
+  "answer_summary": "Update only changes non-empty fields; changing title also rebuilds the slug, and any change bumps updatedAt. The slug is toSlug(title): lowercase with special/whitespace sequences replaced by '-'.",
+  "files_needed": [
+   "src/main/java/io/spring/core/article/Article.java",
+   "src/main/java/io/spring/Util.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-12",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Describe how a `PUT /user` request is validated for uniqueness and then applied: which classes participate, what are the error messages, and how are empty fields treated?",
+  "gold_facts": [
+   {
+    "fact": "UserService.updateUser takes @Valid UpdateUserCommand (class is @Validated)",
+    "evidence": "src/main/java/io/spring/application/user/UserService.java:18,46"
+   },
+   {
+    "fact": "UpdateUserCommand is annotated @UpdateUserConstraint and holds targetUser and param",
+    "evidence": "src/main/java/io/spring/application/user/UpdateUserCommand.java:9-12"
+   },
+   {
+    "fact": "UpdateUserValidator checks userRepository.findByEmail/findByUsername; valid if no user found or the found user equals the target user",
+    "evidence": "src/main/java/io/spring/application/user/UserService.java:76-86"
+   },
+   {
+    "fact": "Violations added on property nodes 'email' with message \"email already exist\" and 'username' with \"username already exist\"",
+    "evidence": "src/main/java/io/spring/application/user/UserService.java:91-102"
+   },
+   {
+    "fact": "If valid, user.update(email, username, password, bio, image) is called then userRepository.save(user)",
+    "evidence": "src/main/java/io/spring/application/user/UserService.java:49-55"
+   },
+   {
+    "fact": "User.update skips null/empty values",
+    "evidence": "src/main/java/io/spring/core/user/User.java:30-48"
+   }
+  ],
+  "answer_summary": "UpdateUserCommand is validated by UpdateUserValidator (email/username must be unused by another user, errors 'email already exist'/'username already exist'); then User.update applies only non-empty fields and the user is saved.",
+  "files_needed": [
+   "src/main/java/io/spring/application/user/UserService.java",
+   "src/main/java/io/spring/application/user/UpdateUserCommand.java",
+   "src/main/java/io/spring/core/user/User.java",
+   "src/main/java/io/spring/api/CurrentUserApi.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-13",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What does MyBatisArticleRepository.save do for a new article versus an existing one, including how tags are handled and whether it is transactional?",
+  "gold_facts": [
+   {
+    "fact": "save is annotated @Transactional",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java:20"
+   },
+   {
+    "fact": "Chooses createNew if articleMapper.findById returns null, else articleMapper.update(article)",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java:22-26"
+   },
+   {
+    "fact": "createNew loops over tags: findTag by name, insertTag if absent, then insertArticleTagRelation(article id, tag id)",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java:30-38"
+   },
+   {
+    "fact": "Finally inserts the article row via articleMapper.insert",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java:40"
+   },
+   {
+    "fact": "Tags are not touched on update path; XML update only sets title/slug/description/body",
+    "evidence": "src/main/resources/mapper/ArticleMapper.xml:22-31"
+   }
+  ],
+  "answer_summary": "Within a transaction, save inserts a new article (reusing/inserting tags and linking via article_tags before inserting the article) or updates the existing article's title/slug/description/body without changing tags.",
+  "files_needed": [
+   "src/main/java/io/spring/infrastructure/repository/MyBatisArticleRepository.java",
+   "src/main/resources/mapper/ArticleMapper.xml"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-14",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If the signature of `JwtService.toToken(User)` changes, which main classes call it, and which test files call or stub it?",
+  "gold_facts": [
+   {
+    "fact": "Declared in JwtService interface and implemented in DefaultJwtService",
+    "evidence": "src/main/java/io/spring/core/service/JwtService.java:9; src/main/java/io/spring/infrastructure/service/DefaultJwtService.java:32"
+   },
+   {
+    "fact": "Main caller: UsersApi.createUser",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:44"
+   },
+   {
+    "fact": "Main caller: UsersApi.userLogin",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:54"
+   },
+   {
+    "fact": "Main caller: MeDatafetcher.getUserPayloadUser",
+    "evidence": "src/main/java/io/spring/graphql/MeDatafetcher.java:57"
+   },
+   {
+    "fact": "Test: UsersApiTest stubs toToken",
+    "evidence": "src/test/java/io/spring/api/UsersApiTest.java:66,204"
+   },
+   {
+    "fact": "Test: CommentsApiTest calls toToken",
+    "evidence": "src/test/java/io/spring/api/CommentsApiTest.java:156"
+   },
+   {
+    "fact": "Test: DefaultJwtServiceTest calls toToken",
+    "evidence": "src/test/java/io/spring/infrastructure/service/DefaultJwtServiceTest.java:22"
+   }
+  ],
+  "answer_summary": "Affected: implementation DefaultJwtService; callers UsersApi (createUser, userLogin), MeDatafetcher; tests UsersApiTest, CommentsApiTest, DefaultJwtServiceTest.",
+  "files_needed": [
+   "src/main/java/io/spring/core/service/JwtService.java",
+   "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java",
+   "src/main/java/io/spring/api/UsersApi.java",
+   "src/main/java/io/spring/graphql/MeDatafetcher.java",
+   "src/test/java/io/spring/api/UsersApiTest.java",
+   "src/test/java/io/spring/api/CommentsApiTest.java",
+   "src/test/java/io/spring/infrastructure/service/DefaultJwtServiceTest.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-15",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If `AuthorizationService.canWriteArticle` or `canWriteComment` changes its signature, which classes and methods call them? Are there direct tests?",
+  "gold_facts": [
+   {
+    "fact": "canWriteArticle in ArticleApi.updateArticle",
+    "evidence": "src/main/java/io/spring/api/ArticleApi.java:53"
+   },
+   {
+    "fact": "canWriteArticle in ArticleApi.deleteArticle",
+    "evidence": "src/main/java/io/spring/api/ArticleApi.java:72"
+   },
+   {
+    "fact": "canWriteArticle in graphql ArticleMutation.updateArticle",
+    "evidence": "src/main/java/io/spring/graphql/ArticleMutation.java:59"
+   },
+   {
+    "fact": "canWriteArticle in graphql ArticleMutation.deleteArticle",
+    "evidence": "src/main/java/io/spring/graphql/ArticleMutation.java:108"
+   },
+   {
+    "fact": "canWriteComment in CommentsApi.deleteComment",
+    "evidence": "src/main/java/io/spring/api/CommentsApi.java:78"
+   },
+   {
+    "fact": "canWriteComment in graphql CommentMutation.removeComment",
+    "evidence": "src/main/java/io/spring/graphql/CommentMutation.java:60"
+   },
+   {
+    "fact": "No test file references AuthorizationService directly (only indirect via API tests)",
+    "evidence": "src/main/java/io/spring/core/service/AuthorizationService.java:7"
+   }
+  ],
+  "answer_summary": "canWriteArticle: ArticleApi (update, delete) and ArticleMutation (update, delete). canWriteComment: CommentsApi.deleteComment and CommentMutation.removeComment. No direct tests.",
+  "files_needed": [
+   "src/main/java/io/spring/core/service/AuthorizationService.java",
+   "src/main/java/io/spring/api/ArticleApi.java",
+   "src/main/java/io/spring/api/CommentsApi.java",
+   "src/main/java/io/spring/graphql/ArticleMutation.java",
+   "src/main/java/io/spring/graphql/CommentMutation.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-16",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If `Article.toSlug(String)` changes behavior or signature, which main classes and tests call it?",
+  "gold_facts": [
+   {
+    "fact": "Defined as public static in Article",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:67"
+   },
+   {
+    "fact": "Called in Article constructor",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:41"
+   },
+   {
+    "fact": "Called in Article.update when title changes",
+    "evidence": "src/main/java/io/spring/core/article/Article.java:54"
+   },
+   {
+    "fact": "Called in DuplicatedArticleValidator.isValid (duplicate-title check against existing slugs)",
+    "evidence": "src/main/java/io/spring/application/article/DuplicatedArticleValidator.java:16"
+   },
+   {
+    "fact": "Tests: ArticlesApiTest uses Article.toSlug",
+    "evidence": "src/test/java/io/spring/api/ArticlesApiTest.java:74,140"
+   }
+  ],
+  "answer_summary": "Callers: Article (constructor, update), DuplicatedArticleValidator; tests: ArticlesApiTest. The mapper XML also stores the slug column but does not call toSlug.",
+  "files_needed": [
+   "src/main/java/io/spring/core/article/Article.java",
+   "src/main/java/io/spring/application/article/DuplicatedArticleValidator.java",
+   "src/test/java/io/spring/api/ArticlesApiTest.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-17",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "If the return type of `UserRepository.findByEmail` changes, which classes implement/declare it, which main callers use it, and which test classes stub or call it?",
+  "gold_facts": [
+   {
+    "fact": "Declared in UserRepository",
+    "evidence": "src/main/java/io/spring/core/user/UserRepository.java:14"
+   },
+   {
+    "fact": "Implemented by MyBatisUserRepository, delegating to UserMapper.findByEmail",
+    "evidence": "src/main/java/io/spring/infrastructure/repository/MyBatisUserRepository.java:40-41; src/main/java/io/spring/infrastructure/mybatis/mapper/UserMapper.java:14"
+   },
+   {
+    "fact": "Main caller UsersApi.userLogin",
+    "evidence": "src/main/java/io/spring/api/UsersApi.java:49"
+   },
+   {
+    "fact": "Main caller graphql UserMutation.login",
+    "evidence": "src/main/java/io/spring/graphql/UserMutation.java:58"
+   },
+   {
+    "fact": "Main caller DuplicatedEmailValidator.isValid",
+    "evidence": "src/main/java/io/spring/application/user/DuplicatedEmailValidator.java:15"
+   },
+   {
+    "fact": "Main caller UpdateUserValidator.isValid in UserService.java",
+    "evidence": "src/main/java/io/spring/application/user/UserService.java:81"
+   },
+   {
+    "fact": "Tests stubbing: UsersApiTest, CurrentUserApiTest",
+    "evidence": "src/test/java/io/spring/api/UsersApiTest.java:74,138,158,201,244; src/test/java/io/spring/api/CurrentUserApiTest.java:107,129"
+   },
+   {
+    "fact": "Test calling directly: MyBatisUserRepositoryTest",
+    "evidence": "src/test/java/io/spring/infrastructure/user/MyBatisUserRepositoryTest.java:30,46"
+   }
+  ],
+  "answer_summary": "Affected: MyBatisUserRepository/UserMapper, callers UsersApi, UserMutation, DuplicatedEmailValidator, UpdateUserValidator; tests UsersApiTest, CurrentUserApiTest, MyBatisUserRepositoryTest.",
+  "files_needed": [
+   "src/main/java/io/spring/core/user/UserRepository.java",
+   "src/main/java/io/spring/infrastructure/repository/MyBatisUserRepository.java",
+   "src/main/java/io/spring/api/UsersApi.java",
+   "src/main/java/io/spring/graphql/UserMutation.java",
+   "src/main/java/io/spring/application/user/DuplicatedEmailValidator.java",
+   "src/main/java/io/spring/application/user/UserService.java",
+   "src/test/java/io/spring/api/UsersApiTest.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-18",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What database tables does the migration create, and which have primary keys or UNIQUE constraints (which columns)?",
+  "gold_facts": [
+   {
+    "fact": "Tables created: users, articles, article_favorites, follows, tags, article_tags, comments",
+    "evidence": "src/main/resources/db/migration/V1__create_tables.sql:1,10,21,27,32,37,42"
+   },
+   {
+    "fact": "users: id primary key; username UNIQUE; email UNIQUE",
+    "evidence": "src/main/resources/db/migration/V1__create_tables.sql:2-5"
+   },
+   {
+    "fact": "articles: id primary key; slug UNIQUE",
+    "evidence": "src/main/resources/db/migration/V1__create_tables.sql:11,13"
+   },
+   {
+    "fact": "article_favorites: composite primary key (article_id, user_id)",
+    "evidence": "src/main/resources/db/migration/V1__create_tables.sql:24"
+   },
+   {
+    "fact": "tags and comments have id primary key; follows and article_tags have no primary key",
+    "evidence": "src/main/resources/db/migration/V1__create_tables.sql:27-40,33,43"
+   }
+  ],
+  "answer_summary": "Seven tables: users (unique username/email), articles (unique slug), article_favorites (composite PK), follows, tags, article_tags, comments. follows and article_tags have no declared key.",
+  "files_needed": [
+   "src/main/resources/db/migration/V1__create_tables.sql"
+  ],
+  "repo": "rw-spring",
+  "verified": false
+ },
+ {
+  "id": "spring-19",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "How is JWT signing and expiry configured: which properties, which algorithm, and how is the expiry computed?",
+  "gold_facts": [
+   {
+    "fact": "application.properties: jwt.secret and jwt.sessionTime=86400",
+    "evidence": "src/main/resources/application.properties:9-10"
+   },
+   {
+    "fact": "DefaultJwtService constructor injects @Value jwt.secret and jwt.sessionTime",
+    "evidence": "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java:25"
+   },
+   {
+    "fact": "Signature algorithm HS512 with SecretKeySpec built from secret bytes",
+    "evidence": "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java:27-28"
+   },
+   {
+    "fact": "Token subject is user id; expiration = now + sessionTime*1000 ms (sessionTime in seconds, so 24h)",
+    "evidence": "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java:34-35,52"
+   }
+  ],
+  "answer_summary": "jwt.secret and jwt.sessionTime (86400 seconds) are read into DefaultJwtService; tokens are HS512-signed, subject is user id, expire sessionTime seconds from creation.",
+  "files_needed": [
+   "src/main/resources/application.properties",
+   "src/main/java/io/spring/infrastructure/service/DefaultJwtService.java"
+  ],
+  "repo": "rw-spring",
+  "verified": true
+ },
+ {
+  "id": "spring-20",
+  "kind": "data",
+  "difficulty": "hard",
+  "question": "How does the REST layer translate exceptions into HTTP responses? List the HTTP status for validation failures, InvalidAuthenticationException, NoAuthorizationException and ResourceNotFoundException, and the JSON shape of validation errors.",
+  "gold_facts": [
+   {
+    "fact": "CustomizeExceptionHandler is a @RestControllerAdvice",
+    "evidence": "src/main/java/io/spring/api/exception/CustomizeExceptionHandler.java:24"
+   },
+   {
+    "fact": "Bean-validation failures (handleMethodArgumentNotValid) return 422 UNPROCESSABLE_ENTITY with ErrorResource of field errors",
+    "evidence": "src/main/java/io/spring/api/exception/CustomizeExceptionHandler.java:62-79"
+   },
+   {
+    "fact": "InvalidRequestException and ConstraintViolationException also return 422",
+    "evidence": "src/main/java/io/spring/api/exception/CustomizeExceptionHandler.java:47,82-83"
+   },
+   {
+    "fact": "InvalidAuthenticationException returns 422 with body {\"message\": e.getMessage()}",
+    "evidence": "src/main/java/io/spring/api/exception/CustomizeExceptionHandler.java:50-59"
+   },
+   {
+    "fact": "NoAuthorizationException is @ResponseStatus FORBIDDEN (403)",
+    "evidence": "src/main/java/io/spring/api/exception/NoAuthorizationException.java:6"
+   },
+   {
+    "fact": "ResourceNotFoundException is @ResponseStatus NOT_FOUND (404)",
+    "evidence": "src/main/java/io/spring/api/exception/ResourceNotFoundException.java:6"
+   },
+   {
+    "fact": "ErrorResourceSerializer writes {\"errors\": {field: [messages...]}}",
+    "evidence": "src/main/java/io/spring/api/exception/ErrorResourceSerializer.java:19-27"
+   }
+  ],
+  "answer_summary": "Validation errors and bad credentials give 422; validation body is {errors:{field:[msgs]}}, bad login body is {message}. NoAuthorization maps to 403 and ResourceNotFound to 404 via @ResponseStatus.",
+  "files_needed": [
+   "src/main/java/io/spring/api/exception/CustomizeExceptionHandler.java",
+   "src/main/java/io/spring/api/exception/ErrorResourceSerializer.java",
+   "src/main/java/io/spring/api/exception/NoAuthorizationException.java",
+   "src/main/java/io/spring/api/exception/ResourceNotFoundException.java"
+  ],
+  "repo": "rw-spring",
+  "verified": false
+ }
+]

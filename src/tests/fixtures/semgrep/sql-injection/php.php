@@ -19,3 +19,5 @@ $db->query("SELECT * FROM accounts WHERE score = " . $safeFloat);
 $cookie = $_COOKIE["name"];
 // ruleid-next-line: sql-injection-php-hint
 $db->query("SELECT * FROM accounts WHERE name = '" . $cookie . "'");
+// ruleid-next-line: sql-injection-php-hint
+mysqli_real_query($db, "SELECT * FROM accounts WHERE name = '" . $_GET["name"] . "'");

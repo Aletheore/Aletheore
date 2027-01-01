@@ -15,7 +15,7 @@ def is_link_or_junction(path: Path) -> bool:
     if os.name == "nt":
         try:
             return getattr(path.lstat(), "st_reparse_tag", None) == 0xA0000003
-        except FileNotFoundError:
+        except OSError:
             return False
     return False
 

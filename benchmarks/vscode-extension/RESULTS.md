@@ -240,11 +240,12 @@ Two things the table does not say by itself:
   code. The stub stays the repeatable budget number; the host is the honest one,
   and the CI job records the runner class's own figure.
 
-The `extension-host` CI job runs the same harness on linux-x64 under `xvfb-run`
-with the VS Code build pinned to `1.150.0` (the download is cached, so the pin is
-cheap), and uploads `results/host-ci.json`, so the runner class has its own
-numbers instead of lending the laptop's. It then compares them with a baseline
-recorded on that runner class: see "The extension-host gate".
+The `extension-host` CI job runs the same harness across `ubuntu-latest`
+(under `xvfb-run`), `macos-latest`, and `windows-latest` with the VS Code build
+pinned to `1.150.0` (the download is cached, so the pin is cheap), and uploads
+`results/host-ci.json`, so each runner class has its own numbers instead of
+lending the laptop's. It then compares them with a baseline recorded on that
+runner class: see "The extension-host gate".
 
 ## Budgets
 
@@ -346,8 +347,11 @@ has now (the other four ran pull-request branches whose extension differs):
 
 A measurement from another platform or another VS Code build is refused (exit 2)
 instead of compared, so bumping `VSCODE_VERSION` in the workflow needs a new
-baseline. Download the `vscode-extension-host` artifact of one or more runs on
-the new build and pass them to `host/gate.mjs --write-baseline`, which writes
+baseline. Linux gates against `results/host-ci-baseline.json`, while macOS and
+Windows check `results/host-ci-baseline-<runner>.json` and record a baseline
+artifact (`--write-baseline`) with a warning until one is committed for that OS.
+Download the `vscode-extension-host-<runner>` artifact of one or more runs on
+the target build and pass them to `host/gate.mjs --write-baseline`, which writes
 the median of their p50s. A metric the run or the baseline lacks is a failure,
 for the same reason as in the transport gate.
 

@@ -66,10 +66,13 @@ def test_cli_docs_finds_stale_inline_markdown_commands(tmp_path):
     assert result["findings"][0]["line"] == 1
 
 
-def test_cli_docs_reports_when_bounded_inventory_skips_a_large_file(tmp_path):
+def test_cli_docs_scans_large_document_to_find_stale_command(tmp_path):
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "large.md").write_text("x" * (512_000 + 1), encoding="utf-8")
+    (tmp_path / "docs" / "large.md").write_text(
+        "x" * (512_000 + 1) + "\n```sh\naletheore scan . --stale-large-doc-option\n```\n",
+        encoding="utf-8",
+    )
     result = check_cli_docs(tmp_path)
     assert result["checked"] is True
-    assert result["findings"] == []
-    assert any("large.md" in reason and "per-file" in reason for reason in result["tools_skipped"])
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["path"] == "docs/large.md"

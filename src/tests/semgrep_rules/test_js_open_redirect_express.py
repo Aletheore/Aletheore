@@ -12,12 +12,19 @@ import subprocess
 import tempfile
 import unittest
 
+try:
+    from .rule_test_utils import materialize_rule
+except ImportError:
+    from rule_test_utils import materialize_rule
+
 
 RULE_ID = "js-open-redirect-express"
 SRC = Path(__file__).resolve().parents[2]
 RULE = SRC / "aletheore" / "static_analysis" / "semgrep_rules" / f"{RULE_ID}.yaml"
 FIXTURE = SRC / "tests" / "fixtures" / "semgrep" / f"{RULE_ID}.js"
 COPIES = ["production/run.js", "contest/run.js"]
+STATIC_ASSET = "static/map.js"
+BUNDLED_ASSET = "bundled/vendor.umd.js"
 
 
 @unittest.skipUnless(shutil.which("semgrep"), "optional Semgrep binary is not installed")
@@ -29,10 +36,19 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
         root = Path(cls.temp.name)
         cls.scan_root = root
         cls.repo = root / "repo"
+        # The isolated Semgrep job has no tree-sitter, so load only the
+        # shared taint compiler rather than importing the full package.
+        cls.compiled_rule = materialize_rule(RULE, root)
         for rel in COPIES + ["test/run.js", "tests/run.js"]:
             target = cls.repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(FIXTURE, target)
+        asset = cls.repo / STATIC_ASSET
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE, asset)
+        bundled_asset = cls.repo / BUNDLED_ASSET
+        bundled_asset.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE, bundled_asset)
         env = dict(os.environ)
         env.pop("SEMGREP_APP_TOKEN", None)
         env.update({
@@ -48,7 +64,7 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
             env["SSL_CERT_FILE"] = certifi.where()
         binary = str(Path(shutil.which("semgrep")).absolute())
         result = subprocess.run(
-            [binary, "scan", "--config", str(RULE), "--metrics=off",
+            [binary, "scan", "--config", str(cls.compiled_rule), "--metrics=off",
              "--disable-version-check", "--strict", "--json", str(cls.repo)],
             cwd=root, env=env, capture_output=True, text=True, timeout=90,
         )
@@ -86,6 +102,14 @@ class JsOpenRedirectExpressRuleTests(unittest.TestCase):
         }
         self.assertTrue(ok_lines, "fixture must exercise negative examples")
         self.assertFalse(reported & ok_lines, f"reported a safe shape: {reported & ok_lines}")
+
+    def test_server_redirect_rule_ignores_static_browser_assets(self):
+        reported_paths = {self._relative_path(item["path"]) for item in self.payload["results"]}
+        self.assertNotIn(STATIC_ASSET, reported_paths)
+        self.assertNotIn(BUNDLED_ASSET, reported_paths)
+        scanned = {self._relative_path(path) for path in self.payload["paths"]["scanned"]}
+        self.assertNotIn(STATIC_ASSET, scanned)
+        self.assertNotIn(BUNDLED_ASSET, scanned)
 
     def test_reported_severity_and_confidence(self):
         extras = [item["extra"] for item in self.payload["results"]]

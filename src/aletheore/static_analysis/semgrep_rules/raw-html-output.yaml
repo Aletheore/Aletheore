@@ -36,4 +36,4 @@ rules:
         # Django's escape/format_html/mark_safe idioms.
         - "**/*.py"
     pattern-regex: >-
-      (?i)(?:\.innerHTML\s*=|\bdangerouslySetInnerHTML\b|\bv-html\s*=|\btemplate\.HTML\s*\((?!\s*template\.HTMLEscapeString\s*\()|\bmark_safe\s*\((?!\s*(?:html\.escape|django\.utils\.html\.escape)\s*\()|\braw\s*\((?!\s*(?:ERB::Util\.html_escape(?:_once)?|sanitize)\s*\()|\.html_safe\b|\|\s*safe\b)
+      (?i)(?:\.innerHTML\s*=(?!\s*(?:(?:'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|`(?:\\.|[^`\\$\r\n])*`)(?:\s*\+\s*(?:'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|`(?:\\.|[^`\\$\r\n])*`))*\s*(?:;|(?=})|(?://[^\r\n]*)?$)))|\bdangerouslySetInnerHTML\b|\bv-html\s*=|\btemplate\.HTML\s*\((?!\s*template\.HTMLEscapeString\s*\()|\bmark_safe\s*\((?!\s*(?:html\.escape|django\.utils\.html\.escape)\s*\()|\|\s*safe\b)

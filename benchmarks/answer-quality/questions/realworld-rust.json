@@ -1,0 +1,1046 @@
+[
+ {
+  "id": "rust-01",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What happens when a client POSTs to /api/users to register, and how do validation failures and duplicate users surface?",
+  "gold_facts": [
+   {
+    "fact": "POST /users (nested under /api) is routed to register_user_endpoint",
+    "evidence": "crates/conduit-api/src/endpoints/users_endpoints.rs:19;crates/conduit-api/src/router.rs:47"
+   },
+   {
+    "fact": "The request body is parsed through ValidationExtractor, so it is validated before the handler runs",
+    "evidence": "crates/conduit-api/src/endpoints/users_endpoints.rs:28;crates/conduit-api/src/extractors/validation_extractor.rs:22-24"
+   },
+   {
+    "fact": "username, email and password are all required with length min 1, and email must be a valid email with message 'email is invalid'",
+    "evidence": "crates/conduit-domain/src/users/requests.rs:23-27"
+   },
+   {
+    "fact": "The service looks up an existing user by email OR username and returns ObjectConflict 'username or email is taken' if one exists",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:40-47"
+   },
+   {
+    "fact": "ObjectConflict is mapped to HTTP 409",
+    "evidence": "crates/conduit-core/src/errors.rs:89"
+   },
+   {
+    "fact": "The password is hashed before the user is created and a token is generated for the returned user",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:51-57"
+   }
+  ],
+  "answer_summary": "Registration validates the body, rejects an existing email or username with 409 'username or email is taken', hashes the password, creates the user and returns it with a fresh token.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/users_endpoints.rs",
+   "crates/conduit-api/src/router.rs",
+   "crates/conduit-api/src/extractors/validation_extractor.rs",
+   "crates/conduit-domain/src/users/requests.rs",
+   "crates/conduit-infrastructure/src/services/users_service.rs",
+   "crates/conduit-core/src/errors.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-02",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "In the user login flow, what different errors can come back and with which HTTP status?",
+  "gold_facts": [
+   {
+    "fact": "If no user has the email, login returns NotFound 'user email does not exist'",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:67-71"
+   },
+   {
+    "fact": "NotFound maps to HTTP 404",
+    "evidence": "crates/conduit-core/src/errors.rs:88"
+   },
+   {
+    "fact": "If the password does not verify, login returns InvalidLoginAttmpt",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:76-83"
+   },
+   {
+    "fact": "InvalidLoginAttmpt maps to HTTP 400 with message 'username or password is incorrect'",
+    "evidence": "crates/conduit-core/src/errors.rs:20-21;crates/conduit-core/src/errors.rs:90"
+   },
+   {
+    "fact": "On success a new token is generated from the user's id and email and the user DTO is returned",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:85-88"
+   }
+  ],
+  "answer_summary": "An unknown email yields 404, a wrong password yields 400 with 'username or password is incorrect', and success returns the user with a new token.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/users_service.rs",
+   "crates/conduit-core/src/errors.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-03",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "When a user updates their profile via PUT /api/user, how are omitted fields and the password handled, and what is returned?",
+  "gold_facts": [
+   {
+    "fact": "The endpoint requires authentication and takes the body as plain Json (no ValidationExtractor)",
+    "evidence": "crates/conduit-api/src/endpoints/users_endpoints.rs:22;crates/conduit-api/src/endpoints/users_endpoints.rs:67-70"
+   },
+   {
+    "fact": "email, username, bio and image each fall back to the stored values when absent in the request",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:105-108"
+   },
+   {
+    "fact": "The password is only re-hashed when it is present and non-empty; otherwise the stored hash is kept",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:109-116"
+   },
+   {
+    "fact": "The update writes all fields and sets updated_at to current_timestamp",
+    "evidence": "crates/conduit-infrastructure/src/repositories/users_repository.rs:123-131"
+   },
+   {
+    "fact": "A new token is generated using the updated email and returned with the user",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:131-134"
+   }
+  ],
+  "answer_summary": "Missing fields keep their old values, an empty or absent password keeps the old hash, and the response carries a new token built from the updated email.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/users_endpoints.rs",
+   "crates/conduit-infrastructure/src/services/users_service.rs",
+   "crates/conduit-infrastructure/src/repositories/users_repository.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-04",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What does GET /api/user require and what does it return?",
+  "gold_facts": [
+   {
+    "fact": "GET /user is routed to get_current_user_endpoint",
+    "evidence": "crates/conduit-api/src/endpoints/users_endpoints.rs:21"
+   },
+   {
+    "fact": "The handler takes RequiredAuthentication, so a valid token is needed",
+    "evidence": "crates/conduit-api/src/endpoints/users_endpoints.rs:57"
+   },
+   {
+    "fact": "Without an Authorization header the extractor returns Unauthorized",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:49-51"
+   },
+   {
+    "fact": "Unauthorized maps to HTTP 401",
+    "evidence": "crates/conduit-core/src/errors.rs:91"
+   },
+   {
+    "fact": "The service loads the user by id and issues a brand new token in the response",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:93-98"
+   }
+  ],
+  "answer_summary": "It needs a valid Token header, otherwise 401, and returns the current user with a freshly generated token.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/users_endpoints.rs",
+   "crates/conduit-api/src/extractors/required_authentication_extractor.rs",
+   "crates/conduit-core/src/errors.rs",
+   "crates/conduit-infrastructure/src/services/users_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-05",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "Walk through exactly when the required-authentication extractor rejects a request, and with what error.",
+  "gold_facts": [
+   {
+    "fact": "A missing Authorization header returns Unauthorized",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:49-51"
+   },
+   {
+    "fact": "A header that cannot be converted to a string returns Unauthorized",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:26"
+   },
+   {
+    "fact": "A header value not containing the substring 'Token' returns Unauthorized",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:28-31"
+   },
+   {
+    "fact": "The header is split on a space and must have exactly two parts, else Unauthorized",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:33-38"
+   },
+   {
+    "fact": "A token that fails validation is mapped to Unauthorized, not an internal error",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:41-46"
+   },
+   {
+    "fact": "If the token service extension is missing the error is InternalServerErrorWithContext",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:21-23"
+   }
+  ],
+  "answer_summary": "Every malformed or invalid Authorization case becomes Unauthorized (401); only a missing token-service extension gives an internal error.",
+  "files_needed": [
+   "crates/conduit-api/src/extractors/required_authentication_extractor.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-06",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the optional-authentication extractor differ from the required one when the Authorization header is wrong or the token is bad?",
+  "gold_facts": [
+   {
+    "fact": "It starts with a default result of OptionalAuthentication(None)",
+    "evidence": "crates/conduit-api/src/extractors/optional_authentication_extractor.rs:21"
+   },
+   {
+    "fact": "A header without 'Token' logs a warning and returns None instead of an error",
+    "evidence": "crates/conduit-api/src/extractors/optional_authentication_extractor.rs:29-32"
+   },
+   {
+    "fact": "A header not splitting into exactly two parts returns None",
+    "evidence": "crates/conduit-api/src/extractors/optional_authentication_extractor.rs:36-39"
+   },
+   {
+    "fact": "A token that validates yields Some(user_id)",
+    "evidence": "crates/conduit-api/src/extractors/optional_authentication_extractor.rs:43-45"
+   },
+   {
+    "fact": "An invalid token falls through to the final None result",
+    "evidence": "crates/conduit-api/src/extractors/optional_authentication_extractor.rs:43-49"
+   }
+  ],
+  "answer_summary": "It never rejects on bad credentials: all failure paths yield None, and only a valid token yields Some(user_id).",
+  "files_needed": [
+   "crates/conduit-api/src/extractors/optional_authentication_extractor.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-07",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "How are JWTs built and validated in this app: claims, lifetime, algorithm and secret source?",
+  "gold_facts": [
+   {
+    "fact": "Claims contain sub (the email), user_id and exp",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/jwt_service.rs:15-19"
+   },
+   {
+    "fact": "Tokens expire 3600 seconds after creation",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/jwt_service.rs:33-34;crates/conduit-infrastructure/src/services/utils/jwt_service.rs:39"
+   },
+   {
+    "fact": "The signing secret comes from the token_secret config field",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/jwt_service.rs:46"
+   },
+   {
+    "fact": "Decoding validates with Algorithm::HS256 and the same secret",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/jwt_service.rs:54-58"
+   },
+   {
+    "fact": "The user id extracted from a token is the user_id claim",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/jwt_service.rs:61"
+   },
+   {
+    "fact": "A decode failure becomes InternalServerErrorWithContext",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/jwt_service.rs:59"
+   }
+  ],
+  "answer_summary": "Claims hold sub, user_id and exp (one hour out), signed and validated HS256 with token_secret; decoding returns user_id and errors are internal-server-error wrapped.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/utils/jwt_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-08",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What configuration values does the application read, and which are CLI or environment backed?",
+  "gold_facts": [
+   {
+    "fact": "AppConfig derives clap::Parser",
+    "evidence": "crates/conduit-core/src/config.rs:1"
+   },
+   {
+    "fact": "database_url, rust_log, argon_salt, token_secret, port, run_migrations, seed and cors_origin are the fields",
+    "evidence": "crates/conduit-core/src/config.rs:3-18"
+   },
+   {
+    "fact": "port is a u32",
+    "evidence": "crates/conduit-core/src/config.rs:11-12"
+   },
+   {
+    "fact": "run_migrations and seed are booleans",
+    "evidence": "crates/conduit-core/src/config.rs:13-16"
+   },
+   {
+    "fact": "Each field is declared with clap long and env attributes",
+    "evidence": "crates/conduit-core/src/config.rs:3;crates/conduit-core/src/config.rs:17"
+   }
+  ],
+  "answer_summary": "AppConfig has eight fields (database_url, rust_log, argon_salt, token_secret, port, run_migrations, seed, cors_origin), each settable by flag or env.",
+  "files_needed": [
+   "crates/conduit-core/src/config.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-09",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does ConduitError turn into an HTTP response? List the status codes for each variant and the body shapes.",
+  "gold_facts": [
+   {
+    "fact": "ValidationError is handled first and delegated to unprocessable_entity (422)",
+    "evidence": "crates/conduit-core/src/errors.rs:82-84;crates/conduit-core/src/errors.rs:76"
+   },
+   {
+    "fact": "NotFound is 404 and ObjectConflict is 409",
+    "evidence": "crates/conduit-core/src/errors.rs:88-89"
+   },
+   {
+    "fact": "Unauthorized is 401",
+    "evidence": "crates/conduit-core/src/errors.rs:91"
+   },
+   {
+    "fact": "Forbidden, BadRequest and any other variant fall into the default arm: 500 with 'unexpected error occurred'",
+    "evidence": "crates/conduit-core/src/errors.rs:92-95"
+   },
+   {
+    "fact": "Single errors serialize via ApiError::new as {errors: {message: [msg]}}",
+    "evidence": "crates/conduit-core/src/errors.rs:100;crates/conduit-domain/src/lib.rs:18-21"
+   },
+   {
+    "fact": "The 422 body uses the key 'error' while ApiError uses 'errors'",
+    "evidence": "crates/conduit-core/src/errors.rs:72-74;crates/conduit-domain/src/lib.rs:13"
+   }
+  ],
+  "answer_summary": "Validation is 422, NotFound 404, conflict 409, unauthorized 401, login attempt 400, and everything else including Forbidden and BadRequest is a generic 500; single errors use {errors:{message:[...]}} while 422 uses {error:{field:[...]}}.",
+  "files_needed": [
+   "crates/conduit-core/src/errors.rs",
+   "crates/conduit-domain/src/lib.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-10",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does unprocessable_entity build the validation error map, and what happens to errors on fields that are not nested one struct deep?",
+  "gold_facts": [
+   {
+    "fact": "It iterates the top-level errors and only handles the Struct kind",
+    "evidence": "crates/conduit-core/src/errors.rs:52-54"
+   },
+   {
+    "fact": "Within a struct it iterates properties and only handles Field errors",
+    "evidence": "crates/conduit-core/src/errors.rs:56-57"
+   },
+   {
+    "fact": "Each error message is pushed under its property name",
+    "evidence": "crates/conduit-core/src/errors.rs:59-62"
+   },
+   {
+    "fact": "If the message is None (required validator) it uses '<property> is required'",
+    "evidence": "crates/conduit-core/src/errors.rs:62-65"
+   },
+   {
+    "fact": "Other error kinds (top-level fields, lists) are skipped and add nothing to the map",
+    "evidence": "crates/conduit-core/src/errors.rs:54;crates/conduit-core/src/errors.rs:57"
+   }
+  ],
+  "answer_summary": "It flattens nested struct field errors into a property to messages map, defaulting to '<field> is required', and silently skips errors outside the struct-nested-fields shape.",
+  "files_needed": [
+   "crates/conduit-core/src/errors.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-11",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "How does GET /api/articles handle pagination and filters, and how is articlesCount computed?",
+  "gold_facts": [
+   {
+    "fact": "GET /articles is routed to get_articles with optional authentication",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:26;crates/conduit-api/src/endpoints/articles_endpoints.rs:46"
+   },
+   {
+    "fact": "Query accepts tag, author, favorited, limit and offset, all optional",
+    "evidence": "crates/conduit-domain/src/articles/requests.rs:24-30"
+   },
+   {
+    "fact": "Default limit is 20 and default offset is 0",
+    "evidence": "crates/conduit-domain/src/articles/requests.rs:8-9;crates/conduit-api/src/endpoints/articles_endpoints.rs:56-57"
+   },
+   {
+    "fact": "articlesCount is the length of the returned page, not a total count",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:61-66"
+   }
+  ],
+  "answer_summary": "Filters are optional, limit defaults to 20 and offset to 0, and articlesCount is just the number of articles in the returned page.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs",
+   "crates/conduit-domain/src/articles/requests.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-12",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "GET /api/articles/feed is meant to be the followed-authors feed. What does get_feed actually query, and does it restrict to followed authors?",
+  "gold_facts": [
+   {
+    "fact": "The feed route requires authentication",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:28;crates/conduit-api/src/endpoints/articles_endpoints.rs:72"
+   },
+   {
+    "fact": "get_feed calls get_articles with Some(user_id) and None for tag, author and favorited",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:220-224"
+   },
+   {
+    "fact": "The SQL filters only on author, tag and favorited parameters in its where clause",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:20-32"
+   },
+   {
+    "fact": "The user id is only used for the favorited and following_author flags",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:9-14"
+   },
+   {
+    "fact": "The follows table is never used as a filter, so all authors' articles are returned newest first",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:33"
+   }
+  ],
+  "answer_summary": "The feed passes no filters, and the SQL only uses the user id for flags, so it returns all articles newest first rather than only those from followed authors.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs",
+   "crates/conduit-infrastructure/src/services/articles_service.rs",
+   "crates/conduit-infrastructure/queries/get_articles.sql"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-13",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What are the exact steps of creating an article, including slug conflicts and tag creation?",
+  "gold_facts": [
+   {
+    "fact": "The slug is slugify(title)",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:41"
+   },
+   {
+    "fact": "If an article with that slug exists, it returns ObjectConflict 'article with that title exists'",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:45-55"
+   },
+   {
+    "fact": "Tags are deduplicated with unique() before use",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:58"
+   },
+   {
+    "fact": "Tags not already in the tags table are collected and created only if there are any",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:69-76;crates/conduit-infrastructure/src/services/articles_service.rs:85-87"
+   },
+   {
+    "fact": "The article is inserted before the tags are created",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:79-82"
+   },
+   {
+    "fact": "Tags are re-queried to get ids and article_tags rows are created",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:92-101"
+   },
+   {
+    "fact": "The returned DTO uses the deduplicated tag list",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:103"
+   },
+   {
+    "fact": "The code notes this flow is not in a transaction",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:28-32"
+   }
+  ],
+  "answer_summary": "Create slugifies the title, rejects duplicate slugs with 409, dedupes tags, inserts the article, creates missing tags and article_tags (not transactional), and returns the DTO with the deduped tags.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/articles_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-14",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "When updating an article, how are the title, slug and ownership handled, and what status does a non-owner get?",
+  "gold_facts": [
+   {
+    "fact": "The update endpoint deserializes plain Json and does not use ValidationExtractor",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:126"
+   },
+   {
+    "fact": "If a new title is supplied, an article whose slug equals slugify(new title) causes ObjectConflict 'article with updated title already exists'",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:117-132"
+   },
+   {
+    "fact": "That duplicate check does not exclude the article being updated",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:122-126"
+   },
+   {
+    "fact": "A non-owner gets Unauthorized (401), not Forbidden",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:144-146"
+   },
+   {
+    "fact": "When the title is not updated, the existing slug is used as the title and re-slugified",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:152-156"
+   },
+   {
+    "fact": "Description and body fall back to existing values",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:148-149"
+   },
+   {
+    "fact": "If the slug is not found the result is NotFound 'article not found'",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:180"
+   }
+  ],
+  "answer_summary": "Updates reject a duplicate-title slug (even the article's own), return 401 for non-owners, and keep old description/body when omitted; without a new title the stored slug is re-slugified and used as the title.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs",
+   "crates/conduit-infrastructure/src/services/articles_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-15",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does DELETE /api/articles/:slug check, and what does the success response look like?",
+  "gold_facts": [
+   {
+    "fact": "The endpoint requires authentication and returns ConduitResult<()>",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:145-149"
+   },
+   {
+    "fact": "The service looks up the article by slug without user context",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:230"
+   },
+   {
+    "fact": "A non-owner gets Unauthorized",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:234-236"
+   },
+   {
+    "fact": "An unknown slug gives NotFound 'article was not found'",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:243"
+   },
+   {
+    "fact": "On success the endpoint returns Ok(()) with no JSON body",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:154"
+   }
+  ],
+  "answer_summary": "Deletion needs auth, 404s on unknown slug, 401s for non-owners and returns an empty success response.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs",
+   "crates/conduit-infrastructure/src/services/articles_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-16",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Describe how favoriting and unfavoriting an article compute favoritesCount and whether repeats are guarded.",
+  "gold_facts": [
+   {
+    "fact": "favorite_article skips the insert when the user already favorited (checked via get_user_favorites)",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:252-259"
+   },
+   {
+    "fact": "When already favorited, the article returned is the one loaded earlier, not re-fetched",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:250;crates/conduit-infrastructure/src/services/articles_service.rs:259-265"
+   },
+   {
+    "fact": "The favorite query reports count(*) + 1 as favorites",
+    "evidence": "crates/conduit-infrastructure/src/repositories/articles_repository.rs:131"
+   },
+   {
+    "fact": "The unfavorite query reports count(*) - 1 as favorites",
+    "evidence": "crates/conduit-infrastructure/src/repositories/articles_repository.rs:165"
+   },
+   {
+    "fact": "unfavorite_article has no check that the user had favorited before calling the repository",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:285-290"
+   },
+   {
+    "fact": "unfavorite sets favorited false and favorite sets it true as literals",
+    "evidence": "crates/conduit-infrastructure/src/repositories/articles_repository.rs:130;crates/conduit-infrastructure/src/repositories/articles_repository.rs:164"
+   }
+  ],
+  "answer_summary": "Favoriting is guarded against duplicates and reports count plus one; unfavoriting is unguarded and reports count minus one, with favorited hard-coded true or false.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/articles_service.rs",
+   "crates/conduit-infrastructure/src/repositories/articles_repository.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-17",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "In the profile follow service, what decides whether a follow row is inserted, and what does the response say about 'following'?",
+  "gold_facts": [
+   {
+    "fact": "The follow list is fetched via get_user_followees(current_user_id)",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:68-70"
+   },
+   {
+    "fact": "The 'already following' test compares each row's follower_id with current_user_id, not followee_id with the target",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:72-73"
+   },
+   {
+    "fact": "get_user_followees selects rows where follower_id equals the user id, so every row matches that test",
+    "evidence": "crates/conduit-infrastructure/src/repositories/profiles_repository.rs:31-32"
+   },
+   {
+    "fact": "So the follow is only inserted when the user has no follow rows at all",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:75-79"
+   },
+   {
+    "fact": "The response always reports following true",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:81"
+   }
+  ],
+  "answer_summary": "The already-following check ignores the target user, so a user who follows anyone never gets a second follow inserted, yet the response always says following true.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/profiles_service.rs",
+   "crates/conduit-infrastructure/src/repositories/profiles_repository.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-18",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does get_profile decide the 'following' flag for an authenticated viewer?",
+  "gold_facts": [
+   {
+    "fact": "An unknown username returns NotFound 'profile was not found'",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:29-33"
+   },
+   {
+    "fact": "When there is a user id, it loads that user's followees",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:36-38"
+   },
+   {
+    "fact": "An empty followee list gives following false",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:40-42"
+   },
+   {
+    "fact": "Otherwise it is true if any row has follower_id equal to the viewer's id",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:44-48"
+   },
+   {
+    "fact": "An anonymous viewer gets following false",
+    "evidence": "crates/conduit-infrastructure/src/services/profiles_service.rs:51"
+   }
+  ],
+  "answer_summary": "The flag is false for anonymous or no-follow viewers, but for anyone with at least one follow it is true regardless of which profile is viewed.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/profiles_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-19",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does DELETE /api/articles/:slug/comments/:id do, who may call it, and which parts of the path does the handler use?",
+  "gold_facts": [
+   {
+    "fact": "The route is /articles/:slug/comments/:id with the remove_comment handler",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:36"
+   },
+   {
+    "fact": "The handler extracts only a comment_id Path<i64> and requires authentication",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:209-211"
+   },
+   {
+    "fact": "The service fetches the comment and returns NotFound 'comment not found' if missing",
+    "evidence": "crates/conduit-infrastructure/src/services/comments_service.rs:64-77"
+   },
+   {
+    "fact": "A different commenter gets Unauthorized",
+    "evidence": "crates/conduit-infrastructure/src/services/comments_service.rs:68-70"
+   },
+   {
+    "fact": "The article slug is not passed to the service",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:215"
+   }
+  ],
+  "answer_summary": "Only the comment id is used; missing comments yield 404 and non-authors 401, and the slug in the path plays no part.",
+  "files_needed": [
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs",
+   "crates/conduit-infrastructure/src/services/comments_service.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-20",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How do adding and listing comments behave when the article slug is unknown, and what does the comment body validation require?",
+  "gold_facts": [
+   {
+    "fact": "get_comments returns NotFound 'article not found for comments' if the slug is unknown",
+    "evidence": "crates/conduit-infrastructure/src/services/comments_service.rs:28-42"
+   },
+   {
+    "fact": "add_comment checks the article exists first with the same error",
+    "evidence": "crates/conduit-infrastructure/src/services/comments_service.rs:47-59"
+   },
+   {
+    "fact": "The comment body is only validated as required, with no length rule",
+    "evidence": "crates/conduit-domain/src/comments/mod.rs:22-23"
+   },
+   {
+    "fact": "A newly created comment reports following_author as false",
+    "evidence": "crates/conduit-infrastructure/src/repositories/comments_repository.rs:77"
+   },
+   {
+    "fact": "Listing comments is optional-auth, adding requires auth",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:184;crates/conduit-api/src/endpoints/articles_endpoints.rs:197"
+   }
+  ],
+  "answer_summary": "Both operations 404 with 'article not found for comments', body must be present, new comments report following_author false.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/comments_service.rs",
+   "crates/conduit-domain/src/comments/mod.rs",
+   "crates/conduit-infrastructure/src/repositories/comments_repository.rs",
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-21",
+  "kind": "data",
+  "difficulty": "hard",
+  "question": "Which tables cascade deletes when a user is deleted, and which reference tables have no foreign keys at all?",
+  "gold_facts": [
+   {
+    "fact": "user_follows follower_id and followee_id reference users with on delete cascade",
+    "evidence": "crates/conduit-infrastructure/migrations/20220610234429_add_user_follows.sql:5-6"
+   },
+   {
+    "fact": "articles.user_id references users with on delete cascade",
+    "evidence": "crates/conduit-infrastructure/migrations/20220613214350_add_articles.sql:9"
+   },
+   {
+    "fact": "comments reference users and articles with on delete cascade",
+    "evidence": "crates/conduit-infrastructure/migrations/20220617192340_add_comments.sql:5-6"
+   },
+   {
+    "fact": "article_tags reference tags and articles with on delete cascade",
+    "evidence": "crates/conduit-infrastructure/migrations/20220613214350_add_articles.sql:36-37"
+   },
+   {
+    "fact": "user_favorites user_id and article_id are plain bigint not null with no references",
+    "evidence": "crates/conduit-infrastructure/migrations/20220610234831_add_user_favorites.sql:5-6"
+   }
+  ],
+  "answer_summary": "Follows, articles, comments and article_tags cascade, but user_favorites has no foreign keys so favorite rows are not cleaned up automatically.",
+  "files_needed": [
+   "crates/conduit-infrastructure/migrations/20220610234429_add_user_follows.sql",
+   "crates/conduit-infrastructure/migrations/20220613214350_add_articles.sql",
+   "crates/conduit-infrastructure/migrations/20220617192340_add_comments.sql",
+   "crates/conduit-infrastructure/migrations/20220610234831_add_user_favorites.sql"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-22",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What do GET /api/ping and GET /metrics return?",
+  "gold_facts": [
+   {
+    "fact": "/api/ping is routed to the ping handler",
+    "evidence": "crates/conduit-api/src/router.rs:51"
+   },
+   {
+    "fact": "ping returns PingResponse::default() as JSON",
+    "evidence": "crates/conduit-api/src/router.rs:117-120"
+   },
+   {
+    "fact": "The default message is 'API is responsive'",
+    "evidence": "crates/conduit-domain/src/lib.rs:35-37"
+   },
+   {
+    "fact": "/metrics renders the Prometheus recorder handle",
+    "evidence": "crates/conduit-api/src/router.rs:52"
+   }
+  ],
+  "answer_summary": "Ping returns {message: 'API is responsive'} and /metrics returns the rendered Prometheus metrics.",
+  "files_needed": [
+   "crates/conduit-api/src/router.rs",
+   "crates/conduit-domain/src/lib.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-23",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What middleware does the server apply: timeout, CORS and metrics, with their specific values and error responses?",
+  "gold_facts": [
+   {
+    "fact": "The request timeout is 30 seconds",
+    "evidence": "crates/conduit-api/src/router.rs:29;crates/conduit-api/src/router.rs:57"
+   },
+   {
+    "fact": "An elapsed timeout becomes HTTP 408 with an error message naming the timeout in seconds",
+    "evidence": "crates/conduit-api/src/router.rs:77-86"
+   },
+   {
+    "fact": "Other layer errors become 500 'unhandled internal error: ...'",
+    "evidence": "crates/conduit-api/src/router.rs:89-92"
+   },
+   {
+    "fact": "CORS allows a single configured origin and only the GET method",
+    "evidence": "crates/conduit-api/src/router.rs:60-62"
+   },
+   {
+    "fact": "Metrics record http_requests_total and a duration histogram labeled method, path and status",
+    "evidence": "crates/conduit-api/src/router.rs:109-112"
+   },
+   {
+    "fact": "The path label prefers the MatchedPath over the raw URI path",
+    "evidence": "crates/conduit-api/src/router.rs:97-101"
+   }
+  ],
+  "answer_summary": "30 second timeout returns 408, CORS only allows GET from the configured origin, and metrics are labelled by method, matched path and status.",
+  "files_needed": [
+   "crates/conduit-api/src/router.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-24",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How are passwords hashed and verified, and where does the salt come from?",
+  "gold_facts": [
+   {
+    "fact": "hash_password uses argon2::hash_encoded with the configured argon_salt and default Config",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/argon_security_service.rs:22-23"
+   },
+   {
+    "fact": "The same salt is used for every user",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/argon_security_service.rs:23"
+   },
+   {
+    "fact": "hash_encoded errors are unwrapped (would panic) rather than returned",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/argon_security_service.rs:23"
+   },
+   {
+    "fact": "verify_password uses verify_encoded on the stored hash, mapping errors to InternalServerErrorWithContext",
+    "evidence": "crates/conduit-infrastructure/src/services/utils/argon_security_service.rs:29-30"
+   },
+   {
+    "fact": "The security service is built from the shared config in the service register",
+    "evidence": "crates/conduit-infrastructure/src/service_register.rs:47"
+   }
+  ],
+  "answer_summary": "Passwords are hashed with Argon2 default config and a global salt from config; verification maps errors to internal errors while hashing unwraps.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/utils/argon_security_service.rs",
+   "crates/conduit-infrastructure/src/service_register.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ },
+ {
+  "id": "rust-25",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If the semantics of the repository's get_article_by_slug changed, which service operations would be affected?",
+  "gold_facts": [
+   {
+    "fact": "create_article uses it to detect duplicate slugs",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:45-49"
+   },
+   {
+    "fact": "update_article uses it to check the new slug and to load the article for update",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:122-125;crates/conduit-infrastructure/src/services/articles_service.rs:137-140"
+   },
+   {
+    "fact": "get_article, delete_article, favorite_article and unfavorite_article use it",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:202;crates/conduit-infrastructure/src/services/articles_service.rs:230;crates/conduit-infrastructure/src/services/articles_service.rs:248;crates/conduit-infrastructure/src/services/articles_service.rs:283"
+   },
+   {
+    "fact": "Both comment get and add operations use it to verify the article",
+    "evidence": "crates/conduit-infrastructure/src/services/comments_service.rs:28;crates/conduit-infrastructure/src/services/comments_service.rs:47"
+   },
+   {
+    "fact": "The repository implementation runs queries/get_article_by_slug.sql",
+    "evidence": "crates/conduit-infrastructure/src/repositories/articles_repository.rs:92-94"
+   }
+  ],
+  "answer_summary": "It is used by every article operation plus comment listing and creation, all via ArticlesRepository.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/articles_service.rs",
+   "crates/conduit-infrastructure/src/services/comments_service.rs",
+   "crates/conduit-infrastructure/src/repositories/articles_repository.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-26",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "What calls the token service's new_token and get_user_id_from_token?",
+  "gold_facts": [
+   {
+    "fact": "new_token is called by register_user",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:57"
+   },
+   {
+    "fact": "new_token is called by login_user",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:86"
+   },
+   {
+    "fact": "new_token is called by get_current_user and updated_user",
+    "evidence": "crates/conduit-infrastructure/src/services/users_service.rs:96;crates/conduit-infrastructure/src/services/users_service.rs:132"
+   },
+   {
+    "fact": "get_user_id_from_token is called by the required-authentication extractor",
+    "evidence": "crates/conduit-api/src/extractors/required_authentication_extractor.rs:41-42"
+   },
+   {
+    "fact": "get_user_id_from_token is called by the optional-authentication extractor",
+    "evidence": "crates/conduit-api/src/extractors/optional_authentication_extractor.rs:43"
+   }
+  ],
+  "answer_summary": "Tokens are issued in the four user service operations and validated in the two authentication extractors.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/users_service.rs",
+   "crates/conduit-api/src/extractors/required_authentication_extractor.rs",
+   "crates/conduit-api/src/extractors/optional_authentication_extractor.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-27",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Why might the tag list on a single article returned by GET /api/articles/:slug differ from what the list endpoint shows? Compare the two tag queries.",
+  "gold_facts": [
+   {
+    "fact": "get_article flow loads tags via get_article_tags_by_article_id",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:206-209"
+   },
+   {
+    "fact": "That query joins tags on t.id = at.article_id",
+    "evidence": "crates/conduit-infrastructure/src/repositories/tags_repository.rs:77"
+   },
+   {
+    "fact": "The list flow query get_article_tags_article_ids joins on t.id = at.tag_id",
+    "evidence": "crates/conduit-infrastructure/src/repositories/tags_repository.rs:97"
+   },
+   {
+    "fact": "map_to_articles uses the list-style query for multiple articles",
+    "evidence": "crates/conduit-infrastructure/src/services/articles_service.rs:316"
+   }
+  ],
+  "answer_summary": "The single-article query joins tags on the article id instead of the tag id, so it can return wrong tags, whereas the list query joins correctly on tag_id.",
+  "files_needed": [
+   "crates/conduit-infrastructure/src/services/articles_service.rs",
+   "crates/conduit-infrastructure/src/repositories/tags_repository.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-28",
+  "kind": "data",
+  "difficulty": "hard",
+  "question": "In the articles list SQL, how is the 'favorited' filter parameter applied?",
+  "gold_facts": [
+   {
+    "fact": "The favorited parameter is $4 and optional",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:27"
+   },
+   {
+    "fact": "It is checked with an exists subquery on users joined to user_favorites by username",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:28-31"
+   },
+   {
+    "fact": "The subquery does not reference the outer article a.id",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:27-32"
+   },
+   {
+    "fact": "So with favorited set, an article passes if that user has favorited any article",
+    "evidence": "crates/conduit-infrastructure/queries/get_articles.sql:27-32"
+   }
+  ],
+  "answer_summary": "The favorited filter is an uncorrelated exists check, so any article passes whenever the named user has favorited anything.",
+  "files_needed": [
+   "crates/conduit-infrastructure/queries/get_articles.sql"
+  ],
+  "repo": "rw-rust",
+  "verified": false
+ },
+ {
+  "id": "rust-29",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where are the default pagination values defined and where are they applied?",
+  "gold_facts": [
+   {
+    "fact": "LIMIT is 20 and OFFSET is 0 in the domain articles requests module",
+    "evidence": "crates/conduit-domain/src/articles/requests.rs:7-10"
+   },
+   {
+    "fact": "get_articles applies them via unwrap_or_else",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:56-57"
+   },
+   {
+    "fact": "get_article_feed applies them too",
+    "evidence": "crates/conduit-api/src/endpoints/articles_endpoints.rs:79-80"
+   },
+   {
+    "fact": "GetArticlesServiceRequest conversion also applies them",
+    "evidence": "crates/conduit-domain/src/articles/requests.rs:47-48"
+   }
+  ],
+  "answer_summary": "The defaults live in conduit-domain's articles requests and are applied in the list and feed handlers.",
+  "files_needed": [
+   "crates/conduit-domain/src/articles/requests.rs",
+   "crates/conduit-api/src/endpoints/articles_endpoints.rs"
+  ],
+  "repo": "rw-rust",
+  "verified": true
+ }
+]

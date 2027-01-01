@@ -10,5 +10,15 @@ func unpackWithGeneratedName(header *tar.Header, destination string) error {
 
 func unpackWithMemberBase(header *tar.Header, destination string) error {
     output := filepath.Join(destination, filepath.Base(header.Name))
-    return os.WriteFile(output, []byte("data"), 0600) // ok: go-archive-path-traversal
+    return os.WriteFile(output, []byte("data"), 0600) // ruleid: go-archive-path-traversal
+}
+
+func unpackZipMember(header *zip.File, destination string) error {
+    output := filepath.Join(destination, header.Name)
+    return os.WriteFile(output, []byte("data"), 0600) // ruleid: go-archive-path-traversal
+}
+
+func unpackZipMemberWithBase(header *zip.File, destination string) error {
+    output := filepath.Join(destination, filepath.Base(header.Name))
+    return os.WriteFile(output, []byte("data"), 0600) // ruleid: go-archive-path-traversal
 }

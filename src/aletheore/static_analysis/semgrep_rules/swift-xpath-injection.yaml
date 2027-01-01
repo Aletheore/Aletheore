@@ -1,0 +1,17 @@
+rules:
+  - id: swift-xpath-injection
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      taint_source_models: [swift.external_input]
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep XPath expressions server-controlled and bind user values through the XML library's variable API."
+    message: External data reaches an XPath expression; keep query structure server-controlled and bind values safely.
+    pattern-sinks:
+      - pattern: '$NODE.nodes(forXPath: $EXPRESSION, ...)'

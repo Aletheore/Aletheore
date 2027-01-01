@@ -174,7 +174,7 @@ from pathlib import Path  # noqa: E402
 
 from aletheore.council import crypto  # noqa: E402
 from aletheore.council.attachments import MAX_IMAGE_BYTES, sniff_image  # noqa: E402
-from aletheore.council.bundle_store import OBJECT_MAGIC, OBJECT_MIN, check_ids  # noqa: E402
+from aletheore.council.bundle_store import OBJECT_MAGIC, OBJECT_MIN, OBJECT_SLACK, check_ids  # noqa: E402
 from aletheore.council.protocol import MAX_BUNDLE_BYTES  # noqa: E402
 
 _OBJECT_KEY_CONTEXT = "council/object/v2"
@@ -189,7 +189,10 @@ def object_id(room_key: bytes, plaintext_sha256: str) -> str:
 def open_object(keyring: Keyring, src: Path, dest: Path, expected_sha256: str) -> None:
     """Decrypt a sealed object to `dest`, only if it verifies end to end and is the file whose plaintext sha-256 was announced.
     Raises ValueError (nothing is left at `dest`) for anything wrong: damaged, cut, swapped, reordered, or no key for its epoch."""
-    raw = Path(src).read_bytes()
+    src_path = Path(src)
+    if src_path.stat().st_size > MAX_BUNDLE_BYTES + OBJECT_SLACK:
+        raise ValueError("sealed object is too large")
+    raw = src_path.read_bytes()
     if len(raw) < OBJECT_MIN or not raw.startswith(OBJECT_MAGIC):
         raise ValueError("this is not a sealed Council object")
     (epoch,) = struct.unpack(">I", raw[8:12])

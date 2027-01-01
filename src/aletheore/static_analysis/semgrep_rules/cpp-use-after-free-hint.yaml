@@ -20,3 +20,39 @@ rules:
           - pattern: |
               free($PTR);
               $PTR->$METHOD(...);
+          - pattern: |
+              delete $PTR;
+              return $PTR->$FIELD;
+          - pattern: |
+              delete $PTR;
+              $PTR->$FIELD;
+          - pattern: |
+              free($PTR);
+              return $PTR->$FIELD;
+          - pattern: |
+              free($PTR);
+              $PTR->$FIELD;
+          - pattern: |
+              delete $PTR;
+              return *$PTR;
+          - pattern: |
+              delete[] $PTR;
+              return $PTR[$INDEX];
+          - pattern: |
+              free($PTR);
+              return *$PTR;
+          - pattern: |
+              free($PTR);
+              return $PTR[$INDEX];
+          - pattern: |
+              delete $PTR;
+              *$PTR;
+          - pattern: |
+              delete[] $PTR;
+              $PTR[$INDEX];
+          - pattern: |
+              free($PTR);
+              *$PTR;
+          - pattern: |
+              free($PTR);
+              $PTR[$INDEX];

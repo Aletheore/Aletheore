@@ -1,5 +1,6 @@
 import pytest
 
+from aletheore.static_analysis import test_assertion_scanner
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
 
 
@@ -76,6 +77,22 @@ def test_recognizes_common_framework_assertion_forms(tmp_path, extension, source
     assert check_test_assertions(tmp_path)["findings"] == []
 
 
+@pytest.mark.parametrize("source", [
+    "it('status', () => { return request(server).get('/').expect(404); });\n",
+    "it('status', () => { return supertest(server).post('/').expect(204); });\n",
+    "it('helper assertion', () => { expectNackedOnDeliveryChannelOnly(message); });\n",
+    "it.each([['never', () => NEVER]])('rejects %s', async (_, make) => {\n"
+    "  await expect(make()).rejects.toThrow();\n"
+    "});\n",
+])
+def test_recognizes_supertest_and_named_expect_helpers_without_treating_each_data_as_test(tmp_path, source):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "sample.test.ts").write_text(source, encoding="utf-8")
+
+    assert check_test_assertions(tmp_path)["findings"] == []
+
+
 def test_skips_test_shaped_source_fixtures(tmp_path):
     fixtures = tmp_path / "tests" / "fixtures"
     fixtures.mkdir(parents=True)
@@ -109,3 +126,45 @@ def test_non_test_source_is_not_flagged(tmp_path):
     (tmp_path / "service.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
 
     assert check_test_assertions(tmp_path)["findings"] == []
+
+
+def test_test_assertions_scan_large_files_past_per_file_and_total_limits(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for index in range(17):
+        (tests / f"test_large_{index}.py").write_text(
+            "#" + ("x" * (2 * 1024 * 1024)) + "\ndef test_empty():\n    pass\n",
+            encoding="utf-8",
+        )
+    result = check_test_assertions(tmp_path)
+    assert len(result["findings"]) == 17
+    assert result["tools_skipped"] == []
+
+
+def test_test_assertions_cache_reuses_unchanged_file_and_invalidates_changed_content(tmp_path, monkeypatch):
+    (tmp_path / ".aletheore").mkdir()
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    source = tests / "test_cache.py"
+    source.write_text("def test_empty():\n    pass\n", encoding="utf-8")
+    original = test_assertion_scanner._analyze_file
+    analyzed = []
+
+    def counting_analyze(path, relative):
+        analyzed.append(relative)
+        return original(path, relative)
+
+    monkeypatch.setattr(test_assertion_scanner, "_analyze_file", counting_analyze)
+    first = check_test_assertions(tmp_path)
+    assert len(first["findings"]) == 1
+    assert analyzed == ["tests/test_cache.py"]
+
+    analyzed.clear()
+    second = check_test_assertions(tmp_path)
+    assert len(second["findings"]) == 1
+    assert analyzed == []
+
+    source.write_text("def test_empty():\n    assert True\n", encoding="utf-8")
+    third = check_test_assertions(tmp_path)
+    assert third["findings"] == []
+    assert analyzed == ["tests/test_cache.py"]

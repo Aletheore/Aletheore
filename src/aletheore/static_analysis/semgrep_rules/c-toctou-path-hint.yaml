@@ -13,9 +13,22 @@ rules:
       fix: "Avoid checking a pathname with access() before opening it; open directly and handle errors, or use an atomic descriptor-based operation."
     message: access() checks a path before it is opened, leaving a possible time-of-check/time-of-use race.
     patterns:
-      - pattern: |
-          if (access($PATH, ... ) == 0) {
-            ...
-            fopen($PATH, ...);
-            ...
-          }
+      - pattern-either:
+          - pattern: |
+              if (access($PATH, ... ) == 0) {
+                ...
+                fopen($PATH, ...);
+                ...
+              }
+          - pattern: |
+              if (stat($PATH, &$INFO) == 0) {
+                ...
+                fopen($PATH, ...);
+                ...
+              }
+          - pattern: |
+              if (lstat($PATH, &$INFO) == 0) {
+                ...
+                fopen($PATH, ...);
+                ...
+              }

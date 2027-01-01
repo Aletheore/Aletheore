@@ -255,25 +255,19 @@ def _secret_corpus(lines: int) -> str:
     return "\n".join(rows) + "\n"
 
 
-@pytest.mark.parametrize("window_bytes", [64, 997, 4096])
-def test_streamed_secret_scan_matches_whole_file_scan(tmp_path, monkeypatch, window_bytes):
+def test_mapped_secret_scan_matches_line_by_line_scan(tmp_path):
     from aletheore import secrets
 
     path = tmp_path / "big.txt"
     path.write_text(_secret_corpus(600))
-    whole = secrets._scan_lines_for_secrets(path.read_text().split("\n"), "big.txt")
-    assert len(whole) >= 3, "corpus must produce findings"
-    monkeypatch.setattr(secrets, "_STREAM_WINDOW_BYTES", window_bytes)
-    monkeypatch.setattr(secrets, "_STREAM_OVERLAP_LINES", 8)
-    streamed = secrets._scan_large_file_for_secrets(path, "big.txt")
+    by_line = secrets._scan_lines_for_secrets(path.read_text().split("\n"), "big.txt")
+    assert len(by_line) >= 3, "corpus must produce findings"
+    mapped = secrets._scan_file_for_secrets((path, "big.txt"))
     key = lambda f: (f["line"], f["pattern"], f["match_preview"], f["likely_placeholder"])
-    assert sorted(map(key, streamed)) == sorted(map(key, whole))
+    assert sorted(map(key, mapped)) == sorted(map(key, by_line))
 
 
-def test_oversized_file_cannot_silently_evade_secret_scan(tmp_path, monkeypatch):
-    from aletheore import secrets
-
-    monkeypatch.setattr(secrets, "MAX_SCANNED_FILE_BYTES", 64 * 1024)
+def test_oversized_file_cannot_silently_evade_secret_scan(tmp_path):
     repo = tmp_path / "repo"
     padding = ("# " + "x" * 78 + "\n") * 5_000
     _write(repo / "app.py", padding + VULNERABLE_APP)

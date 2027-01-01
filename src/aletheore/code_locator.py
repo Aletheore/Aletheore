@@ -16,8 +16,7 @@ from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aletheore.git_exec import git_executable
-from aletheore.safe_io import read_text_or_none
+from aletheore.git_exec import git_executable, git_grep_commands
 
 TOP_K = 3
 MAX_IDENTIFIERS = 25
@@ -26,7 +25,9 @@ SINGLE_STRONG_SCORE = 12.0  # a lone matched identifier must be this specific (r
 PATH_MENTION_BONUS = 10.0
 PATH_NAME_BONUS = 2.0
 DEFAULT_DEADLINE_S = 3.0
-MAX_FILE_BYTES = 1_000_000
+_FILE_SCAN_CHARS = 64 * 1024
+_IDENTIFIER_OVERLAP_CHARS = 4096
+_EXCERPT_LINE_CHARS = 4000
 
 _STOP = set(
     """python import print none true false return self class def function error errors test tests issue expected actual
@@ -40,6 +41,7 @@ _TEST_PATH = re.compile(
     r"|[A-Za-z0-9]Tests?\.(?:cs|java|kt|kts|php|scala|swift)$|(^|/)[\w.\-]*Tests?/"
 )
 _DUNDER = re.compile(r"^__\w+__$")
+_LEADING_DOTS = re.compile(r"^(?:\.*/)+")  # `./`, `../` and `/`, but not the dot of `.github/`
 _PATH_TOKEN = re.compile(r"[\w./-]+\.(?:py|go|js|mjs|cjs|ts|tsx|jsx|java|rb|rs|php|cs|kt|swift|c|cc|cpp|h)\b")
 
 
@@ -105,12 +107,87 @@ def _symbols_of(module: dict) -> list[Symbol]:
 
 
 def _git_files_containing(repo: Path, ident: str, candidates: set[str], timeout: float) -> list[str] | None:
-    r = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, args are fixed
-        [git_executable(), "grep", "-l", "-w", "-F", "-e", ident], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
-    )
-    if r.returncode not in (0, 1):
-        return None
-    return [f for f in r.stdout.splitlines() if f in candidates]
+    found: list[str] = []
+    for command in git_grep_commands(git_executable(), ["-l", "-z", "-w", "-F"], ident):
+        r = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, args are fixed
+            command, cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
+        )
+        if r.returncode not in (0, 1):
+            return None
+        found.extend(f for f in r.stdout.split("\0") if f in candidates)
+    return list(dict.fromkeys(found))
+
+
+def _iter_identifier_hits(path: Path, identifiers: list[str], *, unique: bool = False, deadline: float | None = None):
+    """Yield (line, identifier) hits using bounded, overlapping text windows."""
+    patterns = [(identifier, re.compile(rf"\b{re.escape(identifier)}\b")) for identifier in identifiers]
+    found: set[str] = set()
+    overlap = min(_IDENTIFIER_OVERLAP_CHARS, max((len(item) + 2 for item in identifiers), default=2))
+    tail = ""
+    # The tail carries one character from before the next window's first
+    # candidate, so \b at that position still sees what precedes it.
+    start = 0
+    line_base = 1
+    with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+        while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                return
+            chunk = source.read(_FILE_SCAN_CHARS)
+            window = tail + chunk
+            at_eof = not chunk
+            safe_end = len(window) if at_eof else max(start, len(window) - overlap)
+            for identifier, pattern in patterns:
+                if unique and identifier in found:
+                    continue
+                for match in pattern.finditer(window, start):
+                    if match.start() >= safe_end:
+                        break
+                    if "\n" not in match.group(0):
+                        yield line_base + window.count("\n", 0, match.start()), identifier
+                        if unique:
+                            found.add(identifier)
+                            break
+            if unique and len(found) == len(patterns):
+                return
+            if at_eof:
+                break
+            context_start = safe_end - 1 if safe_end > 0 else 0
+            line_base += window.count("\n", 0, context_start)
+            tail = window[context_start:]
+            start = safe_end - context_start
+
+
+def _excerpt_lines(path: Path, wanted: set[int]) -> dict[int, str]:
+    """Read only wanted line prefixes; a single minified line stays bounded."""
+    selected: dict[int, str] = {}
+    if not wanted:
+        return selected
+    last_wanted = max(wanted)
+    line_number = 1
+    prefix = ""
+    pending = False
+    with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+        while chunk := source.read(_FILE_SCAN_CHARS):
+            start = 0
+            while True:
+                newline = chunk.find("\n", start)
+                end = len(chunk) if newline < 0 else newline
+                if line_number in wanted:
+                    prefix += chunk[start:end][: max(0, _EXCERPT_LINE_CHARS - len(prefix))]
+                pending = pending or end > start
+                if newline < 0:
+                    break
+                if line_number in wanted:
+                    selected[line_number] = prefix
+                line_number += 1
+                if line_number > last_wanted:
+                    return selected
+                prefix = ""
+                pending = False
+                start = newline + 1
+        if line_number in wanted and pending:
+            selected[line_number] = prefix
+    return selected
 
 
 def locate(
@@ -142,17 +219,28 @@ def locate(
     n = len(by_path)
     candidate_set = set(by_path)
     use_git = (repo / ".git").exists()
-    texts: dict[str, str] = {}
-    if not use_git:
+    scores = {rel: Candidate(rel) for rel in by_path}
+    nongit_hits: dict[str, list[str]] | None = None
+    if not use_git and ordered:
+        # Scan each source once for the whole query. Searching once per
+        # identifier caused O(identifiers × files) opens and rereads on
+        # exported archives and non-git directories. Retain only one hit per
+        # identifier/file; ranking needs file presence, not every occurrence.
+        nongit_hits = {ident: [] for ident, _weight in ordered}
+        identifiers = [ident for ident, _weight in ordered]
         for rel in by_path:
+            if time.monotonic() - started >= deadline_s:
+                break
+            present: set[str] = set()
             try:
-                p = repo / rel
-                if p.stat().st_size <= MAX_FILE_BYTES:
-                    texts[rel] = p.read_text(errors="replace", encoding="utf-8")
+                for _line, ident in _iter_identifier_hits(
+                    repo / rel, identifiers, unique=True, deadline=started + deadline_s
+                ):
+                    present.add(ident)
             except OSError:
                 continue
-
-    scores = {rel: Candidate(rel) for rel in by_path}
+            for ident in present:
+                nongit_hits[ident].append(rel)
     for ident, weight in ordered:
         # Real audit finding (Flash Review), two parts: (1) hitting the
         # deadline mid-loop used to discard every score already accumulated
@@ -166,7 +254,7 @@ def locate(
         # than 3x before control returned - its timeout is now derived from
         # the real remaining budget.
         remaining = deadline_s - (time.monotonic() - started)
-        if remaining <= 0:
+        if use_git and remaining <= 0:
             break
         try:
             if use_git:
@@ -174,8 +262,7 @@ def locate(
                 if hits is None:
                     continue
             else:
-                pat = re.compile(rf"\b{re.escape(ident)}\b")
-                hits = [rel for rel, text in texts.items() if pat.search(text)]
+                hits = nongit_hits.get(ident, []) if nongit_hits is not None else []
         except (OSError, subprocess.SubprocessError):
             break
         if not hits or len(hits) > max(25, n // 6):  # absent, or too common to say anything
@@ -189,9 +276,11 @@ def locate(
             if low in rel.lower():
                 scores[rel].score += weight * PATH_NAME_BONUS
     for mention in mentioned:
-        tail = mention.lstrip("./")
+        tail = _LEADING_DOTS.sub("", mention)
+        if not tail:
+            continue
         for rel in by_path:
-            if rel.endswith(tail):
+            if rel == tail or rel.endswith("/" + tail):
                 scores[rel].score += PATH_MENTION_BONUS
                 scores[rel].path_hit = True
 
@@ -236,20 +325,17 @@ def _select_matches(
     for c in [c for c in cands if c.path_hit or c.score >= rel_cutoff * top][:max_files]:
         try:
             p = Path(repo_path) / c.path
-            if p.stat().st_size > MAX_FILE_BYTES:
-                continue
-            text_lines = p.read_text(errors="replace", encoding="utf-8").split("\n")
         except OSError:
             continue
-        pats = {m: re.compile(rf"\b{re.escape(m)}\b") for m in c.matched}
         found: dict[tuple[int, int], tuple[Symbol, set[str]]] = {}
-        for i, text in enumerate(text_lines, start=1):
-            hit = {m for m, pat in pats.items() if pat.search(text)}
-            if not hit:
-                continue
-            sym = _innermost(i, c.symbols, "function") or _innermost(i, c.symbols, "class")
-            if sym:
-                found.setdefault((sym.start, sym.end), (sym, set()))[1].update(hit)
+        try:
+            line_hits = _iter_identifier_hits(p, c.matched)
+            for line, identifier in line_hits:
+                sym = _innermost(line, c.symbols, "function") or _innermost(line, c.symbols, "class")
+                if sym:
+                    found.setdefault((sym.start, sym.end), (sym, set()))[1].add(identifier)
+        except OSError:
+            continue
         # A symbol whose own name is a searched word is the definition being asked for; one that merely mentions
         # the word in its body (a caller) ranks below it, in this file and across files.
         defines = lambda sym: sym.name in c.matched  # noqa: E731
@@ -257,11 +343,22 @@ def _select_matches(
             found.values(),
             key=lambda t: (not defines(t[0]), -len(t[1]), t[0].end - t[0].start, t[0].start),
         )[:max_symbols]
+        source_ranges: dict[tuple[int, int], tuple[int, int]] = {}
+        wanted_lines: set[int] = set()
+        for sym, _hit in ranked:
+            end_line = sym.start if sym.kind == "class" and len(found) > 1 else sym.end
+            source_ranges[(sym.start, sym.end)] = (sym.start, end_line)
+            wanted_lines.update(range(sym.start, min(end_line, sym.start + max_lines - 1) + 1))
+        try:
+            excerpt_lines = _excerpt_lines(p, wanted_lines)
+        except OSError:
+            continue
         for sym, hit in sorted(ranked, key=lambda t: (not defines(t[0]), t[0].start)):
             owner = _innermost(sym.start, [s for s in c.symbols if s is not sym], "class") if sym.kind == "function" else None
             name = f"{owner.name}.{sym.name}" if owner else sym.name
-            # a class that merely contains the matching method is shown as its signature line, not its whole body
-            body = text_lines[sym.start - 1 : sym.start] if sym.kind == "class" and len(found) > 1 else text_lines[sym.start - 1 : sym.end]
+            start_line, end_line = source_ranges[(sym.start, sym.end)]
+            body = [excerpt_lines[line] for line in range(start_line, min(end_line, start_line + max_lines - 1) + 1)
+                    if line in excerpt_lines]
             match = {
                 "path": c.path,
                 "name": name,
@@ -269,7 +366,7 @@ def _select_matches(
                 "start_line": sym.start,
                 "end_line": sym.end,
                 "source": "\n".join(body[:max_lines]),
-                "lines_omitted": max(0, len(body) - max_lines),
+                "lines_omitted": max(0, end_line - start_line + 1 - max_lines),
             }
             blocks.append((0 if defines(sym) else 1, order, match))
             order += 1

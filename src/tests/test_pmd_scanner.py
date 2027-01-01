@@ -307,3 +307,40 @@ def test_check_pmd_does_not_report_a_crash_as_a_clean_scan(tmp_path):
         assert result["findings"] == []
         assert "without any output" in result["reason"]
         assert "OutOfMemoryError" in result["reason"]
+
+
+def test_check_pmd_handles_null_fields_and_relative_repo_path(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "App.java").write_text("public class App {}\n")
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        payload = {
+            "files": [
+                {
+                    "filename": "App.java",
+                    "violations": [
+                        {"beginline": 1, "rule": "NullAssignment", "ruleset": "Error Prone", "priority": 3, "description": None}
+                    ],
+                }
+            ]
+        }
+        return _mock_run(4, stdout=json.dumps(payload))
+
+    monkeypatch.chdir(tmp_path)
+    with patch("aletheore.static_analysis.pmd_scanner.shutil.which", return_value="/usr/local/bin/pmd"), \
+         patch("aletheore.static_analysis.pmd_scanner.subprocess.run", side_effect=fake_run):
+        result = check_pmd(Path("repo"))
+
+    assert Path(seen["cmd"][seen["cmd"].index("-d") + 1]).is_absolute()
+    assert result["checked"] is True
+    assert [(f["path"], f["message"]) for f in result["findings"]] == [("App.java", "")]
+
+    null_files = _mock_run(0, stdout=json.dumps({"files": None}))
+    with patch("aletheore.static_analysis.pmd_scanner.shutil.which", return_value="/usr/local/bin/pmd"), \
+         patch("aletheore.static_analysis.pmd_scanner.subprocess.run", return_value=null_files):
+        assert check_pmd(Path("repo")) == {"checked": True, "reason": None, "findings": []}

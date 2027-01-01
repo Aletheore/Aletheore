@@ -92,9 +92,12 @@ def _static_analysis_section(diff: dict) -> list[str]:
     for finding in confirmed[:STATIC_FINDING_COMMENT_CAP]:
         location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
         rule = finding.get("rule_id", finding.get("tool", "static analysis"))
+        guard = finding.get("guard")
+        guard_status = guard.get("status") if isinstance(guard, dict) else None
+        guard_text = f" · Guard: {guard_status}" if guard_status in {"proven", "unguarded", "unknown"} else ""
         lines.append(
             f"- **{finding_tier(finding)}** {_code_span(_flat(location))} "
-            f"({_untrusted(rule, 80)}): {_untrusted(finding.get('message', ''))}"
+            f"({_untrusted(rule, 80)}): {_untrusted(finding.get('message', ''))}{guard_text}"
         )
     if len(confirmed) > STATIC_FINDING_COMMENT_CAP:
         lines.append(f"- {len(confirmed) - STATIC_FINDING_COMMENT_CAP} additional confirmed finding(s) omitted")

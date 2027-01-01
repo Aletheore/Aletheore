@@ -20,7 +20,7 @@ function unpackWithGeneratedNames(entries, destination) {
 function unpackWithMemberBasename(entries, destination) {
   for (const entry of entries) {
     const output = path.join(destination, path.basename(entry.entryName));
-    fs.createWriteStream(output); // ok: javascript-archive-path-traversal
+    fs.createWriteStream(output); // ruleid: javascript-archive-path-traversal
   }
 }
 

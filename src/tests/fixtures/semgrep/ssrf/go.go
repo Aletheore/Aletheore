@@ -2,6 +2,7 @@
 http.Get(r.URL.Query().Get("url"))
 
 func ginOutbound(c *gin.Context) {
+client := &http.Client{}
 // ruleid-next-line: ssrf-go-hint
 http.Get(c.Query("target"))
 // ok: ssrf-go-hint
@@ -24,8 +25,25 @@ client.Get("https://api.example.test/status") // ok: ssrf-go-hint
 }
 
 func ginBodyOutbound(c *gin.Context) {
+    client := &http.Client{}
     var body struct{ Target string }
     _ = c.ShouldBindJSON(&body)
     // ruleid-next-line: ssrf-go-hint
     client.Get(body.Target)
+}
+
+func typedHTTPClient(r *http.Request) {
+    client := &http.Client{}
+    // ruleid-next-line: ssrf-go-hint
+    client.Get(r.URL.Query().Get("url"))
+    request, _ := http.NewRequest("GET", r.URL.Query().Get("target"), nil)
+    // ruleid-next-line: ssrf-go-hint
+    client.Do(request)
+}
+
+func ordinaryGetCalls(r *http.Request, response *http.Response) {
+    value := r.URL.Query().Get("name")
+    _ = fmt.Sprintf("name=%s", value) // ok: ssrf-go-hint
+    _ = response.Header.Get("Content-Type") // ok: ssrf-go-hint
+    response.Header.Set("X-Name", r.URL.Query().Get("name")) // ok: ssrf-go-hint
 }

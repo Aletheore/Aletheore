@@ -90,3 +90,10 @@ def test_delete_slot_removes_dns_then_connections_then_the_tunnel():
     provider(handler).delete_slot("slot-001", "tid-1")
     assert [m for m, _ in calls] == ["GET", "DELETE", "DELETE", "DELETE"]
     assert calls[1][1][-1] == "rec-1" and calls[2][1][-1] == "connections" and calls[3][1][-1] == "tid-1"
+
+
+def test_call_handles_non_dict_json_and_non_dict_errors():
+    with pytest.raises(CloudflareError, match="unexpected JSON payload"):
+        provider(lambda req: httpx.Response(502, json=["bad"])).rotate("tid-1")
+    with pytest.raises(CloudflareError, match="boom"):
+        provider(lambda req: httpx.Response(400, json={"success": False, "errors": ["boom"]})).rotate("tid-1")

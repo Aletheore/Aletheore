@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -84,9 +85,12 @@ def _hash_one(path: Path) -> str | None:
         return None
 
 
-# path -> ((size, mtime_ns), content hash), so the several stages of one scan
-# hash each file once. Size and mtime only gate this in-process reuse; what gets
-# compared against stored entries is always the content hash. Keyed by path, so
+# path -> ((size, mtime_ns, ctime_ns), content hash), so the several stages of
+# one scan hash each file once. Metadata only gates this in-process reuse; what
+# gets compared against stored entries is always the content hash. ctime catches
+# same-size edits whose mtime was restored on POSIX. Windows exposes creation
+# time as ctime, so there we deliberately skip memo reuse and hash the bytes.
+# Keyed by path, so
 # a long-lived process (MCP server, hosted worker) holds one entry per file, not
 # one per version of it.
 #
@@ -100,7 +104,9 @@ def _hash_one(path: Path) -> str | None:
 # legitimate reuse (one repo, stable paths, re-stat'd on repeat scans) is
 # unaffected while that repo's file count stays under the cap.
 _HASH_MEMO_MAX_ENTRIES = 200_000
+_hash_memo: OrderedDict[str, tuple[tuple[int, int, int], str | None]] = OrderedDict()
 _hash_memo: OrderedDict[str, tuple[tuple[int, int], str | None]] = OrderedDict()
+_hash_memo_lock = threading.Lock()
 
 
 def content_hashes(paths: list[Path]) -> dict[Path, str | None]:
@@ -112,9 +118,9 @@ def content_hashes(paths: list[Path]) -> dict[Path, str | None]:
         except OSError:
             out[path] = None
             continue
-        stamp = (st.st_size, st.st_mtime_ns)
+        stamp = (st.st_size, st.st_mtime_ns, st.st_ctime_ns)
         key = str(path)
-        memo = _hash_memo.get(key)
+        memo = None if os.name == "nt" else _hash_memo.get(key)
         if memo is not None and memo[0] == stamp:
             try:
                 _hash_memo.move_to_end(key)
@@ -127,30 +133,47 @@ def content_hashes(paths: list[Path]) -> dict[Path, str | None]:
             out[path] = memo[1]
         else:
             todo.append((path, stamp))
+        with _hash_memo_lock:
+            memo = _hash_memo.get(key)
+            if memo is not None and memo[0] == stamp:
+                try:
+                    _hash_memo.move_to_end(key)
+                except KeyError:
+                    # Evicted by a concurrent scan or mock between get and bump; value is still valid.
+                    pass
+                out[path] = memo[1]
+                continue
+        todo.append((path, stamp))
     if todo:
         # hashlib releases the GIL on large buffers, so threads overlap the reads.
         with ThreadPoolExecutor(max_workers=min(16, (os.cpu_count() or 1) * 2)) as executor:
             hashes = list(executor.map(lambda item: _hash_one(item[0]), todo))
-        for (path, stamp), digest in zip(todo, hashes):
-            _hash_memo[str(path)] = (stamp, digest)
-            try:
-                _hash_memo.move_to_end(str(path))
-                if len(_hash_memo) > _HASH_MEMO_MAX_ENTRIES:
-                    _hash_memo.popitem(last=False)
-            except KeyError:
-                pass  # a concurrent scan evicted or emptied it first; nothing to maintain
-            out[path] = digest
+        with _hash_memo_lock:
+            for (path, stamp), digest in zip(todo, hashes):
+                key = str(path)
+                _hash_memo[key] = (stamp, digest)
+                try:
+                    _hash_memo.move_to_end(key)
+                    while len(_hash_memo) > _HASH_MEMO_MAX_ENTRIES:
+                        _hash_memo.popitem(last=False)
+                except KeyError:
+                    pass  # a concurrent caller or test double evicted or emptied it first
+                out[path] = digest
     return out
 
 
 class FileCache:
     def __init__(self, db_path: Path):
         self._conn = sqlite3.connect(db_path)
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS entries ("
-            " kind TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL,"
-            " version TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (kind, path))"
-        )
+        try:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS entries ("
+                " kind TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL,"
+                " version TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (kind, path))"
+            )
+        except BaseException:
+            self._conn.close()
+            raise
 
     def get_many(self, kind: str, version: str, hashes: dict[str, str]) -> dict[str, object]:
         hits: dict[str, object] = {}

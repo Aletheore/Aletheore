@@ -123,3 +123,13 @@ def test_dotnet_post_as_json_async_preserves_method_and_route_match(tmp_path):
 
     assert len(result["findings"]) == 1
     assert result["findings"][0]["client_method"] == "POST"
+
+
+def test_client_source_past_old_byte_cap_is_scanned_to_end(tmp_path):
+    _write_services(tmp_path, ".py", "#" + ("x" * 600_000) + '\nrequests.get("/v1/items/42")\n')
+    result = find_removed_route_clients(
+        tmp_path,
+        [{"method": "GET", "path": "/v1/items/{item_id}", "file": "services/catalog-api/routes.py"}],
+    )
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["line"] == 2

@@ -10,8 +10,6 @@ from pathlib import Path
 from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_DOC_FILES = 1_000
-_MAX_DOC_BYTES = 512_000
-_MAX_TOTAL_BYTES = 8 * 1024 * 1024
 _SHELL_FENCES = {"bash", "sh", "shell", "zsh", "console", "terminal"}
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -19,19 +17,9 @@ _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 def _walk_docs(repo: Path) -> tuple[list[Path], list[str]]:
     docs: list[Path] = []
     skipped: list[str] = []
-    total_bytes = 0
     readme = repo / "README.md"
     if readme.is_file() and not readme.is_symlink():
-        try:
-            size = readme.stat().st_size
-        except OSError:
-            skipped.append("README.md: could not stat documentation file")
-        else:
-            if size <= _MAX_DOC_BYTES:
-                docs.append(readme)
-                total_bytes += size
-            else:
-                skipped.append("README.md: exceeds the per-file documentation scan limit")
+        docs.append(readme)
     docs_root = repo / "docs"
     if not docs_root.is_dir() or docs_root.is_symlink():
         return docs, skipped
@@ -47,22 +35,10 @@ def _walk_docs(repo: Path) -> tuple[list[Path], list[str]]:
             path = Path(current) / name
             if path.suffix.lower() != ".md" or path.is_symlink():
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                mark_skipped(path, "could not stat documentation file")
-                continue
-            if size > _MAX_DOC_BYTES:
-                mark_skipped(path, "exceeds the per-file documentation scan limit")
-                continue
             if len(docs) >= _MAX_DOC_FILES:
                 mark_skipped(path, "documentation file count limit reached")
                 continue
-            if total_bytes + size > _MAX_TOTAL_BYTES:
-                mark_skipped(path, "total documentation byte limit reached")
-                continue
             docs.append(path)
-            total_bytes += size
     return sorted(set(docs)), skipped
 
 
@@ -120,17 +96,14 @@ def _cli_invocation(line: str) -> list[str] | None:
     return tokens[1:]
 
 
-def _examples(path: Path, repo: Path) -> list[tuple[int, list[str]]]:
+def _examples(path: Path) -> list[tuple[int, list[str]]]:
     try:
         with path.open("rb") as source:
-            raw = source.read(_MAX_DOC_BYTES + 1)
+            raw = source.read()
     except OSError:
-        return []
-    if len(raw) > _MAX_DOC_BYTES:
         return []
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
-    rel_path = path.relative_to(repo).as_posix()
     in_fence = False
     in_shell = False
     output = []
@@ -178,7 +151,7 @@ def check_cli_docs(repo_path: Path) -> dict:
     root_flags = (set.intersection(*(set(flags) for flags in specs.values())) if specs else set()) | {"--help"}
     docs, tools_skipped = _walk_docs(repo)
     for path in docs:
-        for line, tokens in _examples(path, repo):
+        for line, tokens in _examples(path):
             command_path: tuple[str, ...] | None = None
             command_end = 0
             for end in range(1, len(tokens) + 1):

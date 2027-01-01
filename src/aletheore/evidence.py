@@ -77,7 +77,7 @@ from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 from aletheore.network_audit import with_network_audit
 
-EVIDENCE_VERSION = "0.25.0"
+EVIDENCE_VERSION = "0.30.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -104,6 +104,11 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 23): frozenset({(0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 24): frozenset({(0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 25): frozenset({(0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 26): frozenset({(0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 27): frozenset({(0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 28): frozenset({(0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 29): frozenset({(0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 30): frozenset({(0, 29), (0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -513,10 +518,6 @@ def _license_progress_reporter(
     return on_progress
 
 
-MAX_RAILS_MODEL_FILE_BYTES = 1_000_000
-MAX_RAILS_MODEL_TOTAL_BYTES = 50_000_000
-
-
 def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> list[tuple[str, str]]:
     """Supplementary clustering edges for Rails model files - see
     architecture.build_clusters' own docstring for why these are needed.
@@ -528,18 +529,9 @@ def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> l
     if not rb_paths:
         return []
     sources: dict[str, bytes] = {}
-    total_bytes = 0
     for rel_path in rb_paths:
         try:
-            size = (repo_path / rel_path).stat().st_size
-            # Bounded like every other expensive step here: the association
-            # pass needs all candidate bytes up front, and a monorepo of
-            # large generated .rb files must not exhaust a shared container.
-            # Real model files are far below the per-file cap.
-            if size > MAX_RAILS_MODEL_FILE_BYTES or total_bytes + size > MAX_RAILS_MODEL_TOTAL_BYTES:
-                continue
             sources[rel_path] = (repo_path / rel_path).read_bytes()
-            total_bytes += size
         except OSError:
             continue
     return rails_model_association_edges(sources)
@@ -914,6 +906,7 @@ def scan_repository(
         architecture_config,
         ignored_paths,
         api_endpoints=api_endpoints_data["endpoints"],
+        call_graph=call_graph_data,
     )
 
     if check_hotspots and git_data.get("available"):
@@ -1067,6 +1060,23 @@ def scan_repository(
                         "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
                     })
                 try:
+                    from aletheore.static_analysis.security_race_scanner import check_security_race_hints
+
+                    race_result = check_security_race_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("security_race_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "security_race_hints", "reason": reason}
+                        for reason in race_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(race_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "security_race_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
                     upload_result = check_upload_handling(repo_path, api_endpoints_data["endpoints"])
                     static_analysis_data.setdefault("tools_run", []).append("upload_hints")
                     static_analysis_data.setdefault("tools_skipped", []).extend(
@@ -1135,7 +1145,8 @@ def scan_repository(
 
         # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
         refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"), call_graph_data, {
-            "repository.api_endpoints": api_endpoints_data, "repository.error_handling": error_handling_data,
+            "repository.api_endpoints": api_endpoints_data, "repository.http_clients": http_clients_data,
+            "repository.error_handling": error_handling_data,
             "repository.dead_code": dead_code_data, "security.secrets": secrets_data, "security.static_analysis": static_analysis_data,
             "repository.database": {**database, "schema": schema_data}, "repository.infrastructure": infrastructure,
             "repository.environment_variables": environment_variables, "security.dependency_vulnerabilities": vulnerabilities_data,
@@ -1143,6 +1154,9 @@ def scan_repository(
             **{f"git.{k}": git_data[k] for k in ("hotspots", "high_risk_files", "file_ownership") if isinstance(git_data, dict) and k in git_data},
         }, architecture={"inputs": architecture_in, "fingerprint": architecture_fingerprint(dependency_graph, architecture_in),
                          **architecture_out})
+        from aletheore.function_facts.scan import refresh as refresh_function_facts
+
+        refresh_function_facts(repo_path, uncapped_graph)  # never raises: the facts are an extra, like the index
 
     return {
         "aletheore_version": EVIDENCE_VERSION,

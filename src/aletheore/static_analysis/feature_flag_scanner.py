@@ -18,8 +18,6 @@ from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_FILES = 5_000
 _MAX_DIRECTORIES = 20_000
-_MAX_FILE_BYTES = 256_000
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_YAML_NODES = 20_000
 _MAX_YAML_DEPTH = 80
 _MAX_FINDINGS = 1_000
@@ -66,7 +64,6 @@ def _walk(root: Path) -> tuple[list[Path], list[str]]:
     skipped: list[str] = []
     excluded = set(excluded_dir_names(root))
     directories = 0
-    total_bytes = 0
     for current, dirs, names in os.walk(root, followlinks=False):
         directories += 1
         if directories > _MAX_DIRECTORIES:
@@ -81,19 +78,10 @@ def _walk(root: Path) -> tuple[list[Path], list[str]]:
             path = here / name
             if path.is_symlink() or path.suffix.lower() not in LANGUAGE_BY_EXTENSION and "flag" not in name.lower() and "feature" not in name.lower():
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                skipped.append(f"{_rel(root, path) or path.name}: could not stat file")
-                continue
-            if size > _MAX_FILE_BYTES:
-                skipped.append(f"{_rel(root, path) or path.name}: exceeds the feature-flag file-size limit")
-                continue
-            if len(files) >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
-                skipped.append("feature-flag scan reached its file or byte inventory cap")
+            if len(files) >= _MAX_FILES:
+                skipped.append("feature-flag scan reached its file inventory cap")
                 return files, skipped[:100]
             files.append(path)
-            total_bytes += size
     return files, skipped[:100]
 
 
@@ -146,7 +134,7 @@ def check_feature_flag_drift(repo_path: Path) -> dict:
         relative = _rel(root, path)
         if relative is None or is_test_path(relative):
             continue
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{relative}: could not read UTF-8 source or config")
             continue

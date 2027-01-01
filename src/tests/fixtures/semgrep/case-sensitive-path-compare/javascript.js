@@ -5,3 +5,7 @@ function sameFile(leftPath, rightPath) {
 function sameLabel(left, right) {
   return left === right;
 }
+
+function sameRoute(item, excludedRoute) {
+  return item.path === excludedRoute.path; // ok: javascript-case-sensitive-path-compare
+}

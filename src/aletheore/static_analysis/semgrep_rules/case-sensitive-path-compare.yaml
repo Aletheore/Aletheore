@@ -16,10 +16,10 @@ rules:
       - pattern: $LEFT == $RIGHT
       - metavariable-regex:
           metavariable: $LEFT
-          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+          regex: (?i)^(?=[A-Za-z_])(?=.*(?:path|filename|filepath|file_name|file_path))[A-Za-z_]\w*$
       - metavariable-regex:
           metavariable: $RIGHT
-          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+          regex: (?i)^(?=[A-Za-z_])(?=.*(?:path|filename|filepath|file_name|file_path))[A-Za-z_]\w*$
       - pattern-not: os.path.normcase(...) == os.path.normcase(...)
 
   - id: javascript-case-sensitive-path-compare
@@ -39,7 +39,7 @@ rules:
       - pattern: $LEFT === $RIGHT
       - metavariable-regex:
           metavariable: $LEFT
-          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+          regex: (?i)^(?=[A-Za-z_$])(?=.*(?:path|filename|filepath|file_name|file_path))[A-Za-z_$][\w$]*$
       - metavariable-regex:
           metavariable: $RIGHT
-          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+          regex: (?i)^(?=[A-Za-z_$])(?=.*(?:path|filename|filepath|file_name|file_path))[A-Za-z_$][\w$]*$

@@ -14,13 +14,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from tokenizers import Tokenizer
 
 from aletheore._lazy import lazy_module
 from aletheore.safe_io import read_text_or_none
 from aletheore.credentials import (
     DEFAULT_CREDENTIALS_PATH,
-    HOSTED_EMBEDDINGS_DISCLOSURE,
     get_api_key,
     has_api_key,
 )
@@ -32,11 +30,10 @@ lancedb = lazy_module("lancedb")
 logger = logging.getLogger(__name__)
 
 FALLBACK_CHUNK_MAX_LINES = 200
-_MAX_INDEX_SOURCE_BYTES = 2 * 1024 * 1024
 DEFAULT_EMBEDDING_BASE_URL = "http://localhost:11434/v1"
 # Was nomic-embed-text until a real, measured comparison on this repo's own
 # hardware (Apple M4, Metal-accelerated Ollama): the same model as the
-# hosted path, served locally via its official int8 GGUF quantization,
+# former hosted service ran, served locally via its official int8 GGUF quantization,
 # embedded thrift (the largest corpus benchmarked, 13,444 chunks) in 754.7s
 # versus nomic's 828.6s - 9% faster, not slower, despite being the "heavier"
 # model. It also carries the retrieval-quality edge already established for
@@ -72,20 +69,6 @@ DEFAULT_EMBEDDING_MODEL = "hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF
 _EXPECTED_DEFAULT_MODEL_DIGEST = "e2c7054365dd21c26616f32358065f248888b0b9d1c1106b903334f10e5fa472"
 OPENAI_EMBEDDING_BASE_URL = "https://api.openai.com/v1"
 OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
-HOSTED_EMBEDDING_MODEL = "jina-embeddings-v2-base-code"
-
-# Aletheore's own embedding endpoint, used when a saved API token belongs to
-# an entitled installation. It serves HOSTED_EMBEDDING_MODEL. The client
-# does not hardcode its dimension: the provider's returned vector length is
-# what the index drift check observes. Local Ollama now defaults to the same
-# model (DEFAULT_EMBEDDING_MODEL, above), served via a different backend and
-# quantization - the embedder-identity guard still treats hosted and local
-# as distinct providers regardless, since their outputs are not proven
-# identical; switching between them rebuilds the index, correctly.
-HOSTED_EMBEDDING_PATH = "/v1/embeddings"
-# Mirrors MAX_CHARS_PER_TEXT in github-app/app_server/embeddings_api.py.
-HOSTED_MAX_CHARS_PER_TEXT = 8_000
-DEFAULT_API_BASE_URL = "https://app.aletheore.com"
 INDEX_DIRNAME = "index.lancedb"
 TABLE_NAME = "chunks"
 # Written before any embedding call, so a repo is keyword-searchable while the
@@ -600,7 +583,6 @@ def build_chunks(evidence: dict, repo_path: Path) -> list[dict]:
             file_path,
             encoding="utf-8",
             errors="ignore",
-            max_bytes=_MAX_INDEX_SOURCE_BYTES,
         )
         if text is None:
             continue
@@ -847,110 +829,6 @@ def build_chunks(evidence: dict, repo_path: Path) -> list[dict]:
     return chunks
 
 
-class HostedEmbeddingUnavailableError(Exception):
-    """The hosted endpoint refused or could not be reached.
-
-    Distinct from EmbeddingProviderUnavailableError because the caller's
-    recourse is different: this one is answered by upgrading, checking a
-    token, or falling back to a local provider, not by starting Ollama.
-    """
-
-
-def _repo_id(repo_path: Path) -> str:
-    """Stable, opaque identifier for a repository, derived from its resolved
-    local path.
-
-    Lets the hosted embeddings rate limit key on (installation, repo)
-    instead of only installation: `aletheore watch` running against several
-    repos on one token would otherwise share a single request budget, and
-    one repo's rebase-heavy burst could starve the others. Never the raw
-    path - just a bucket the server can count requests against without
-    learning anything about the caller's filesystem.
-    """
-    return hashlib.sha256(str(repo_path.resolve()).encode("utf-8")).hexdigest()[:16]
-
-
-# A 429 from /v1/embeddings means one of two different things: the hourly
-# per-installation quota (Retry-After in the thousands of seconds) or
-# app-server's concurrency cap on jina-embed momentarily saturated
-# (Retry-After a few seconds - see embeddings_api's
-# HOSTED_EMBED_CONCURRENCY_RETRY_AFTER_SECONDS). embed_texts_hosted can't
-# tell which from the status code alone, so it retries a bounded number of
-# times with a capped sleep either way: cheap in the quota case (a few short
-# waits before falling through to the existing terminal behavior), and turns
-# the common case - a momentary capacity blip under concurrent load - into a
-# short wait instead of silently dropping to local embeddings or losing an
-# in-progress index build (_embed_in_batches' fallback is all-or-nothing).
-_HOSTED_EMBED_429_RETRY_ATTEMPTS = 3
-_HOSTED_EMBED_429_MAX_SLEEP_SECONDS = 10.0
-
-
-def embed_texts_hosted(
-    texts: list[str],
-    token: str,
-    api_base_url: str = DEFAULT_API_BASE_URL,
-    http_client: httpx.Client | None = None,
-    repo_id: str | None = None,
-) -> list[list[float]]:
-    """Embed via Aletheore's endpoint using a saved API token.
-
-    The entitlement decision belongs to the server: a 402 here is the gate,
-    and the CLI's job is to report what the server said rather than to
-    pre-judge it locally. A client-side plan check in an open-source binary
-    is a suggestion; this is the real thing, and it also means a plan that
-    changes mid-session is honoured without the CLI knowing anything.
-    """
-    client = http_client or httpx.Client(base_url=api_base_url, timeout=120.0)
-    # The endpoint rejects any text over its 8,000-char ceiling with a 413,
-    # which used to fail the first batch of any repo with a long function and
-    # drop the whole index to local Ollama. Clamp rather than fail: the
-    # opening of a chunk (signature, docstring) is what carries its meaning.
-    texts = [text[:HOSTED_MAX_CHARS_PER_TEXT] for text in texts]
-    body: dict = {"texts": texts}
-    if repo_id:
-        body["repo_id"] = repo_id
-
-    for attempt in range(_HOSTED_EMBED_429_RETRY_ATTEMPTS + 1):
-        try:
-            response = client.post(
-                HOSTED_EMBEDDING_PATH,
-                json=body,
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        except httpx.HTTPError as exc:
-            raise HostedEmbeddingUnavailableError(
-                f"could not reach Aletheore's embedding service ({type(exc).__name__})"
-            ) from exc
-
-        if response.status_code == 429 and attempt < _HOSTED_EMBED_429_RETRY_ATTEMPTS:
-            retry_after = min(
-                float(response.headers.get("Retry-After", _HOSTED_EMBED_429_MAX_SLEEP_SECONDS)),
-                _HOSTED_EMBED_429_MAX_SLEEP_SECONDS,
-            )
-            time.sleep(retry_after)
-            continue
-        break
-
-    if response.status_code == 402:
-        raise HostedEmbeddingUnavailableError(_detail_of(response))
-    if response.status_code == 401:
-        raise HostedEmbeddingUnavailableError(
-            "this API token was rejected - run 'aletheore login' again"
-        )
-    if response.status_code != 200:
-        raise HostedEmbeddingUnavailableError(
-            f"Aletheore's embedding service returned {response.status_code}: {_detail_of(response)}"
-        )
-    return response.json()["vectors"]
-
-
-def _detail_of(response: httpx.Response) -> str:
-    try:
-        return str(response.json().get("detail", "")) or response.reason_phrase
-    except ValueError:
-        return response.reason_phrase
-
-
 # Real download time for an embedding model over an ordinary connection -
 # generous rather than tight, since failing this just means falling back to
 # the same "ask the user to run it themselves" messaging as before this
@@ -1093,6 +971,8 @@ OLLAMA_SERVER_START_TIMEOUT_SECONDS = 30
 
 
 def _default_confirm_ollama_install() -> bool:
+    if not sys.stdin.isatty():
+        return False  # nobody to ask; under MCP, stdin and stdout carry the protocol and must not be touched
     print(
         "Ollama isn't installed. Aletheore can install it now (via the official "
         "installer at https://ollama.com/install.sh) to run local, private "
@@ -1374,303 +1254,52 @@ def _escape_sql_literal(value: str) -> str:
 # it.
 EMBED_BATCH_SIZE = 200
 
-# Hosted batches were bounded by characters as well as by count, because
-# the hosted embedder's real cost is per token while EMBED_BATCH_SIZE was
-# tuned against Ollama, where it is per request. That char cap went through
-# eight recalibrations (20,000 -> 130,000 -> 60,000 -> 100,000 -> 180,000
-# -> 120,000, see git history on this comment) chasing a moving target: a
-# chars-per-token ratio that varies 2.564-4.08 across real corpora, so any
-# single ratio either wastes margin on dense corpora or risks the 120s
-# embeddings_api timeout on sparse ones. The last recalibration (see git
-# history) simulated real batches against jina-embeddings-v2-base-code's
-# actual tokenizer and confirmed the char cap was letting through batches
-# up to 59,895 tokens against a derived-safe 50,000-token target - the
-# fix flagged since #262 was always to stop guessing the ratio and count
-# real tokens client-side. That's what this does now: HOSTED_EMBED_MAX_TOKENS
-# is that same measured-safe 50,000-token target (~41% margin against the
-# 120s timeout at the ~669 tok/s throughput measured in the char-cap
-# history above), and _hosted_batches bins on tokenizers.Tokenizer's real
-# per-chunk counts instead of an assumed ratio.
-HOSTED_EMBED_MAX_TOKENS = int(os.environ.get("ALETHEORE_HOSTED_EMBED_MAX_TOKENS", "50000"))
-
-_HOSTED_TOKENIZER_PATH = Path(__file__).resolve().parent / "data" / "jina_v2_base_code_tokenizer.json"
-_hosted_tokenizer_cache: Tokenizer | None = None
-
-def _default_confirm_hosted_embedding() -> bool:
-    return input("Continue with hosted embeddings? [y/N]: ").strip().lower() == "y"
-
-
-# Once per process: an index build (or watch-mode re-index) asks, and shows
-# the disclosure, exactly once - not on every batch, and not once per
-# rebuild in a long-running `aletheore watch` loop. None means "not decided
-# yet this process"; True/False is the cached answer.
-_hosted_embedding_confirmed: bool | None = None
-
-
-def _confirm_hosted_embedding(confirm_fn: Callable[[], bool] | None = None, *, already_consented: bool = False) -> bool:
-    """Gate that must return True before the first repository code chunk is
-    sent to Aletheore's hosted embedding endpoint.
-
-    Previously this only ever printed HOSTED_EMBEDDINGS_DISCLOSURE as a
-    passive, one-time notice: a saved ALETHEORE_API_TOKEN silently switched
-    'aletheore index' to upload source code, with no way to say no -
-    unlike the OpenAI-fallback gate below (_default_confirm_openai_fallback),
-    which blocks for a real yes/no before sending anything there. This
-    closes that gap the same way, for the same reason.
-
-    already_consented: True when the caller already obtained consent through
-    a different, appropriate channel - specifically MCP's own EFFECT_EXTERNAL
-    permission grant (see mcp_server.py's TOOL_REQUIRED_EFFECTS) - and this
-    gate should pass without prompting or inspecting stdin at all.
-
-    Otherwise only blocks on a real interactive terminal (`sys.stdin.isatty()`).
-    A non-tty stdin with no `already_consented` channel declines rather than
-    auto-approving. Flash Review catch: this used to treat *any* non-tty
-    stdin as proof the caller's `allow_hosted` reflected consent from
-    elsewhere, but the plain CLI path (`aletheore index`) always defaults
-    `allow_hosted` to True and has no other consent channel - a human
-    running it with piped or redirected stdin (common in scripts, cron,
-    `| tee`, even though a human still started it) got silently
-    auto-approved with no real opportunity to decline. Calling input()
-    against a non-tty stdin would also hang forever on a closed pipe or
-    corrupt the MCP server's own protocol framing on stdout/stdin, so a
-    non-tty, non-already-consented caller fails closed (declines, falls
-    back to the local provider - see _embed_in_batches) instead.
-
-    Asked at most once per process and cached: a decision must hold for
-    every later batch of the same `aletheore index` run, or every later
-    rebuild of a long-running `aletheore watch` loop, not re-prompt each
-    time.
-    """
-    global _hosted_embedding_confirmed
-    if _hosted_embedding_confirmed is not None:
-        return _hosted_embedding_confirmed
-    # stderr, never stdout: the MCP server speaks its protocol over stdout. Printed before the
-    # already_consented/tty branches below, same as before this gate existed - already_consented
-    # (and the old non-tty auto-approve it replaces) skips asking, never skips disclosing.
-    print(f"aletheore: {HOSTED_EMBEDDINGS_DISCLOSURE}", file=sys.stderr)
-    if already_consented:
-        _hosted_embedding_confirmed = True
-        return True
-    if not sys.stdin.isatty():
-        _hosted_embedding_confirmed = False
-        return False
-    confirm = confirm_fn if confirm_fn is not None else _default_confirm_hosted_embedding
-    _hosted_embedding_confirmed = confirm()
-    return _hosted_embedding_confirmed
-
-
-def _hosted_tokenizer() -> Tokenizer:
-    """Lazily load jina-embeddings-v2-base-code's real WordPiece tokenizer.
-
-    Bundled as package data (see pyproject.toml) rather than fetched from
-    HuggingFace Hub at runtime, so indexing gains no new network dependency.
-    Cached at module level: real per-chunk tokenization is called once per
-    hosted index build, and Tokenizer.from_file() re-parses the full
-    ~2.4MB vocab/merges file on every call otherwise.
-    """
-    global _hosted_tokenizer_cache
-    if _hosted_tokenizer_cache is None:
-        _hosted_tokenizer_cache = Tokenizer.from_file(str(_HOSTED_TOKENIZER_PATH))
-    return _hosted_tokenizer_cache
-
-
-def _hosted_batches(texts: list[str], batch_size: int) -> list[tuple[int, int]]:
-    """(start, end) spans respecting both the count and token caps.
-
-    A single text longer than the token cap still goes out on its own
-    rather than being dropped or split: chunks are already truncated upstream
-    (_truncate_for_embedding), so this only ever fires on a pathological
-    input, and embedding it slowly beats not embedding it at all.
-
-    Tokenizes everything up front via encode_batch rather than one encode()
-    call per text - measured ~4.4x faster (0.062ms/chunk vs 0.271ms/chunk)
-    and tokenization is single-digit milliseconds total even on a large
-    repo, negligible next to the network-bound embedding calls this exists
-    to batch for.
-    """
-    token_counts = [len(e.ids) for e in _hosted_tokenizer().encode_batch(texts)]
-    spans: list[tuple[int, int]] = []
-    start = 0
-    while start < len(texts):
-        end = start
-        tokens = 0
-        while end < len(texts):
-            if end > start and (end - start >= batch_size or tokens + token_counts[end] > HOSTED_EMBED_MAX_TOKENS):
-                break
-            tokens += token_counts[end]
-            end += 1
-        spans.append((start, end))
-        start = end
-    return spans
-
-
 def _embed_in_batches(
     texts: list[str],
     batch_size: int = EMBED_BATCH_SIZE,
-    repo_id: str | None = None,
-    allow_hosted: bool = True,
     on_progress: Callable[[int, int], None] | None = None,
-    is_query: bool = False,
-    confirm_fn: Callable[[], bool] | None = None,
-    already_consented: bool = False,
 ) -> tuple[list[list[float]], str]:
-    """Embed everything, preferring Aletheore's endpoint when entitled.
+    """Embed everything. Returns (vectors, embedder).
 
-    Returns (vectors, embedder). embedder labels which provider actually
-    produced them - "hosted:<model>" or "local:<model>" - so a caller can
-    stamp it into the index and later detect a provider swap even when the
-    old and new dimensions happen to match (see IndexDimensionMismatchError:
-    Ollama's nomic-embed-text and the hosted jina-embeddings-v2-base-code
-    both embed to 768 dimensions from unrelated vector spaces, so dimension
-    alone cannot tell them apart).
+    embedder labels what produced the vectors ("local:<model>"), so a caller
+    can stamp it into the index and later detect a provider swap even when the
+    old and new dimensions match (see IndexDimensionMismatchError). Indexes
+    built by releases that still had a hosted provider carry "hosted:<model>"
+    and are therefore rebuilt, never mixed.
 
-    Hosted first, then local, and never the reverse: someone paying for
-    hosted embeddings should not silently have their code sent to their own
-    OpenAI account instead.
-
-    The fallback is only allowed before the first batch succeeds. After that,
-    switching providers mid-run would mix vectors with different dimensions
-    in a single index, which LanceDB rejects outright - so a hosted failure
-    partway through is raised rather than worked around. A
-    half-built index that errors is recoverable; one built from two models
-    is not.
-
-    repo_id: forwarded to embed_texts_hosted so the hosted rate limit can be
-    keyed per repo rather than per installation - see _repo_id.
-
-    is_query: the text is a search query, not repository code. Only code
-    chunks trigger the hosted-upload notice, and it must not depend on how
-    many chunks there are: a one-chunk repo, or the single changed chunk of a
-    watch-mode re-index, uploads source code just as a large build does.
-
-    allow_hosted: the caller's consent to transmit this repository's code to
-    Aletheore's hosted embedding endpoint. Defaults to True to preserve the
-    CLI's existing interactive behavior. MCP's aletheore_index tool passes
-    False unless the operator has explicitly permitted EFFECT_EXTERNAL (see
-    mcp_server.py's consent model) - MCP tool calls are always
-    non-interactive, so there is no equivalent of embed_texts's isatty()
-    prompt available to ask for consent in the moment.
-
-    on_progress: called as (chunks_embedded, total_chunks) after each batch,
-    for callers that want to show something better than silence on a run
-    that can take over an hour on a large repo (thrift: 553 sequential
-    hosted batches at the old char cap). None by default so non-interactive
-    callers (MCP, watch mode) see no behavior change.
-
-    confirm_fn: overrides the default interactive yes/no prompt shown before
-    the first code chunk is uploaded (see _confirm_hosted_embedding). Only
-    consulted on a real terminal; a test double for non-interactive callers.
-
-    already_consented: forwarded to _confirm_hosted_embedding - True only
-    when `allow_hosted` itself already reflects a real consent decision made
-    through another channel (MCP's EFFECT_EXTERNAL grant), not the CLI's
-    bare default.
+    on_progress: called as (chunks_embedded, total_chunks) after each batch.
+    None by default so non-interactive callers (MCP, watch mode) stay quiet.
     """
-    token = get_api_key(
-        "ALETHEORE_API_TOKEN", "aletheore-managed-audit", prompt_fn=lambda _: ""
-    )
-    use_hosted = bool(token) and allow_hosted
-    # Code chunks, not a search query. Decided by what the text is, not by how many
-    # texts there are (see is_query above).
-    if use_hosted and texts and not is_query and not _confirm_hosted_embedding(
-        confirm_fn, already_consented=already_consented
-    ):
-        use_hosted = False
-        # "trying" the local provider, not "using" it: this prints before the local
-        # embed call runs, and that call can still fail (no Ollama, no OpenAI fallback) -
-        # the only part of this message guaranteed true at the point it's printed is the
-        # privacy claim, so the wording must not assert an outcome that hasn't happened yet.
-        print(
-            "aletheore: hosted embeddings declined - no repository code was sent; "
-            "trying the local provider next",
-            file=sys.stderr,
-        )
-    if token and not allow_hosted:
-        print(
-            "aletheore: hosted embeddings available but not permitted in this "
-            "context; using local provider",
-            file=sys.stderr,
-        )
-
+    embedder = f"local:{DEFAULT_EMBEDDING_MODEL}"
     total = len(texts)
     if total == 0:
-        return [], f"local:{DEFAULT_EMBEDDING_MODEL}"
+        return [], embedder
 
-    spans = _hosted_batches(texts, batch_size) if use_hosted else [
-        (s, min(s + batch_size, len(texts))) for s in range(0, len(texts), batch_size)
-    ]
-
-    # Embed first batch sequentially to settle the provider.
-    first_start, first_end = spans[0]
-    first_batch = texts[first_start:first_end]
-    vectors: list[list[float]] = []
-
-    if use_hosted:
-        try:
-            vectors.extend(embed_texts_hosted(first_batch, token, repo_id=repo_id))
-            embedder = f"hosted:{HOSTED_EMBEDDING_MODEL}"
-            if on_progress is not None:
-                on_progress(len(vectors), total)
-        except HostedEmbeddingUnavailableError as exc:
-            # First batch failed on hosted - fall back to local for all batches.
-            print(f"aletheore: hosted embeddings unavailable ({exc}); using local provider")
-            use_hosted = False
-            vectors.extend(embed_texts(first_batch))
-            embedder = f"local:{DEFAULT_EMBEDDING_MODEL}"
-            if on_progress is not None:
-                on_progress(len(vectors), total)
-    else:
-        vectors.extend(embed_texts(first_batch))
-        embedder = f"local:{DEFAULT_EMBEDDING_MODEL}"
-        if on_progress is not None:
-            on_progress(len(vectors), total)
-
-    # Remaining batches: run in parallel with the settled provider.
-    if use_hosted:
-        remaining_spans = spans[1:]
-    else:
-        # A hosted batch can be smaller than batch_size because of its token
-        # cap. If that first batch falls back to the local provider, rebuild
-        # the remaining spans using the local count-based contract instead of
-        # sending hosted-shaped oversized batches to the local endpoint.
-        remaining_spans = [
-            (start, min(start + batch_size, total))
-            for start in range(first_end, total, batch_size)
-        ]
-    if not remaining_spans:
+    # The first batch runs alone: it may install or start Ollama, or ask about the OpenAI fallback.
+    vectors: list[list[float]] = list(embed_texts(texts[:batch_size]))
+    if on_progress is not None:
+        on_progress(len(vectors), total)
+    batches = [texts[start:start + batch_size] for start in range(batch_size, total, batch_size)]
+    if not batches:
         return vectors, embedder
 
-    # Worker count: env var, else 4 hosted, 1 local. Ollama serves one slot, and
-    # two concurrent local requests crashed its runner (measured).
+    # One worker unless the env var says otherwise: Ollama serves one slot, and
+    # two concurrent requests crashed its runner (measured).
     try:
-        workers = int(os.environ.get("ALETHEORE_EMBED_WORKERS", "0"))
-        if workers < 1:
-            workers = 4 if use_hosted else 1
+        workers = max(1, int(os.environ.get("ALETHEORE_EMBED_WORKERS", "1")))
     except ValueError:
-        workers = 4 if use_hosted else 1
-
-    # Prepare batches with their original indices to preserve order.
-    batch_args: list[tuple[int, list[str]]] = []
-    for i, (start, end) in enumerate(remaining_spans):
-        batch_args.append((i, texts[start:end]))
-
-    def embed_batch(indexed_batch: tuple[int, list[str]]) -> tuple[int, list[list[float]]]:
-        idx, batch = indexed_batch
-        if use_hosted:
-            return idx, embed_texts_hosted(batch, token, repo_id=repo_id)
-        return idx, embed_texts(batch)
+        workers = 1
 
     # Results land by batch index so output order matches input order no
     # matter which request finishes first; progress ticks as each completes.
-    results: list[list[list[float]] | None] = [None] * len(batch_args)
+    results: list[list[list[float]]] = [[] for _ in batches]
     done_count = len(vectors)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = [executor.submit(embed_batch, arg) for arg in batch_args]
+        futures = {executor.submit(embed_texts, batch): idx for idx, batch in enumerate(batches)}
         try:
             for fut in concurrent.futures.as_completed(futures):
-                idx, batch_vectors = fut.result()
-                results[idx] = batch_vectors
+                batch_vectors = fut.result()
+                results[futures[fut]] = batch_vectors
                 done_count += len(batch_vectors)
                 if on_progress is not None:
                     on_progress(done_count, total)
@@ -1751,19 +1380,13 @@ def _reused_or_fresh(reusable: dict, fresh: dict, chunk_hash: str):
 
 def _embed_stale_by_hash(
     stale: list[dict],
-    repo_id: str | None = None,
-    allow_hosted: bool = True,
     on_progress: Callable[[int, int], None] | None = None,
-    already_consented: bool = False,
 ) -> tuple[dict[str, list[float]], str]:
     stale_by_hash = {chunk["chunk_hash"]: chunk["text"] for chunk in stale}
     stale_hashes = list(stale_by_hash)
     fresh_vectors, embedder = _embed_in_batches(
         [stale_by_hash[chunk_hash] for chunk_hash in stale_hashes],
-        repo_id=repo_id,
-        allow_hosted=allow_hosted,
         on_progress=on_progress,
-        already_consented=already_consented,
     )
     return dict(zip(stale_hashes, fresh_vectors)), embedder
 
@@ -1795,9 +1418,7 @@ def _write_keyword_index(index_path: Path, chunks: list[dict]) -> None:
 def build_index(
     repo_path: Path,
     evidence: dict,
-    allow_hosted: bool = True,
     on_progress: Callable[[int, int], None] | None = None,
-    already_consented: bool = False,
 ) -> int:
     chunks = build_chunks(evidence, repo_path)
     if not chunks:
@@ -1826,9 +1447,8 @@ def build_index(
     # forever.
     reusable, reusable_embedder = _reusable_vectors(index_path)
     stale = [chunk for chunk in chunks if chunk["chunk_hash"] not in reusable]
-    repo = _repo_id(repo_path)
     fresh, current_embedder = _embed_stale_by_hash(
-        stale, repo_id=repo, allow_hosted=allow_hosted, on_progress=on_progress, already_consented=already_consented
+        stale, on_progress=on_progress
     )
     fresh_vectors = list(fresh.values())
 
@@ -1867,7 +1487,7 @@ def build_index(
             current_dimension = len(fresh_vectors[0])
         else:
             probe_vectors, current_embedder = _embed_in_batches(
-                [chunks[0]["text"]], repo_id=repo, allow_hosted=allow_hosted, already_consented=already_consented
+                [chunks[0]["text"]]
             )
             current_dimension = len(probe_vectors[0])
             # The probe above already paid to embed chunks[0] under
@@ -1891,23 +1511,20 @@ def build_index(
             missing = [chunk for chunk in chunks if chunk["chunk_hash"] not in fresh]
             if fresh and missing:
                 extra, extra_embedder = _embed_stale_by_hash(
-                    missing, repo_id=repo, allow_hosted=allow_hosted, on_progress=on_progress,
-                    already_consented=already_consented,
-                )
+                    missing, on_progress=on_progress,
+                            )
                 if extra_embedder == current_embedder:
                     fresh = {**fresh, **extra}
                 else:
                     # Provider changed again mid-rebuild: the two halves are
                     # not comparable, so redo everything with one provider.
                     fresh, current_embedder = _embed_stale_by_hash(
-                        chunks, repo_id=repo, allow_hosted=allow_hosted, on_progress=on_progress,
-                        already_consented=already_consented,
-                    )
+                        chunks, on_progress=on_progress,
+                                    )
             elif missing:
                 fresh, current_embedder = _embed_stale_by_hash(
-                    chunks, repo_id=repo, allow_hosted=allow_hosted, on_progress=on_progress,
-                    already_consented=already_consented,
-                )
+                    chunks, on_progress=on_progress,
+                            )
 
     rows = [
         {
@@ -2184,15 +1801,15 @@ def _fts_candidates(
 # accepted next to a cue that makes it a language reference - "the Go library",
 # "in C", "the Java implementation".
 _UNAMBIGUOUS_QUERY_LANGUAGES = (
-    (r"golang", "go"),
-    (r"c\+\+|cpp", "cpp"),
-    (r"c#|csharp|\.net", "csharp"),
-    (r"typescript", "typescript"),
-    (r"javascript", "javascript"),
-    (r"python", "python"),
-    (r"ruby", "ruby"),
-    (r"rust", "rust"),
-    (r"php", "php"),
+    (r"\bgolang\b", "go"),
+    (r"\bcpp\b|\bc\+\+(?:\d\d)?(?![\w+])", "cpp"),
+    (r"\bcsharp\b|\bc#(?![\w#])|(?<!\w)\.net\b|\b(?:asp|vb|ado)\.net\b", "csharp"),
+    (r"\btypescript\b", "typescript"),
+    (r"\bjavascript\b", "javascript"),
+    (r"\bpython[23]?\b", "python"),
+    (r"\bruby\b", "ruby"),
+    (r"\brust\b", "rust"),
+    (r"\bphp\b", "php"),
 )
 
 # "library", "implementation", "side", "code", "binding", "port" - the words that
@@ -2303,7 +1920,6 @@ def search_index(
     query_text: str,
     k: int = 10,
     language: str | None = None,
-    allow_hosted: bool = True,
 ) -> list[dict]:
     if language is None:
         # The question may name its own language - see _detect_query_language.
@@ -2329,21 +1945,8 @@ def search_index(
             k,
             keyword_only=True,
         )
-    # Must use the same hosted-vs-local preference as build_index - see
-    # _embed_in_batches. Previously this called embed_texts() directly,
-    # which is always local: a hosted-built index searched with a local
-    # query vector compared unrelated vector spaces. That was masked by the
-    # dimension guard below as long as the two providers' dimensions
-    # differed (OpenAI 1536 vs local nomic 768), which turned the mismatch
-    # into a loud, actionable error. It stopped being masked the moment the
-    # hosted provider became jina-embeddings-v2-base-code, which is also
-    # 768-dim: the guard fell silent and every hosted-index search since
-    # then returned nonsense ranked against the wrong vector space, with no
-    # error at all. Matching the same provider choice at query time removes
-    # the coincidence the guard was accidentally relying on.
-    query_vectors, query_embedder = _embed_in_batches(
-        [query_text], repo_id=_repo_id(repo_path), allow_hosted=allow_hosted, is_query=True
-    )
+    # The same entry point as build_index, so the query and the index are embedded by the same provider.
+    query_vectors, query_embedder = _embed_in_batches([query_text])
     query_vector = query_vectors[0]
 
     # The index and the query must come from the same embedding model - see

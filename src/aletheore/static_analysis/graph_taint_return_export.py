@@ -38,8 +38,8 @@ def supported_languages() -> list[str]:
     return sorted(_LANGUAGES)
 
 
-def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: str) -> dict:
-    """Return the return/alias summaries and call-site resolution for ``language``."""
+def build_flow(repo_path: Path, call_graph: CallGraph | None, language: str):
+    """(flow, functions by key, resolved edges, unresolved edges, skipped) for ``language``."""
     if language not in _LANGUAGES:
         raise ValueError(f"unsupported language {language!r}; choose one of {', '.join(supported_languages())}")
     module_name, loader_name, adapter_name, models_name = _LANGUAGES[language]
@@ -48,7 +48,7 @@ def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: 
     if language == "c_cpp":
         raw = {key: values[0] for key, values in functions.items() if len(values) == 1}
         unique = {key: value["fn"] for key, value in raw.items()}
-        models = {"general": module._c_model(raw)}
+        models = module._c_models(raw)
     else:
         unique = {key: values[0] for key, values in functions.items() if len(values) == 1}
         models = getattr(module, models_name)()
@@ -58,8 +58,22 @@ def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: 
     trusted = {id(edge) for edge in trusted_call_edges(call_graph)} if call_graph is not None else set()
     for edge in edges:
         bucket = resolved if id(edge) in trusted else unresolved
-        bucket.setdefault((edge.caller_file, edge.caller), []).append(edge)
+        caller = edge.caller.replace("::", ".") if language == "c_cpp" else edge.caller
+        bucket.setdefault((edge.caller_file, caller), []).append(edge)
     flow = Flow(getattr(module, adapter_name), unique, resolved, models)
+    # every indexed definition, overloads and same-named functions included, for consumers that place a call by line
+    flow.functions_index = {
+        key: [value["fn"] if language == "c_cpp" else value for value in values] for key, values in functions.items()
+    }
+    if call_graph is not None:
+        from aletheore.static_analysis.graph_guard_facts import attach_inferred
+        attach_inferred(flow, call_graph, (lambda caller: caller.replace("::", ".")) if language == "c_cpp" else None)
+    return flow, unique, resolved, unresolved, skipped, models
+
+
+def export_return_flow(repo_path: Path, call_graph: CallGraph | None, language: str) -> dict:
+    """Return the return/alias summaries and call-site resolution for ``language``."""
+    flow, unique, resolved, unresolved, skipped, models = build_flow(repo_path, call_graph, language)
     exported = []
     for key in sorted(unique):
         function = unique[key]

@@ -12,7 +12,6 @@ from aletheore.static_analysis.openapi_contract_scanner import (
     _handler_body,
 )
 
-_MAX_SOURCE_BYTES = 512_000
 _MAX_ENDPOINTS = 500
 
 _UPLOAD_SIGNAL = {
@@ -41,16 +40,44 @@ _STORE_SIGNAL = {
     "ruby": re.compile(r"\bFile\.(?:open|write)\s*\(|FileUtils\.(?:mv|cp)\s*\(|\.write\s*\(", re.I),
     "php": re.compile(r"\b(?:move_uploaded_file|file_put_contents|fopen)\s*\(", re.I),
     "c": re.compile(r"\b(?:fopen|fwrite|open|write)\s*\(", re.I),
-    "cpp": re.compile(r"\b(?:ofstream|fopen|fwrite|open|write)\s*\(|\.write\s*\(", re.I),
+    "cpp": re.compile(r"\b(?:ofstream\s+[A-Za-z_]\w*|fopen|fwrite|open|write)\s*\(|\.write\s*\(", re.I),
     "csharp": re.compile(r"\b(?:CopyTo(?:Async)?|SaveAs|WriteAllBytes|Create)\s*\(", re.I),
     "swift": re.compile(r"FileManager\.default\.|FileHandle\b|\.write\s*\(", re.I),
 }
 _VALIDATION_SIGNALS = {
-    "type": re.compile(r"content.?type|mime.?type|allowed.?types?|file.?extension|extension.?allow|is_allowed_type", re.I),
-    "size": re.compile(r"(?:file|upload|content).{0,24}(?:size|length)|(?:size|length).{0,24}(?:file|upload)|max.?bytes|MAX_\w*SIZE|size_limit", re.I),
-    "filename": re.compile(r"secure_filename|basename|filepath\.Base|\.getFileName\b|Path\.GetFileName|\.fileName\b|lastPathComponent|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
+    "type": re.compile(
+        r"\b(?:if|unless|guard)\b(?=[^\r\n;{}]{0,256}(?:content.?type|mime.?type|"
+        r"file.?extension|\bfile\s*(?:\.|->)\s*type|\$_FILES\s*\[))"
+        r"[^\r\n;{}]{0,256}(?:"
+        r"\b(?:allowed|valid|supported|permitted)\w*\s*(?:\.\s*(?:contains|includes|include)\??\s*\(|\s*\[)"
+        r"|\b(?:in_array|allowed_?type|is_allowed_type)\s*\("
+        r"|(?:content.?type|mime.?type|file.?extension)\s*(?:not\s+in|in|===?|!==?)\s*(?:"
+        r"allowed|valid|supported|['\"]))",
+        re.I,
+    ),
+    "size": re.compile(
+        r"\b(?:if|unless|guard)\b[^\r\n;{}]{0,256}(?:"
+        r"(?:(?:\.|\b)(?:size|length|count)\b(?:[\"']?\s*\])?|\bgetSize\s*\(\)|"
+        r"\b(?:file|upload|content)[\w]*_(?:size|length)\b)\s*(?:>=|<=|>|<)\s*[\w.]+"
+        r"|[\w.]+\s*(?:>=|<=|>|<)\s*(?:(?:\.|\b)(?:size|length|count)\b|"
+        r"\bgetSize\s*\(\)|(?:\b(?:size|length|count)\b(?:[\"']?\s*\])?)|"
+        r"\b(?:file|upload|content)[\w]*_(?:size|length)\b))",
+        re.I,
+    ),
+    "filename": re.compile(
+        r"\bsecure_filename\s*\(|\bbasename\s*\(|\bfilepath\.Base\s*\(|"
+        r"\.getFileName\b|\bPath\.GetFileName\s*\(|"
+        r"\b(?:Paths|Path)\.get\([^()\n]{0,256}\)\.fileName\b|"
+        r"\blastPathComponent\b|\b(?:sanitize|safe)\w*name\s*\(",
+        re.I,
+    ),
 }
 _UPLOAD_ROUTE = re.compile(r"upload|file|attachment|import", re.I)
+_FILENAME_ASSIGNMENT = re.compile(
+    r"(?:(?:let|var|const|final|auto|val)\s+|[A-Za-z_$][\w.$<>?*]*\s+)?"
+    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?::[^=]+)?\s*(?::=|=(?!=))\s*[^;\n]*$",
+    re.I,
+)
 
 
 def _without_comments(language: str, text: str) -> str:
@@ -100,6 +127,82 @@ def _without_comments(language: str, text: str) -> str:
     return "".join(output)
 
 
+def _store_call_end(text: str, start: int, match_end: int) -> int:
+    """Include the first storage call's arguments without scanning later code."""
+    opening = text.find("(", start, min(len(text), match_end + 128))
+    if opening < 0:
+        return match_end
+    depth = 0
+    quote = ""
+    escaped = False
+    for index in range(opening, len(text)):
+        char = text[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in {"'", '"', "`"}:
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return match_end
+
+
+def _filename_validation_reaches_storage(
+    language: str,
+    body: str,
+    storage_start: int,
+    storage_end: int,
+) -> bool:
+    """Require a recognized filename sanitizer to reach the storage call."""
+    sanitizer = _VALIDATION_SIGNALS["filename"]
+    storage_call = _without_comments(language, body[storage_start:storage_end])
+    if sanitizer.search(storage_call):
+        return True
+
+    prefix = _without_comments(language, body[:storage_start])
+    for match in sanitizer.finditer(prefix):
+        statement_start = max(
+            prefix.rfind("\n", 0, match.start()),
+            prefix.rfind(";", 0, match.start()),
+            prefix.rfind("{", 0, match.start()),
+            prefix.rfind("}", 0, match.start()),
+        ) + 1
+        statement_end = prefix.find("\n", match.end())
+        semicolon_end = prefix.find(";", match.end())
+        ends = [end for end in (statement_end, semicolon_end) if end >= 0]
+        if ends:
+            statement_end = min(ends)
+        else:
+            statement_end = len(prefix)
+        statement = prefix[statement_start:statement_end]
+        assignment = _FILENAME_ASSIGNMENT.search(statement)
+        if assignment is None:
+            continue
+        identifier = assignment.group("name")
+        between = _without_comments(language, body[statement_end:storage_start])
+        if re.search(
+            rf"(?<![\w$]){re.escape(identifier)}(?![\w$])"
+            r"\s*(?::[^=;\n]+)?\s*(?::=|=(?!=))",
+            between,
+        ):
+            continue
+        name = re.escape(identifier)
+        if re.search(
+            rf"(?:\(|,)\s*(?:[A-Za-z_$][\w$]*\s*:\s*)?{name}\s*(?=,|\))",
+            storage_call,
+        ):
+            return True
+    return False
+
+
 def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
     """Flag mapped upload handlers for review when common validation is unclear.
 
@@ -133,16 +236,7 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
             skipped.append(f"{file_name}: upload handler language is not supported")
             continue
         language = language_info[0]
-        try:
-            if source_path.stat().st_size > _MAX_SOURCE_BYTES:
-                skipped.append(f"{file_name}: upload source exceeds the {_MAX_SOURCE_BYTES}-byte limit")
-                continue
-        except OSError:
-            skipped.append(f"{file_name}: could not stat upload handler source")
-            continue
-        text = read_text_or_none(
-            source_path, encoding="utf-8", errors="strict", max_bytes=_MAX_SOURCE_BYTES
-        )
+        text = read_text_or_none(source_path, encoding="utf-8", errors="strict")
         body = _handler_body(language, text, handler) if text is not None else None
         if body is None:
             skipped.append(f"{file_name}: handler body could not be isolated for upload review")
@@ -154,22 +248,31 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
             re.search(declaration_pattern.replace("{name}", re.escape(handler_name)), text)
             if declaration_pattern else None
         )
-        context = body
+        declaration_context = ""
         if declaration is not None and body_offset >= declaration.start():
             body_offset = text.find(body, declaration.start())
             if body_offset >= declaration.start() and body_offset - declaration.start() <= 2048:
-                context = text[declaration.start():body_offset] + body
+                declaration_context = text[declaration.start():body_offset]
+        context = declaration_context + body
         upload_signal = _UPLOAD_SIGNAL.get(language)
         store_signal = _STORE_SIGNAL.get(language)
         if not upload_signal or not store_signal or not upload_signal.search(context) or not store_signal.search(body):
             continue
-        validation_context = _without_comments(language, context)
-        missing = [name for name, pattern in _VALIDATION_SIGNALS.items() if not pattern.search(validation_context)]
+        store_match = store_signal.search(body)
+        assert store_match is not None  # checked above
+        before_storage = _without_comments(language, declaration_context + body[:store_match.start()])
+        storage_end = _store_call_end(body, store_match.start(), store_match.end())
+        missing = [
+            name for name in ("type", "size")
+            if not _VALIDATION_SIGNALS[name].search(before_storage)
+        ]
+        if not _filename_validation_reaches_storage(language, body, store_match.start(), storage_end):
+            missing.append("filename")
         if not missing:
             continue
         line = endpoint.get("line", 1)
         if body_offset >= 0:
-            line = text.count("\n", 0, body_offset + store_signal.search(body).start()) + 1
+            line = text.count("\n", 0, body_offset + store_match.start()) + 1
         missing_text = ", ".join(missing)
         findings.append({
             "tool": "upload_hints",

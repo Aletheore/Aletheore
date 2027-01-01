@@ -13,8 +13,6 @@ from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_FILES = 5_000
 _MAX_DIRECTORIES = 20_000
-_MAX_FILE_BYTES = 256_000
-_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_FINDINGS = 1_000
 _EVENT_NAME = r"([A-Za-z][A-Za-z0-9_.:/-]{0,127})"
 _PRODUCER = re.compile(
@@ -33,7 +31,6 @@ def _source_files(root: Path) -> tuple[list[Path], list[str]]:
     files: list[Path] = []
     skipped: list[str] = []
     excluded = set(excluded_dir_names(root))
-    total_bytes = 0
     directories = 0
     for current, dirs, names in os.walk(root, followlinks=False):
         directories += 1
@@ -52,19 +49,10 @@ def _source_files(root: Path) -> tuple[list[Path], list[str]]:
             relative = _rel(root, path)
             if relative is None or is_test_path(relative):
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                skipped.append(f"{relative}: could not stat source")
-                continue
-            if size > _MAX_FILE_BYTES:
-                skipped.append(f"{relative}: exceeds event-contract source size limit")
-                continue
-            if len(files) >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
-                skipped.append("event-contract scan reached its file or byte inventory cap")
+            if len(files) >= _MAX_FILES:
+                skipped.append("event-contract scan reached its file inventory cap")
                 return files, skipped[:100]
             files.append(path)
-            total_bytes += size
     return files, skipped[:100]
 
 
@@ -82,7 +70,7 @@ def check_event_contracts(repo_path: Path) -> dict:
         relative = _rel(root, path)
         if relative is None:
             continue
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
+        text = read_text_or_none(path, encoding="utf-8", errors="strict")
         if text is None:
             skipped.append(f"{relative}: could not read UTF-8 source")
             continue

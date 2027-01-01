@@ -1,10 +1,10 @@
-// The /hallbook page and the website assistant share one source for Hallbook's wording. This proves the page still renders it.
+// The /hallbook page takes its wording from data/hallbook-copy.ts. This proves the page renders all of it.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import HallbookPage from "@/app/hallbook/page";
 import { hallbookCopy } from "@/data/hallbook-copy";
-import { plain } from "@/lib/companion/knowledge";
+import { plain } from "./plain-text";
 
 vi.mock("@/components/scenes/graph-canvas", () => ({ GraphCanvas: () => null }));
 

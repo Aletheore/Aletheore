@@ -15,12 +15,13 @@ Everything is read from the syntax tree, never inferred, so each entry is a real
 summary counts every site, and `truncated` says when a list was cut.
 """
 import re
+import os
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.safe_io import read_bytes_or_none
+from aletheore.safe_io import mapped_or_read
 from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
     PARALLEL_PARSE_MIN_FILES,
@@ -34,9 +35,11 @@ MAX_ERROR_TYPES = 200
 MAX_RAISE_SITES = 500
 MAX_HANDLERS = 300
 MAX_SUMMARY = 60
-_MAX_ERROR_SOURCE_BYTES = 2 * 1024 * 1024
+_PARSE_CHUNK_BYTES = 64 * 1024
+_FALLBACK_READ_CHARS = 64 * 1024
 
-_PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit"}
+_PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit", "StopAsyncIteration", "GeneratorExit",
+                   "ExceptionGroup", "BaseExceptionGroup"}
 _CPP_ERROR_SEEDS = {
     "exception", "runtime_error", "logic_error", "system_error", "out_of_range", "invalid_argument",
     "domain_error", "length_error", "range_error", "overflow_error", "underflow_error",
@@ -70,7 +73,7 @@ def short_error_name(name: str) -> str:
 def _last(name: str) -> str:
     if name in ("errors.New", "fmt.Errorf"):  # Go constructors read better whole than as "New"
         return name
-    return re.split(r"::|\.", name)[-1]
+    return re.split(r"::|\.|\\", name)[-1]  # the backslash is PHP's namespace separator
 
 
 def _is_errorish(base: str, seeds: set[str]) -> bool:
@@ -105,34 +108,75 @@ def _walk(root: Node):
         stack.extend(reversed(node.children))
 
 
+def _inside(node: Node, kinds: set[str]) -> bool:
+    current = node.parent
+    while current is not None:
+        if current.type in kinds:
+            return True
+        current = current.parent
+    return False
+
+
+def _bare_variable(raised: Node | None, handler: set[str]) -> str | None:
+    """What raising a plain lowercase name is: the caught error again inside the handler that binds it (`except X as
+    e: raise e`), some value elsewhere. Its name is a variable's, never an error type's. None for anything else, a
+    capitalised name included."""
+    if raised is None or raised.type not in ("identifier", "simple_identifier") or not _text(raised)[:1].islower():
+        return None
+    name, current = _text(raised), raised.parent
+    bound = re.compile(rf"\b{re.escape(name)}\b")
+    while current is not None and not any(k in current.type for k in ("function", "method", "lambda")):
+        if current.type in handler:
+            head = _text(current).split("\n")[0].split("{")[0]
+            if bound.search(head) or (name == "error" and head.strip() == "catch"):  # Swift binds `error` itself
+                return "(re-raise)"
+        current = current.parent
+    return "(value)"
+
+
+def _declared_names(root: Node, kinds: set[str], import_kinds: set[str]) -> set[str]:
+    """Lowercase names that are types all the same: declared here, or imported under that name."""
+    names: set[str] = set()
+    for node in _walk(root):
+        if node.type in kinds:
+            names.add(_text(node.child_by_field_name("name")))
+        elif node.type in import_kinds:
+            names.update(re.findall(r"\bas\s+(\w+)", _text(node)))
+    return names
+
+
 def _py_name(node: Node | None) -> str:
     if node is None:
         return "(expression)"
     if node.type == "identifier":
-        return node.text.decode()
+        return node.text.decode(errors="replace")
     if node.type == "attribute":
-        return _last(node.text.decode())
+        return _last(node.text.decode(errors="replace"))
     if node.type == "call":
         return _py_name(node.child_by_field_name("function"))
     return "(expression)"
 
 
 def _python(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
+    local_classes = _declared_names(root, {"class_definition"}, {"import_from_statement", "import_statement"})
     for node in _walk(root):
         if node.type == "class_definition":
             name = node.child_by_field_name("name")
+            if name is None:
+                continue
             bases_node = node.child_by_field_name("superclasses")
             bases = []
             if bases_node is not None:
                 for child in bases_node.named_children:
                     if child.type in ("identifier", "attribute"):
-                        bases.append(_last(child.text.decode()))
-            classes.append({"name": name.text.decode(), "file": rel, "line": node.start_point[0] + 1,
+                        bases.append(_last(child.text.decode(errors="replace")))
+            classes.append({"name": name.text.decode(errors="replace"), "file": rel, "line": node.start_point[0] + 1,
                             "bases": bases, "seeds": _PY_ERROR_SEEDS})
         elif node.type == "raise_statement":
             raised = next((c for c in node.named_children), None)
+            variable = None if _text(raised) in local_classes else _bare_variable(raised, {"except_clause"})
             raises.append({"file": rel, "line": node.start_point[0] + 1,
-                           "error_type": "(re-raise)" if raised is None else _py_name(raised),
+                           "error_type": "(re-raise)" if raised is None else variable or _py_name(raised),
                            "function": _enclosing_function(node)})
         elif node.type == "except_clause":
             caught = [c for c in node.named_children if c.type != "block"]
@@ -154,17 +198,17 @@ def _cpp_type_name(node: Node | None) -> str:
     if node is None:
         return "(unknown)"
     if node.type in ("identifier", "type_identifier", "qualified_identifier", "namespace_identifier"):
-        return node.text.decode()
+        return node.text.decode(errors="replace")
     if node.type == "call_expression":
         return _cpp_type_name(node.child_by_field_name("function"))
-    if node.type == "new_expression":
+    if node.type in ("new_expression", "compound_literal_expression"):  # the second is `throw T{...}`
         return _cpp_type_name(node.child_by_field_name("type"))
     if node.type in ("string_literal", "number_literal", "true", "false"):
         return "(value)"
     return "(expression)"
 
 
-def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text: str = "") -> None:
+def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, path: Path | None = None) -> None:
     first_class = len(classes)
     for node in _walk(root):
         if node.type in ("class_specifier", "struct_specifier"):
@@ -176,8 +220,8 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
                 if child.type == "base_class_clause":
                     for part in child.named_children:
                         if part.type in ("type_identifier", "qualified_identifier", "template_type"):
-                            bases.append(part.text.decode())
-            classes.append({"name": name.text.decode(), "file": rel, "line": node.start_point[0] + 1,
+                            bases.append(part.text.decode(errors="replace"))
+            classes.append({"name": name.text.decode(errors="replace"), "file": rel, "line": node.start_point[0] + 1,
                             "bases": bases, "seeds": _CPP_ERROR_SEEDS})
         elif node.type == "throw_statement":
             raised = next((c for c in node.named_children), None)
@@ -186,8 +230,8 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
                            "function": _enclosing_function(node)})
         elif node.type == "call_expression":
             callee = node.child_by_field_name("function")
-            if (callee is not None and callee.type == "identifier" and "THROW" in callee.text.decode()
-                    and not _TEST_MACRO.search(callee.text.decode())):
+            callee_text = callee.text.decode(errors="replace") if callee is not None else ""
+            if callee is not None and callee.type == "identifier" and "THROW" in callee_text and not _TEST_MACRO.search(callee_text):
                 # A throw hidden behind a macro (FMT_THROW(format_error(...)), BOOST_THROW_EXCEPTION).
                 args = node.child_by_field_name("arguments")
                 first = args.named_children[0] if args is not None and args.named_children else None
@@ -206,19 +250,30 @@ def _cpp(root: Node, rel: str, classes: list, raises: list, handlers: list, text
             handlers.append({"file": rel, "line": node.start_point[0] + 1, "catches": names,
                              "function": _enclosing_function(node)})
 
-    if root.has_error and text:
+    if root.has_error and path is not None:
         # Text fallback for classes the grammar couldn't parse (a C++ header read
         # as C, macro-heavy code). Dedupe against this file's own parsed classes
         # only: building the set from every file's classes made this quadratic,
         # and on the Linux kernel's ~64k C/H files it ran for hours.
         parsed = {c["name"] for c in classes[first_class:]}
-        for number, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith(("//", "*", "/*")):
-                continue
-            match = _CPP_CLASS_TEXT.match(line)
-            if match and match.group(1) not in parsed:
-                classes.append({"name": match.group(1), "file": rel, "line": number,
-                                "bases": [match.group(2)], "seeds": _CPP_ERROR_SEEDS})
+        try:
+            with path.open("r", encoding="utf-8", errors="replace", newline=None) as source:
+                number = 1
+                first_fragment = True
+                while line := source.readline(_FALLBACK_READ_CHARS):
+                    complete = line.endswith("\n")
+                    if first_fragment:
+                        if not line.lstrip().startswith(("//", "*", "/*")):
+                            match = _CPP_CLASS_TEXT.match(line)
+                            if match and match.group(1) not in parsed:
+                                classes.append({"name": match.group(1), "file": rel, "line": number,
+                                                "bases": [match.group(2)], "seeds": _CPP_ERROR_SEEDS})
+                                parsed.add(match.group(1))
+                    first_fragment = complete
+                    if complete:
+                        number += 1
+        except OSError:
+            pass
 
 
 def _text(node: Node | None) -> str:
@@ -232,7 +287,7 @@ def _type_of(node: Node | None) -> str:
     kind = node.type
     if kind in ("identifier", "type_identifier", "constant", "name", "simple_identifier", "qualified_name",
                 "scoped_type_identifier", "scoped_identifier", "qualified_identifier", "namespace_identifier",
-                "user_type", "named_type", "predefined_type"):
+                "user_type", "named_type", "predefined_type", "scope_resolution"):
         return _text(node)
     if kind in ("new_expression", "object_creation_expression", "constructor_invocation"):
         target = (node.child_by_field_name("constructor") or node.child_by_field_name("type")
@@ -267,22 +322,13 @@ def _add_handler(handlers: list, rel: str, node: Node, catches: list[str]) -> No
                      "function": _enclosing_function(node)})
 
 
-def _inside(node: Node, kinds: set[str]) -> bool:
-    current = node.parent
-    while current is not None:
-        if current.type in kinds:
-            return True
-        current = current.parent
-    return False
-
-
 _THROWABLE_SEEDS = {"Error", "Exception", "Throwable", "RuntimeException", "StandardError", "RuntimeError",
                     "SystemException", "ApplicationException", "LocalizedError", "CustomNSError"}
 
 
 def _js(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
     for node in _walk(root):
-        if node.type == "class_declaration":
+        if node.type in ("class_declaration", "abstract_class_declaration") or (node.type == "class" and node.is_named):
             heritage = next((c for c in node.children if c.type == "class_heritage"), None)
             bases = []
             if heritage is not None:
@@ -290,9 +336,16 @@ def _js(root: Node, rel: str, classes: list, raises: list, handlers: list) -> No
                 value = clause.child_by_field_name("value") or (clause.named_children[0] if clause.named_children else None)
                 if value is not None:
                     bases.append(_last(_text(value)))
-            _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
+            name = node.child_by_field_name("name")
+            if name is None and node.parent is not None and node.parent.type == "variable_declarator":
+                name = node.parent.child_by_field_name("name")  # const LocalError = class extends Error {}
+            _add_class(classes, rel, node, _text(name), bases, _THROWABLE_SEEDS)
         elif node.type == "throw_statement":
             raised = next(iter(node.named_children), None)
+            while raised is not None and raised.named_children and raised.type in (
+                "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"
+            ):
+                raised = raised.named_children[0]
             if raised is not None and raised.type == "identifier" and _inside(node, {"catch_clause"}):
                 kind = "(re-raise)"
             elif raised is not None and raised.type == "identifier":
@@ -345,8 +398,9 @@ def _java_like(root: Node, rel: str, classes: list, raises: list, handlers: list
 
 
 def _kotlin(root: Node, rel: str, classes: list, raises: list, handlers: list) -> None:
+    declared = _declared_names(root, {"class_declaration", "object_declaration"}, {"import_header", "import"})
     for node in _walk(root):
-        if node.type == "class_declaration":
+        if node.type in ("class_declaration", "object_declaration"):
             bases = []
             specs = next((c for c in node.children if c.type == "delegation_specifiers"), None)
             for spec in (specs.named_children if specs is not None else []):
@@ -355,7 +409,8 @@ def _kotlin(root: Node, rel: str, classes: list, raises: list, handlers: list) -
                     bases.append(_last(_type_of(inner)))
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
         elif node.type == "throw_expression":
-            _add_raise(raises, rel, node, _type_of(next((c for c in node.named_children), None)))
+            raised = next((c for c in node.named_children), None)
+            _add_raise(raises, rel, node, (None if _text(raised) in declared else _bare_variable(raised, {"catch_block"})) or _type_of(raised))
         elif node.type == "infix_expression":  # `throw` written inline inside an expression
             kids = node.children
             for index, child in enumerate(kids):
@@ -373,11 +428,18 @@ def _ruby(root: Node, rel: str, classes: list, raises: list, handlers: list) -> 
             superclass = node.child_by_field_name("superclass")
             bases = [_last(_text(c)) for c in (superclass.named_children if superclass is not None else [])]
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
+        elif node.type == "assignment":  # NotFound = Class.new(StandardError)
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and left.type == "constant" and right is not None and right.type == "call" \
+                    and _text(right.child_by_field_name("receiver")) == "Class" and _text(right.child_by_field_name("method")) == "new":
+                arguments = right.child_by_field_name("arguments")
+                bases = [_last(_text(c)) for c in (arguments.named_children[:1] if arguments is not None else [])]
+                _add_class(classes, rel, node, _text(left), bases, _THROWABLE_SEEDS)
         elif node.type == "call" and _text(node.child_by_field_name("method")) in ("raise", "fail") \
                 and node.child_by_field_name("receiver") is None:
             args = node.child_by_field_name("arguments")
             first = args.named_children[0] if args is not None and args.named_children else None
-            _add_raise(raises, rel, node, "(re-raise)" if first is None else _type_of(first))
+            _add_raise(raises, rel, node, "(re-raise)" if first is None else _bare_variable(first, {"rescue"}) or _type_of(first))
         elif node.type == "identifier" and _text(node) in ("raise", "fail") and node.parent is not None \
                 and node.parent.type in ("then", "body_statement", "begin", "else"):
             _add_raise(raises, rel, node, "(re-raise)")
@@ -394,7 +456,7 @@ def _swift(root: Node, rel: str, classes: list, raises: list, handlers: list) ->
             _add_class(classes, rel, node, _text(node.child_by_field_name("name")), bases, _THROWABLE_SEEDS)
         elif node.type == "control_transfer_statement" and any(c.type == "throw_keyword" for c in node.children):
             raised = next((c for c in node.named_children if c.type != "throw_keyword"), None)
-            _add_raise(raises, rel, node, _type_of(raised) if raised is not None else "(re-raise)")
+            _add_raise(raises, rel, node, "(re-raise)" if raised is None else _bare_variable(raised, {"catch_block"}) or _type_of(raised))
         elif node.type == "try_operator" and _text(node) == "try?":
             _add_handler(handlers, rel, node, [])  # `try?` turns a thrown error into nil: the error is handled here
         elif node.type == "catch_block":
@@ -415,7 +477,7 @@ def _go(root: Node, rel: str, classes: list, raises: list, handlers: list) -> No
             kind = declaration.child_by_field_name("type") if declaration is not None else None
             if kind is not None and kind.type == "pointer_type" and kind.named_children:
                 kind = kind.named_children[0]
-            _add_class(classes, rel, node, _text(kind), ["error"], _GO_SEEDS)
+            _add_class(classes, rel, node, _text(kind).split("[")[0], ["error"], _GO_SEEDS)
         elif node.type == "var_spec" or node.type == "const_spec":
             value = node.child_by_field_name("value")
             call = value.named_children[0] if value is not None and value.named_children else None
@@ -510,9 +572,12 @@ def _rust(root: Node, rel: str, classes: list, raises: list, handlers: list) -> 
         elif node.type == "impl_item":
             trait = node.child_by_field_name("trait")
             if trait is not None and _last(_text(trait)) == "Error":
-                _add_class(classes, rel, node, _text(node.child_by_field_name("type")), ["Error"], {"Error"})
+                kind = node.child_by_field_name("type")
+                if kind is not None and kind.type == "generic_type":
+                    kind = kind.child_by_field_name("type")  # not `<Local as HasError>::Err`, which starts with "<"
+                _add_class(classes, rel, node, _text(kind), ["Error"], {"Error"})
         elif node.type == "macro_invocation":
-            macro = _text(node.child_by_field_name("macro"))
+            macro = _last(_text(node.child_by_field_name("macro")))  # also anyhow::bail!
             if macro in _RUST_PANIC_MACROS:
                 _add_raise(raises, rel, node, f"{macro}!")
         elif node.type == "call_expression":
@@ -591,7 +656,7 @@ def _error_type_names(classes: list[dict]) -> set[str]:
 _parsers: dict[str, Parser] = {}
 
 
-def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
+def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list, list[str]]:
     path, rel = job
     language_name, language = LANGUAGE_BY_EXTENSION[path.suffix]
     parser = _parsers.get(path.suffix)
@@ -602,23 +667,36 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
-    source = read_bytes_or_none(path, max_bytes=_MAX_ERROR_SOURCE_BYTES)
-    if source is None:
-        return classes, raises, handlers
-    root = parser.parse(source).root_node
-    if language_name == "cpp":
-        _cpp(root, rel, classes, raises, handlers, source.decode(errors="replace"))
-    else:
-        _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+    skipped: list[str] = []
+    try:
+        with path.open("rb") as source_file:
+            if os.fstat(source_file.fileno()).st_size == 0:
+                root = parser.parse(b"").root_node
+                if language_name == "cpp":
+                    _cpp(root, rel, classes, raises, handlers, path)
+                else:
+                    _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+            else:
+                with mapped_or_read(source_file) as source:
+                    root = parser.parse(
+                        lambda byte_offset, _point: source[byte_offset:byte_offset + _PARSE_CHUNK_BYTES]
+                    ).root_node
+                    if language_name == "cpp":
+                        _cpp(root, rel, classes, raises, handlers, path)
+                    else:
+                        _EXTRACTORS[language_name](root, rel, classes, raises, handlers)
+    except (OSError, ValueError):
+        skipped.append(f"{rel}: source changed or could not be mapped during error-handling analysis")
+        return [], [], [], skipped
     # Seeds as a sorted list, not a set, so the result is the same whether it
     # was just computed or read back from the per-file cache (JSON has no
     # sets); _is_errorish only does membership tests on it.
     for cls in classes:
         cls["seeds"] = sorted(cls["seeds"])
-    return classes, raises, handlers
+    return classes, raises, handlers, skipped
 
 
-def _extract_many(jobs: list[tuple[Path, str]]) -> list[tuple[list, list, list]]:
+def _extract_many(jobs: list[tuple[Path, str]]) -> list[tuple[list, list, list, list[str]]]:
     # Each file is independent, so large repos fan out across cores with the
     # same threshold, opt-out and core-count logic as build_module_graph's
     # parallel parse. Results come back in input order either way.
@@ -639,6 +717,7 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
+    tools_skipped: list[str] = []
 
     # Plain C (.c) is skipped: it has no classes, throw or catch, so walking
     # every node of every .c file found nothing while costing ~half of this
@@ -660,10 +739,11 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
 
     version = code_version(__file__, _graph.__file__, parses=True)
     results = cached_per_file(repo_path, "error_handling", version, jobs, _extract_many)
-    for file_classes, file_raises, file_handlers in results:
+    for file_classes, file_raises, file_handlers, file_skipped in results:
         classes.extend(file_classes)
         raises.extend(file_raises)
         handlers.extend(file_handlers)
+        tools_skipped.extend(file_skipped)
 
     error_names = _error_type_names(classes)
     error_types = [
@@ -703,4 +783,5 @@ def map_error_handling(repo_path: Path, ignored_paths: list[str] | None = None) 
         "handlers": handlers[:MAX_HANDLERS],
         "by_error_type": ranked[:MAX_SUMMARY],
         "truncated": truncated,
+        "tools_skipped": tools_skipped[:100],
     }

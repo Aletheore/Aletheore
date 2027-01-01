@@ -26,6 +26,7 @@ from collections.abc import Iterator
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from aletheore.diff_symbols import unquote_c_path
 from aletheore.git_exec import git_executable
 from aletheore.git_intel.graph_store import (
     CommitTouch,
@@ -93,7 +94,7 @@ def _scan_root_prefix(repo_path: Path) -> str:
     result = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, args are fixed
         [git_executable(), "rev-parse", "--show-prefix"], cwd=repo_path, capture_output=True, text=True, encoding="utf-8", errors="ignore"
     )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    return result.stdout.rstrip("\r\n") if result.returncode == 0 else ""
 
 
 # A fallback for a commit whose author/committer date is real garbage, not
@@ -127,7 +128,10 @@ def parse_commit_date(date_str: str) -> datetime:
 
 
 def _relativize(path: str, prefix: str) -> str:
-    path = path.strip()
+    # core.quotepath=off (see stream_commit_touches) leaves non-ASCII names as they are, but git still writes a
+    # name holding a quote, a backslash or a control character as an escaped "..." string.
+    if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
+        path = unquote_c_path(path[1:-1])
     if not path:
         return ""
     if prefix:
@@ -142,6 +146,9 @@ def stream_commit_touches(
 ) -> Iterator[CommitTouch]:
     prefix = _scan_root_prefix(repo_path)
     args = [
+        # Without this git writes café.py as "caf\\303\\251.py", which matches no file in the tree, so every file with a
+        # non-ASCII name lost its churn, ownership and hotspot data.
+        "-c", "core.quotepath=off",
         "log",
         f"--format={_RECORD_SEP_FORMAT}%H{_RECORD_SEP_FORMAT}%an{_RECORD_SEP_FORMAT}%ae"
         f"{_RECORD_SEP_FORMAT}%ad{_RECORD_SEP_FORMAT}%s",

@@ -1,6 +1,10 @@
-# Tunnel registry: deploying it on the existing server
+# Tunnel registry: running your own
 
-Council's free tunnel pool is run from a registry service (`aletheore.council.registry_main`) behind a Cloudflare tunnel. This runbook is for the person
+**Aletheore no longer runs this registry.** It is kept for anyone who wants to hand out tunnel names on their own domain. Hosts and guests
+use yours by setting `COUNCIL_REGISTRY` (its URL) and `COUNCIL_REGISTRY_KEY` (its public key); without both, Council contacts no registry.
+Where this page names `aletheorecouncil.com` or describes our server, it records our own deployment: use your own domain and machine.
+
+The tunnel pool is run from a registry service (`aletheore.council.registry_main`) behind a Cloudflare tunnel. This runbook is for the person
 operating that registry. The signing key is the one thing that cannot be recreated: back it up off the server. Every step marked GO
 changes something real and needs the operator's explicit go-ahead first.
 
@@ -42,7 +46,7 @@ CPU weight is set above the lowest value (128).
    pin stops matching.
 7. **GO (separate approval): create the pool.** Set `COUNCIL_REGISTRY_SLOTS=150` and restart. This creates 150 tunnels and 150 DNS
    records in the zone (the free zone allows 200 records in total, and two are already in use).
-8. Put the registry URL and public key into the client defaults (`COUNCIL_REGISTRY`, `COUNCIL_REGISTRY_KEY`, then as constants), run a
+8. Set `COUNCIL_REGISTRY` and `COUNCIL_REGISTRY_KEY` on the clients, run a
    real host end to end from two different machines, and watch the counter move.
 
 ## Rollback

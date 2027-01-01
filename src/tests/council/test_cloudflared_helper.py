@@ -99,3 +99,33 @@ def test_ensure_finds_asks_downloads_or_prints_the_install_command(tmp_path):
     said.clear()
     assert h.ensure_cloudflared(tmp_path / "o2", lambda q: None, said.append, "win32", lambda n: None) is None  # nobody at the keyboard
     assert "winget install Cloudflare.cloudflared" in " ".join(said)
+
+
+def test_download_handles_invalid_json_and_closes_own_client(tmp_path, monkeypatch):
+    def bad_json(req):
+        return httpx.Response(200, content=b"{not json")
+
+    with pytest.raises(ValueError, match="could not download cloudflared"):
+        h.download(tmp_path, httpx.Client(transport=httpx.MockTransport(bad_json)), "darwin", "arm64")
+
+    closed = []
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        def get(self, url):
+            return httpx.Response(200, json=[], request=httpx.Request("GET", url))
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(h.httpx, "Client", FakeClient)
+    with pytest.raises(ValueError, match="could not download cloudflared"):
+        h.download(tmp_path, None, "darwin", "arm64")
+    assert closed == [True]
+
+
+def test_unpack_raises_value_error_on_corrupt_tarball():
+    with pytest.raises(ValueError, match="corrupt"):
+        h._unpack(b"not-a-valid-gzip-tar", "cloudflared-darwin-arm64.tgz", "darwin")

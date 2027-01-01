@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+
 import pytest
 import yaml
 
@@ -50,9 +52,51 @@ def test_bounded_loader_rejects_alias_graphs_with_excessive_expansion():
         safe_yaml.safe_load("\n".join(lines))
 
 
-def test_bounded_loader_rejects_oversized_documents():
-    with pytest.raises(safe_yaml.YamlBudgetError, match="byte limit"):
-        safe_yaml.safe_load(b" " * (safe_yaml.MAX_YAML_BYTES + 1))
+def test_bounded_loader_scans_documents_past_two_megabytes():
+    document = "#" + ("x" * (2 * 1024 * 1024)) + "\nkey: value\n"
+    assert safe_yaml.safe_load(document) == {"key": "value"}
+
+
+def test_bounded_loader_reads_seekable_stream_incrementally():
+    class TrackedStream(io.StringIO):
+        max_read = 0
+
+        def read(self, size=-1):
+            self.max_read = max(self.max_read, size)
+            return super().read(size)
+
+    stream = TrackedStream("items:\n" + "".join(f"  - value-{i}\n" for i in range(1000)))
+    result = safe_yaml.safe_load(stream)
+    assert len(result["items"]) == 1000
+    assert 0 < stream.max_read <= 4096
+
+
+@pytest.mark.parametrize("loader", [safe_yaml.safe_load, safe_yaml.safe_load_all])
+def test_bounded_loader_validates_the_full_stream_even_when_cursor_is_at_end(monkeypatch, loader):
+    monkeypatch.setattr(safe_yaml, "MAX_YAML_ALIASES", 2)
+    stream = io.StringIO("base: &base [value]\nitems: [*base, *base, *base]\n")
+    stream.seek(0, io.SEEK_END)
+
+    with pytest.raises(safe_yaml.YamlBudgetError, match="alias limit"):
+        loader(stream)
+
+
+def test_bounded_loader_supports_files_without_reading_them_whole(tmp_path):
+    path = tmp_path / "manifest.yaml"
+    path.write_text("items:\n" + "".join(f"  - value-{i}\n" for i in range(1000)))
+
+    result = safe_yaml.safe_load_file(path)
+
+    assert len(result["items"]) == 1000
+
+
+def test_bounded_loader_supports_multiple_documents_from_file(tmp_path):
+    path = tmp_path / "catalog.yaml"
+    path.write_text("kind: Service\n---\nkind: Deployment\n")
+
+    assert safe_yaml.safe_load_all_file(path) == [
+        {"kind": "Service"}, {"kind": "Deployment"}
+    ]
 
 
 def test_bounded_loader_rejects_too_many_parser_events():

@@ -25,12 +25,15 @@ rules:
     severity: WARNING
     paths:
       exclude:
+        - "**/assets/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
+        - "**/static/**"
+        - "**/*.umd.js"
     metadata:
       cwe: "CWE-915"
       category: security

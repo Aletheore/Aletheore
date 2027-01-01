@@ -1,5 +1,15 @@
 class ApiOverloads {
     // ok: java-unbounded-recursion
+    static Object dispatch(Object value) {
+        if (value instanceof String) {
+            return dispatch((String) value);
+        }
+        return value;
+    }
+
+    static Object dispatch(String value) { return value; }
+
+    // ok: java-unbounded-recursion
     static ApiOverloads create(String path) {
         return create(path, "text/html");
     }

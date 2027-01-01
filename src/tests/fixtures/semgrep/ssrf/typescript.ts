@@ -12,3 +12,9 @@ async function koaProxy(ctx: KoaContext) {
   // ok: ssrf-typescript-hint
   await fetch("https://api.example.test/status");
 }
+// ruleid-next-line: ssrf-typescript-hint
+undici.request(req.query.url);
+// ruleid-next-line: ssrf-typescript-hint
+undici.fetch(req.query.url);
+// ok: ssrf-typescript-hint
+undici.request("https://api.example.test/status");

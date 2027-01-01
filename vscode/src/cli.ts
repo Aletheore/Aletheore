@@ -9,6 +9,7 @@
 import { ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { AletheoreNotFoundError } from './mcp';
 import { UNTRUSTED_WORKSPACE_MESSAGE } from './model';
 
@@ -83,6 +84,8 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
     const child = spawnTree(executable, args, options.cwd);
     let stdout = '';
     let stderr = '';
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
     const timer = setTimeout(() => {
       // Reject once the stop has been sent (POSIX) or taskkill has finished
       // (Windows), so the caller does not move on while the tree still runs.
@@ -92,10 +95,10 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
     }, timeoutMs);
 
     child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+      stdout += stdoutDecoder.write(chunk);
     });
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      stderr += stderrDecoder.write(chunk);
     });
     child.on('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
@@ -107,7 +110,17 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      stdout += stdoutDecoder.end();
+      stderr += stderrDecoder.end();
       if (code !== 0) {
+        if (/no such command\b/i.test(stderr)) {
+          reject(
+            new AletheoreCliError(
+              `aletheore does not have the \`${args[0]}\` command — update Aletheore (pip install -U aletheore).`,
+            ),
+          );
+          return;
+        }
         const detail = firstLine(stderr) || `exit code ${code}`;
         reject(new AletheoreCliError(detail));
         return;
@@ -133,6 +146,8 @@ export function runText(executable: Executable, args: string[], options: RunOpti
     const child = spawnTree(executable, args, options.cwd);
     let stdout = '';
     let stderr = '';
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
     const timer = setTimeout(() => {
       // Reject once the stop has been sent (POSIX) or taskkill has finished
       // (Windows), so the caller does not move on while the tree still runs.
@@ -141,10 +156,10 @@ export function runText(executable: Executable, args: string[], options: RunOpti
       );
     }, timeoutMs);
     child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+      stdout += stdoutDecoder.write(chunk);
     });
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      stderr += stderrDecoder.write(chunk);
     });
     child.on('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
@@ -156,6 +171,8 @@ export function runText(executable: Executable, args: string[], options: RunOpti
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      stdout += stdoutDecoder.end();
+      stderr += stderrDecoder.end();
       if (code !== 0) {
         reject(new AletheoreCliError(firstLine(stderr) || `exit code ${code}`));
         return;
@@ -198,7 +215,7 @@ const KILL_GRACE_MS = 5_000;
  */
 export function killTree(child: ChildProcess, graceMs: number = KILL_GRACE_MS): Promise<void> {
   const pid = child.pid;
-  if (pid === undefined) {
+  if (!pid || pid <= 0) {
     return Promise.resolve();
   }
   if (process.platform === 'win32') {

@@ -12,16 +12,15 @@ import re
 from pathlib import Path
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
-from aletheore.safe_io import read_text_or_none
 from aletheore import safe_yaml
 from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_FILES = 2_000
 _MAX_DIRECTORIES = 20_000
-_MAX_FILE_BYTES = 256_000
-_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _MAX_TREE_NODES = 50_000
 _MAX_TREE_DEPTH = 64
+_SOURCE_CHUNK_CHARS = 64 * 1024
+_SOURCE_OVERLAP_CHARS = 2 * 1024
 _LOCALE_PART = re.compile(r"^[a-z]{2,3}(?:[-_][a-z]{2})?$", re.I)
 _LOCALE_FILE = re.compile(r"^[a-z]{2,3}(?:[-_][A-Z]{2})?\.(?:json|ya?ml|properties|arb)$", re.I)
 _LOCALE_SUFFIX_FILE = re.compile(
@@ -81,7 +80,6 @@ def _walk_files(repo: Path) -> tuple[list[Path], list[str]]:
     excluded = excluded_dir_names(repo)
     paths: list[Path] = []
     skipped: list[str] = []
-    total_bytes = 0
     directories_seen = 0
     for current, dirs, names in os.walk(repo, followlinks=False):
         directories_seen += 1
@@ -95,19 +93,10 @@ def _walk_files(repo: Path) -> tuple[list[Path], list[str]]:
                 continue
             if path.suffix.lower() not in LANGUAGE_BY_EXTENSION and not _is_catalog(path, repo):
                 continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat file")
-                continue
-            if size > _MAX_FILE_BYTES:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: exceeds internationalization scan file limit")
-                continue
-            if len(paths) >= _MAX_FILES or total_bytes + size > _MAX_TOTAL_BYTES:
+            if len(paths) >= _MAX_FILES:
                 skipped.append(f"{path.relative_to(repo).as_posix()}: internationalization inventory limit reached")
                 return paths, skipped[:100]
             paths.append(path)
-            total_bytes += size
     return paths, skipped[:100]
 
 
@@ -157,17 +146,16 @@ def _flatten_keys(
     return keys
 
 
-def _parse_catalog(path: Path, text: str) -> set[str]:
+def _parse_catalog(path: Path) -> set[str]:
     suffix = path.suffix.lower()
     if suffix in {".json", ".arb"}:
-        value = json.loads(text)
+        with path.open("r", encoding="utf-8", errors="strict") as source:
+            value = json.load(source)
         return _flatten_keys(value)
     if suffix in {".yaml", ".yml"}:
-        import yaml
         from yaml.nodes import MappingNode, SequenceNode
-
         try:
-            node = safe_yaml.safe_compose(text, Loader=yaml.SafeLoader)
+            node = safe_yaml.safe_compose_file(path)
         except safe_yaml.YamlBudgetError as exc:
             raise ValueError(str(exc)) from exc
         if node is None:
@@ -187,16 +175,50 @@ def _parse_catalog(path: Path, text: str) -> set[str]:
                 stack.extend((child, depth + 1) for pair in current.value for child in pair)
             elif isinstance(current, SequenceNode):
                 stack.extend((child, depth + 1) for child in current.value)
-        return _flatten_keys(safe_yaml.safe_load(text))
+        try:
+            return _flatten_keys(safe_yaml.safe_load_file(path))
+        except safe_yaml.YamlBudgetError as exc:
+            raise ValueError(str(exc)) from exc
     if suffix == ".properties":
-        return {
-            match.group(1).strip()
-            for line in text.splitlines()
-            if (match := re.match(r"^\s*([^#!\s][^=:]*?)\s*[=:]", line))
-        }
+        keys = set()
+        with path.open("r", encoding="utf-8", errors="strict") as source:
+            for line in source:
+                if match := re.match(r"^\s*([^#!\s][^=:]*?)\s*[=:]", line):
+                    keys.add(match.group(1).strip())
+        return keys
     if suffix == ".xml":
-        return set(re.findall(r"<string\s+name=['\"]([^'\"]+)['\"]", text))
+        keys = set()
+        pattern = re.compile(r"<string\s+name=['\"]([^'\"]+)['\"]")
+        with path.open("r", encoding="utf-8", errors="strict") as source:
+            for line in source:
+                keys.update(match.group(1) for match in pattern.finditer(line))
+        return keys
     return set()
+
+
+def _source_lookups(path: Path, patterns: tuple[re.Pattern[str], ...]):
+    """Extract literal lookups from bounded text windows, including minified source."""
+    line_base = 1
+    tail = ""
+    with path.open("r", encoding="utf-8", errors="strict", newline=None) as source:
+        while True:
+            chunk = source.read(_SOURCE_CHUNK_CHARS)
+            window = tail + chunk
+            end_of_input = not chunk
+            safe_end = len(window) if end_of_input else max(0, len(window) - _SOURCE_OVERLAP_CHARS)
+            for pattern in patterns:
+                for match in pattern.finditer(window):
+                    if match.start() >= safe_end:
+                        break
+                    if "\n" in match.group(0):
+                        continue
+                    key = match.group(1).strip()
+                    if key and not key.startswith(("http:", "https:")):
+                        yield key, line_base + window.count("\n", 0, match.start())
+            if end_of_input:
+                break
+            line_base += window.count("\n", 0, safe_end)
+            tail = window[safe_end:]
 
 
 def _catalog_group(path: Path, repo: Path) -> tuple[str, str]:
@@ -229,18 +251,16 @@ def check_internationalization(repo_path: Path) -> dict:
 
     for path in files:
         relative = path.relative_to(repo).as_posix()
-        text = read_text_or_none(path, encoding="utf-8", errors="strict", max_bytes=_MAX_FILE_BYTES)
-        if text is None:
-            tools_skipped.append(f"{relative}: could not read UTF-8 text")
-            continue
         if _is_catalog(path, repo):
             try:
                 group, locale = _catalog_group(path, repo)
-                catalogs.setdefault(group, {})[locale] = _parse_catalog(path, text)
+                catalogs.setdefault(group, {})[locale] = _parse_catalog(path)
             except json.JSONDecodeError:
                 tools_skipped.append(f"{relative}: locale catalog contains invalid JSON")
             except RecursionError:
                 tools_skipped.append(f"{relative}: locale catalog exceeds parser recursion limits")
+            except UnicodeDecodeError:
+                tools_skipped.append(f"{relative}: locale catalog is not valid UTF-8")
             except ValueError as exc:
                 reason = "locale catalog contains a recursive alias" if "recursive alias" in str(exc) else "locale catalog exceeds structural limits"
                 tools_skipped.append(f"{relative}: {reason}")
@@ -251,12 +271,15 @@ def check_internationalization(repo_path: Path) -> dict:
         if language is None:
             continue
         patterns = _LOOKUP_PATTERNS.get(language, ())
-        for line_number, line in enumerate(text.splitlines(), 1):
-            for pattern in patterns:
-                for match in pattern.finditer(line):
-                    key = match.group(1).strip()
-                    if key and not key.startswith(("http:", "https:")):
-                        usages.setdefault(key, []).append((relative, line_number))
+        file_usages: dict[str, list[tuple[str, int]]] = {}
+        try:
+            for key, line_number in _source_lookups(path, patterns):
+                file_usages.setdefault(key, []).append((relative, line_number))
+        except (OSError, UnicodeDecodeError):
+            tools_skipped.append(f"{relative}: could not read UTF-8 text")
+        else:
+            for key, locations in file_usages.items():
+                usages.setdefault(key, []).extend(locations)
 
     findings = []
     if catalogs:

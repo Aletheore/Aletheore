@@ -14,6 +14,11 @@ import unittest
 
 
 RULE_ID = "ruby-shell-command-request"
+try:
+    from .rule_test_utils import materialize_rule
+except ImportError:
+    from rule_test_utils import materialize_rule
+
 SRC = Path(__file__).resolve().parents[2]
 RULE = SRC / "aletheore" / "static_analysis" / "semgrep_rules" / f"{RULE_ID}.yaml"
 FIXTURE = SRC / "tests" / "fixtures" / "semgrep" / f"{RULE_ID}.rb"
@@ -46,9 +51,10 @@ class RubyShellCommandRequestRuleTests(unittest.TestCase):
         if "SSL_CERT_FILE" not in env:
             import certifi
             env["SSL_CERT_FILE"] = certifi.where()
+        config = materialize_rule(RULE, root)
         binary = str(Path(shutil.which("semgrep")).absolute())
         result = subprocess.run(
-            [binary, "scan", "--config", str(RULE), "--metrics=off",
+            [binary, "scan", "--config", str(config), "--metrics=off",
              "--disable-version-check", "--strict", "--json", str(cls.repo)],
             cwd=root, env=env, capture_output=True, text=True, timeout=90,
         )

@@ -54,6 +54,20 @@ def test_reports_inventory_caps_and_ignores_non_migration_paths(tmp_path, monkey
     assert any("inventory cap" in reason for reason in result["tools_skipped"])
 
 
+def test_scans_sql_migration_larger_than_previous_one_megabyte_limit(tmp_path):
+    migration = tmp_path / "db" / "migrations" / "0002_drop.sql"
+    migration.parent.mkdir(parents=True)
+    migration.write_text("-- " + ("large migration padding " * 50_000) + "\nDROP TABLE records;\n")
+    assert migration.stat().st_size > 1_000_000
+
+    result = check_migration_safety(tmp_path)
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "destructive-migration-without-down-step"
+    ]
+    assert result["tools_skipped"] == []
+
+
 def _django_project(tmp_path, model_source, migration_source):
     app = tmp_path / "accounts"
     (app / "migrations").mkdir(parents=True)
@@ -73,6 +87,49 @@ def test_reports_django_model_field_missing_from_local_migrations(tmp_path):
     assert [(item["rule_id"], item["message"]) for item in findings] == [
         ("django-model-field-missing-from-migrations", "Django model field 'active' is absent from the replayed migration table 'accounts_account'.")
     ]
+
+
+def test_scans_django_model_source_after_previous_one_megabyte_limit(tmp_path):
+    padding = "# large Django model padding\n" * 50_000
+    _django_project(
+        tmp_path,
+        padding + "from django.db import models\n"
+        "class Account(models.Model):\n    active = models.BooleanField(default=True)\n",
+        "from django.db import migrations, models\n"
+        "class Migration(migrations.Migration):\n"
+        "    operations = [migrations.CreateModel(name='Account', fields=[('id', models.AutoField(primary_key=True))])]\n",
+    )
+    assert (tmp_path / "accounts" / "models.py").stat().st_size > 1_000_000
+
+    findings = check_migration_safety(tmp_path)["findings"]
+
+    assert [finding["rule_id"] for finding in findings] == [
+        "django-model-field-missing-from-migrations"
+    ]
+
+
+def test_scans_django_migration_operation_after_former_two_megabyte_limit(tmp_path):
+    padding = "# migration padding\n" * 150_000
+    migration = (
+        padding
+        + "from django.db import migrations, models\n"
+        + "class Migration(migrations.Migration):\n"
+        + "    operations = [migrations.DeleteModel(name='Account')]\n"
+    )
+    _django_project(
+        tmp_path,
+        "from django.db import models\nclass Account(models.Model):\n    active = models.BooleanField(default=True)\n",
+        migration,
+    )
+    path = tmp_path / "accounts" / "migrations" / "0001_initial.py"
+    assert path.stat().st_size > 2 * 1024 * 1024
+
+    from aletheore.orm_migrations import extract_django_migrations
+
+    events, sources = extract_django_migrations(tmp_path, ["accounts/migrations"])
+
+    assert sources == ["accounts/migrations/0001_initial.py"]
+    assert events
 
 
 def test_django_model_fields_are_compared_per_class_and_match_migrations(tmp_path):

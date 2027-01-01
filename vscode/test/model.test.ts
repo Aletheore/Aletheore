@@ -17,6 +17,75 @@ test('dependents list is formatted, and an empty one says so', () => {
   assert.deepEqual(model.formatDependents(undefined), ['No module in the scan imports this file.']);
 });
 
+test('blast radius formats direct, transitive, test counts, and layer violations', () => {
+  const lines = model.formatBlastRadius({
+    target: './src/core.py',
+    affected_total: 3,
+    affected_test_files: 1,
+    direct_total: 1,
+    transitive_total: 2,
+    direct_dependents: ['src/service.py'],
+    direct_dependents_truncated: false,
+    transitive_dependents: ['./src/api.py', 'tests/test_api.py'],
+    transitive_dependents_truncated: false,
+    layer_violations: [
+      {
+        from: 'src/core.py',
+        to: 'src/api.py',
+        reason: "inner layer 'core' imports outer layer 'api'",
+      },
+    ],
+  });
+  assert.deepEqual(lines, [
+    'Blast radius for src/core.py',
+    'Affected: 3 module(s) (1 test file(s)) — 1 direct, 2 transitive',
+    'Direct dependents:',
+    '  src/service.py',
+    'Transitive dependents:',
+    '  src/api.py',
+    '  tests/test_api.py',
+    'Existing layer violations (1):',
+    "  src/core.py -> src/api.py — inner layer 'core' imports outer layer 'api'",
+  ]);
+});
+
+test('blast radius shows truncation caps and handles empty or missing payloads', () => {
+  assert.deepEqual(model.formatBlastRadius(undefined), ['No blast radius data returned.']);
+  assert.deepEqual(
+    model.formatBlastRadius({
+      target: 'src/leaf.py',
+      affected_total: 0,
+      affected_test_files: 0,
+      direct_total: 0,
+      transitive_total: 0,
+      direct_dependents: [],
+      transitive_dependents: [],
+      layer_violations: [],
+    }),
+    ['Blast radius for src/leaf.py', 'No module in the scan depends on this file.'],
+  );
+
+  const truncated = model.formatBlastRadius({
+    target: 'src/hub.py',
+    affected_total: 50,
+    affected_test_files: 0,
+    direct_total: 10,
+    transitive_total: 40,
+    direct_dependents: ['src/a.py'],
+    direct_dependents_truncated: true,
+    transitive_dependents: ['src/b.py'],
+    transitive_dependents_truncated: true,
+  });
+  assert.deepEqual(truncated, [
+    'Blast radius for src/hub.py',
+    'Affected: 50 module(s) — 10 direct, 40 transitive',
+    'Direct dependents (showing 1 of 10):',
+    '  src/a.py',
+    'Transitive dependents (showing 1 of 40):',
+    '  src/b.py',
+  ]);
+});
+
 test('call edges name the symbol and its site in both directions', () => {
   const payload = {
     target: 'src/t.py:tests_for_data',
@@ -59,6 +128,151 @@ test('tests-for payload keeps the confidence split and the coverage caveat', () 
     'Changed since the scan: src/a.py',
     'Not covered by the scan: src/tests',
   ]);
+});
+
+test('formatUsages separates resolved calls, references, and unresolved textual matches', () => {
+  const lines = model.formatUsages({
+    symbol: 'parse_config',
+    definitions: [{ path: 'src/config.py', line: 10, kind: 'function' }],
+    groups: [
+      {
+        definition: { path: 'src/config.py', line: 10, kind: 'function' },
+        call_graph: 'ok',
+        resolved: [
+          {
+            path: 'src/app.py',
+            line: 42,
+            text: 'cfg = parse_config(path)',
+            caller: 'main',
+            confidence: 'resolved',
+          },
+        ],
+        resolved_total: 2,
+        resolved_truncated: 1,
+        references: [
+          {
+            path: 'src/registry.py',
+            line: 8,
+            text: 'LOADERS = [parse_config]',
+            holder: 'LOADERS',
+            kind: 'value_ref',
+            confidence: 'resolved',
+          },
+        ],
+        references_total: 1,
+        references_truncated: 0,
+      },
+    ],
+    remainder: {
+      hits: [{ path: 'src/notes.py', line: 3, text: '# calls parse_config' }],
+      total: 1,
+      truncated: 0,
+    },
+    coverage: {
+      changed_since_scan: ['src/app.py'],
+      call_graph: { used: true },
+    },
+  });
+  assert.deepEqual(lines, [
+    'Usages of parse_config',
+    'Defined (1):',
+    '  src/config.py:10 (function)',
+    'src/config.py:10 (function) — Resolved calls (2):',
+    '  src/app.py:42: cfg = parse_config(path) in main [resolved]',
+    '  ... 1 more not shown',
+    'src/config.py:10 (function) — References (1):',
+    '  src/registry.py:8: LOADERS = [parse_config] in LOADERS [value_ref, resolved]',
+    'Unresolved / textual matches (1):',
+    '  src/notes.py:3: # calls parse_config',
+    'Changed since the scan: src/app.py',
+  ]);
+});
+
+test('formatUsages handles call graph unavailable, zero usages, and missing payload', () => {
+  assert.deepEqual(model.formatUsages(undefined), ['No usages data returned.']);
+
+  assert.deepEqual(
+    model.formatUsages({
+      symbol: 'helper',
+      definitions: [{ path: 'src/a.py', line: 1, kind: 'function' }],
+      groups: [
+        {
+          definition: { path: 'src/a.py', line: 1, kind: 'function' },
+          call_graph: 'skipped',
+          reason: 'no call graph in this scan',
+        },
+      ],
+      usages: [{ path: 'src/b.py', line: 5, text: 'helper()' }],
+      total: 1,
+      truncated: 0,
+      coverage: { call_graph: { used: false } },
+    }),
+    [
+      'Usages of helper',
+      'Defined (1):',
+      '  src/a.py:1 (function)',
+      'Call graph unavailable (no call graph in this scan); showing textual matches.',
+      'Unresolved / textual matches (1):',
+      '  src/b.py:5: helper()',
+    ],
+  );
+
+  assert.deepEqual(
+    model.formatUsages({
+      symbol: 'unused_fn',
+      definitions: [{ path: 'src/a.py', line: 1, kind: 'function' }],
+      groups: [
+        {
+          definition: { path: 'src/a.py', line: 1, kind: 'function' },
+          call_graph: 'ok',
+          resolved: [],
+          resolved_total: 0,
+          references: [],
+          references_total: 0,
+        },
+      ],
+      remainder: { hits: [], total: 0, truncated: 0 },
+      coverage: { call_graph: { used: true } },
+    }),
+    [
+      'Usages of unused_fn',
+      'Defined (1):',
+      '  src/a.py:1 (function)',
+      'No usages found outside its definition.',
+    ],
+  );
+
+  assert.deepEqual(
+    model.formatUsages({
+      symbol: 'unused_text_fn',
+      usages: [],
+      total: 0,
+      coverage: { call_graph: { used: false } },
+    }),
+    [
+      'Usages of unused_text_fn',
+      'No usages found outside its definition.',
+    ],
+  );
+});
+
+test('formatUsages suppresses no-usages claim when a call-graph group is skipped', () => {
+  const lines = model.formatUsages({
+    symbol: 'mystery_fn',
+    definitions: [{ path: 'src/a.py', line: 10, kind: 'function' }],
+    groups: [
+      {
+        definition: { path: 'src/a.py', line: 10, kind: 'function' },
+        call_graph: 'skipped',
+        reason: 'unsupported language',
+      },
+    ],
+    remainder: { hits: [], total: 0, truncated: 0 },
+    coverage: { call_graph: { used: true } },
+  });
+  assert.ok(lines.some((line) => line.includes('call graph unavailable (unsupported language)')));
+  assert.ok(lines.some((line) => line.includes('inconclusive')));
+  assert.ok(!lines.some((line) => line.includes('No usages found')));
 });
 
 test('a save refreshes findings only when allowed, trusted and scanned', () => {
@@ -256,4 +470,166 @@ test('the freshness note gives the scan time and flags a file saved during the s
   assert.doesNotMatch(fresh, /changed since/);
   const stale = model.scanFreshnessNote('src/a.py', start + 10_000, start, end);
   assert.match(stale, /src\/a\.py changed since the last scan \(2026-12-11T10:00:00\.000Z\)/);
+});
+
+test('formatExplain formats symbol, callers, callees, tests, signals, facts, refs, and warnings', () => {
+  const lines = model.formatExplain({
+    symbol: {
+      id: 'src/app.py::MyClass.run',
+      kind: 'method',
+      path: './src/app.py',
+      start_line: 12,
+      end_line: 24,
+      public: true,
+    },
+    callers: {
+      total: 2,
+      by_confidence: { resolved: 2 },
+      rows: [{ id: 'src/cli.py::main', path: 'src/cli.py', name: 'main', confidence: 'resolved', line: 9 }],
+      left_out: 1,
+    },
+    callees: {
+      total: 1,
+      by_confidence: { inferred: 1 },
+      rows: [{ id: null, path: 'src/ext.py', name: 'helper', confidence: 'inferred', line: 18 }],
+      left_out: 0,
+    },
+    tests: ['src/tests/test_app.py'],
+    signals: { churn_count: 4, owners: [{ email: 'dev@example.com', commit_count: 3 }] },
+    facts: { total: 2, rows: [{ kind: 'calls.call', line: 18, name: 'helper' }], left_out: 1 },
+    referenced_by: {
+      total: 1,
+      by_kind: { value_ref: 1 },
+      rows: [{ id: 'src/reg.py::HANDLERS', path: 'src/reg.py', name: 'HANDLERS', confidence: 'resolved', line: 5, kind: 'value_ref' }],
+      left_out: 0,
+    },
+    references: { total: 0, by_kind: {}, rows: [], left_out: 0 },
+    note: 'partial language note',
+    stale: true,
+    stale_reason: 'files changed in the working tree since the scan',
+  });
+  assert.deepEqual(lines, [
+    'src/app.py::MyClass.run (method, src/app.py:12-24, public)',
+    'Callers (2: 2 resolved):',
+    '  src/cli.py::main [resolved] line 9',
+    '  ... 1 more',
+    'Callees (1: 1 inferred):',
+    '  src/ext.py::helper (unresolved) [inferred] line 18',
+    'Tests reaching it (1): src/tests/test_app.py',
+    'File churn: 4 change(s); owners: dev@example.com',
+    'Recorded inside it (2):',
+    '  call line 18 helper',
+    '  ... 1 more',
+    'Referenced by, without a call (1: 1 value_ref):',
+    '  src/reg.py::HANDLERS [resolved] line 5 (value_ref)',
+    'Note: partial language note',
+    'Warning: code graph index may be stale (files changed in the working tree since the scan). Run "Aletheore: Scan This Repository" to update it.',
+  ]);
+});
+
+test('formatExplain handles empty relations, multiple definitions, and missing payload', () => {
+  assert.deepEqual(model.formatExplain(undefined), ['No explanation returned.']);
+
+  assert.deepEqual(
+    model.formatExplain({
+      symbol: { id: 'src/a.py::fn', kind: 'function', path: 'src/a.py', start_line: 1, end_line: 3, public: false },
+      callers: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+      callees: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+      tests: [],
+      signals: null,
+      facts: { total: 0, rows: [], left_out: 0 },
+      note: null,
+    }),
+    [
+      'src/a.py::fn (function, src/a.py:1-3, not public)',
+      'Callers (0):',
+      '  none',
+      'Callees (0):',
+      '  none',
+      'Tests reaching it: none found within two calls.',
+    ],
+  );
+
+  assert.deepEqual(
+    model.formatExplain({
+      definitions: [
+        { id: 'src/a.py::run', kind: 'function', line: 1 },
+        { id: 'src/b.py::run', kind: 'function', line: 10 },
+      ],
+      note: 'several definitions; call again with one id',
+      freshness: { stale: true, reason: 'index is older' },
+    }),
+    [
+      'Multiple definitions found (2):',
+      '  src/a.py::run (function, line 1)',
+      '  src/b.py::run (function, line 10)',
+      'several definitions; call again with one id',
+      'Warning: code graph index may be stale (index is older). Run "Aletheore: Scan This Repository" to update it.',
+    ],
+  );
+});
+
+test('formatFacts formats function facts and handles empty or missing payloads', () => {
+  assert.deepEqual(model.formatFacts(undefined), ['No function facts extracted for this file.']);
+  assert.deepEqual(model.formatFacts([]), ['No function facts extracted for this file.']);
+
+  const lines = model.formatFacts([
+    {
+      file: 'src/app.py',
+      qualified_name: 'Service.save',
+      start_line: 10,
+      end_line: 25,
+      signature: 'def save(self, item: Item) -> bool',
+      decorators: ['@transactional'],
+      docstring: 'Persist item.\nMore details.',
+      guards: [{ line: 12, condition: 'item is None', action: 'raise ValueError', action_line: 13 }],
+      calls: [
+        {
+          line: 15,
+          callee_text: 'repo.write',
+          args_text: 'item',
+          resolved_file: 'src/repo.py',
+          resolved_name: 'write',
+          confidence: 'resolved',
+          when: 'if item.valid',
+        },
+        { line: 18, callee_text: 'audit', args_text: '', confidence: 'external' },
+      ],
+      returns: [{ line: 24, text: 'True', status: '200' }],
+      raises: [{ line: 13, exc_type: 'ValueError', message: 'missing', status: '400' }],
+      fields: [{ line: 16, target: 'self.count', mode: 'write' }],
+      flags: ['partial_parse'],
+      omitted: [['calls', 3]],
+    },
+    {
+      file: 'src/app.py',
+      qualified_name: 'helper',
+      start_line: 30,
+      end_line: 32,
+      signature: 'def helper() -> None',
+    },
+  ]);
+
+  assert.deepEqual(lines, [
+    'Service.save (src/app.py:10-25)',
+    '  signature: def save(self, item: Item) -> bool',
+    '  decorators: @transactional',
+    '  doc: Persist item.',
+    '  Guards (1):',
+    '    L12: if item is None -> raise ValueError',
+    '  Calls (2):',
+    '    L15: repo.write(item) -> src/repo.py::write (when if item.valid)',
+    '    L18: audit() [external]',
+    '  Returns (1):',
+    '    L24: True [200]',
+    '  Raises (1):',
+    '    L13: ValueError: missing [400]',
+    '  Fields (1):',
+    '    L16: self.count (write)',
+    '  Flags: partial_parse',
+    '  Omitted: 3 calls',
+    '',
+    'helper (src/app.py:30-32)',
+    '  signature: def helper() -> None',
+  ]);
 });

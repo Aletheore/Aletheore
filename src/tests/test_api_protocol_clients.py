@@ -619,6 +619,20 @@ def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_pa
     assert [(call['file'], call['field']) for call in result['graphql_calls']] == [('client.graphql', 'user')]
 
 
+def test_graphql_client_document_after_two_megabytes_is_scanned(tmp_path):
+    (tmp_path / 'client.graphql').write_text(
+        '#' + ('x' * (2 * 1024 * 1024)) + '\nquery LoadUser { user { id } }',
+        encoding='utf-8',
+    )
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+    ]})
+    assert [(call['file'], call['field']) for call in result['graphql_calls']] == [
+        ('client.graphql', 'user')
+    ]
+
+
 def test_grpc_php_namespace_import_binds_duplicate_service_names(tmp_path):
     orders = 'package orders.v1; option php_namespace = "Orders\\\\V1"; service Users { rpc Lookup (Request) returns (Response); }'
     billing = 'package billing.v1; option php_namespace = "Billing\\\\V1"; service Users { rpc Lookup (Request) returns (Response); }'
@@ -651,4 +665,21 @@ def test_graphql_import_through_a_parent_directory_disambiguates_duplicate_fragm
     result = map_graphql_clients(tmp_path, endpoints)
 
     assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {('QUERY', 'user')}
+    assert result['graphql_coverage']['unresolved_imports'] == []
+
+
+def test_graphql_inline_fragments_are_not_reported_as_on_spreads_or_type_fields(tmp_path):
+    schema = 'type Query { user: User } type User { id: ID name: String }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'client.graphql').write_text('''
+query LoadUser {
+  ... on Query {
+    user {
+      ... on User { id name }
+    }
+  }
+}
+''')
+    result = map_graphql_clients(tmp_path, endpoints)
+    assert [(call['operation'], call['field']) for call in result['graphql_calls']] == [('QUERY', 'user')]
     assert result['graphql_coverage']['unresolved_imports'] == []

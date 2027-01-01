@@ -1,3 +1,4 @@
+import configparser
 import json
 import re
 import ssl
@@ -14,6 +15,7 @@ from aletheore import safe_xml as ElementTree
 
 import certifi
 
+from aletheore.safe_io import dict_or_empty, list_or_empty
 from aletheore.user_paths import user_home
 from aletheore.safe_io import read_text_lenient
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
@@ -58,6 +60,9 @@ LICENSE_INLINE_FALLBACK_BUDGET_SECONDS = 60
 # timescale.
 DEFAULT_LICENSE_CACHE_PATH = user_home() / ".cache" / "aletheore" / "license-cache.json"
 _LICENSE_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
+# "No license found" is kept for a day only. It can change (corrected metadata, a lookup this version does better),
+# and caches written by older versions hold failed lookups in the same form.
+_NO_LICENSE_CACHE_TTL_SECONDS = 24 * 60 * 60
 
 # Same reasoning as vulnerabilities.py: certifi's CA bundle explicitly, since a
 # python.org macOS install commonly has no default CA bundle configured.
@@ -104,6 +109,14 @@ _PERMISSIVE_MARKERS = (
     # confirmed present verbatim in 4 of the real repos checked during
     # this benchmark run (click, flask, django, gorilla-mux).
     "redistribution and use in source and binary forms",
+    # Widely used permissive SPDX identifiers whose names contain none of
+    # the markers above, so they came back "unknown" (#1976). Full ids,
+    # matched on word boundaries: "bsl-1.0" (Boost) must not match
+    # "BUSL-1.1" (Business Source License, not open source), and it does
+    # not - the boundary before "bsl" fails inside "busl".
+    "bsl-1.0", "postgresql", "x11", "ncsa", "upl-1.0",
+    "unicode-3.0", "unicode-dfs-2016", "curl", "hpnd",
+    "libpng-2.0", "bzip2-1.0.6",
 )
 
 
@@ -139,7 +152,16 @@ _CSPROJ_LICENSE_EXPRESSION_RE = re.compile(
 )
 
 
-def _contains_marker(text: str, marker: str) -> bool:
+# Short names that are often written with the version attached ("GPLv3",
+# "Apache2", "BSD3"), which the trailing word boundary would otherwise hide.
+# Kept to these so "mpl" still doesn't match inside "example" and "BUSL-1.1"
+# stays unknown.
+_VERSION_SUFFIX_MARKERS = frozenset(
+    ("gpl", "agpl", "lgpl", "mpl", "epl", "apache", "bsd")
+)
+
+
+def _contains_marker(text: str, marker: str, versions: bool = True) -> bool:
     # A bare substring check breaks on real license *text* (as opposed to a short
     # SPDX-style string like "MPL-2.0", which is what these markers are also used
     # against): "mpl" matched literally inside the word "example" (e-x-a-mpl-e) in
@@ -148,7 +170,8 @@ def _contains_marker(text: str, marker: str) -> bool:
     # matches "MPL-2.0" (bounded by a hyphen) correctly while rejecting "example"
     # (no boundary mid-word), and costs nothing for the already-safe longer
     # markers like "general public license".
-    return re.search(r"\b" + re.escape(marker) + r"\b", text) is not None
+    suffix = r"(?:v?\d+)?" if versions and marker in _VERSION_SUFFIX_MARKERS else ""
+    return re.search(r"\b" + re.escape(marker) + suffix + r"\b", text) is not None
 
 
 # A real, common SPDX license-expression idiom - "MIT OR Apache-2.0",
@@ -182,23 +205,128 @@ _PERMISSIVENESS_RANK = {
 }
 
 
-def categorize_license(license_text: str | None) -> str:
+# Every part of an "AND" applies, so the strictest part known decides. An unknown part outranks a permissive one:
+# its terms still have to be checked.
+_AND_RANK = {"permissive": 0, "unknown": 1, "copyleft-weak": 2, "copyleft-strong": 3}
+
+_SPDX_TOKEN_RE = re.compile(r"\s*([()]|[A-Za-z0-9.+:-]+)")
+_SPDX_MAX_EXPRESSION_CHARS = 1000
+_SPDX_MAX_NESTING = 20
+
+
+def _spdx_tokens(text: str) -> list[str] | None:
+    text = text.strip()
+    if len(text) > _SPDX_MAX_EXPRESSION_CHARS:
+        return None
+    tokens = []
+    position = 0
+    while position < len(text):
+        match = _SPDX_TOKEN_RE.match(text, position)
+        if match is None:
+            return None
+        tokens.append(match.group(1))
+        position = match.end()
+    return tokens
+
+
+def _categorize_spdx_expression(text: str) -> str | None:
+    """The category of a well-formed SPDX expression with an AND, OR or WITH in it, or None for any other text."""
+    tokens = _spdx_tokens(text)
+    if not tokens or not any(token.upper() in ("AND", "OR", "WITH") for token in tokens):
+        return None
+    tokens.reverse()  # pop() from the end takes the next token
+
+    def next_is(word: str) -> bool:
+        return bool(tokens) and tokens[-1].upper() == word
+
+    def take_id() -> str:
+        if not tokens or tokens[-1].upper() in ("(", ")", "AND", "OR", "WITH"):
+            raise ValueError("expected a license id")
+        return tokens.pop()
+
+    def any_of(depth: int) -> str:
+        categories = [all_of(depth)]
+        while next_is("OR"):
+            tokens.pop()
+            categories.append(all_of(depth))
+        return min(categories, key=lambda category: _PERMISSIVENESS_RANK[category])
+
+    def all_of(depth: int) -> str:
+        categories = [term(depth)]
+        while next_is("AND"):
+            tokens.pop()
+            categories.append(term(depth))
+        return max(categories, key=lambda category: _AND_RANK[category])
+
+    def term(depth: int) -> str:
+        if next_is("("):
+            if depth >= _SPDX_MAX_NESTING:
+                raise ValueError("nested too deeply")
+            tokens.pop()
+            category = any_of(depth + 1)
+            if not next_is(")"):
+                raise ValueError("unbalanced parentheses")
+            tokens.pop()
+            return category
+        category = categorize_license(take_id())
+        if next_is("WITH"):
+            tokens.pop()
+            take_id()  # an exception only adds permissions to the license before it
+        return category
+
+    try:
+        category = any_of(0)
+    except ValueError:
+        return None
+    return None if tokens else category
+
+
+# Functional Source License (e.g. FSL-1.1-MIT, FSL-1.1-ALv2, FSL-1.1-Apache-2.0)
+# is source-available with a non-compete period before converting to its future
+# open-source license, so the trailing "-MIT" / "-Apache-2.0" must not classify
+# it as permissive.
+_NON_OSS_MARKERS = ("functional source license",)
+# Only the full identifier: a bare "FSL-1.1" can be a project's name in a copyright line.
+_NON_OSS_ID_RE = re.compile(r"\bfsl-\d+\.\d+-(?:mit|alv2|apache-2\.0)\b")
+
+
+# A semicolon, a line break or a sentence end: a license's terms, not a short choice such as "MIT OR FSL".
+_PROSE_RE = re.compile(r"[;\n]|\.\s")
+
+
+def _names_non_oss_license(text: str) -> bool:
+    lowered = text.lower()
+    return bool(_NON_OSS_ID_RE.search(lowered)) or any(
+        _contains_marker(lowered, marker, versions=False) for marker in _NON_OSS_MARKERS
+    )
+
+
+def categorize_license(license_text: str | None, versions: bool = True) -> str:
     if not license_text:
         return "unknown"
+    category = _categorize_spdx_expression(license_text)
+    if category is not None:
+        return category
+    # The terms of an FSL text use the word "or" and name the future license after it, so prose is not split.
+    if _PROSE_RE.search(license_text) and _names_non_oss_license(license_text):
+        return "unknown"
+    # Not a well-formed expression ("GPL v3 or MIT License", a license file's text): read it by its words.
     alternatives = _SPDX_OR_SPLIT_RE.split(license_text)
     if len(alternatives) > 1:
-        results = [categorize_license(alt) for alt in alternatives]
+        results = [categorize_license(alt, versions) for alt in alternatives]
         return min(results, key=lambda category: _PERMISSIVENESS_RANK[category])
     text = license_text.lower()
-    if any(_contains_marker(text, marker) for marker in _AGPL_MARKERS):
+    if _names_non_oss_license(text):
+        return "unknown"
+    if any(_contains_marker(text, marker, versions) for marker in _AGPL_MARKERS):
         return "copyleft-strong"
-    if any(_contains_marker(text, marker) for marker in _LGPL_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _LGPL_MARKERS):
         return "copyleft-weak"
-    if any(_contains_marker(text, marker) for marker in _GPL_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _GPL_MARKERS):
         return "copyleft-strong"
-    if any(_contains_marker(text, marker) for marker in _WEAK_COPYLEFT_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _WEAK_COPYLEFT_MARKERS):
         return "copyleft-weak"
-    if any(_contains_marker(text, marker) for marker in _PERMISSIVE_MARKERS):
+    if any(_contains_marker(text, marker, versions) for marker in _PERMISSIVE_MARKERS):
         return "permissive"
     return "unknown"
 
@@ -211,7 +339,25 @@ def _categorize_license_file_text(text: str) -> str:
     # in the test for it) - reusing the same keyword categorizer on just that
     # opening slice is simpler than a second, license-file-specific vocabulary
     # and catches the same common cases.
-    return categorize_license(text[:2000])
+    # A body mentions other licenses in passing ("compatible with GPLv2"), so no attached versions here.
+    return categorize_license(text[:2000], versions=False)
+
+
+def _license_from_classifiers(classifiers: object) -> tuple[str, str] | None:
+    """Return (category, classifier) for the most permissive recognized License :: classifier."""
+    best: tuple[str, str] | None = None
+    for entry in list_or_empty(classifiers):
+        if not isinstance(entry, str):
+            continue
+        cleaned = entry.strip()
+        if not cleaned.startswith("License ::"):
+            continue
+        category = categorize_license(cleaned.rsplit("::", 1)[-1].strip())
+        if category == "unknown":
+            continue
+        if best is None or _PERMISSIVENESS_RANK[category] < _PERMISSIVENESS_RANK[best[0]]:
+            best = (category, cleaned)
+    return best
 
 
 def detect_repo_license(repo_path: Path) -> dict:
@@ -221,7 +367,8 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = tomllib.loads(read_text_lenient(pyproject, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
         except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
-        license_field = data.get("project", {}).get("license")
+        project = dict_or_empty(data.get("project"))
+        license_field = project.get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -232,6 +379,38 @@ def detect_repo_license(repo_path: Path) -> dict:
                 "category": categorize_license(license_field["text"]),
                 "detected_from": f"pyproject.toml: {license_field['text']}",
             }
+        poetry = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry"))
+        poetry_license = poetry.get("license")
+        if isinstance(poetry_license, str) and poetry_license.strip():
+            value = poetry_license.strip()
+            return {
+                "category": categorize_license(value),
+                "detected_from": f"pyproject.toml: {value}",
+            }
+        for classifiers in (project.get("classifiers"), poetry.get("classifiers")):
+            classifier_match = _license_from_classifiers(classifiers)
+            if classifier_match is not None:
+                category, classifier = classifier_match
+                return {
+                    "category": category,
+                    "detected_from": f"pyproject.toml: {classifier}",
+                }
+
+    setup_cfg = repo_path / "setup.cfg"
+    if setup_cfg.exists():
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read_string(setup_cfg.read_text(encoding="utf-8", errors="ignore"))
+        except configparser.Error:
+            parser = None
+        if parser is not None and parser.has_section("metadata"):
+            for option in ("license", "license_expression"):
+                value = parser.get("metadata", option, fallback="").strip()
+                if value:
+                    return {
+                        "category": categorize_license(value),
+                        "detected_from": f"setup.cfg: {value}",
+                    }
 
     package_json = repo_path / "package.json"
     if package_json.exists():
@@ -239,7 +418,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = json.loads(read_text_lenient(package_json, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
         except (json.JSONDecodeError, RecursionError):
             data = {}
-        license_field = data.get("license")
+        license_field = dict_or_empty(data).get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -263,7 +442,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = tomllib.loads(read_text_lenient(cargo_toml, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
         except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
-        license_field = data.get("package", {}).get("license")
+        license_field = dict_or_empty(data.get("package")).get("license")
         if isinstance(license_field, str):
             return {
                 "category": categorize_license(license_field),
@@ -276,7 +455,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             data = json.loads(read_text_lenient(composer_json, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
         except (json.JSONDecodeError, RecursionError):
             data = {}
-        license_field = data.get("license")
+        license_field = dict_or_empty(data).get("license")
         # Composer's schema allows a bare string or a dual/multi-license
         # array ("license": ["MIT", "GPL-2.0"]) - the same real "you may
         # comply under whichever you prefer" choice an SPDX "OR"
@@ -357,10 +536,76 @@ def detect_repo_license(repo_path: Path) -> dict:
         candidate = repo_path / filename
         if candidate.exists():
             text = read_text_lenient(candidate, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES)
+    # LICENCE (British spelling), LICENSE-MIT/LICENSE-APACHE (the Rust
+    # dual-license convention), and COPYING variants are the same
+    # convention under a different spelling - a repo using only one of
+    # those was invisible to this list (#2026).
+    license_filenames = (
+    "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst",
+    "LICENSE.markdown", "LICENSE.adoc",
+    "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+    "LICENSE-MIT", "LICENSE-APACHE",
+    "UNLICENSE", "UNLICENSE.txt",
+    "COPYING", "COPYING.md", "COPYING.txt",
+    )
+    # Match names case-insensitively by listing the directory once:
+    # license, License.txt and licence are the same convention under a
+    # different case, and a case-sensitive lookup misses them on Linux.
+    # An exact canonical spelling wins over a differently cased
+    # duplicate where both can coexist.
+    try:
+        entries = sorted(repo_path.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        entries = []
+    entries_by_lower_name = {}
+    for entry in entries:
+        entries_by_lower_name.setdefault(entry.name.casefold(), []).append(entry)
+    for filename in license_filenames:
+        candidates = entries_by_lower_name.get(filename.casefold(), [])
+        # Prefer the exact canonical spelling, then fall back through any
+        # case variants. A directory or unrecognized exact-case file must
+        # not hide another usable spelling of the same license name.
+        candidates = sorted(candidates, key=lambda entry: (entry.name != filename, entry.name))
+        for candidate in candidates:
+            # is_file(), not exists(): a directory (or FIFO/device) carrying
+            # a license filename in a scanned, untrusted repo must not be
+            # opened - read_text() on a directory raises, and on a FIFO it
+            # blocks until a writer appears.
+            if not candidate.is_file():
+                continue
+            text = candidate.read_text(encoding="utf-8", errors="ignore")
             category = _categorize_license_file_text(text)
-            if category != "unknown":
-                return {"category": category, "detected_from": f"{filename} text match"}
-
+            # An FSL file is read, not passed over: the MIT file beside it is only the license it turns into later.
+            if category == "unknown" and not _names_non_oss_license(text[:2000]):
+                continue
+            if filename == "LICENSE-MIT":
+                # The Rust dual-license pair means "either license", the
+                # same choice an SPDX "MIT OR Apache-2.0" expression makes:
+                # categorize both and keep the more permissive result,
+                # naming both files.
+                apache_candidates = entries_by_lower_name.get("license-apache", [])
+                apache_candidates = sorted(
+                    apache_candidates,
+                    key=lambda entry: (entry.name != "LICENSE-APACHE", entry.name),
+                )
+                for apache in apache_candidates:
+                    if not apache.is_file():
+                        continue
+                    apache_category = _categorize_license_file_text(
+                        apache.read_text(encoding="utf-8", errors="ignore")
+                    )
+                    if apache_category == "unknown":
+                        continue
+                    category = min(
+                        category,
+                        apache_category,
+                        key=lambda name: _PERMISSIVENESS_RANK[name],
+                    )
+                    return {
+                        "category": category,
+                        "detected_from": f"{candidate.name}, {apache.name} text match",
+                    }
+            return {"category": category, "detected_from": f"{candidate.name} text match"}
     return {"category": "unknown", "detected_from": None}
 
 
@@ -369,6 +614,9 @@ def _fetch_pypi_license(name: str, version: str, timeout: int) -> str | None:
     with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
         data = json.loads(response.read())
     info = data.get("info", {})
+    license_expression = info.get("license_expression")
+    if isinstance(license_expression, str) and license_expression.strip():
+        return license_expression
     license_field = info.get("license")
     if license_field and license_field.strip().upper() not in ("", "UNKNOWN"):
         return license_field
@@ -484,8 +732,15 @@ def _fetch_packagist_license(name: str, version: str, timeout: int) -> str | Non
     request = urllib.request.Request(f"https://repo.packagist.org/p2/{name}.json")
     with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
         data = json.loads(response.read())
-    for entry in data.get("packages", {}).get(name, []):
-        if entry.get("version") == version:
+    # Composer's minified format: each entry holds only what differs from the one before it, and "__unset" removes
+    # a field. Most entries therefore have no "license" of their own.
+    minified = data.get("minified") == "composer/2.0"
+    entry: dict = {}
+    for listed in data.get("packages", {}).get(name, []):
+        entry = {**entry, **listed} if minified else listed
+        entry = {key: value for key, value in entry.items() if value != "__unset"}
+        # Pins come without the "v" of a tag like "v6.4.0" (see _parse_composer_pins).
+        if entry.get("version", "").lstrip("v") == version.lstrip("v"):
             licenses = entry.get("license") or []
             # Same fix as _fetch_rubygems_license above, for the
             # identical dual/multi-license array shape Packagist's own
@@ -494,14 +749,42 @@ def _fetch_packagist_license(name: str, version: str, timeout: int) -> str | Non
     return None
 
 
+_NUGET_REGISTRATION_URL = "https://api.nuget.org/v3/registration5-semver1/"
+
+
+def _fetch_nuget_json(url: str, timeout: int) -> dict:
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout, context=_SSL_CONTEXT) as response:
+        return json.loads(response.read())
+
+
+def _nuget_release(version: str) -> tuple[int, ...] | None:
+    """(3, 1, 1, 0) from "3.1.1-dev-2", or None when it is not a plain numeric version."""
+    parts = version.split("-", 1)[0].split("+", 1)[0].split(".")
+    if not all(part.isdecimal() for part in parts):
+        return None
+    numbers = tuple(int(part) for part in parts)
+    return numbers + (0,) * (4 - len(numbers))
+
+
+def _nuget_page_may_hold(page: dict, version: str) -> bool:
+    # Pre-release suffixes are left out of the comparison, so two neighbouring pages can both qualify.
+    low, wanted, high = (_nuget_release(text) for text in (page.get("lower", ""), version, page.get("upper", "")))
+    if low is None or wanted is None or high is None:
+        return True
+    return low <= wanted <= high
+
+
 def _fetch_nuget_license(name: str, version: str, timeout: int) -> str | None:
-    request = urllib.request.Request(
-        f"https://api.nuget.org/v3/registration5-semver1/{name.lower()}/index.json"
-    )
-    with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
-        data = json.loads(response.read())
+    data = _fetch_nuget_json(f"{_NUGET_REGISTRATION_URL}{name.lower()}/index.json", timeout)
     for page in data.get("items", []):
-        for item in page.get("items", []):
+        items = page.get("items")
+        if items is None:
+            # A package with many versions: the index only links to its pages.
+            url = page.get("@id", "")
+            if not url.startswith(_NUGET_REGISTRATION_URL) or not _nuget_page_may_hold(page, version):
+                continue
+            items = _fetch_nuget_json(url, timeout).get("items", [])
+        for item in items:
             entry = item.get("catalogEntry", {})
             if entry.get("version") == version:
                 return entry.get("licenseExpression") or None
@@ -576,25 +859,38 @@ _LICENSE_FETCHERS = {
 }
 
 
+class _LicenseLookupFailed(Exception):
+    """The registry could not be asked, which says nothing about the package and must not be cached."""
+
+
 def _fetch_one_license(pin: tuple[str, str, str], timeout: int) -> str | None:
     name, version, ecosystem = pin
+    fetcher = _LICENSE_FETCHERS.get(ecosystem)
+    if fetcher is None:
+        return None
     try:
-        return _LICENSE_FETCHERS[ecosystem](name, version, timeout)
+        return fetcher(name, version, timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            return None  # the registry does not have it: a private or removed package
+        raise _LicenseLookupFailed from exc
     except (
         urllib.error.URLError,
         TimeoutError,
         OSError,
         json.JSONDecodeError,
         ElementTree.ParseError,
-    ):
+    ) as exc:
         # A single package's registry lookup failing (network hiccup, the
         # package removed, a malformed response) isn't the same as the whole
         # check being unreachable - it's reported as an "unknown" finding
         # rather than silently dropped or failing everything else.
-        return None
+        raise _LicenseLookupFailed from exc
 
 
 def _license_cache_key(ecosystem: str, name: str, version: str) -> str:
+    # PyPI answers cached before license_expression was read can name the wrong license.
+    ecosystem = "PyPI-expression" if ecosystem == "PyPI" else ecosystem
     return f"{ecosystem}|{name}|{version}"
 
 
@@ -624,10 +920,15 @@ def _fetch_one_license_cached(
     name, version, ecosystem = pin
     key = _license_cache_key(ecosystem, name, version)
     cached = cache.get(key)
-    if cached is not None and time.time() - cached.get("cached_at", 0) < _LICENSE_CACHE_TTL_SECONDS:
-        return cached.get("license")
+    if cached is not None:
+        ttl = _LICENSE_CACHE_TTL_SECONDS if cached.get("license") else _NO_LICENSE_CACHE_TTL_SECONDS
+        if time.time() - cached.get("cached_at", 0) < ttl:
+            return cached.get("license")
 
-    license_text = _fetch_one_license(pin, timeout)
+    try:
+        license_text = _fetch_one_license(pin, timeout)
+    except _LicenseLookupFailed:
+        return None
     # A plain `cache[key] = ...` here (distinct key per pin, atomic under
     # the GIL) used to be enough on its own - but check_dependency_licenses
     # abandons any worker still stuck past LICENSE_FETCH_WALL_CLOCK_TIMEOUT_

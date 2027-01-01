@@ -91,6 +91,7 @@ def test_repository_xml_readers_skip_documents_with_dtds(tmp_path):
 
 
 def test_remote_maven_pom_dtd_is_treated_as_unknown_license(monkeypatch):
+    # A response that cannot be parsed is a failed lookup: reported unknown, and not cached.
     from aletheore import licenses
 
     monkeypatch.setattr(
@@ -99,7 +100,8 @@ def test_remote_maven_pom_dtd_is_treated_as_unknown_license(monkeypatch):
         lambda *_args, **_kwargs: io.BytesIO(_INTERNAL_ENTITY),
     )
 
-    assert licenses._fetch_one_license(("org.example:unsafe", "1.0", "Maven"), 1) is None
+    with pytest.raises(licenses._LicenseLookupFailed):
+        licenses._fetch_one_license(("org.example:unsafe", "1.0", "Maven"), 1)
 
 
 def test_remote_oversized_maven_pom_is_treated_as_unknown_license(monkeypatch):
@@ -111,4 +113,5 @@ def test_remote_oversized_maven_pom_is_treated_as_unknown_license(monkeypatch):
         lambda *_args, **_kwargs: io.BytesIO(b" " * (safe_xml.MAX_XML_BYTES + 1)),
     )
 
-    assert licenses._fetch_one_license(("org.example:unsafe", "1.0", "Maven"), 1) is None
+    with pytest.raises(licenses._LicenseLookupFailed):
+        licenses._fetch_one_license(("org.example:unsafe", "1.0", "Maven"), 1)

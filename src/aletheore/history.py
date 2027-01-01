@@ -2,6 +2,7 @@ import codecs
 import json
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
 from aletheore.repo_config import load_repo_config
 from aletheore.vulnerabilities import filter_by_severity
@@ -59,6 +60,13 @@ def _scanned_at_from_header(path: Path) -> str | None:
     return None
 
 
+def _mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # Primary key is the snapshot's own real scanned_at (read from its
     # content, not guessed from the filename) - callers are free to save
@@ -83,7 +91,7 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # evidence while keeping an older one.
     scanned_at = _scanned_at_from_header(path)
     if scanned_at is not None:
-        return (scanned_at, path.stat().st_mtime_ns)
+        return (scanned_at, _mtime_ns(path))
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         scanned_at = data.get("scanned_at", "") if isinstance(data, dict) else ""
@@ -97,7 +105,7 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
         scanned_at = ""
     if not isinstance(scanned_at, str):
         scanned_at = ""
-    return (scanned_at, path.stat().st_mtime_ns)
+    return (scanned_at, _mtime_ns(path))
 
 
 def _sorted_snapshots(history_dir: Path) -> list[Path]:
@@ -110,7 +118,7 @@ def _rotate(history_dir: Path, keep: int) -> None:
     if excess <= 0:
         return
     for path in snapshots[:excess]:
-        path.unlink()
+        path.unlink(missing_ok=True)
 
 
 def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: int) -> Path:
@@ -769,7 +777,8 @@ def _sarif_result(
 ) -> dict:
     result: dict = {"ruleId": rule_id, "level": level, "message": {"text": message}}
     if file_path is not None:
-        location: dict = {"physicalLocation": {"artifactLocation": {"uri": file_path}}}
+        # SARIF wants a URI reference here, which a path with a space, "#" or "%" is not.
+        location: dict = {"physicalLocation": {"artifactLocation": {"uri": quote(file_path)}}}
         if line is not None and line >= 1:
             location["physicalLocation"]["region"] = {"startLine": line}
         result["locations"] = [location]

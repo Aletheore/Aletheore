@@ -169,6 +169,16 @@ def test_a_directory_import_prefers_package_json_main_over_an_index_file(tmp_pat
     assert imp["app.js"] == {"lib/entry.js"}
 
 
+def test_package_json_main_resolves_when_manifest_exceeds_one_megabyte(tmp_path):
+    manifest = '{"main":"entry.js","padding":"' + ("x" * 1_000_001) + '"}'
+    imp = _js_repo(tmp_path, {
+        "pkg/package.json": manifest,
+        "pkg/entry.js": "module.exports = 1\n",
+        "app.js": "const p = require('./pkg')\n",
+    })
+    assert imp["app.js"] == {"pkg/entry.js"}
+
+
 def test_an_extensionless_import_of_a_declaration_file_resolves_to_it(tmp_path):
     imp = _js_repo(tmp_path, {
         "types/context.d.ts": "export interface Ctx {}\n",

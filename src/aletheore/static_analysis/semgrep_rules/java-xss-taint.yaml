@@ -31,3 +31,16 @@ rules:
           - pattern: $WRITER.append($DATA)
           - pattern: $WRITER.printf(..., $DATA, ...)
           - pattern: $WRITER.format(..., $DATA, ...)
+    pattern-propagators:
+      - pattern: $COLLECTION.add($ITEM)
+        from: $ITEM
+        to: $COLLECTION
+      - pattern: $COLLECTION.add($INDEX, $ITEM)
+        from: $ITEM
+        to: $COLLECTION
+      - pattern: $MAP.put($KEY, $ITEM)
+        from: $ITEM
+        to: $MAP
+      - pattern: $TARGET = $MAP.get($KEY)
+        from: $MAP
+        to: $TARGET

@@ -211,14 +211,16 @@ class SqliteRoomStore:
                 if existing is not None:
                     conn.execute("COMMIT")
                     return _row_to_event(existing)
-                state = conn.execute("SELECT status FROM rooms WHERE room_id=?", (draft.room_id,)).fetchone()
+                state = conn.execute("SELECT status, archived_through FROM rooms WHERE room_id=?", (draft.room_id,)).fetchone()
                 if state is None:
                     raise KeyError(f"unknown room: {draft.room_id}")
                 if state[0] == "closed":
                     raise ProtocolError("this room is closed")
-                seq = conn.execute(
-                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE room_id=?", (draft.room_id,)
+                archived_through = int(state[1] or 0)
+                live_max = conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM events WHERE room_id=?", (draft.room_id,)
                 ).fetchone()[0]
+                seq = max(live_max, archived_through) + 1
                 event_id = f"evt_{uuid.uuid4().hex}"
                 created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 conn.execute(
@@ -296,6 +298,9 @@ class SqliteRoomStore:
 
     def last_seq(self, room_id: str) -> int:
         with closing(self._connect()) as conn:
-            return conn.execute(
+            live_max = conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) FROM events WHERE room_id=?", (room_id,)
             ).fetchone()[0]
+            row = conn.execute("SELECT archived_through FROM rooms WHERE room_id=?", (room_id,)).fetchone()
+            archived_through = int(row[0] or 0) if row else 0
+            return max(live_max, archived_through)

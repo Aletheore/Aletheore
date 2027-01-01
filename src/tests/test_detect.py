@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 import pytest
 
@@ -164,6 +165,12 @@ def test_detect_frameworks_reads_requirements_txt(tmp_path):
     assert fastapi_entry["evidence"] == "requirements.txt:fastapi==0.110.0"
 
 
+def test_detect_frameworks_reads_a_utf16_requirements_txt(tmp_path):
+    (tmp_path / "requirements.txt").write_bytes("fastapi==0.110.0\r\n".encode("utf-16"))
+    frameworks = detect_frameworks(tmp_path)
+    assert [(f["name"], f["evidence"]) for f in frameworks] == [("fastapi", "requirements.txt:fastapi==0.110.0")]
+
+
 def test_detect_frameworks_reads_package_json(tmp_path):
     repo = make_repo(tmp_path)
     frameworks = detect_frameworks(repo)
@@ -171,16 +178,89 @@ def test_detect_frameworks_reads_package_json(tmp_path):
     assert "react" in names
 
 
+def test_detect_frameworks_names_each_javascript_framework(tmp_path):
+    packages = {
+        "svelte": "svelte",
+        "@angular/core": "angular",
+        "nuxt": "nuxt",
+        "@nestjs/core": "nestjs",
+        "fastify": "fastify",
+        "hono": "hono",
+        "koa": "koa",
+        "astro": "astro",
+        "solid-js": "solidjs",
+    }
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": dict.fromkeys(packages, "1.0.0")}))
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": name, "evidence": f"package.json:{package}@1.0.0"} for package, name in packages.items()
+    ]
+
+
+def test_detect_frameworks_ignores_packages_that_only_contain_a_framework_name(tmp_path):
+    lookalikes = ["fastify-plugin", "koa-router", "svelte-check", "@angular/cli", "@nestjs/common", "astro-icon"]
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": dict.fromkeys(lookalikes, "1.0.0")}))
+
+    assert detect_frameworks(tmp_path) == []
+
+
+def test_detect_frameworks_names_each_python_framework(tmp_path):
+    frameworks = [
+        "starlette", "sanic", "tornado", "litestar", "aiohttp",
+        "quart", "bottle", "pyramid", "streamlit",
+    ]
+    (tmp_path / "requirements.txt").write_text("".join(f"{name}==1.0\n" for name in frameworks))
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": name, "evidence": f"requirements.txt:{name}==1.0"} for name in frameworks
+    ]
+
+
+def test_detect_frameworks_normalizes_python_names_with_extras_and_constraints(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "Starlette[full]>=0.37\n"
+        "AIOHTTP==3.9\n"
+        "sanic~=23.12\n"
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "starlette", "evidence": "requirements.txt:Starlette[full]>=0.37"},
+        {"name": "aiohttp", "evidence": "requirements.txt:AIOHTTP==3.9"},
+        {"name": "sanic", "evidence": "requirements.txt:sanic~=23.12"},
+    ]
+
+
+def test_detect_frameworks_ignores_python_plugins_that_only_contain_a_framework_name(tmp_path):
+    lookalikes = ["pytest-aiohttp", "pytest_aiohttp", "aiohttp-cors", "pytest-sanic", "starlette-context"]
+    (tmp_path / "requirements.txt").write_text("".join(f"{name}==1.0\n" for name in lookalikes))
+
+    assert detect_frameworks(tmp_path) == []
+
+
 def test_match_dependency_markers_matches_pip_and_npm():
     from aletheore.scanner.detect import _match_dependency_markers
 
     pip_lines = [("sqlalchemy", "sqlalchemy==2.0.0", "requirements.txt")]
-    npm_deps = {"Prisma": "^5.0.0"}
+    npm_lines = [("prisma", "Prisma@^5.0.0", "package.json")]
     matches = _match_dependency_markers(
-        {"sqlalchemy": "sqlalchemy"}, {"prisma": "prisma"}, pip_lines, npm_deps
+        {"sqlalchemy": "sqlalchemy"}, {"prisma": "prisma"}, pip_lines, npm_lines
     )
     names = {m["name"] for m in matches}
     assert names == {"sqlalchemy", "prisma"}
+
+
+def test_npm_manifest_above_old_config_cap_is_still_read(tmp_path):
+    from aletheore.scanner.detect import _npm_dependencies
+
+    manifest = tmp_path / "package.json"
+    manifest.write_text(
+        '{"name":"large-workspace","metadata":"'
+        + "x" * (3 * 1024 * 1024)
+        + '","dependencies":{"express":"5.0.0"}}',
+        encoding="utf-8",
+    )
+
+    assert _npm_dependencies(tmp_path) == {"express": "5.0.0"}
 
 
 def test_detect_build_tools_finds_dockerfile(tmp_path):
@@ -299,6 +379,51 @@ def test_detect_languages_does_not_descend_into_a_symlinked_directory_outside_th
     assert by_name["python"]["file_count"] == 1
 
 
+def _write(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def test_dependencies_of_every_package_in_a_monorepo_are_read(tmp_path):
+    _write(tmp_path, {
+        "backend/requirements.txt": "django==4.2\nopenai==1.0\n",
+        "services/api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["fastapi>=0.110", "sqlalchemy>=2"]\n',
+        "apps/web/package.json": '{"dependencies": {"react": "18.2.0", "@prisma/client": "5.0.0"}}',
+    })
+    assert detect_frameworks(tmp_path) == [
+        {"name": "django", "evidence": "backend/requirements.txt:django==4.2"},
+        {"name": "fastapi", "evidence": "services/api/pyproject.toml:fastapi>=0.110"},
+        {"name": "react", "evidence": "apps/web/package.json:react@18.2.0"},
+    ]
+    assert [p["name"] for p in detect_ai_usage(tmp_path)["providers"]] == ["openai"]
+    assert {o["name"] for o in detect_database(tmp_path)["orm_frameworks"]} == {"django-orm", "sqlalchemy", "prisma"}
+
+
+def test_a_framework_used_by_many_packages_is_listed_once_at_the_shallowest(tmp_path):
+    _write(tmp_path, {
+        "package.json": '{"dependencies": {"react": "18.0.0"}}',
+        "apps/a/package.json": '{"dependencies": {"react": "17.0.0", "vue": "3.0.0"}}',
+        "apps/b/package.json": '{"dependencies": {"react": "17.0.0", "vue": "3.1.0"}}',
+    })
+    assert detect_frameworks(tmp_path) == [
+        {"name": "react", "evidence": "package.json:react@18.0.0"},
+        {"name": "vue", "evidence": "apps/a/package.json:vue@3.0.0"},
+    ]
+
+
+def test_dependencies_of_examples_tests_and_installed_packages_are_not_the_projects(tmp_path):
+    _write(tmp_path, {
+        "requirements.txt": "flask==3.0\n",
+        "examples/chat/requirements.txt": "django==4.2\n",
+        "tests/app/package.json": '{"dependencies": {"vue": "3.0.0"}}',
+        "docs/requirements.txt": "fastapi\n",
+        "web/node_modules/x/package.json": '{"dependencies": {"express": "4.0.0"}}',
+        "vendor/lib/package.json": '{"dependencies": {"next": "14.0.0"}}',
+    })
+    assert [f["name"] for f in detect_frameworks(tmp_path)] == ["flask"]
+
+
 def test_detect_ai_usage_finds_a_provider_in_requirements_txt(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -354,6 +479,55 @@ def test_detect_ai_usage_reads_package_json(tmp_path):
     assert {p["name"] for p in result["mcp"]} == {"@modelcontextprotocol/sdk"}
 
 
+def test_detect_ai_usage_finds_more_javascript_ai_packages(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps(
+            {
+                "dependencies": {
+                    "@google/genai": "^1.0.0",
+                    "@mistralai/mistralai": "^1.0.0",
+                    "cohere-ai": "^7.0.0",
+                    "groq-sdk": "^0.5.0",
+                    "ai": "^4.0.0",
+                    "@langchain/core": "^0.3.0",
+                    "@pinecone-database/pinecone": "^3.0.0",
+                    "chromadb": "^1.8.0",
+                    "ollama": "^0.5.0",
+                }
+            }
+        )
+    )
+
+    result = detect_ai_usage(repo)
+
+    assert {p["name"] for p in result["providers"]} == {
+        "@google/genai", "@mistralai/mistralai", "cohere-ai", "groq-sdk",
+    }
+    assert {p["name"] for p in result["orchestration"]} == {"ai", "@langchain/core"}
+    assert {p["name"] for p in result["vector_stores"]} == {"@pinecone-database/pinecone", "chromadb"}
+    assert {p["name"] for p in result["local_inference"]} == {"ollama"}
+    ai = next(p for p in result["orchestration"] if p["name"] == "ai")
+    assert ai["evidence"] == "package.json:ai@^4.0.0"
+
+
+def test_detect_ai_usage_matches_ai_only_as_the_whole_package_name(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps(
+            {"dependencies": {"ai-sdk-foo": "1.0.0", "@scope/ai": "1.0.0", "openai-edge": "1.0.0", "ollama-ai-provider": "1.0.0"}}
+        )
+    )
+
+    result = detect_ai_usage(repo)
+
+    assert result["providers"] == []
+    assert result["orchestration"] == []
+    assert result["local_inference"] == []
+
+
 def test_detect_ai_usage_empty_lists_when_nothing_matches(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -405,6 +579,84 @@ def test_detect_policy_docs_empty_when_nothing_present(tmp_path):
     assert result == []
 
 
+@pytest.mark.parametrize(
+    ("rel_path", "expected_category"),
+    [
+        (".github/SECURITY.md", "security_policy"),
+        ("docs/SECURITY.md", "security_policy"),
+        (".github/CONTRIBUTING.md", "contributing_guide"),
+        ("docs/CONTRIBUTING.md", "contributing_guide"),
+        (".github/CODE_OF_CONDUCT.md", "code_of_conduct"),
+        ("docs/CODE_OF_CONDUCT.md", "code_of_conduct"),
+        (".github/GOVERNANCE.md", "governance_policy"),
+        ("docs/GOVERNANCE.md", "governance_policy"),
+        ("LICENSE.txt", "license"),
+        ("LICENSE.rst", "license"),
+        ("COPYING", "license"),
+        ("COPYING.md", "license"),
+        ("COPYING.txt", "license"),
+        ("README.rst", "readme"),
+        ("README.txt", "readme"),
+        ("README", "readme"),
+    ],
+)
+def test_detect_policy_docs_finds_github_docs_and_alternate_extensions(
+    tmp_path, rel_path, expected_category
+):
+    repo = tmp_path / "repo"
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("policy content\n")
+
+    assert detect_policy_docs(repo) == [{"name": expected_category, "evidence": rel_path}]
+
+
+def test_detect_policy_docs_reports_each_policy_category_once(tmp_path):
+    repo = tmp_path / "repo"
+    _write(
+        repo,
+        {
+            "SECURITY.md": "# Security\n",
+            ".github/SECURITY.md": "# Security in .github\n",
+            "docs/SECURITY.md": "# Security in docs\n",
+            ".github/CONTRIBUTING.md": "# Contributing in .github\n",
+            "docs/CONTRIBUTING.md": "# Contributing in docs\n",
+            "LICENSE": "MIT\n",
+            "LICENSE.txt": "MIT\n",
+            "COPYING": "GPL\n",
+            "README.md": "# Readme\n",
+            "README.rst": "Readme\n",
+        },
+    )
+    (repo / "docs" / "security").mkdir(parents=True, exist_ok=True)
+
+    result = detect_policy_docs(repo)
+
+    assert result == [
+        {"name": "license", "evidence": "LICENSE"},
+        {"name": "readme", "evidence": "README.md"},
+        {"name": "security_policy", "evidence": "SECURITY.md"},
+        {"name": "contributing_guide", "evidence": ".github/CONTRIBUTING.md"},
+    ]
+
+
+def test_detect_policy_docs_ignores_directories_named_like_file_markers(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "LICENSE").mkdir(parents=True)
+    (repo / "LICENSE.md").write_text("MIT\n")
+    (repo / "README").mkdir()
+    (repo / "COPYING").mkdir()
+
+    assert detect_policy_docs(repo) == [{"name": "license", "evidence": "LICENSE.md"}]
+
+
+def test_detect_policy_docs_ignores_empty_file_named_directory_with_no_fallback(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "COPYING").mkdir(parents=True)
+
+    assert detect_policy_docs(repo) == []
+
+
 def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -416,6 +668,28 @@ def test_detect_frameworks_reads_pyproject_pep621_dependencies(tmp_path):
     assert "fastapi" in names
     entry = next(f for f in frameworks if f["name"] == "fastapi")
     assert entry["evidence"] == "pyproject.toml:fastapi>=0.110.0,<0.136.3"
+
+
+def test_detect_frameworks_reads_pep621_dependency_for_new_framework(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["Litestar>=2.0"]\n'
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "litestar", "evidence": "pyproject.toml:Litestar>=2.0"}
+    ]
+
+
+def test_detect_frameworks_reads_poetry_dependency_for_new_framework(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.poetry.dependencies]\n'
+        'python = "^3.11"\n'
+        'streamlit = "^1.30.0"\n'
+    )
+
+    assert detect_frameworks(tmp_path) == [
+        {"name": "streamlit", "evidence": "pyproject.toml:streamlit ^1.30.0"}
+    ]
 
 
 def test_detect_ai_usage_reads_pyproject_poetry_dependencies(tmp_path):
@@ -1013,14 +1287,12 @@ def test_detect_environment_variable_reads_in_all_supported_languages(tmp_path):
     assert result["unused"] == []
 
 
-def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(tmp_path):
-    from aletheore.scanner.detect import _ENV_VAR_SCAN_MAX_BYTES, detect_environment_variables
+def test_detect_environment_variable_reads_large_files_and_skips_symlinks(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "large.py").write_bytes(
-        b'os.getenv("TOO_LARGE")\n' + b" " * _ENV_VAR_SCAN_MAX_BYTES
-    )
+    (repo / "large.py").write_bytes(b"#" + b"x" * (2 * 1024 * 1024) + b'\nos.getenv("FOUND_LATE")\n')
     outside = tmp_path / "outside.py"
     outside.write_text('os.getenv("OUTSIDE_REPO")\n', encoding="utf-8")
     try:
@@ -1030,8 +1302,53 @@ def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(t
 
     result = detect_environment_variables(repo)
 
-    assert result["used"] == []
-    assert result["undeclared"] == []
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
+    assert result["undeclared"] == result["used"]
+
+
+def test_environment_variable_scanner_streams_declarations_and_maps_source_reads(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env_file = repo / ".env.example"
+    env_file.write_text("# " + ("padding " * 100_000) + "\nDECLARED_TOKEN=value\n", encoding="utf-8")
+    source_file = repo / "large.py"
+    source_file.write_text("# " + ("padding " * 100_000) + '\nos.getenv("FOUND_LATE")\n', encoding="utf-8")
+    original_open = Path.open
+
+    class NoUnboundedRead:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def read(self, size=-1):
+            if size < 0:
+                raise AssertionError("scanner must not copy the complete file into memory")
+            return self.stream.read(size)
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def __iter__(self):
+            return iter(self.stream)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    def guarded_open(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path in {env_file, source_file}:
+            return NoUnboundedRead(stream)
+        return stream
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+
+    result = detect_environment_variables(repo)
+
+    assert result["declared"] == [{"name": "DECLARED_TOKEN", "source": ".env.example"}]
+    assert result["used"] == [{"name": "FOUND_LATE", "source": "large.py"}]
 
 
 def test_detect_environment_variable_declarations_from_deploy_and_docs(tmp_path):
@@ -1233,3 +1550,50 @@ def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
     (tmp_path / "src/node_modules/pkg/index.js").write_text("module.exports = 1\n")
     (tmp_path / "src/a.js").write_text("var a = 1;\n")
     assert _scanned_paths(tmp_path) == ["src/a.js"]
+
+
+def test_package_manifests_respect_exclusions_the_cap_and_depth_across_ecosystems(tmp_path, monkeypatch):
+    from aletheore import manifests
+    from aletheore.scanner.detect import detect_frameworks
+
+    for rel, text in {
+        "services/api/requirements.txt": "fastapi==0.1\n",
+        "web/package.json": '{"dependencies": {"express": "1", "fastapi": "2"}}',
+        "services/api/extra/requirements.txt": "express==1\n",
+        "examples/a/requirements.txt": "django\n",
+        "examples/b/requirements.txt": "django\n",
+        "skip/requirements.txt": "flask\n",
+        "skip/pyproject.toml": "[project]\nname='x'\n",
+        ".aletheore.json": '{"ignored_paths": ["skip/requirements.txt"]}',
+    }.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    monkeypatch.setattr(manifests, "MAX_MANIFEST_DIRS", 5)
+    manifests.clear_manifest_cache()
+    found = {f["evidence"].split(":")[0] for f in detect_frameworks(tmp_path)}
+    assert found == {"web/package.json", "services/api/requirements.txt"}  # express: the shallower one
+
+
+def test_frameworks_are_found_however_the_requirement_is_written(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "-r base.txt\n--index-url https://example.com/flask\n"
+        "django~=4.2\nuvicorn[standard]==0.30\nfastapi ; python_version > '3'\nFlask # web\n"
+    )
+    assert {f["name"] for f in detect_frameworks(tmp_path)} == {"django", "uvicorn", "fastapi", "flask"}
+
+
+def test_dependencies_are_found_however_pyproject_writes_them(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["openai<2", "mcp>1", "llama_index!=0.1", "Qdrant_Client (>=1)", "anthropic @ https://x/y.whl"]\n'
+    )
+    usage = detect_ai_usage(tmp_path)
+    assert {p["name"] for p in usage["providers"]} == {"openai", "anthropic"}
+    assert [m["name"] for m in usage["mcp"]] == ["mcp"]
+    assert [m["name"] for m in usage["orchestration"]] == ["llama-index"]
+    assert [m["name"] for m in usage["vector_stores"]] == ["qdrant"]
+
+
+def test_exported_variables_in_an_env_example_are_declared(tmp_path):
+    (tmp_path / ".env.example").write_text("export API_URL=x\nPORT=1\nnot a name=2\n")
+    assert [v["name"] for v in detect_environment_variables(tmp_path)["declared"]] == ["API_URL", "PORT"]

@@ -183,3 +183,37 @@ def test_endpoint_code_evidence_carries_observed_traffic_only_once_traces_are_in
     assert after.exit_code == 0, after.output
     traffic = json.loads(after.output)["observed_traffic"]
     assert (traffic["observed"], traffic["spans"], traffic["status_codes"]) == (True, 2, {"200": 1, "500": 1})
+
+
+def test_ingest_traces_json_outputs_summary_counts_and_unreadable_files(repo, tmp_path):
+    traces_dir = tmp_path / "traces"
+    traces_dir.mkdir()
+    _traces(traces_dir / "good.jsonl", [
+        _server_span("GET", "/users/{user_id}", "/users/7"),
+        _server_span("GET", "/health", "/health"),
+        _server_span("GET", "", "/nope", 404),
+    ])
+    (traces_dir / "broken.json").write_text("{not json")
+
+    out = runner.invoke(app, ["ingest-traces", str(traces_dir), "--path", str(repo), "--json"])
+
+    assert out.exit_code == 0, out.output
+    data = json.loads(out.output)
+    assert data["read"]["spans"] == 3
+    assert data["read"]["unreadable_files"] == ["broken.json"]
+    assert data["spans"]["http_server"] == 3
+    assert data["spans"]["mapped"] == 2
+    assert data["spans"]["unmapped"] == 1
+    assert data["endpoints_observed"] == 2
+    assert data["symbols_observed"] == 2
+    assert data["unmapped_reasons"] == {"no_route_matched": 1}
+    assert "endpoints" not in data
+    assert "symbols" not in data
+
+
+def test_ingest_traces_json_rejects_listen_mode(repo):
+    out = runner.invoke(app, ["ingest-traces", "--listen", "0", "--path", str(repo), "--json"])
+
+    assert out.exit_code == 1
+    assert "--json" in out.output
+    assert "--listen" in out.output

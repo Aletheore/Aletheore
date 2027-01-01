@@ -9,12 +9,44 @@ evidence can list it (`repository.unreadable_files`) instead of hiding it.
 
 from __future__ import annotations
 
+import codecs
+import mmap
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 _lock = threading.Lock()
 _records: dict[str, str] = {}
+
+# UTF-32 first: its little-endian mark starts with the UTF-16 one. These codecs drop the mark they read.
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+# Files below this size are read into memory instead of mapped. A mapping of a
+# file that another process truncates mid-scan raises SIGBUS on the next read
+# past the new end, which kills the whole scan; a copy cannot fault. Mapping
+# is kept for large files, where it saves holding the whole file in memory.
+MAP_SOURCE_MIN_BYTES = 16 * 1024 * 1024
+
+
+@contextmanager
+def mapped_or_read(source_file: BinaryIO) -> Iterator[bytes | mmap.mmap]:
+    """Expose an open file's bytes: copied when small, mapped when large."""
+    size = os.fstat(source_file.fileno()).st_size
+    if size < MAP_SOURCE_MIN_BYTES:
+        yield source_file.read(size)
+        return
+    with mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ) as source:
+        yield source
 
 
 def reset_unreadable() -> None:
@@ -35,15 +67,27 @@ def _relative_to_root(raw: str, roots: list[str]) -> str:
     identity, so matching is exact (case-sensitive) there. A path equal to the
     root, with or without a trailing separator, is "."; a path outside every
     root is returned with forward slashes, otherwise unchanged."""
-    raw = raw.rstrip("/" + os.sep) or raw
-    folded = os.path.normcase(raw)
+    seps = "/" + os.sep
+    trimmed = raw.rstrip(seps)
+    is_root_slash = not trimmed and bool(raw)
+    folded = os.path.normcase(trimmed or raw)
     for root in roots:
-        folded_root = os.path.normcase(root).rstrip("/" + os.sep)
+        folded_root = os.path.normcase(root).rstrip(seps)
+        if not folded_root:
+            if is_root_slash:
+                return "."
+            if raw[:1] in {"/", os.sep}:
+                return raw.lstrip(seps).replace(os.sep, "/")
+            continue
         if folded == folded_root:
             return "."
         for sep in {"/", os.sep}:
-            if folded.startswith(folded_root + sep):
-                return raw[len(folded_root) + 1:].replace(os.sep, "/")
+            prefix = folded_root + sep
+            if folded.startswith(prefix):
+                for idx, ch in enumerate(raw):
+                    if ch in {"/", os.sep} and os.path.normcase(raw[:idx]) == folded_root:
+                        return raw[idx + 1:].replace(os.sep, "/")
+                return raw[len(prefix):].replace(os.sep, "/")
     return raw.replace(os.sep, "/")
 
 
@@ -131,3 +175,34 @@ def read_text_lenient(
     Pass ``max_bytes`` to enforce a byte budget during the read."""
     text = read_text_or_none(path, encoding=encoding, errors=errors, max_bytes=max_bytes)
     return "" if text is None else text
+
+
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def dict_or_empty(value: object) -> dict:
+    """value if it is a dict, else {}. A manifest can parse and still hold anything where a section should be
+    (`"dependencies": "models"`); such a section declares nothing."""
+    return value if isinstance(value, dict) else {}
+
+
+def list_or_empty(value: object) -> list:
+    """value if it is a list, else []. See dict_or_empty."""
+    return value if isinstance(value, list) else []
+
+
+def decode_requirements(data: bytes) -> str:
+    """Text of a pip requirements file: decoded as its byte order mark says, else UTF-8.
+
+    pip reads these files the same way. It matters on Windows, where `pip freeze > requirements.txt`
+    in PowerShell 5.1 writes UTF-16: read as UTF-8, "flask==2.0.0" becomes a package called "f".
+    It takes the bytes, not the path, so the mark and the text come from one read. Line endings become "\\n",
+    as read_text makes them, so a pattern that looks at line starts also sees lines that end in a lone "\\r"."""
+    encoding = next((encoding for mark, encoding in _BYTE_ORDER_MARKS if data.startswith(mark)), "utf-8")
+    return data.decode(encoding, errors="ignore").replace("\r\n", "\n").replace("\r", "\n")

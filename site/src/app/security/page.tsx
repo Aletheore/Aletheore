@@ -4,7 +4,7 @@ import legal from "@/data/legal.json";
 
 export const metadata: Metadata = {
   title: "Security",
-  description: "How Aletheore handles your source code, what data it stores, and how to report a security issue.",
+  description: "How Aletheore treats your source code, how we check our own, and how to report a security issue.",
   alternates: { canonical: "/security" },
 };
 

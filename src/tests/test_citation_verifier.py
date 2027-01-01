@@ -340,3 +340,66 @@ def test_extract_citations_does_not_drop_a_real_file_with_a_host_like_extension(
         {"file": "requirements.in", "line": 5},
         {"file": "configure.in", "line": 12},
     ]
+
+
+def test_extensionless_range_citations_are_extracted_and_bounds_checked():
+    evidence = {"repository": {"modules": [{"path": "Dockerfile"}, {"path": "ops/Makefile"}]}}
+    text = (
+        "Valid at `Dockerfile:2-5`, out of bounds at `Dockerfile:2-999`, "
+        "reversed at `ops/Makefile:10-5`."
+    )
+    citations = extract_citations(text, {"Dockerfile", "ops/Makefile"})
+    assert citations == [
+        {"file": "Dockerfile", "line": 2, "end_line": 5},
+        {"file": "Dockerfile", "line": 2, "end_line": 999},
+        {"file": "ops/Makefile", "line": 10, "end_line": 5},
+    ]
+
+    result = verify_citations(text, evidence, fetch_line_count=lambda _p: 20)
+    assert result["all_verified"] is False
+    assert result["verified"] == [{"file": "Dockerfile", "line": 2, "end_line": 5}]
+    assert result["unverified"] == [
+        {"file": "Dockerfile", "line": 2, "end_line": 999, "reason": "file has 20 lines"},
+        {"file": "ops/Makefile", "line": 10, "end_line": 5, "reason": "reversed line range"},
+    ]
+
+
+FRAMEWORK_PATHS = [
+    "app/users/[id]/page.tsx", "app/(auth)/login/page.tsx", "pages/[...slug].tsx", "src/routes/+page.svelte",
+    "routes/$id.tsx", "src/@core/a.ts", "my dir/a b.py", "app/@modal/(.)photo/[id]/page.tsx",
+]
+
+
+@pytest.mark.parametrize("path", FRAMEWORK_PATHS)
+def test_citations_of_framework_route_files_are_verified(path):
+    evidence = {"repository": {"modules": [{"path": p} for p in FRAMEWORK_PATHS]}}
+    for text in (f"See `{path}:12`.", f"See {path}:12 for it.", f"See `./{path}:12`"):
+        result = verify_citations(text, evidence, fetch_line_count=lambda _path: 100)
+        assert result["verified"] == [{"file": path, "line": 12}], text
+        assert result["unverified"] == [], text
+
+
+def test_a_made_up_framework_route_file_is_reported_whole_and_not_as_outside_the_repository():
+    evidence = {"repository": {"modules": [{"path": "app/[id]/page.tsx"}]}}
+    result = verify_citations("See `app/(shop)/[slug]/page.tsx:3-9`.", evidence)
+    assert result["unverified"] == [{"file": "app/(shop)/[slug]/page.tsx", "line": 3, "end_line": 9}]
+
+
+def test_brackets_around_an_ordinary_citation_are_not_part_of_its_path():
+    evidence = {"repository": {"modules": [{"path": "src/a.py"}, {"path": "app/[id]/page.tsx"}]}}
+    for text in ("(src/a.py:1)", "[src/a.py:1]", "[x](src/a.py:1)", "`(src/a.py:1)`"):
+        assert verify_citations(text, evidence)["verified"] == [{"file": "src/a.py", "line": 1}], text
+
+
+def test_an_address_with_a_port_in_backticks_is_not_a_citation():
+    assert extract_citations("Connect to `deploy@example.com:22` or `git@github.com:443`.") == []
+
+
+def test_non_dict_repository_is_handled_safely(tmp_path):
+    assert verify_citations("See `app.py:1`.", {"repository": None})["all_verified"] is False
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    (repo / ".aletheore" / "air.json").write_text(
+        json.dumps({"aletheore_version": EVIDENCE_VERSION, "repository": None})
+    )
+    assert load_verifiable_evidence(repo) is None

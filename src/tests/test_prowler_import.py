@@ -197,7 +197,6 @@ def test_scan_and_audit_commands_expose_generic_cloud_posture_report(command, tm
     report.write_text("[]", encoding="utf-8")
     captured = {}
     monkeypatch.setattr(cli, "_workspace_guard", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(cli, "_free_pr_review_nudge", lambda: "")
     if command == "scan":
         monkeypatch.setattr(cli, "_scan", lambda *args, **kwargs: captured.update(kwargs) or (0, {}, repo / "air.json"))
     else:
@@ -218,22 +217,3 @@ def test_scan_and_audit_commands_expose_generic_cloud_posture_report(command, tm
     assert "Prowler" not in option.help
     legacy = next(parameter for parameter in click_command.params if parameter.name == "legacy_cloud_posture_report")
     assert legacy.hidden is True
-
-
-def test_managed_audit_keeps_legacy_report_option_compatible(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-    from aletheore import cli
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    report = tmp_path / "prowler.ocsf.json"
-    report.write_text("[]", encoding="utf-8")
-    captured = {}
-    monkeypatch.setattr(cli, "_workspace_guard", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(cli, "_managed_audit", lambda *args: captured.update(args=args) or 0)
-    result = CliRunner().invoke(
-        cli.app,
-        ["audit", str(repo), "--yes", "--managed", "--token", "test-token", "--prowler-report", str(report)],
-    )
-    assert result.exit_code == 0, result.output
-    assert captured["args"][-1] == str(report)

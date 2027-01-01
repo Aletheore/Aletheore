@@ -31,6 +31,25 @@ and unsupported languages are listed as skipped. These findings remain LOW
 confidence hints; the fixtures do not establish held-out precision or complete
 source/sanitizer models.
 
+The native PHP graph also models structured request JSON reaching typed
+`MongoDB\Collection` query methods, including Laravel `request()->all()` and
+`request()->getContent()` sources, a resolved cross-file call, and CLI dataflow
+output. The PHP Semgrep taint model also recognizes Laravel request helpers and
+Symfony `Request::toArray()`/`getContent()` sources, with unsafe fixture flows
+and a fixed-filter safe control. Scalar request values and untyped/non-MongoDB
+receivers have quiet graph controls. This remains a bounded candidate model; it
+does not claim full PHP MongoDB API coverage or held-out precision.
+
+The native Rust graph now tracks Axum `Json<Document>` request filters through
+resolved helper calls to typed MongoDB `Collection` operations, with CLI
+NoSQL dataflow evidence. Scalar JSON and non-Mongo receivers remain quiet.
+This is a bounded model for open document/map payloads, not a proof that custom
+application structs permit operator injection.
+
+The native Swift graph now tracks Vapor-decoded `BSONDocument` filters through
+resolved helper calls into typed MongoDB collections and emits CLI NoSQL
+dataflow evidence. Scalar filters and non-MongoDB receivers remain quiet.
+
 The machine does have Joern 4.0.631 installed at
 `/Users/arihantkaul/bin/joern/joern-cli`, outside `PATH`. Its `joern-parse`
 binary reports Python, Java, JavaScript, C/C++, Kotlin, PHP, Ruby, Swift, C#,

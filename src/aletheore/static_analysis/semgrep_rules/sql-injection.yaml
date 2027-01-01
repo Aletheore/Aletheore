@@ -77,6 +77,10 @@ rules:
     severity: WARNING
     paths:
       exclude:
+        # Browser assets cannot execute server-side database queries and may
+        # contain large generated UI code that needlessly stresses taint.
+        - "**/assets/**"
+        - "**/static/**"
         - "**/__tests__/**"
         - "**/tests/**"
         - "**/test/**"
@@ -106,6 +110,11 @@ rules:
           - pattern: $DB.raw($SQL)
           - pattern: $SEQUELIZE.query($SQL)
           - pattern: $KNEX.raw($SQL)
+          - patterns:
+              - pattern: $PRISMA.$METHOD($SQL)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^\$?(?:queryRawUnsafe|executeRawUnsafe)$'
   - id: sql-injection-typescript-hint
     languages: [typescript]
     mode: taint
@@ -135,6 +144,11 @@ rules:
           - pattern: $DB.query($SQL)
           - pattern: $DB.execute($SQL)
           - pattern: $DB.raw($SQL)
+          - patterns:
+              - pattern: $PRISMA.$METHOD($SQL)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^\$?(?:queryRawUnsafe|executeRawUnsafe)$'
   - id: sql-injection-go-hint
     languages: [go]
     mode: taint
@@ -509,6 +523,30 @@ rules:
           - pattern: $STMT.executeUpdate($SQL)
           - pattern: $CONN.prepareStatement($SQL)
           - pattern: $JDBC.query($SQL, ...)
+          - patterns:
+              - pattern: $JDBC.queryForObject($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForList($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForMap($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForRowSet($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForLong($SQL)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.queryForInt($SQL)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.update($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern: $JDBC.batchUpdate($SQL, ...)
+              - focus-metavariable: $SQL
   - id: sql-injection-ruby-hint
     languages: [ruby]
     mode: taint
@@ -554,6 +592,7 @@ rules:
           - pattern: $DB->exec($SQL)
           - pattern: mysqli_query($DB, $SQL)
           - pattern: mysqli_multi_query($DB, $SQL)
+          - pattern: mysqli_real_query($DB, $SQL)
           - pattern: $PDO->query($SQL)
   - id: sql-injection-c-hint
     languages: [c]

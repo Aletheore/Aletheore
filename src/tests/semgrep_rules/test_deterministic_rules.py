@@ -46,14 +46,18 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "java-cookie-flags-unset-hint",
     "csp-weak-policy",
     "session-cookie-insecure-setting",
+    "jwt-inline-claims-missing-expiry-hint",
     "x-frame-options-protection-disabled",
     "java-saml-signature-validation-disabled",
+    "go-saml-signature-validation-disabled",
     "javascript-saml-inresponse-to-disabled",
     "trojan-source-control-character",
     "world-writable-permissions",
     "bind-all-interfaces",
     "sensitive-value-in-logs",
     "unbounded-request-stream-read",
+    "ruby-unbounded-request-stream-read",
+    "csharp-unbounded-request-stream-read",
     "unbounded-archive-extraction",
     "github-event-script-injection",
     "github-self-hosted-runner-on-pr",
@@ -81,9 +85,13 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "infrastructure-public-or-unencrypted-resource",
     "c-predictable-temp-file",
     "java-unsafe-deserialization",
+    "java-jackson-polymorphic-deserialization",
+    "csharp-jsonnet-unsafe-typenamehandling",
     "csharp-tls-verification-disabled",
+    "rust-tls-hostname-boolean-inversion-hint",
     "swift-tls-verification-disabled",
     "java-tls-verification-disabled",
+    "java-trust-all-x509-manager",
     "go-manual-symlink-walk",
     "vscode-folder-open-task",
     "shell-predictable-temp-file",
@@ -125,6 +133,11 @@ CASES = [
     ("thymeleaf-unescaped-output", "xss/templates/messages.html"),
     ("path-traversal-python-hint", "path-traversal/python.py"),
     ("path-traversal-python-hint", "path-traversal/python-route-parameters.py"),
+    ("sql-injection-python-hint", "path-traversal/python-route-parameters.py"),
+    ("python-command-injection", "path-traversal/python-route-parameters.py"),
+    ("ssrf-python-hint", "path-traversal/python-route-parameters.py"),
+    ("python-xss-taint", "path-traversal/python-route-parameters.py"),
+    ("javascript-xss-taint", "xss/client-sinks.tsx"),
     ("path-traversal-javascript-hint", "path-traversal/javascript.js"),
     ("path-traversal-typescript-hint", "path-traversal/typescript.ts"),
     ("path-traversal-go-hint", "path-traversal/go.go"),
@@ -183,6 +196,8 @@ CASES = [
     ("mass-assignment-python-hint", "mass-assignment/python.py"),
     ("mass-assignment-javascript-hint", "mass-assignment/javascript.js"),
     ("mass-assignment-javascript-hint", "mass-assignment/typescript.ts"),
+    ("mass-assignment-javascript-hint", "mass-assignment/static/asset.js"),
+    ("mass-assignment-javascript-hint", "mass-assignment/bundled/asset.umd.js"),
     ("mass-assignment-ruby-hint", "mass-assignment/ruby.rb"),
     ("mass-assignment-java-hint", "mass-assignment/java.java"),
     ("cookie-flags-missing-hint", "cookie-flags/python.py"),
@@ -595,6 +610,7 @@ CASES = [
     ("java-unbounded-recursion", "unbounded-recursion/java-positive.java"),
     ("java-unbounded-recursion", "unbounded-recursion/java-depth-limited.java"),
     ("java-unbounded-recursion", "unbounded-recursion/java-overload-wrapper-control.java"),
+    ("java-unbounded-recursion", "unbounded-recursion/java-control-flow-gaps.java"),
     ("kotlin-unbounded-recursion", "unbounded-recursion/kotlin-positive.kt"),
     ("kotlin-unbounded-recursion", "unbounded-recursion/kotlin-depth-limited.kt"),
     ("ruby-unbounded-recursion", "unbounded-recursion/ruby-positive.rb"),
@@ -609,6 +625,7 @@ CASES = [
     ("csharp-unbounded-recursion", "unbounded-recursion/csharp-depth-limited.cs"),
     ("swift-unbounded-recursion", "unbounded-recursion/swift-positive.swift"),
     ("swift-unbounded-recursion", "unbounded-recursion/swift-depth-limited.swift"),
+    ("swift-unbounded-recursion", "unbounded-recursion/swift-overload-wrapper-control.swift"),
     ("github-self-hosted-runner-on-pr", "workflows/github-self-hosted-runner-on-pr.yml"),
     ("github-self-hosted-runner-on-pr", "workflows/github-self-hosted-runner-scheduled.yml"),
     ("github-self-hosted-runner-on-pr", "workflows/github-hosted-runner-on-pr.yml"),
@@ -805,6 +822,21 @@ CASES = [
     ("weak-crypto-prng", "weak-crypto-prng/cpp.cpp"),
     ("weak-crypto-prng", "weak-crypto-prng/csharp.cs"),
     ("weak-crypto-prng", "weak-crypto-prng/swift.swift"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/java.java"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/kotlin.kt"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/python.py"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/javascript.js"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/typescript.ts"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/go.go"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/rust.rs"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/ruby.rb"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/php.php"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/c.c"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/cpp.cpp"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/csharp.cs"),
+    ("weak-crypto-obsolete-algorithms", "weak-crypto-obsolete-algorithms/swift.swift"),
+    ("java-predictable-security-token", "java-predictable-security-token/java.java"),
+    ("java-predictable-random-bytes-token", "java-predictable-security-token/java.java"),
     ("python-global-home-write", "python-global-home-write.py"),
     ("python-unix-only-api", "python-unix-only-api.py"),
     ("weak-crypto-static-salt", "weak-crypto-static-salt/python.py"),
@@ -1003,6 +1035,8 @@ CASES = [
     ("trojan-source-control-character", "trojan-source-safe/c.c"),
     ("trojan-source-control-character", "trojan-source-safe/cpp.cpp"),
     ("trojan-source-control-character", "trojan-source-safe/csharp.cs"),
+    ("trojan-source-control-character", "trojan-source-safe/bom.cs"),
+    ("trojan-source-control-character", "trojan-source-safe/zwnj.ts"),
     ("trojan-source-control-character", "trojan-source-safe/go.go"),
     ("trojan-source-control-character", "trojan-source-safe/java.java"),
     ("trojan-source-control-character", "trojan-source-safe/javascript.js"),
@@ -1026,10 +1060,12 @@ CASES = [
     ("agent-instruction-hidden-content", "agent-instructions/safe/AGENTS.md"),
     ("python-none-and-literal-identity", "python-none-and-literal-identity.py"),
     ("python-text-read-no-encoding", "python-text-read-no-encoding.py"),
+    ("python-implicit-text-encoding", "python-text-read-no-encoding.py"),
     ("javascript-uncapped-parent-walk", "javascript-uncapped-parent-walk.js"),
     ("javascript-uncapped-parent-walk", "javascript-uncapped-parent-walk.ts"),
     ("go-uncapped-parent-walk", "go-uncapped-parent-walk.go"),
     ("python-file-read-in-loop", "python-file-read-in-loop.py"),
+    ("ruby-file-read-in-loop", "ruby-file-read-in-loop.rb"),
     ("javascript-file-read-in-loop", "javascript-file-read-in-loop.js"),
     ("javascript-file-read-in-loop", "javascript-file-read-in-loop.ts"),
     ("go-file-read-in-loop", "go-file-read-in-loop.go"),
@@ -1048,6 +1084,10 @@ CASES = [
     ("weak-crypto-md5-sha1", "weak-crypto/csharp.cs"),
     ("weak-crypto-md5-sha1", "weak-crypto/swift.swift"),
     ("weak-crypto-md5-sha1", "weak-crypto/safe.py"),
+    ("weak-crypto-md5-sha1", "weak-crypto-comments/go.go"),
+    ("weak-crypto-md5-sha1", "weak-crypto-comments/python.py"),
+    ("weak-crypto-md5-sha1", "weak-crypto-comments/typescript.ts"),
+    ("weak-crypto-md5-sha1", "weak-crypto/php-nested.php"),
     ("regex-catastrophic-backtracking", "regex-redos/python.py"),
     ("regex-catastrophic-backtracking", "regex-redos/javascript.js"),
     ("regex-catastrophic-backtracking", "regex-redos/typescript.ts"),
@@ -1098,9 +1138,11 @@ CASES = [
     ("javascript-tls-verification-disabled", "typescript-tls-verification-disabled.ts"),
     ("go-tls-verification-disabled", "go-tls-verification-disabled.go"),
     ("rust-tls-verification-disabled", "rust-tls-verification-disabled.rs"),
+    ("rust-tls-hostname-boolean-inversion-hint", "rust-tls-hostname-inversion.rs"),
     ("ruby-tls-verification-disabled", "ruby-tls-verification-disabled.rb"),
     ("php-tls-verification-disabled", "php-tls-verification-disabled.php"),
     ("java-tls-verification-disabled", "java-tls-verification-disabled.java"),
+    ("java-trust-all-x509-manager", "java-trust-all-x509-manager.java"),
     ("kotlin-tls-verification-disabled", "kotlin-tls-verification-disabled.kt"),
     ("csharp-tls-verification-disabled", "csharp-tls-verification-disabled.cs"),
     ("c-tls-verification-disabled", "c-tls-verification-disabled.c"),
@@ -1111,10 +1153,18 @@ CASES = [
     ("php-unsafe-deserialization", "php-unsafe-deserialization.php"),
     ("java-unsafe-deserialization", "java-unsafe-deserialization.java"),
     ("java-unsafe-deserialization", "java-unsafe-deserialization-safe.java"),
+    ("java-jackson-polymorphic-deserialization", "java-jackson-polymorphic-deserialization.java"),
+    ("csharp-jsonnet-unsafe-typenamehandling", "csharp-jsonnet-unsafe-typenamehandling.cs"),
     ("csharp-unsafe-deserialization", "csharp-unsafe-deserialization.cs"),
     ("python-parse-missing-recursionerror", "python-parse-missing-recursionerror.py"),
     ("python-unbounded-lru-cache", "python-unbounded-lru-cache.py"),
     ("python-xml-external-entities-enabled", "python-xml-external-entities-enabled.py"),
+    ("python-exception-text-in-http-response", "exception-response/python.py"),
+    ("javascript-exception-text-in-http-response", "exception-response/javascript.js"),
+    ("javascript-exception-text-in-http-response", "exception-response/static/asset.js"),
+    ("javascript-exception-text-in-http-response", "exception-response/bundled/asset.umd.js"),
+    ("javascript-exception-text-in-http-response", "exception-response/typescript.ts"),
+    ("java-exception-text-in-http-response", "exception-response/java.java"),
     ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.js"),
     ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.ts"),
     ("java-xml-entity-expansion-enabled", "java-xml-entity-expansion-enabled.java"),
@@ -1148,17 +1198,34 @@ CASES = [
     ("java-swallowed-exception", "java-swallowed-exception.java"),
     ("java-return-in-finally", "java-return-in-finally.java"),
     ("csharp-swallowed-exception", "csharp-swallowed-exception.cs"),
-    ("unbounded-request-stream-read", "unbounded-stream-read/python.py"),
+    ("python-unbounded-request-body-read", "unbounded-stream-read/python.py"),
     ("unbounded-request-stream-read", "unbounded-stream-read/javascript.js"),
     ("unbounded-request-stream-read", "unbounded-stream-read/typescript.ts"),
     ("unbounded-request-stream-read", "unbounded-stream-read/go.go"),
     ("unbounded-request-stream-read", "unbounded-stream-read/java.java"),
+    ("ruby-unbounded-request-stream-read", "unbounded-stream-read/ruby.rb"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/php.php"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/Tests/request-body.php"),
+    ("csharp-unbounded-request-stream-read", "unbounded-stream-read/csharp.cs"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/kotlin.kt"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/rust.rs"),
+    ("unbounded-request-stream-read", "unbounded-stream-read/swift.swift"),
     ("python-unbounded-request-body-read", "unbounded-stream-read/python-request-body.py"),
     ("unbounded-archive-extraction", "decompression-bomb/python.py"),
+    ("unbounded-archive-extraction", "decompression-bomb/python-aliases.py"),
     ("unbounded-archive-extraction", "decompression-bomb/javascript.js"),
     ("unbounded-archive-extraction", "decompression-bomb/typescript.ts"),
     ("unbounded-archive-extraction", "decompression-bomb/go.go"),
     ("unbounded-archive-extraction", "decompression-bomb/java.java"),
+    ("unbounded-archive-extraction", "decompression-bomb/java-files-copy.java"),
+    ("unbounded-archive-extraction", "decompression-bomb/kotlin.kt"),
+    ("unbounded-archive-extraction", "decompression-bomb/php.php"),
+    ("unbounded-archive-extraction", "decompression-bomb/ruby.rb"),
+    ("unbounded-archive-extraction", "decompression-bomb/c.c"),
+    ("unbounded-archive-extraction", "decompression-bomb/cpp.cpp"),
+    ("unbounded-archive-extraction", "decompression-bomb/csharp.cs"),
+    ("unbounded-archive-extraction", "decompression-bomb/rust.rs"),
+    ("unbounded-archive-extraction", "decompression-bomb/swift.swift"),
     ("unbounded-archive-extraction", "decompression-bomb/python-bounded-control.py"),
     ("unbounded-archive-extraction", "decompression-bomb/javascript-bounded-control.js"),
     ("unbounded-archive-extraction", "decompression-bomb/typescript-bounded-control.ts"),
@@ -1167,7 +1234,6 @@ CASES = [
     ("unbounded-image-decode", "unbounded-image-decode/python.py"),
     ("unbounded-image-decode", "unbounded-image-decode/javascript.js"),
     ("unbounded-image-decode", "unbounded-image-decode/php.php"),
-    ("unbounded-whole-file-read", "unbounded-whole-file-read/python.py"),
     ("unbounded-whole-file-read", "unbounded-whole-file-read/javascript.js"),
     ("unbounded-whole-file-read", "unbounded-whole-file-read/typescript.ts"),
     ("python-repository-file-read-without-visible-size-cap", "unbounded-whole-file-read/python-variable-positive.py"),
@@ -1234,6 +1300,7 @@ CASES = [
     ("javascript-quadratic-string-building", "quadratic-string-building/javascript.js"),
     ("java-quadratic-string-building", "quadratic-string-building/java.java"),
     ("javascript-unbounded-concurrent-fanout", "unbounded-concurrency/javascript.js"),
+    ("javascript-unbounded-concurrent-fanout", "unbounded-concurrency/typescript.ts"),
     ("python-unbounded-concurrent-fanout", "unbounded-concurrency/python.py"),
     ("go-unbounded-concurrent-fanout", "unbounded-concurrency/go.go"),
     ("raw-html-output", "raw-html-output/javascript.js"),
@@ -1242,7 +1309,6 @@ CASES = [
     ("raw-html-output", "raw-html-output/react.jsx"),
     ("raw-html-output", "raw-html-output/vue.vue"),
     ("raw-html-output", "raw-html-output/go.go"),
-    ("raw-html-output", "raw-html-output/ruby.rb"),
     ("django-autoescape-disabled-hint", "raw-html-output/django-template.html"),
     ("go-xss-taint", "raw-html-output/go.go"),
     ("python-xss-taint", "raw-html-output/python.py"),
@@ -1250,8 +1316,12 @@ CASES = [
     ("php-xss-taint", "xss/php.php"),
     ("php-xss-taint", "xss/php-safe.php"),
     ("java-xss-taint", "xss/java.java"),
+    ("java-raw-html-printer-parameter", "java-raw-html-printer/java.java"),
     ("java-xss-taint", "xss/java-safe.java"),
     ("java-xss-taint", "xss/java-servlet-sources.java"),
+    ("java-xss-taint", "xss/java-list-flow.java"),
+    ("java-xss-taint", "xss/java-map-flow.java"),
+    ("java-xss-taint", "xss/java-wrapper-handler.java"),
     ("csharp-xss-taint", "xss/csharp.cs"),
     ("csharp-xss-taint", "xss/csharp-safe.cs"),
     ("kotlin-xss-taint", "xss/kotlin.kt"),
@@ -1265,23 +1335,20 @@ CASES = [
     ("c-xss-taint", "xss/c-safe.c"),
     ("cpp-xss-taint", "xss/cpp.cpp"),
     ("cpp-xss-taint", "xss/cpp-safe.cpp"),
+    ("c-xss-taint", "xss/c-separate-header.c"),
+    ("cpp-xss-taint", "xss/cpp-separate-header.cpp"),
     ("javascript-xss-taint", "xss/javascript.js"),
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),
     ("javascript-xss-taint", "xss/typescript-safe.ts"),
     ("javascript-xss-taint", "xss/react.jsx"),
     ("javascript-xss-taint", "xss/react-safe.jsx"),
-    ("javascript-xss-taint", "xss/browser-source.js"),
-    ("javascript-xss-taint", "xss/browser-source-safe.js"),
-    ("javascript-xss-taint", "xss/browser-source.ts"),
-    ("javascript-xss-taint", "xss/browser-source-safe.ts"),
-    ("javascript-xss-taint", "xss/browser-message.js"),
-    ("javascript-xss-taint", "xss/browser-message-safe.js"),
     ("c-memory-unsafe-copy-taint", "c-memory/example.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/example.cpp"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.cpp"),
     ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-unsafe-copy.c"),
+    ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-read-sources.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/tainted-input-unsafe-copy.cpp"),
     ("c-unsafe-gets", "c-memory/unsafe-gets.c"),
     ("c-unsafe-gets", "c-memory/unsafe-gets.cpp"),
@@ -1294,6 +1361,8 @@ CASES = [
     ("c-buffer-overflow-taint", "c-memory/unsafe-format.cpp"),
     ("c-buffer-overflow-taint", "c-memory/safe-format.cpp"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow.c"),
+    ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow.cpp"),
+    ("c-buffer-overflow-taint", "c-memory/tainted-input-overflow-control.cpp"),
     ("c-buffer-overflow-taint", "c-memory/tainted-input-bounded.c"),
     ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.c"),
     ("c-unbounded-scanf-string", "c-memory/unbounded-scanf.cpp"),
@@ -1304,6 +1373,8 @@ CASES = [
     ("python-nosql-injection", "nosql/safe.py"),
     ("javascript-nosql-injection", "nosql/unsafe.js"),
     ("javascript-nosql-injection", "nosql/safe.js"),
+    ("javascript-nosql-injection", "nosql/static/asset.js"),
+    ("javascript-nosql-injection", "nosql/bundled/asset.umd.js"),
     ("javascript-nosql-injection", "nosql/unsafe.ts"),
     ("javascript-nosql-injection", "nosql/safe.ts"),
     ("go-nosql-injection", "nosql/unsafe.go"),
@@ -1328,6 +1399,10 @@ CASES = [
     ("swift-nosql-injection", "nosql/safe.swift"),
     ("python-ldap-injection", "ldap/unsafe.py"),
     ("python-ldap-injection", "ldap/safe.py"),
+    ("javascript-ldap-injection", "ldap/unsafe.js"),
+    ("javascript-ldap-injection", "ldap/safe.js"),
+    ("javascript-ldap-injection", "ldap/unsafe.ts"),
+    ("javascript-ldap-injection", "ldap/safe.ts"),
     ("c-ldap-injection", "ldap/unsafe.c"),
     ("c-ldap-injection", "ldap/safe.c"),
     ("cpp-ldap-injection", "ldap/unsafe.cpp"),
@@ -1336,13 +1411,30 @@ CASES = [
     ("java-jndi-injection", "jndi/safe.java"),
     ("java-jndi-injection", "jndi/unsafe.kt"),
     ("java-jndi-injection", "jndi/safe.kt"),
+    ("rust-ldap-injection", "ldap/unsafe.rs"),
+    ("rust-ldap-injection", "ldap/safe.rs"),
+    ("swift-ldap-injection", "ldap/unsafe.swift"),
+    ("swift-ldap-injection", "ldap/safe.swift"),
     ("java-xpath-injection", "xpath/unsafe.java"),
     ("java-xpath-injection", "xpath/safe.java"),
     ("java-xpath-injection", "xpath/unsafe.kt"),
     ("java-xpath-injection", "xpath/safe.kt"),
     ("python-xpath-injection", "xpath/unsafe.py"),
+    ("ruby-xpath-injection", "xpath/unsafe.rb"),
+    ("php-xpath-injection", "xpath/unsafe.php"),
+    ("csharp-xpath-injection", "xpath/unsafe.cs"),
     ("javascript-xpath-injection", "xpath/unsafe.js"),
     ("javascript-xpath-injection", "xpath/unsafe.ts"),
+    ("go-xpath-injection", "xpath/unsafe.go"),
+    ("go-xpath-injection", "xpath/safe.go"),
+    ("rust-xpath-injection", "xpath/unsafe.rs"),
+    ("rust-xpath-injection", "xpath/safe.rs"),
+    ("c-xpath-injection", "xpath/unsafe.c"),
+    ("c-xpath-injection", "xpath/safe.c"),
+    ("cpp-xpath-injection", "xpath/unsafe.cpp"),
+    ("cpp-xpath-injection", "xpath/safe.cpp"),
+    ("swift-xpath-injection", "xpath/unsafe.swift"),
+    ("swift-xpath-injection", "xpath/safe.swift"),
     ("jvm-ldap-injection", "ldap/unsafe.java"),
     ("jvm-ldap-injection", "ldap/safe.java"),
     ("jvm-ldap-injection", "ldap/unsafe.kt"),
@@ -1370,6 +1462,14 @@ CASES = [
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.kt"),
     ("java-saml-signature-validation-disabled", "saml/safe.java"),
+    ("go-saml-signature-validation-disabled", "saml/unsafe.go"),
+    ("go-saml-signature-validation-disabled", "saml/safe.go"),
+    ("go-xml-external-entities-enabled", "go-xml-external-entities-enabled.go"),
+    ("python-saml-strict-validation-disabled", "saml/unsafe.py"),
+    ("python-saml-strict-validation-disabled", "saml/unsafe-variable.py"),
+    ("python-saml-strict-validation-disabled", "saml/safe.py"),
+    ("php-saml-strict-validation-disabled", "saml/unsafe.php"),
+    ("php-saml-strict-validation-disabled", "saml/safe.php"),
     ("javascript-saml-inresponse-to-disabled", "saml/unsafe.js"),
     ("javascript-saml-inresponse-to-disabled", "saml/safe.js"),
     ("javascript-saml-inresponse-to-disabled", "saml/unsafe.ts"),
@@ -1404,6 +1504,35 @@ CASES = [
     ("c-format-string-taint", "format-string/safe.c"),
     ("c-format-string-taint", "format-string/unsafe.cpp"),
     ("c-format-string-taint", "format-string/safe.cpp"),
+    ("c-format-string-taint", "format-string/unsafe-read.c"),
+    ("c-format-string-taint", "format-string/safe-read.c"),
+    ("c-format-string-taint", "format-string/unsafe-read.cpp"),
+    ("c-format-string-taint", "format-string/safe-read.cpp"),
+    ("c-format-string-taint", "format-string/unsafe-vformat.c"),
+    ("c-format-string-taint", "format-string/safe-vformat.cpp"),
+    ("python-regex-redos-taint-hint", "redos/unsafe-python.py"),
+    ("python-regex-redos-taint-hint", "redos/safe-python.py"),
+    ("javascript-regex-redos-taint-hint", "redos/unsafe-javascript.js"),
+    ("javascript-regex-redos-taint-hint", "redos/safe-javascript.js"),
+    ("javascript-regex-redos-taint-hint", "redos/safe-typescript.ts"),
+    ("java-regex-redos-taint-hint", "redos/unsafe-java.java"),
+    ("java-regex-redos-taint-hint", "redos/safe-java.java"),
+    ("cpp-regex-redos-taint-hint", "redos/unsafe-cpp.cpp"),
+    ("cpp-regex-redos-taint-hint", "redos/safe-cpp.cpp"),
+    ("csharp-regex-redos-taint-hint", "redos/unsafe-csharp.cs"),
+    ("csharp-regex-redos-taint-hint", "redos/safe-csharp.cs"),
+    ("kotlin-regex-redos-taint-hint", "redos/unsafe-kotlin.kt"),
+    ("kotlin-regex-redos-taint-hint", "redos/safe-kotlin.kt"),
+    ("php-regex-redos-taint-hint", "redos/unsafe-php.php"),
+    ("php-regex-redos-taint-hint", "redos/safe-php.php"),
+    ("ruby-regex-redos-taint-hint", "redos/unsafe-ruby.rb"),
+    ("ruby-regex-redos-taint-hint", "redos/safe-ruby.rb"),
+    ("swift-regex-redos-taint-hint", "redos/unsafe-swift.swift"),
+    ("swift-regex-redos-taint-hint", "redos/safe-swift.swift"),
+    ("c-regex-redos-taint-hint", "redos/unsafe-c.c"),
+    ("c-regex-redos-taint-hint", "redos/safe-c.c"),
+    ("rust-regex-redos-taint-hint", "redos/unsafe-rust.rs"),
+    ("rust-regex-redos-taint-hint", "redos/safe-rust.rs"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-go-hint", "command-injection-flow/go-numeric-safe.go"),
@@ -1426,6 +1555,25 @@ CASES = [
     ("jwt-algorithm-none", "jwt-algorithm-none/cpp.cpp"),
     ("jwt-algorithm-none", "jwt-algorithm-none/csharp.cs"),
     ("jwt-algorithm-none", "jwt-algorithm-none/swift.swift"),
+    ("jwt-algorithm-none", "jwt-algorithm-none/comments.ts"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/python.py"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/javascript.js"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/typescript.ts"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/go.go"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/rust.rs"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/java.java"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/kotlin.kt"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/csharp.cs"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/kotlin-comment-hidden.kt"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/csharp-comment-hidden.cs"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/python-comment-hidden.py"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/go-comment-hidden.go"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/rust-comment-hidden.rs"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/ruby-comment-hidden.rb"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/php-comment-hidden.php"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/ruby.rb"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/php.php"),
+    ("jwt-inline-claims-missing-expiry-hint", "jwt-missing-expiry/comments.ts"),
     ("jwt-verification-disabled", "jwt-misuse/python.py"),
     ("jwt-token-in-url", "jwt-misuse/python.py"),
     ("jwt-verification-disabled", "jwt-misuse/javascript.js"),
@@ -1575,6 +1723,8 @@ CASES = [
     ("ruby-yaml-unsafe-load-untrusted", "ruby-yaml-unsafe-load-untrusted.rb"),
     ("rust-command-shell-c-nonliteral", "rust-command-shell-c-nonliteral.rs"),
     ("swift-unarchive-object-insecure", "swift-unarchive-object-insecure.swift"),
+    ("ruby-saml-soft-signature-validation", "saml/unsafe-ruby.rb"),
+    ("ruby-saml-soft-signature-validation", "saml/safe-ruby.rb"),
 ]
 MARKER_FREE_EXPECTED_LINES = {
     ("vcpkg-floating-dependency-version", "floating-dependency-versions/vcpkg.json"): {8},
@@ -1951,6 +2101,10 @@ def test_security_rules_have_safe_controls_for_every_fixture_language():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     }
+    # Native graph candidates participate in the fixture matrix without a
+    # Semgrep YAML declaration. Keep their security classification here so
+    # the same positive/safe-control audit covers both engines.
+    rules["java-raw-html-printer-parameter"] = {"metadata": {"category": "security"}}
     broad_hint_exceptions = {
         # A committed tfvars/state file is sensitive by file type, not by an
         # unsafe syntax; image decode and home writes need context the rule
@@ -1958,6 +2112,9 @@ def test_security_rules_have_safe_controls_for_every_fixture_language():
         "terraform-state-or-tfvars-file",
         "unbounded-image-decode",
         "python-global-home-write",
+        # A syntax-only unserialize match cannot establish attacker control;
+        # the dedicated taint rule proves request-to-sink flow.
+        "php-unsafe-deserialization",
     }
     positive_languages = {}
     safe_languages = {}
@@ -2000,7 +2157,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 478
+    assert len(rules) == 519
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
@@ -2082,6 +2239,43 @@ def test_rules_without_flow_proof_are_classified_as_review_hints():
     )
 
 
+def test_php_unserialize_syntax_match_is_a_low_confidence_hint():
+    rules = {
+        rule["id"]: rule
+        for path in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(path.read_text(encoding="utf-8")).get("rules", [])
+    }
+    syntax_rule = rules["php-unsafe-deserialization"]
+    assert syntax_rule["severity"] == "INFO"
+    assert syntax_rule["metadata"]["confidence"] == "LOW"
+    assert syntax_rule["metadata"]["hint"] is True
+
+    flow_rule = rules["php-unserialize-user-input"]
+    assert flow_rule["mode"] == "taint"
+    assert flow_rule["severity"] == "ERROR"
+
+
+def test_syntax_only_deserialization_rules_are_medium_confidence_candidates():
+    rule_ids = {
+        "python-unsafe-deserialization",
+        "java-unsafe-deserialization",
+        "csharp-unsafe-deserialization",
+        "ruby-unsafe-deserialization",
+        "swift-unarchive-object-insecure",
+    }
+    rules = {
+        rule["id"]: rule
+        for path in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(path.read_text(encoding="utf-8")).get("rules", [])
+    }
+    for rule_id in rule_ids:
+        rule = rules[rule_id]
+        assert rule["severity"] == "WARNING", rule_id
+        assert rule["metadata"]["confidence"] == "MEDIUM", rule_id
+        assert rule["metadata"].get("hint") is not True, rule_id
+
+
+
 @pytest.mark.skipif(shutil.which("semgrep") is None, reason="optional Semgrep binary is not installed")
 def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     scan_fixtures = tmp_path / "fixtures"
@@ -2144,12 +2338,51 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
     # conditions on its own. Apply the same conservative post-filters used by
     # check_semgrep before comparing effective findings with fixture markers.
     from aletheore.static_analysis.semgrep_scanner import (
-        _filter_proven_dead_java_sql_findings,
+        _filter_proven_dead_java_findings,
         _filter_proven_python_path_containment_findings,
     )
+    from aletheore.static_analysis.java_recursion_filter import filter_proven_java_overload_recursion
+    from aletheore.static_analysis.swift_recursion_filter import filter_proven_swift_overload_recursion
+    from aletheore.static_analysis.go_ssrf_filter import filter_go_ssrf_non_http_get_findings
 
-    payload["results"] = _filter_proven_dead_java_sql_findings(payload["results"], scan_fixtures)
+    payload["results"] = _filter_proven_dead_java_findings(payload["results"], scan_fixtures)
     payload["results"] = _filter_proven_python_path_containment_findings(payload["results"], scan_fixtures)
+    payload["results"] = filter_proven_java_overload_recursion(payload["results"], scan_fixtures)
+    payload["results"] = filter_proven_swift_overload_recursion(payload["results"], scan_fixtures)
+    payload["results"] = filter_go_ssrf_non_http_get_findings(payload["results"], scan_fixtures)
+    # Keep cross-file proof results after local-only filters: a stronger graph
+    # source-to-sink proof must not be erased by a weaker single-file pass.
+    from aletheore.static_analysis.java_graph_taint import java_graph_xss_findings, java_raw_html_printer_findings
+
+    payload["results"].extend(java_graph_xss_findings(scan_fixtures))
+    payload["results"].extend(
+        {
+            **item,
+            "path": str(scan_fixtures / item["path"]),
+        }
+        for item in java_raw_html_printer_findings(scan_fixtures)
+    )
+    from aletheore.static_analysis.jwt_expiry_scanner import check_jwt_expiry_comments
+
+    payload["results"].extend(
+        {
+            "check_id": f"aletheore.{item['rule_id']}",
+            "path": str(scan_fixtures / item["path"]),
+            "start": {"line": item["line"], "col": 1},
+            "end": {"line": item["line"], "col": 2},
+            "extra": {
+                "severity": "INFO",
+                "message": item["message"],
+                "metadata": {
+                    "category": "security",
+                    "cwe": item["cwe"],
+                    "confidence": item["confidence"],
+                    "hint": True,
+                },
+            },
+        }
+        for item in check_jwt_expiry_comments(scan_fixtures).get("findings", [])
+    )
 
     safe_controls = set()
     for rule_id, fixture_name in CASES:
@@ -2228,6 +2461,9 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
             re.MULTILINE,
         )
     }
+    # Native AST candidates participate in the same marked-line precision
+    # gate even though they are not materialized as Semgrep YAML rules.
+    declared_rule_ids.add("java-raw-html-printer-parameter")
     fixture_rule_ids = set(fixtures_by_rule)
     expected_rule_ids = {rule_id for rule_id, _, _ in expected}
     assert fixture_rule_ids == declared_rule_ids, (

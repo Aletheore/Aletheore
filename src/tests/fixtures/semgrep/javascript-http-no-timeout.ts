@@ -18,3 +18,12 @@ async function axiosUnbounded(url: string): Promise<unknown> {
 async function bounded(url: string): Promise<unknown> {
   return axios.get(url, { timeout: 5000 }); // ok: javascript-http-no-timeout
 }
+async function axiosOptionsWithoutTimeout(url: string): Promise<unknown> {
+  return axios.get(url, { headers: { Accept: "application/json" } }); // ruleid: javascript-http-no-timeout
+}
+async function axiosPostWithoutTimeout(url: string, body: unknown): Promise<unknown> {
+  return axios.post(url, body, { headers: { Accept: "application/json" } }); // ruleid: javascript-http-no-timeout
+}
+async function boundedAxiosPost(url: string, body: unknown): Promise<unknown> {
+  return axios.post(url, body, { timeout: 5000 }); // ok: javascript-http-no-timeout
+}

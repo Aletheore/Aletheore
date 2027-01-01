@@ -35,4 +35,4 @@ rules:
         - "**/*.cs"
         - "**/*.swift"
     pattern-regex: >-
-      (?i)(?=[^\r\n]*\b(?:key|token|password|passwd|secret|credential|authorization|session|csrf|nonce|salt)\b)[^\r\n]*(?:\brandom\.(?:random|randint|choice|randrange)\s*\(|\bMath\.random\s*\(|\b(?:math/rand|rand)\.(?:Int|Intn|Float64|Int31|Int63)\s*\(|\b(?:SmallRng|StepRng)\b|\b(?:new\s+)?(?:java\.util\.)?Random\s*\(|\b(?:mt_rand|rand)\s*\(|\bnew\s+Random\s*\(|\bGK(?:RandomSource|LinearCongruentialRandomSource)\b)
+      (?im)^(?=[^\r\n]*\b(?:key|token|password|passwd|secret|credential|authorization|session|csrf|nonce|salt)\b)(?=[^\r\n]*(?:\brandom\.(?:random|randint|choice|randrange)\s*\(|\bMath\.random\s*\(|\b(?:math/rand|rand)\.(?:Int|Intn|Float64|Int31|Int63)\s*\(|\b(?:SmallRng|StepRng)\b|\b(?:new\s+)?(?:java\.util\.)?Random\s*\(|\b(?:mt_rand|rand)\s*\(|\bnew\s+Random\s*\(|\bGK(?:RandomSource|LinearCongruentialRandomSource)\b))

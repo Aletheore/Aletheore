@@ -74,3 +74,17 @@ def test_commands_listed_in_help(tmp_path):
     out = runner.invoke(app, ["--help"]).output
     for c in ("explain", "path", "neighbors"):
         assert c in out
+
+
+def test_path_and_neighbors_reject_non_positive_bounds(tmp_path):
+    repo = scanned(tmp_path)
+    for args in (
+        ["path", "h", "a.py:f", str(repo), "--max-hops", "0"],
+        ["path", "h", "a.py:f", str(repo), "--max-hops", "-1"],
+        ["neighbors", "a.py:g", str(repo), "--depth", "0"],
+        ["neighbors", "a.py:g", str(repo), "--depth", "-2"],
+    ):
+        res = runner.invoke(app, args)
+        assert res.exit_code != 0, f"expected non-zero exit for {args}: {res.output}"
+        assert "No path" not in res.output
+        assert "nothing within that range" not in res.output
