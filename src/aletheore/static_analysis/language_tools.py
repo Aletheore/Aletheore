@@ -170,6 +170,13 @@ def _included_hazard(language: str, source: Path, repo: Path) -> tuple[int, str]
     return None
 
 
+def _leaves_repo(path: Path, repo: Path) -> bool:
+    try:
+        return repo not in path.resolve().parents
+    except (OSError, RuntimeError):  # a link loop cannot be checked, so it is not trusted
+        return True
+
+
 def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
     """A hazard in any file `mod` could load. The inventory skips build, dist and the like; `rustc` does not."""
     files: list[Path] = []
@@ -182,14 +189,14 @@ def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
             elif name == "target":  # cargo's output, read only if some module is called that
                 dirs.remove(name)
                 target_dirs.append(here / name)
-            elif (here / name).is_symlink() and repo not in (here / name).resolve().parents:
+            elif (here / name).is_symlink() and _leaves_repo(here / name, repo):
                 return here / name, "a directory link leaves the repository"
         files.extend(here / name for name in names if name.endswith(".rs"))
         if len(files) > _MAX_RUST_MODULE_FILES:
             return repo, "too many Rust files to check"
     mod_target = re.compile(r"\bmod\s+target\b")
     for index, path in enumerate(files):
-        if path.is_symlink() and repo not in path.resolve().parents:
+        if path.is_symlink() and _leaves_repo(path, repo):
             return path, "a module link leaves the repository"
         try:
             text = _without_comments(path.read_text(encoding="utf-8", errors="replace"))

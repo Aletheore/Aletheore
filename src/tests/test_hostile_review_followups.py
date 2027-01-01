@@ -183,3 +183,18 @@ def test_cargo_build_output_alone_does_not_stop_rust_checks(tmp_path):
     inventory = {"rust": [root]}
     assert language_tools._drop_hazardous_sources(inventory, repo) == []
     assert inventory["rust"] == [root]
+
+
+def test_a_pathological_ignore_pattern_does_not_abort_the_measurement(tmp_path):
+    _write(tmp_path / "app.py", "x = 1\n")
+    result = describe_suppressions(tmp_path, {"ignored_paths": ["*", "**/" * 600 + "missing"]})
+    assert any("could not be measured" in warning for warning in result["warnings"])
+    assert any("ignored_paths hides" in warning for warning in result["warnings"])
+
+
+def test_a_self_linking_rust_file_is_a_finding_not_a_crash(tmp_path):
+    repo = tmp_path.resolve()
+    root = _write(repo / "lib.rs", "fn f() {}\n")
+    (repo / "unused.rs").symlink_to(repo / "unused.rs")
+    inventory = {"rust": [root]}
+    language_tools._drop_hazardous_sources(inventory, repo)
