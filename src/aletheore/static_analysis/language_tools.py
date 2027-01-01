@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
 import tempfile
+import unicodedata
 from bisect import bisect_left
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -41,9 +42,9 @@ for _extension, (_language, _grammar) in LANGUAGE_BY_EXTENSION.items():
 # file that includes a file outside the repository (an absolute path, "..", a symlink out, or a path built
 # by a macro) can make the checker copy that file into a finding. Such files are never handed to a
 # compiler; each one is reported instead, because the construct is a hostile indicator in itself.
-_RUST_INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)\s*!|#\s*!?\s*\[\s*path\b")
+_RUST_INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)\s*!|#\s*!?\s*\[\s*(?:r#)?path\b")
 _RUST_LITERAL_INCLUDE = re.compile(r'\b(?:include_str|include_bytes|include)\s*!\s*[(\[{]\s*"([^"\\\n]*)"\s*[)\]}]')
-_RUST_LITERAL_PATH = re.compile(r'#\s*!?\s*\[\s*path\s*=\s*"([^"\\\n]*)"\s*\]')
+_RUST_LITERAL_PATH = re.compile(r'#\s*!?\s*\[\s*(?:r#)?path\s*=\s*"([^"\\\n]*)"\s*\]')
 _C_INCLUDE = re.compile(r"^[ \t]*(?:%:|#)[ \t]*(include_next|include|import|embed)\b(.*)$", re.MULTILINE)
 _C_INCLUDE_TARGET = re.compile(r'^\s*(?:"([^"\n]*)"|<([^>\n]*)>)')
 _OUTSIDE_FINDING_ID = "source-reads-outside-repository"
@@ -177,20 +178,45 @@ def _leaves_repo(path: Path, repo: Path) -> bool:
         return True
 
 
+_RUST_DYNAMIC_MOD = re.compile(
+    r"\b(?:macro_rules|include|include_str|include_bytes)\s*!"
+    r"|\buse\b[^;]*\b(?:include|include_str|include_bytes)\b"
+    r"|#\s*!?\s*\[\s*(?:r#)?(?:path|cfg_attr)\b"
+    r"|\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{"
+)
+
+
+def _reachable_outside_dir(text: str, outside_dirs: list[Path]) -> Path | None:
+    """Fail-closed check: return an outside-leaving directory link if Rust code could possibly reach it."""
+    if not outside_dirs:
+        return None
+    if _RUST_DYNAMIC_MOD.search(text):
+        return outside_dirs[0]
+    nfc_text = unicodedata.normalize("NFC", text)
+    for directory in outside_dirs:
+        name = unicodedata.normalize("NFC", directory.name)
+        if re.search(rf"\b{re.escape(name)}\b", nfc_text):
+            return directory
+    return None
+
+
 def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
     """A hazard in any file `mod` could load. The inventory skips build, dist and the like; `rustc` does not."""
     files: list[Path] = []
     target_dirs: list[Path] = []
+    outside_dirs: list[Path] = []
     for current, dirs, names in tree_walk.walk(repo, followlinks=False):
         here = Path(current)
         for name in list(dirs):
+            child = here / name
             if name == ".git":
                 dirs.remove(name)
+            elif child.is_symlink() and _leaves_repo(child, repo):
+                dirs.remove(name)
+                outside_dirs.append(child)
             elif name == "target":  # cargo's output, read only if some module is called that
                 dirs.remove(name)
-                target_dirs.append(here / name)
-            elif (here / name).is_symlink() and _leaves_repo(here / name, repo):
-                return here / name, "a directory link leaves the repository"
+                target_dirs.append(child)
         files.extend(here / name for name in names if name.endswith(".rs"))
         if len(files) > _MAX_RUST_MODULE_FILES:
             return repo, "too many Rust files to check"
@@ -206,6 +232,9 @@ def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
             for directory in target_dirs:
                 files.extend(directory.rglob("*.rs"))
             target_dirs = []
+        outside_dir = _reachable_outside_dir(text, outside_dirs)
+        if outside_dir is not None:
+            return outside_dir, "a directory link leaves the repository"
         if _outside_include_hazards("rust", path, repo) or _included_hazard("rust", path, repo):
             return path, "a module reads outside the repository"
     return None
