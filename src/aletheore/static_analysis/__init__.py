@@ -3,6 +3,9 @@ from pathlib import Path
 
 from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
+from aletheore.static_analysis.build_hook_scanner import check_build_hooks
+from aletheore.static_analysis.source_integrity_scanner import check_source_integrity
+from aletheore.static_analysis.source_payload_scanner import check_source_payloads
 from aletheore.static_analysis.gosec_scanner import check_gosec
 from aletheore.static_analysis.infrastructure_scanner import check_infrastructure
 from aletheore.static_analysis.joern_scanner import check_joern
@@ -55,6 +58,9 @@ _SCANNERS = (
     ("bandit", check_bandit),
     ("trivy", check_trivy),
     ("pmd", check_pmd),
+    ("build_hooks", check_build_hooks),
+    ("source_integrity", check_source_integrity),
+    ("source_payloads", check_source_payloads),
 )
 
 
@@ -192,6 +198,10 @@ def check_static_analysis(
         elif result["checked"]:
             tools_run.append(name)
             findings.extend(result["findings"])
+            for note in result.get("tools_skipped") or []:  # a scanner that ran but hit a limit
+                if isinstance(note, str):
+                    note = {"tool": name, "reason": note.removeprefix(f"{name}: ")}
+                tools_skipped.append(note)
         else:
             tools_skipped.append({"tool": name, "reason": result["reason"]})
 

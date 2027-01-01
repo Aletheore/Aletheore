@@ -35,6 +35,8 @@
     "jbuilder",
     "rescan",
     "clikt",
+    "bidi",
+    "virtualenv",
     "cxxopts",
     "kotlinpoet",
     "nameof",
