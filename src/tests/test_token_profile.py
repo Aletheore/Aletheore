@@ -185,3 +185,16 @@ def test_load_wraps_oserror_in_profile_error(tmp_path):
     directory.mkdir()
     with pytest.raises(ProfileError, match="could not read"):
         _load(directory)
+
+
+def test_load_wraps_an_oserror_from_the_existence_check(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from aletheore.token_profile import ProfileError, _load
+
+    def refuse(self):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "exists", refuse)
+    with pytest.raises(ProfileError, match="could not read"):
+        _load(tmp_path / "settings.json")
