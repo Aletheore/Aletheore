@@ -22,6 +22,7 @@ from aletheore.architecture import (
     load_architecture_config,
 )
 from aletheore.dead_code import find_dead_code
+from aletheore.dependency_inventory import check_dependency_inventory
 from aletheore.endpoints import map_api_endpoints
 from aletheore.error_handling import map_error_handling
 from aletheore.evidence_resolution import find_symbol_at_location
@@ -77,7 +78,7 @@ from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 from aletheore.network_audit import with_network_audit
 
-EVIDENCE_VERSION = "0.30.0"
+EVIDENCE_VERSION = "0.31.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -109,6 +110,7 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 28): frozenset({(0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 29): frozenset({(0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 30): frozenset({(0, 29), (0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 31): frozenset({(0, 30), (0, 29), (0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -963,6 +965,8 @@ def scan_repository(
                         "basis": f"SCA symbol reachability failed: {type(exc).__name__}",
                     })
 
+    dependency_inventory_data = check_dependency_inventory(repo_path)
+
     if check_licenses:
         report("Checking dependency licenses (one registry lookup per pinned dependency)")
         if overlap.started("licenses"):
@@ -1201,6 +1205,7 @@ def scan_repository(
         "git": git_data,
         "security": {
             "secrets": secrets_data,
+            "dependency_inventory": dependency_inventory_data,
             "dependency_vulnerabilities": vulnerabilities_data,
             "dependency_licenses": licenses_data,
             "static_analysis": static_analysis_data,

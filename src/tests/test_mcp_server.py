@@ -248,6 +248,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_secrets",
         "aletheore_vulnerabilities",
         "aletheore_licenses",
+        "aletheore_dependencies",
         "aletheore_static_analysis",
         "aletheore_endpoints",
         "aletheore_cluster",
@@ -295,7 +296,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 54
+    assert len(names) == 55
     assert "aletheore_answer" not in names
 
 
@@ -453,6 +454,7 @@ async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_pa
         "aletheore_secrets",
         "aletheore_vulnerabilities",
         "aletheore_licenses",
+        "aletheore_dependencies",
         "aletheore_static_analysis",
         "aletheore_endpoints",
         "aletheore_cluster",
@@ -2605,13 +2607,15 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
 # The full profile now also includes the permission-gated DAST tool and its
 # bounded target/request parameters.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 32_000
+# aletheore_dependencies adds one more: 31,672 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 31_700
 # aletheore_explain also returns the function card (what it does): 56 characters more in its description, 29,960.
 # aletheore_decisions adds one more tool, 53 in all: 30,271 characters measured with the symbol blast radius description.
 # The decisions target argument is described: 30,332 measured.
 # aletheore_column_use adds one more, 54 in all: 30,594 characters measured.
 # aletheore_dast_scan adds one more, 55 in all: 31,495 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 31_495
+# aletheore_dependencies adds one more: 31,672 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 31_700
 
 
 async def _full_profile_tools(tmp_path):
@@ -2716,6 +2720,7 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_infrastructure": "repo-wide infrastructure summary without a target parameter",
     "aletheore_layer_violations": "repo-wide layer violations summary without a target parameter",
     "aletheore_licenses": "repo-wide license summary without a target parameter",
+    "aletheore_dependencies": "repo-wide dependency inventory without a target parameter",
     "aletheore_list_skills": "lists installed skills by optional category",
     "aletheore_overview": "repo-wide overview without a target parameter",
     "aletheore_remove_custom_skill": "mutating write tool, not a target lookup",

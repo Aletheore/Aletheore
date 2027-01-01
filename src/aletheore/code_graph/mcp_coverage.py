@@ -45,6 +45,7 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_http_clients": _t(_FED, "stored whole"),
     "aletheore_licenses": _t(_FED, "stored whole (package-level)"),
     "aletheore_vulnerabilities": _t(_FED, "stored whole (package-level)"),
+    "aletheore_dependencies": _t(_FED, "the dependency inventory section of the evidence"),
     "aletheore_changes": _t("history", "compares older scan snapshots"),
     "aletheore_add_custom_skill": _t("not-graph"), "aletheore_remove_custom_skill": _t("not-graph"),
     "aletheore_decisions": _t("not-graph", "ADR files, git log and comments, read on demand"),

@@ -71,7 +71,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.30`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.31`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 Version `0.26.0` declares optional `method` and `client` on entries in
@@ -143,6 +143,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.31.0` | Adds optional `security.dependency_inventory`, a local-only list of the packages, versions and manifests found, available in AIR, `aletheore query dependencies`, the dashboard and MCP. Does not remove or retype existing evidence fields. |
 | `0.30.0` | Added optional `tools_skipped` to `repository.error_handling`, listing files whose source changed or could not be mapped during analysis; those files contribute no partial findings. Evidence through `0.26.x` remains readable. |
 | `0.29.0` | Added optional `security.static_analysis.guarded_flows` to retain graph findings whose path-sensitive guard proof establishes safety, while excluding them from actionable findings. The CLI summary reports the proven-safe flow count. Evidence through `0.25.x` remains readable. |
 | `0.28.0` | Added optional `security.cloud_posture` for redacted JSON-OCSF posture reports. `scan` and `audit` accept `--cloud-posture-report`; imported failed checks remain hints without source-file locations. No report leaves the key absent, and evidence through `0.24.x` remains readable. |

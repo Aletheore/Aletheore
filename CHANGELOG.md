@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a local dependency inventory (packages, versions, manifests) in the evidence, `aletheore query dependencies`, the dashboard and MCP, and Conan manifests are now read. Conan packages are reported as not checked for vulnerabilities.
+
 - Fixed: a repository can no longer silently hide findings from the scan. `.aletheore.json` suppression (broad `ignored_paths`, disabled security checks, `accepted_secrets` covering live secrets) is reported in `config_warnings` and, for a PR, in a "Scan configuration changed" section; a repo `.semgrepignore` or `.gitignore` no longer removes files from Semgrep directory scans.
 - Fixed: the secrets scan has no file-size cap (large files are mapped rather than read whole) and now includes committed files under skipped build-output directories such as `dist/`, `build/` and `node_modules/`.
 - Fixed: PR comments neutralize repository-controlled text (links, mentions, HTML, images); Rust, C and C++ sources that read files outside the repository are not handed to the compiler and are reported instead; a source file nested past what an extractor can follow is reported as skipped instead of crashing the scan.

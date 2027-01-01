@@ -205,7 +205,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "ast-pattern",
         "calls",
     ],
-    "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
+    "Security": ["secrets", "dependencies", "vulnerabilities", "licenses", "static-analysis"],
     "Runtime": ["endpoints", "http-clients", "client-calls", "observed", "database", "column-use", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes", "decisions"],
     "Evidence": [

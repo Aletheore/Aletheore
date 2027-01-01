@@ -1267,6 +1267,64 @@
           ],
           "type": "object"
         },
+        "dependency_inventory": {
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "component_count": {
+              "type": "integer"
+            },
+            "components": {
+              "items": {
+                "properties": {
+                  "ecosystem": {
+                    "type": "string"
+                  },
+                  "manifests": {
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ecosystem",
+                  "manifests",
+                  "name",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "manifest_dirs": {
+              "type": "array"
+            },
+            "note": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unreadable_manifest_dirs": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "component_count",
+            "components",
+            "reason"
+          ],
+          "type": "object"
+        },
         "dependency_licenses": {
           "properties": {
             "checked": {
