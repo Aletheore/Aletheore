@@ -1105,7 +1105,8 @@ def test_xor_payload_after_alignment_padding_is_recovered():
 
 def test_a_file_that_vanishes_during_discovery_is_not_reported_unreadable(tmp_path, monkeypatch):
     # SQLite journals under .aletheore/ come and go while the scan walks the tree.
-    (tmp_path / "gone.db-journal").write_bytes(b"journal")
+    (tmp_path / ".aletheore").mkdir()
+    (tmp_path / ".aletheore" / "gone.db-journal").write_bytes(b"journal")
     lstat = Path.lstat
 
     def vanish(self):
