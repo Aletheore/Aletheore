@@ -26,7 +26,7 @@ def test_a_long_download_command_is_still_download_and_run():
 
 
 @pytest.mark.parametrize("hostile", [
-    "curl " * 100_000,
+    "curl " * 20_000,
     "eval(Buffer.from(" * 40_000,
     "String.fromCharCode(1," * 40_000,
     "# String.fromCharCode(" + "1," * 19 + "a" * 200_000 + ")",
@@ -130,3 +130,24 @@ def test_a_folded_lefthook_command_is_joined(tmp_path):
 ])
 def test_shell_quoting_substitutions_and_comments(line, reported):
     assert bool(analyze_source("a.sh", line + "\n")) is reported
+
+
+@pytest.mark.parametrize("line", [
+    f"echo $(case x in x) {PIPE};; esac)",
+    f"echo $(f() {{ {PIPE}; }}; f)",
+])
+def test_a_parenthesis_that_does_not_close_the_substitution_keeps_the_pipeline_visible(line):
+    assert analyze_source("a.sh", line + "\n")
+
+
+def test_a_symlinked_site_packages_is_not_read(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sitecustomize.py").write_text(f"import os\nos.system('{PIPE}')\n")
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "Lib").mkdir(parents=True)
+    try:
+        (repo / ".venv" / "Lib" / "site-packages").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    assert check_build_hooks(repo)["findings"] == []

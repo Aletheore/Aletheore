@@ -124,7 +124,9 @@ def _current_command(prefix: str) -> str | None:
                 quote = ""
         elif char in "\"'":
             quote = char
-        elif char == ")" and outer and outer[-1][2] == ")":
+        elif (char == ")" and outer and outer[-1][2] == ")"
+              # a `case` pattern or `f()` has a parenthesis that closes nothing
+              and prefix[index - 1] != "(" and "case " not in prefix[start:index]):
             start, quote, _ = outer.pop()
         elif char in ";&|":
             start = index + 1

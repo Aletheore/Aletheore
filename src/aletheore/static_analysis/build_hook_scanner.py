@@ -952,7 +952,8 @@ def _dependency_files(directory: Path, relative_dir: str) -> list[tuple[str, Pat
                 for pattern in ("*.pth", "sitecustomize.py", "usercustomize.py"):
                     for target in sorted(site.glob(pattern)):
                         entry = (f"{relative_dir}/{os.path.relpath(target, directory)}".replace(os.sep, "/"), target)
-                        if target.is_file() and not target.is_symlink() and entry not in found:
+                        inside = target.resolve().is_relative_to(directory.resolve())  # no symlinked parent leading out
+                        if inside and target.is_file() and not target.is_symlink() and entry not in found:
                             found.append(entry)
     except OSError:
         record_unreadable(directory, "build hook scan could not list the dependency directory")
