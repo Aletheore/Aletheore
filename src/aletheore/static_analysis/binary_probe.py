@@ -1304,12 +1304,12 @@ def analyze_rar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
     facts: list[dict] = []
     tool = _seven_zip_tool()
     if tool is None and not shutil.which("unar") and not shutil.which("bsdtar"):
-        with tempfile.TemporaryDirectory(prefix="aletheore-probe-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="aletheore-probe-", ignore_cleanup_errors=True) as scratch:
             path = os.path.join(scratch, "a.rar")
             with open(path, "wb") as handle:
                 handle.write(data)
             return _analyze_rar_with_rarfile(path, name, depth, state)
-    with tempfile.TemporaryDirectory(prefix="aletheore-probe-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="aletheore-probe-", ignore_cleanup_errors=True) as scratch:
         path = os.path.join(scratch, "a.rar")
         with open(path, "wb") as handle:
             handle.write(data)
@@ -1410,7 +1410,7 @@ def analyze_bytes(name: str, data: bytes, depth: int, state: dict) -> list[dict]
     if kind is None:
         return analyze_text_member(name, data) if name.lower().endswith(_TEXT_SUFFIXES) else []
     if kind in {"elf", "pe", "macho"}:
-        with tempfile.TemporaryDirectory(prefix="aletheore-probe-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="aletheore-probe-", ignore_cleanup_errors=True) as scratch:
             path = os.path.join(scratch, "artifact.bin")
             with open(path, "wb") as handle:
                 handle.write(data)
@@ -1418,7 +1418,7 @@ def analyze_bytes(name: str, data: bytes, depth: int, state: dict) -> list[dict]
     if kind == "jvm-class":
         return [analyze_jvm_class(data)]
     if kind == "pyc":
-        with tempfile.TemporaryDirectory(prefix="aletheore-probe-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="aletheore-probe-", ignore_cleanup_errors=True) as scratch:
             path = os.path.join(scratch, "module.pyc")
             with open(path, "wb") as handle:
                 handle.write(data)
