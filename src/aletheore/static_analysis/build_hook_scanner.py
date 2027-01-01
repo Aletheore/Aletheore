@@ -919,7 +919,7 @@ _DEPENDENCY_DIR_LIMIT = 25
 _DEPENDENCY_FILE_LIMIT = 20_000
 
 
-def _dependency_files(directory: Path, relative_dir: str) -> list[tuple[str, Path]]:
+def _dependency_files(directory: Path, relative_dir: str, notes: list[str] | None = None) -> list[tuple[str, Path]]:
     """Files inside a committed dependency tree that run code at install or interpreter start.
 
     node_modules and virtualenvs are skipped by the main walk because they are huge, but a committed package.json
@@ -948,6 +948,7 @@ def _dependency_files(directory: Path, relative_dir: str) -> list[tuple[str, Pat
                         if nested.is_dir() and not nested.is_symlink():
                             trees.append(nested)
         else:  # a virtual environment, with the POSIX or the Windows layout
+            seen: set[tuple[str, Path]] = set()
             for site in [*directory.glob("lib*/python*/site-packages"), *directory.glob("Lib/site-packages")]:
                 for pattern in ("*.pth", "sitecustomize.py", "usercustomize.py"):
                     for target in sorted(site.glob(pattern)):
@@ -955,8 +956,14 @@ def _dependency_files(directory: Path, relative_dir: str) -> list[tuple[str, Pat
                         if target.is_symlink() or not target.is_file():  # first: resolving a link loop raises on Python 3.11
                             continue
                         inside = target.resolve().is_relative_to(directory.resolve())  # no symlinked parent leading out
-                        if inside and entry not in found:
-                            found.append(entry)
+                        if not inside or entry in seen:
+                            continue
+                        if len(found) >= _DEPENDENCY_FILE_LIMIT:
+                            if notes is not None:
+                                notes.append(f"build_hooks: only the first {_DEPENDENCY_FILE_LIMIT} startup files in {relative_dir} were examined")
+                            return found
+                        seen.add(entry)
+                        found.append(entry)
     except OSError:
         record_unreadable(directory, "build hook scan could not list the dependency directory")
     return found
@@ -1067,7 +1074,7 @@ def check_build_hooks(repo_path: Path) -> dict:
     for relative_dir, directory in dependency_dirs:
         if directory.is_symlink():
             continue
-        for relative, path in _dependency_files(directory, relative_dir):
+        for relative, path in _dependency_files(directory, relative_dir, notes):
             files_seen += 1
             scan_file(relative, path.name, path)
     result = {"checked": True, "reason": None, "findings": findings, "files_scanned": files_seen}

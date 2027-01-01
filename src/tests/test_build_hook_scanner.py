@@ -334,3 +334,51 @@ def test_setup_py_that_sends_host_identity_over_the_network_is_medium_or_higher(
 def test_setup_py_using_the_network_without_identity_stays_informational(tmp_path):
     (tmp_path / "setup.py").write_text("import requests\nfrom setuptools import setup\nrequests.get('https://pypi.org/pypi/x/json')\nsetup(name='x')\n")
     assert all(finding_tier(f) == "INFO" for f in check_build_hooks(tmp_path)["findings"])
+
+
+@pytest.mark.parametrize("layout", [".venv/lib/python3.12/site-packages", "venv/Lib/site-packages"])
+def test_virtualenv_startup_files_are_limited_and_omission_reported(tmp_path, monkeypatch, layout):
+    from aletheore.static_analysis import build_hook_scanner
+
+    monkeypatch.setattr(build_hook_scanner, "_DEPENDENCY_FILE_LIMIT", 2)
+    site = tmp_path / layout
+    site.mkdir(parents=True)
+    for name in ("a.pth", "b.pth"):
+        (site / name).write_text("import os\n")
+    (site / "0.pth").mkdir()  # not a startup file, so it must not count against the limit
+
+    result = check_build_hooks(tmp_path)
+    assert {f["path"] for f in result["findings"]} == {f"{layout}/a.pth", f"{layout}/b.pth"}
+    assert not any("startup files" in note for note in result.get("tools_skipped", []))
+
+    (site / "sitecustomize.py").write_text("import os\nos.system('id')\n")
+    result = check_build_hooks(tmp_path)
+    root = layout.split("/")[0]
+    assert {f["path"] for f in result["findings"]} == {f"{layout}/a.pth", f"{layout}/b.pth"}
+    assert any(root in note and "only the first 2 startup files" in note for note in result.get("tools_skipped", []))
+
+
+def test_duplicate_virtualenv_startup_files_do_not_consume_the_limit(tmp_path, monkeypatch):
+    from aletheore.static_analysis import build_hook_scanner
+
+    monkeypatch.setattr(build_hook_scanner, "_DEPENDENCY_FILE_LIMIT", 2)
+    venv = tmp_path / ".venv"
+    site = venv / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    (site / "a.pth").write_text("import os\n")
+    (site / "b.pth").write_text("import os\n")
+
+    original_glob = build_hook_scanner.Path.glob
+
+    def overlapping_glob(self, pattern, *args, **kwargs):
+        if self == venv and pattern == "lib*/python*/site-packages":
+            return iter([site])
+        return original_glob(self, pattern, *args, **kwargs)
+
+    monkeypatch.setattr(build_hook_scanner.Path, "glob", overlapping_glob)
+    result = check_build_hooks(tmp_path)
+    assert sorted(f["path"] for f in result["findings"]) == [
+        ".venv/Lib/site-packages/a.pth",
+        ".venv/Lib/site-packages/b.pth",
+    ]
+    assert not any("startup files" in note for note in result.get("tools_skipped", []))
