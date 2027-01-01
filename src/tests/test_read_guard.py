@@ -274,3 +274,18 @@ def test_relative_file_path_resolves_against_payload_cwd_not_process_cwd(tmp_pat
     read_guard.record_read(rel_payload)
     assert read_guard.pre_read_decision(rel_payload) is not None
     assert read_guard.pre_read_decision(abs_payload) is not None
+
+
+def test_state_path_rejects_nul_and_handles_oserror(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    assert read_guard._state_path(tmp_path, "bad\x00id") is None
+    orig_is_dir = Path.is_dir
+
+    def fake_is_dir(self, *args, **kwargs):
+        if self.name == ".aletheore":
+            raise OSError("denied")
+        return orig_is_dir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", fake_is_dir)
+    assert read_guard._state_path(tmp_path, "s1") is None
