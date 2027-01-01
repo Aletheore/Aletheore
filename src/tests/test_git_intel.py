@@ -1092,3 +1092,11 @@ def test_a_store_that_recorded_escaped_names_is_rebuilt(tmp_path):
     connection.commit()
     connection.close()
     assert "café.py" in {h["path"] for h in compute_hotspots(repo, [])}
+
+
+def test_parse_commit_date_attaches_utc_to_naive_iso():
+    from datetime import timezone
+    from aletheore.git_intel.incremental import parse_commit_date
+
+    dt = parse_commit_date("2026-01-02T03:04:05")
+    assert dt.tzinfo == timezone.utc
