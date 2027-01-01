@@ -200,3 +200,15 @@ def test_a_memory_constrained_worker_probes_one_small_artifact_at_a_time(tmp_pat
     result = scanner.check_binary_artifacts(tmp_path)
     assert seen == [1]
     assert [f["rule_id"] for f in result["findings"]] == ["committed-binary-unanalyzable"]
+
+
+def test_zword_decompile_returns_empty_on_scratch_dir_oserror(tmp_path, monkeypatch):
+    from aletheore.static_analysis import zword_bridge
+
+    monkeypatch.setattr(zword_bridge, "_zword_binary", lambda: "/fake/zword")
+
+    def boom(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(zword_bridge.tempfile, "TemporaryDirectory", boom)
+    assert zword_bridge.decompile(tmp_path / "bin") == []
