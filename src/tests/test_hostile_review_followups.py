@@ -232,3 +232,67 @@ def test_rust_module_reaching_directory_link_stops_crate(tmp_path):
     assert findings
     assert "directory link leaves the repository" in findings[0]["message"]
     assert inventory["rust"] == []
+
+
+def test_rust_macro_generated_mod_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(
+        repo / "src" / "lib.rs",
+        "macro_rules! load { ($name:ident) => { mod $name; } }\nload!(bar);\n",
+    )
+    try:
+        (repo / "src" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_nested_lib_rs_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "mod foo;\n")
+    _write(repo / "src" / "foo.rs", "mod lib;\n")
+    _write(repo / "src" / "foo" / "lib.rs", "mod bar;\n")
+    try:
+        (repo / "src" / "foo" / "lib").mkdir(parents=True, exist_ok=True)
+        (repo / "src" / "foo" / "lib" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_inline_mod_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "mod outer { mod inner; }\n")
+    try:
+        (repo / "src" / "outer").mkdir(parents=True, exist_ok=True)
+        (repo / "src" / "outer" / "inner").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_included_file_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", 'include!("nested.inc");\n')
+    _write(repo / "src" / "nested.inc", "mod bar;\n")
+    try:
+        (repo / "src" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []

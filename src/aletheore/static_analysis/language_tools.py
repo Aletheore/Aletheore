@@ -177,23 +177,20 @@ def _leaves_repo(path: Path, repo: Path) -> bool:
         return True
 
 
-_RUST_MOD_DECL = re.compile(r"\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;")
+_RUST_DYNAMIC_MOD = re.compile(
+    r"\b(?:macro_rules|include)\s*!|#\s*!?\s*\[\s*path\b|\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{"
+)
 
 
-def _outside_rust_mod_dir(path: Path, text: str, outside_dirs: set[Path], repo: Path) -> Path | None:
-    """Return an outside-leaving directory symlink reachable from a `mod` declaration in `path`."""
+def _reachable_outside_dir(text: str, outside_dirs: list[Path]) -> Path | None:
+    """Fail-closed check: return an outside-leaving directory link if Rust code could possibly reach it."""
     if not outside_dirs:
         return None
-    bases = [path.parent]
-    if path.name not in {"mod.rs", "lib.rs", "main.rs"}:
-        bases.append(path.parent / path.stem)
-    for mod_name in _RUST_MOD_DECL.findall(text):
-        for base in bases:
-            for candidate in (base, base / mod_name):
-                if candidate in outside_dirs:
-                    return candidate
-                if candidate.is_symlink() and _leaves_repo(candidate, repo):
-                    return candidate
+    if _RUST_DYNAMIC_MOD.search(text):
+        return outside_dirs[0]
+    for directory in outside_dirs:
+        if re.search(rf"\b{re.escape(directory.name)}\b", text):
+            return directory
     return None
 
 
@@ -201,7 +198,7 @@ def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
     """A hazard in any file `mod` could load. The inventory skips build, dist and the like; `rustc` does not."""
     files: list[Path] = []
     target_dirs: list[Path] = []
-    outside_dirs: set[Path] = set()
+    outside_dirs: list[Path] = []
     for current, dirs, names in tree_walk.walk(repo, followlinks=False):
         here = Path(current)
         for name in list(dirs):
@@ -210,7 +207,7 @@ def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
                 dirs.remove(name)
             elif child.is_symlink() and _leaves_repo(child, repo):
                 dirs.remove(name)
-                outside_dirs.add(child)
+                outside_dirs.append(child)
             elif name == "target":  # cargo's output, read only if some module is called that
                 dirs.remove(name)
                 target_dirs.append(child)
@@ -229,7 +226,7 @@ def _unlisted_rust_hazard(repo: Path) -> tuple[Path, str] | None:
             for directory in target_dirs:
                 files.extend(directory.rglob("*.rs"))
             target_dirs = []
-        outside_dir = _outside_rust_mod_dir(path, text, outside_dirs, repo)
+        outside_dir = _reachable_outside_dir(text, outside_dirs)
         if outside_dir is not None:
             return outside_dir, "a directory link leaves the repository"
         if _outside_include_hazards("rust", path, repo) or _included_hazard("rust", path, repo):
