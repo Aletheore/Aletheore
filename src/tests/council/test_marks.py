@@ -22,3 +22,12 @@ def test_verified_marks_handles_non_dict_json(tmp_path: Path) -> None:
         assert marks.status("alice", ["d1"]) == "none"
         marks.mark("alice", "d1")
         assert marks.status("alice", ["d1"]) == "compared"
+
+
+def test_verified_marks_filters_non_list_entries(tmp_path: Path) -> None:
+    path = tmp_path / "marks.json"
+    path.write_text('{"alice": null, "bob": "dev1", "carol": ["d1", 2]}', encoding="utf-8")
+    marks = VerifiedMarks(path)
+    assert marks.status("alice", ["d1"]) == "none"
+    assert marks.status("bob", ["d"]) == "none"
+    assert marks.status("carol", ["d1"]) == "compared"
