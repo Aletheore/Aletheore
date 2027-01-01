@@ -37,7 +37,8 @@ jobs:
             echo "wrapper hashes are current"
             exit 0
           fi
-          branch="chore/refresh-wrapper-hashes-$(date +%Y%m%d)"
+          # The run ID and attempt keep a second run on the same day off the branch of the first.
+          branch="chore/refresh-wrapper-hashes-$(date +%Y%m%d)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"

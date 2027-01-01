@@ -50,15 +50,23 @@ def main() -> int:
     if len(gradle) < 50 or len(maven) < 10:
         print(f"refusing to write: only {len(gradle)} Gradle and {len(maven)} Maven hashes found", file=sys.stderr)
         return 1
+    today = datetime.date.today().isoformat()
     out = (
         '"""Hashes of official build-tool wrapper jars (Gradle: gradle.org/release-checksums, Maven: Maven Central).\n\n'
-        f"Generated {datetime.date.today().isoformat()} by scripts/refresh_wrapper_hashes.py. A wrapper jar whose hash is\n"
+        f"Generated {today} by scripts/refresh_wrapper_hashes.py. A wrapper jar whose hash is\n"
         'in these sets is the vendor\'s file.\n"""\n\nGRADLE_WRAPPER_SHA256 = frozenset({\n'
         + "".join(f'    "{h}",\n' for h in gradle)
         + "})\n\n# Maven Central publishes SHA-1 for these jars.\nMAVEN_WRAPPER_SHA1 = frozenset({\n"
         + "".join(f'    "{h}",  # {n}\n' for h, n in sorted(maven.items()))
         + "})\n"
     )
+    try:
+        current = TARGET.read_text(encoding="utf-8", errors="replace")
+    except OSError:  # no table yet, or not readable: write it
+        current = ""
+    if re.sub(r"^Generated \d{4}-\d{2}-\d{2} ", f"Generated {today} ", current, count=1, flags=re.MULTILINE) == out:
+        print("wrapper hashes are current")
+        return 0
     TARGET.write_text(out, encoding="utf-8")
     print(f"wrote {len(gradle)} Gradle and {len(maven)} Maven hashes to {TARGET}")
     return 0
