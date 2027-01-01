@@ -971,7 +971,7 @@ def _tracked_files_in_skipped_dirs(repo_path: Path, ignored_paths: list[str], al
         return []
     try:
         completed = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
-            [git_executable(), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo_path), "ls-files", "-z", "--cached"],
+            [git_executable(absolute_path_only=True), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo_path), "ls-files", "-z", "--cached"],
             capture_output=True, timeout=60, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

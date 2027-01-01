@@ -528,10 +528,10 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     added_config_warnings = [
         w for w in new.get("config_warnings") or [] if isinstance(w, str) and w not in old_config_warnings
     ]
-    added_config_warnings += _newly_accepted_warnings(
+    added_config_warnings = _order_config_warnings(added_config_warnings, _newly_accepted_warnings(
         old["security"]["secrets"]["findings"] + old["security"]["secrets"].get("history_findings", []),
         new["security"]["secrets"]["findings"] + new["security"]["secrets"].get("history_findings", []),
-    )
+    ))
     if added_config_warnings:
         result["config_changes"] = {"new": added_config_warnings}
 
@@ -669,6 +669,11 @@ def _has_legacy_previews(findings: list[dict]) -> bool:
         not str(finding.get("match_preview", "")).startswith(_HASHED_PREVIEW_PREFIX)
         for finding in findings
     )
+
+
+def _order_config_warnings(validation: list[str], accepted: list[str]) -> list[str]:
+    """Newly accepted secrets go first: the PR comment shows only the first 20 warnings."""
+    return [*accepted, *validation]
 
 
 def _newly_accepted_warnings(old_findings: list[dict], new_findings: list[dict]) -> list[str]:

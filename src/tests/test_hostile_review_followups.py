@@ -84,3 +84,40 @@ def test_csharp_ancestry_of_a_very_long_chain():
     chain = {f"C{i}": {f"C{i + 1}"} for i in range(3000)}
     assert len(_transitive_bases("C0", chain)) == 3000
     assert _transitive_bases("A", {"A": {"B"}, "B": {"A"}}) == {"A", "B"}
+
+
+def test_rust_include_chain_through_a_non_source_file_is_checked(tmp_path):
+    repo = tmp_path.resolve()
+    _write(repo / "payload.inc", 'const X: &str = include_str!("/etc/passwd");\n')
+    root = _write(repo / "src" / "lib.rs", 'include!("../payload.inc");\n')
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_include_chain_keeps_the_directory_the_compiler_sees_through_a_symlink(tmp_path):
+    repo = (tmp_path / "repo").resolve()
+    _write(repo / "real" / "h.h", '#include "../data.h"\n')
+    _write(repo / "data.h", "int a;\n")
+    _write(tmp_path / "data.h", "int outside;\n")
+    (repo / "alias.h").symlink_to(repo / "real" / "h.h")
+    main = _write(repo / "src" / "main.c", '#include "../alias.h"\n')
+    inventory = {"c": [main]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["c"] == []
+
+
+def test_include_cycle_terminates(tmp_path):
+    repo = tmp_path.resolve()
+    _write(repo / "a.h", '#include "b.h"\n')
+    _write(repo / "b.h", '#include "a.h"\n')
+    main = _write(repo / "main.c", '#include "a.h"\n')
+    inventory = {"c": [main]}
+    assert language_tools._drop_hazardous_sources(inventory, repo) == []
+
+
+def test_acceptance_warning_survives_a_flood_of_other_warnings():
+    from aletheore.history import _order_config_warnings
+
+    noise = [f"unknown key {i}" for i in range(30)]
+    assert _order_config_warnings(noise, ["accepted"])[0] == "accepted"

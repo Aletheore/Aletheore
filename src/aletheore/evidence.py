@@ -651,11 +651,6 @@ def scan_repository(
     # warned on stderr and recorded in the evidence (`config_warnings`); the
     # scan itself carries on with the defaults for whatever was invalid.
     config_warnings = load_repo_config_warnings(repo_path)
-    # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
-    # Suppression warnings go first: the PR comment shows only the first 20.
-    config_warnings = [*describe_suppressions(repo_path, repo_config)["warnings"], *config_warnings]
-    for problem in config_warnings:
-        warnings.warn(problem, UserWarning, stacklevel=2)
     reset_unreadable()
     clear_manifest_cache()
 
@@ -667,6 +662,12 @@ def scan_repository(
     # scan) without carrying a stale answer into the next scan of this path.
     _nested_git_roots.cache_clear()
     git_visible_paths.cache_clear()
+
+    # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
+    # Suppression warnings go first: the PR comment shows only the first 20.
+    config_warnings = [*describe_suppressions(repo_path, repo_config)["warnings"], *config_warnings]
+    for problem in config_warnings:
+        warnings.warn(problem, UserWarning, stacklevel=2)
 
     # Must run before any file-counting walk below (detect_languages is the
     # first one), not after the scan in write_evidence as before - creating

@@ -117,9 +117,19 @@ def _c_hazards(text: str, source: Path, repo: Path) -> list[tuple[int, str]]:
     return hazards
 
 
-def _included_hazard(source: Path, repo: Path) -> tuple[int, str] | None:
-    """A hazard in any repository file that `source` pulls in through quoted includes."""
-    seen = {source}
+def _included_files(language: str, text: str) -> list[tuple[int, str]]:
+    """(offset, path) for each literal include whose target the compiler reads as code."""
+    if language == "rust":
+        found = [m for m in _RUST_LITERAL_INCLUDE.finditer(text) if re.match(r"include\s*!", m.group(0))]
+        found += list(_RUST_LITERAL_PATH.finditer(text))
+        return [(m.start(), m.group(1)) for m in found]
+    targets = ((m.start(), _C_INCLUDE_TARGET.match(m.group(2))) for m in _C_INCLUDE.finditer(text))
+    return [(start, target.group(1)) for start, target in targets if target and target.group(1) is not None]
+
+
+def _included_hazard(language: str, source: Path, repo: Path) -> tuple[int, str] | None:
+    """A hazard in any repository file that `source` pulls in, whatever its extension."""
+    seen: set[tuple[Path, Path]] = set()
     pending: list[tuple[Path, int]] = [(source, 0)]
     while pending:
         current, top_line = pending.pop()
@@ -127,18 +137,22 @@ def _included_hazard(source: Path, repo: Path) -> tuple[int, str] | None:
             text = _without_comments(current.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return (top_line or 1, "an included file could not be read")
-        for match in _C_INCLUDE.finditer(text):
-            target = _C_INCLUDE_TARGET.match(match.group(2))
-            if target is None or target.group(1) is None:
+        for start, reference in _included_files(language, text):
+            # Resolve the directory but not the file name: the compiler looks up a symlinked header's own
+            # includes beside the link, not beside its target.
+            try:
+                joined = current.parent / reference
+                child = joined.parent.resolve() / joined.name
+                real = child.resolve()
+            except (OSError, RuntimeError, ValueError):
                 continue
-            child = (current.parent / target.group(1)).resolve()
-            if child in seen or not child.is_file() or repo not in child.parents:
+            if (child, real) in seen or not real.is_file() or repo not in real.parents:
                 continue
-            line = top_line or text.count("\n", 0, match.start()) + 1
+            line = top_line or text.count("\n", 0, start) + 1
             if len(seen) >= _MAX_INCLUDE_CLOSURE:
                 return (line, "too many included files to check")
-            seen.add(child)
-            if _outside_include_hazards("c", child, repo):
+            seen.add((child, real))
+            if _outside_include_hazards(language, child, repo):
                 return (line, "an included file reads outside the repository")
             pending.append((child, line))
     return None
@@ -151,8 +165,8 @@ def _drop_hazardous_sources(inventory: dict[str, list[Path]], repo: Path) -> lis
         dropped = False
         for path in files:
             hazards = _outside_include_hazards(language, path, repo)
-            if not hazards and language in {"c", "cpp"}:
-                included = _included_hazard(path, repo)
+            if not hazards and language in {"c", "cpp", "rust"}:
+                included = _included_hazard(language, path, repo)
                 hazards = [included] if included else []
             if not hazards:
                 safe.append(path)
