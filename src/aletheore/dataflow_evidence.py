@@ -231,11 +231,60 @@ def load_dataflow(repo: str | Path) -> dict:
 
 
 def query_dataflow(repo: str | Path, target: str | None = None) -> dict:
-    data = load_dataflow(repo)
+    repo = Path(repo).resolve()
+    imported = load_dataflow(repo)
+    imported_paths = imported.get("paths") if isinstance(imported.get("paths"), list) else []
+    native_paths = []
+    evidence_path = repo / ".aletheore" / "air.json"
+    if evidence_path.exists():
+        try:
+            from aletheore.evidence import load_evidence
+
+            evidence = load_evidence(repo)
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            raise DataflowError(f"cannot read scan data-flow evidence: {exc}") from exc
+        static = ((evidence.get("security") or {}).get("static_analysis") or {})
+        candidates = static.get("dataflow_paths") if isinstance(static, dict) else None
+        if isinstance(candidates, list):
+            native_paths = [
+                {**row, "tool": "Aletheore", "origin": "scan_graph"}
+                for row in candidates if isinstance(row, dict)
+            ]
+    imported_paths = [
+        {**row, "tool": "Aletheore", "origin": "sarif_import"}
+        for row in imported_paths if isinstance(row, dict)
+    ]
+    data = {
+        **imported,
+        "tools": ["Aletheore"] if native_paths or imported_paths else [],
+        "origins": [
+            *(["scan_graph"] if native_paths else []),
+            *(["sarif_import"] if imported_paths else []),
+        ],
+        "coverage": {
+            **(imported.get("coverage") if isinstance(imported.get("coverage"), dict) else {}),
+            "scan_graph_paths": len(native_paths),
+            "sarif_paths": len(imported_paths),
+        },
+        "paths": [*native_paths, *imported_paths],
+    }
     if not target:
         return data
     needle = target.replace("\\", "/").casefold()
-    matches = [row for row in data["paths"] if any(
-        needle in (loc.get("file", "") + (":" + str(loc["line"]) if loc.get("line") else "")).casefold()
-        for loc in [row.get("source", {}), *row.get("hops", []), row.get("sink", {})])]
+    file_needle, separator, line_text = needle.rpartition(":")
+    line_number = int(line_text) if separator and line_text.isdigit() else None
+    file_needle = file_needle if line_number is not None else needle
+
+    def location_matches(location: dict) -> bool:
+        path = location.get("file", "").replace("\\", "/").casefold()
+        if file_needle not in path:
+            return False
+        return line_number is None or location.get("line") == line_number
+
+    def row_matches(row: dict) -> bool:
+        hops = row.get("hops") if isinstance(row.get("hops"), list) else []
+        locations = [row.get("source"), *hops, row.get("sink")]
+        return any(location_matches(loc) for loc in locations if isinstance(loc, dict))
+
+    matches = [row for row in data["paths"] if isinstance(row, dict) and row_matches(row)]
     return {**data, "paths": matches, "query": target}

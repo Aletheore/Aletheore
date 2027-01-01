@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aletheore.manifests import EXTRA_SKIPPED_DIRS, MANIFEST_FILENAMES, MANIFEST_SUFFIXES, nuget_props_dir
+from aletheore.manifests import EXTRA_SKIPPED_DIRS, is_manifest_name, nuget_props_dir
 from aletheore.safe_io import decode_requirements
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.shield import changes as _changes
@@ -42,7 +42,6 @@ _ECOSYSTEM_LABEL = {
     "NuGet": ".NET", "SwiftURL": "Swift",
 }
 _PUBLIC_NPM_HOSTS = ("registry.npmjs.org", "registry.yarnpkg.com")
-_MAX_SOURCE_BYTES = 2_000_000
 # Registry configs often hold credentials, so they are usually git-ignored: they are read from disk wherever they sit
 # in a folder of the working tree, whether git lists them or not, so a private registry is never missed.
 _REGISTRY_CONFIG_NAMES = (".npmrc", ".yarnrc.yml", ".yarnrc.yaml", "pip.conf", "pip.ini")
@@ -108,14 +107,13 @@ def _name(rel: str) -> str:
 
 
 def _is_manifest(rel: str) -> bool:
-    name = _name(rel)
-    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES)
+    return is_manifest_name(_name(rel))
 
 
 def _read(repo: Path, rel: str) -> str | None:
     try:
         path = repo / rel
-        if not path.is_file() or path.stat().st_size > _MAX_SOURCE_BYTES:
+        if not path.is_file():
             return None
         # The only .txt files Shield reads are pip requirements files, which may be UTF-16 (PowerShell's pip freeze).
         if rel.endswith(".txt"):

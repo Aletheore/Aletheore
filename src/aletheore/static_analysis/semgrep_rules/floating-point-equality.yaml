@@ -1,0 +1,51 @@
+rules:
+  - id: floating-point-equality-literal
+    languages: [python, javascript, typescript, go, rust, java, kotlin, ruby, php, c, cpp, csharp, swift]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      references:
+        - https://floating-point-gui.de/errors/comparison/
+      fix: "Exact equality with a floating-point decimal literal is sensitive to rounding. Consider a tolerance or a domain-specific comparison; exact equality may still be intentional for discrete or specially constructed values."
+    message: >
+      Exact equality with a floating-point decimal literal is sensitive to
+      rounding. Consider a tolerance or a domain-specific comparison; exact
+      equality may still be intentional for discrete or specially constructed values.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $LEFT == $RIGHT
+              - metavariable-regex:
+                  metavariable: $LEFT
+                  regex: ^[0-9][0-9_]*\.[0-9][0-9_]*(?:[fFdD][0-9]*)?$
+          - patterns:
+              - pattern: $LEFT == $RIGHT
+              - metavariable-regex:
+                  metavariable: $RIGHT
+                  regex: ^[0-9][0-9_]*\.[0-9][0-9_]*(?:[fFdD][0-9]*)?$
+  - id: floating-point-strict-equality-literal
+    languages: [javascript, typescript, php]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      references:
+        - https://floating-point-gui.de/errors/comparison/
+      fix: "Exact equality with a floating-point decimal literal is sensitive to rounding. Consider a tolerance or a domain-specific comparison; exact equality may still be intentional for discrete or specially constructed values."
+    message: >
+      Exact equality with a floating-point decimal literal is sensitive to
+      rounding. Consider a tolerance or a domain-specific comparison; exact
+      equality may still be intentional for discrete or specially constructed values.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $LEFT === $RIGHT
+              - metavariable-regex:
+                  metavariable: $LEFT
+                  regex: ^[0-9][0-9_]*\.[0-9][0-9_]*(?:[fFdD][0-9]*)?$
+          - patterns:
+              - pattern: $LEFT === $RIGHT
+              - metavariable-regex:
+                  metavariable: $RIGHT
+                  regex: ^[0-9][0-9_]*\.[0-9][0-9_]*(?:[fFdD][0-9]*)?$

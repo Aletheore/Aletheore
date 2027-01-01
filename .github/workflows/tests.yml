@@ -22,9 +22,12 @@ env:
   ALETHEORE_CRASH_REPORTING: "0"
 
 jobs:
+  hostile-repository-corpus:
+    uses: ./.github/workflows/hostile-repository-corpus.yml
+
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write # OIDC, so Codecov upload below needs no stored token
@@ -87,7 +90,7 @@ jobs:
   # 3.11 to 3.13 are covered on Linux above. Not required checks.
   pytest-windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -118,7 +121,7 @@ jobs:
   # case-insensitive default filesystem, and /tmp being a symlink to /private/tmp.
   pytest-macos:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

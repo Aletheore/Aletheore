@@ -1130,8 +1130,13 @@ def parse_jacoco(
                     f"{path}: {source_path}: invalid or duplicate JaCoCo line entry"
                 )
             seen_lines.add(number)
-            ci = int(ci_text) if ci_text is not None else 0
-            mi = int(mi_text) if mi_text is not None else 0
+            try:
+                ci = int(ci_text) if ci_text is not None else 0
+                mi = int(mi_text) if mi_text is not None else 0
+            except (ValueError, TypeError) as exc:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: JaCoCo line counts must be integers"
+                ) from exc
             if ci == 0 and mi == 0:
                 continue  # not instrumented
             builder.add_line(normalized, data, number, ci > 0)

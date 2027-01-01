@@ -77,8 +77,17 @@ def _handler_tail(name: str) -> str:
     return re.split(r"@|::|\.|#", name.strip())[-1]
 
 
+def _line_no(value, default: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _find_handler(ep: dict, facts: dict[str, FileFacts], by_tail: dict[str, list[FunctionFacts]]) -> FunctionFacts | None:
-    file, line, name = ep.get("file"), int(ep.get("line") or 0), ep.get("handler")
+    file, line, name = ep.get("file"), _line_no(ep.get("line"), 0), ep.get("handler")
     own = list(facts[file].functions) if file in facts else []
     if name not in _ANON:
         tail = _handler_tail(str(name))
@@ -121,7 +130,8 @@ def _middleware(ep: dict, handler: FunctionFacts | None, read_lines: Callable[[s
     """Identifiers passed between the path and the handler in a registration such as `router.get('/user', auth.required, handler)`."""
     if read_lines is None or not ep.get("file"):
         return ()
-    text = " ".join(x.strip() for x in read_lines(ep["file"], int(ep.get("line") or 1), int(ep.get("line") or 1) + 3))
+    lineno = _line_no(ep.get("line"), 1)
+    text = " ".join(x.strip() for x in read_lines(ep["file"], lineno, lineno + 3))
     m = re.search(r"""\(\s*(['"`])[^'"`]*\1\s*,(.*)""", text)
     if not m:
         return ()

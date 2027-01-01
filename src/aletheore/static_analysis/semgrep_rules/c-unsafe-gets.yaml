@@ -1,0 +1,14 @@
+rules:
+  - id: c-unsafe-gets
+    languages: [c, cpp]
+    severity: ERROR
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: "CWE-120"
+      references:
+        - https://cwe.mitre.org/data/definitions/120.html
+        - https://owasp.org/www-community/vulnerabilities/Buffer_Overflow
+      fix: "Replace gets with a bounded read that receives the destination capacity, and validate the resulting length."
+    message: gets reads an unbounded line into a fixed-size buffer; replace it with a bounded input API.
+    pattern: gets($DEST)

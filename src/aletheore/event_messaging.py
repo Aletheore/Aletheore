@@ -21,7 +21,7 @@ _MAX_LINKS = 20_000
 _CALL_TYPES = {"call", "call_expression", "invocation_expression", "scoped_call_expression", "member_call_expression", "method_invocation", "new_expression"}
 _BROKER_MARKERS = {
     "kafka": (b"kafka",), "rabbitmq": (b"rabbitmq", b"pika", b"amqp", b"amqplib"),
-    "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",),
+    "redis": (b"redis",), "nats": (b"nats",), "bullmq": (b"bullmq",), "jms": (b"jmslistener",),
 }
 _BROKER_METHODS = {
     "kafka": {"producer": {"send", "sendmessage", "writemessages", "produce", "produceasync"}, "consumer": {"subscribe", "subscribetopics", "readmessage", "receivemessage", "consume"}},
@@ -31,6 +31,11 @@ _BROKER_METHODS = {
     "bullmq": {"producer": {"queue"}, "consumer": {"worker"}},
 }
 _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?KafkaListener\s*\(([^)]*)\)", re.S)
+# Spring listeners that name the queue in an attribute: annotation -> (broker, attribute).
+_SPRING_LISTENERS = {"RabbitListener": ("rabbitmq", "queues"), "JmsListener": ("jms", "destination")}
+_SPRING_LISTENER = re.compile(r"@(?:org\.springframework\.(?:amqp\.rabbit|jms)\.annotation\.)?(RabbitListener|JmsListener)\s*\((.*)\)", re.S)
+_ANNOTATION_STRING = re.compile(r'"([^"\\]*)"')
+_KOTLIN_RAW_STRING = re.compile(r'"{3}((?:(?!"{3}).)*)"{3}', re.S)
 
 
 _JS_FUNCTIONS = {"function_declaration", "function_expression", "generator_function_declaration", "generator_function", "arrow_function", "method_definition"}
@@ -495,6 +500,97 @@ def _destinations(broker, role, method, args, receiver, source, constants: dict[
     return [_literal_topic(args[0], source, constants)]
 
 
+def _raw_string_end(text: str, start: int) -> int:
+    """Where the triple-quoted string opening at `start` ends. It has no escapes and may hold quotes and comment marks."""
+    end = text.find('"""', start + 3)
+    return len(text) if end < 0 else end + 3
+
+
+def _split_top_level(text: str) -> list[str]:
+    """`text` cut at the commas outside strings and brackets: `a = "x", b = {"y", "z"}` is two parts."""
+    parts, depth, start, quote, index = [], 0, 0, False, 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            index += 2 if char == "\\" else 1
+            quote = quote and not (char == '"')
+            continue
+        if text.startswith('"""', index):
+            index = _raw_string_end(text, index)
+            continue
+        if char == '"':
+            quote = True
+        elif char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+        index += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _strip_comments(text: str) -> str:
+    """`text` with the `/* */` and `//` comments outside strings turned into spaces."""
+    out, index, quote = [], 0, False
+    while index < len(text):
+        char, pair = text[index], text[index:index + 2]
+        if quote:
+            out.append(text[index:index + 2] if char == "\\" else char)
+            index += 2 if char == "\\" else 1
+            quote = char != '"'
+        elif text.startswith('"""', index):
+            end = _raw_string_end(text, index)
+            out.append(text[index:end])
+            index = end
+        elif pair == "/*":
+            end = text.find("*/", index + 2)
+            index = len(text) if end < 0 else end + 2
+            out.append(" ")
+        elif pair == "//":
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end
+            out.append(" ")
+        else:
+            quote = char == '"'
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def _is_placeholder(name: str, language: str) -> bool:
+    """`${...}` and `#{...}` are resolved by Spring at run time; in Kotlin `$name` and `${...}` are string templates.
+    A `$` in a Java name is an ordinary character."""
+    if "#{" in name or "${" in name:
+        return True
+    return language == "kotlin" and re.search(r"\$[^\W\d]", name) is not None
+
+
+def _spring_listener_destinations(arguments: str, attribute: str, language: str = "java") -> list[str]:
+    """The literal names in `attribute = "a"` or `attribute = {"a", "b"}` (Kotlin: `["a", "b"]`). An element that is
+    not one whole string (`"a." + SUFFIX`, a constant) or that holds a placeholder is not a name."""
+    names = []
+    for part in _split_top_level(_strip_comments(arguments)):
+        # split once and strip: a `\s*(.*?)\s*` pattern backtracks quadratically over a long run of spaces
+        name, equals, value = part.partition("=")
+        if not equals or name.strip() != attribute:
+            continue
+        value = value.strip()
+        if value.startswith("{") and value.endswith("}") or value.startswith("[") and value.endswith("]"):
+            elements = _split_top_level(value[1:-1])
+        else:
+            elements = [value]
+        for element in elements:
+            literal = _ANNOTATION_STRING.fullmatch(element.strip())
+            if literal is None and language == "kotlin":
+                literal = _KOTLIN_RAW_STRING.fullmatch(element.strip())
+            if literal and literal.group(1) and not _is_placeholder(literal.group(1), language):
+                names.append(literal.group(1))
+    return names
+
+
 def _link(producers, consumers):
     grouped = defaultdict(lambda: {"producers": [], "consumers": []})
     for row in producers:
@@ -569,7 +665,9 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "unreadable"})
             continue
         brokers = [name for name, markers in _BROKER_MARKERS.items() if any(marker in source.lower() for marker in markers)]
-        if not brokers:
+        # a listener annotation is read on its own: its name must not make the file a RabbitMQ one for call sites
+        rabbit_listener = language in {"java", "kotlin"} and b"rabbitlistener" in source.lower()
+        if not brokers and not rabbit_listener:
             continue
         tree = None
         bullmq_constructors = {}
@@ -582,14 +680,17 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                 bullmq_constructors = _bullmq_constructors(tree.root_node, source, bullmq_bindings)
             if not bullmq_constructors:
                 brokers.remove("bullmq")
-        if not brokers:
+        if not brokers and not rabbit_listener:
             continue
         broker_names.update(brokers)
+        if rabbit_listener:
+            broker_names.add("rabbitmq")
         checked_files += 1
-        call_brokers = [broker for broker in brokers if broker != "bullmq"]
+        call_brokers = [broker for broker in brokers if broker not in {"bullmq", "jms"}]
         if len(call_brokers) > 1:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
-            if not bullmq_constructors:
+            # a listener annotation names its own broker, so a Java or Kotlin file is still read for those
+            if not bullmq_constructors and language not in {"java", "kotlin"}:
                 continue
             call_brokers = []
         tree = tree if tree is not None else Parser(grammar).parse(source)
@@ -659,6 +760,22 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
                                           and not any(token in receiver.lower() for token in ("producer", "consumer", "template", "writer", "kafka", "subscriber"))
                                           else "matched")}
                     (producers if role == "producer" else consumers).append(row)
+        if rabbit_listener or language in {"java", "kotlin"} and ("rabbitmq" in brokers or "jms" in brokers):
+            for node in _walk_nodes(tree.root_node):
+                if node.type != "annotation":
+                    continue
+                match = _SPRING_LISTENER.fullmatch(_text(node, source))
+                if not match:
+                    continue
+                broker, attribute = _SPRING_LISTENERS[match.group(1)]
+                for destination in _spring_listener_destinations(match.group(2), attribute, language):
+                    if len(producers) + len(consumers) >= _MAX_SITES:
+                        omitted_sites += 1
+                        continue
+                    consumers.append({"broker": broker, "destination": destination, "file": rel,
+                                      "line": node.start_point.row + 1, "symbol": None,
+                                      "destination_type": "queue", "operation": match.group(1),
+                                      "evidence_type": "static", "source": "tree-sitter", "confidence": "matched"})
         if language in {"java", "kotlin"} and "kafka" in brokers:
             for node in _walk_nodes(tree.root_node):
                 if node.type != "annotation":

@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 from aletheore.adapters.base import AgentAdapter
@@ -32,7 +33,12 @@ def answer_question(
     # not be treated the same as a low-confidence numeric score.
     top_score = results[0]["score"] if results else None
     keyword_only = bool(results and results[0].get("keyword_only"))
-    if not results or (not keyword_only and top_score is not None and top_score > confidence_threshold):
+    low_confidence = (
+        not keyword_only
+        and top_score is not None
+        and (isinstance(top_score, bool) or not math.isfinite(top_score) or top_score > confidence_threshold)
+    )
+    if not results or low_confidence:
         return {
             "answer": "Not enough evidence in the indexed codebase to answer this confidently.",
             "cited_chunks": [],

@@ -58,7 +58,7 @@ def test_a_plain_call_does_not(path, code):
     assert not _dynamic(path, code)
 
 
-BIG = "x = 1\n" * 200_000
+BIG = "# padding keeps source readable\n" * 40_000 + "def after_limit():\n    target()\n"
 MINIFIED = "a=1;" * 10_000
 OK = "def f():\n    g()\n"
 
@@ -95,7 +95,7 @@ def _break(monkeypatch, reason: str) -> None:
         monkeypatch.setattr(build, "extract_file", raises)
 
 
-CASES = [(BIG, "too_large"), (MINIFIED, "minified"), (OK, "unreadable"), (OK, "failed")]
+CASES = [(MINIFIED, "minified"), (OK, "unreadable"), (OK, "failed")]
 
 
 @pytest.mark.parametrize("content,reason", CASES, ids=[r for _, r in CASES])
@@ -108,6 +108,18 @@ def test_a_skipped_file_is_listed_with_its_reason(repo, monkeypatch, content, re
     assert (got["bad.py"].skipped, got["bad.py"].language, got["bad.py"].functions) == (reason, "python", ())
     assert got["ok.py"].skipped == "" and got["ok.py"].functions
     assert {f.file: f.skipped for f in build.extract_repo(repo)} == {"bad.py": reason, "ok.py": ""}
+
+
+def test_source_over_one_megabyte_is_indexed_through_its_final_function(repo):
+    path = repo / "large.py"
+    path.write_text(BIG)
+    assert path.stat().st_size > 1_000_000
+
+    facts = {item.file: item for item in build.extract_repo(repo)}["large.py"]
+
+    assert facts.skipped == ""
+    assert [fn.qualified_name for fn in facts.functions] == ["after_limit"]
+    assert [call.callee_text for call in facts.functions[0].calls] == ["target"]
 
 
 def test_a_file_that_failed_is_tried_again(repo, monkeypatch):

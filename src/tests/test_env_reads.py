@@ -138,6 +138,17 @@ def test_arrow_function_is_reported_as_the_enclosing_symbol(tmp_path):
     assert len(reads) == 1 and reads[0]['symbol'] == 'serve'
 
 
+def test_environment_read_after_former_source_limit_is_reported(tmp_path):
+    (tmp_path / 'large.py').write_text(
+        '#' + ('x' * (2 * 1024 * 1024)) + '\nimport os\nTOKEN = os.getenv("LATE_TOKEN")\n',
+        encoding='utf-8',
+    )
+
+    result = detect_env_reads(tmp_path)
+
+    assert [(item['name'], item['source']) for item in result['reads']] == [('LATE_TOKEN', 'large.py')]
+
+
 def test_missing_envfrom_target_is_reported_as_unresolved(tmp_path):
     (tmp_path / 'pod.yaml').write_text('''apiVersion: v1
 kind: Pod
@@ -353,3 +364,181 @@ def test_a_variable_taken_twice_by_one_pattern_is_one_read(tmp_path):
     )
     reads = detect_env_reads(tmp_path)["reads"]
     assert [(r["line"], r["name"]) for r in reads] == [(1, "API_URL"), (2, "API_URL")]
+
+
+def test_rust_env_macros_and_dotenvy_are_reported_once_with_name_and_line(tmp_path):
+    (tmp_path / "main.rs").write_text(
+        'fn run() {\n'
+        ' let a = env!("API_URL");\n'
+        ' let b = option_env!("API_KEY").unwrap_or("secret-default");\n'
+        ' let c = dotenvy::var("API_HOST").unwrap();\n'
+        ' let d = std::env!("STD_PATH");\n'
+        ' let e = core::option_env!["CORE_PATH"];\n'
+        ' let f = env! { "BRACES", "error message" };\n'
+        ' let g = std::env::var("RUNTIME").map(|v| v.len());\n'
+        ' let h = dotenvy::var(\n  "TRAILING_COMMA",\n );\n'
+        ' let i = env !("SPACED");\n'
+        ' let j = option_env ! ("SPACED_OPTION");\n'
+        ' let k = env!(r"RAW");\n'
+        ' let l = option_env!(r#"RAW_HASHED"#);\n'
+        ' let m = env!(r##"RAW_DOUBLE"##);\n'
+        ' let n = dotenvy::var(r#"RAW_DOTENVY"#);\n'
+        ' let o = ::std::env!("ABS_STD");\n'
+        ' let p = ::core::option_env!("ABS_CORE");\n'
+        ' let q = ::dotenvy::var("ABS_DOTENVY");\n'
+        ' let r = ::std::env::var("ABS_RUNTIME");\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"], r["kind"], r["symbol"]) for r in result["reads"]] == [
+        (2, "API_URL", "environment", "run"), (3, "API_KEY", "environment", "run"),
+        (4, "API_HOST", "environment", "run"), (5, "STD_PATH", "environment", "run"),
+        (6, "CORE_PATH", "environment", "run"), (7, "BRACES", "environment", "run"),
+        (8, "RUNTIME", "environment", "run"), (9, "TRAILING_COMMA", "environment", "run"),
+        (12, "SPACED", "environment", "run"), (13, "SPACED_OPTION", "environment", "run"),
+        (14, "RAW", "environment", "run"), (15, "RAW_HASHED", "environment", "run"),
+        (16, "RAW_DOUBLE", "environment", "run"), (17, "RAW_DOTENVY", "environment", "run"),
+        (18, "ABS_STD", "environment", "run"), (19, "ABS_CORE", "environment", "run"),
+        (20, "ABS_DOTENVY", "environment", "run"), (21, "ABS_RUNTIME", "environment", "run")]
+    assert "secret-default" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_rust_cargo_variables_lookalikes_and_dynamic_names_are_not_reported(tmp_path):
+    (tmp_path / "main.rs").write_text(
+        'fn run() {\n'
+        ' let a = env!("CARGO_PKG_NAME");\n'
+        ' let b = option_env!("CARGO_PKG_VERSION");\n'
+        ' let c = config.var("NOT_ENV");\n'
+        ' let d = my_dotenvy::var("NOT_DOTENVY");\n'
+        ' let e = other::env!("NOT_STD");\n'
+        ' let f = my_env!("NOT_MACRO");\n'
+        ' let g = dotenvy::var(name);\n'
+        ' let h = env!(concat!("PRE", "FIX"));\n'
+        ' let i = env!(r#"CARGO_MANIFEST_DIR"#);\n'
+        ' let j = env !("CARGO_PKG_AUTHORS");\n'
+        ' let k = option_env!(r#"PREFIX",suffix"#);\n'
+        ' let l = env!(r"NOT HASHED");\n'
+        ' let m = dotenvy::var(r#"PREFIX",suffix"#);\n'
+        ' let n = ::std::env!("CARGO_PKG_NAME");\n'
+        ' let o = ::other::env!("NOT_STD");\n'
+        ' let p = ::env!("NOT_STD");\n'
+        ' let q = ::my_dotenvy::var("NOT_DOTENVY");\n'
+        ' let r = ::env::var("NOT_STD");\n'
+        '}\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == []
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_mutations_and_membership_are_reads(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run():\n'
+        '    os.environ.setdefault("API_URL", "default-url")\n'
+        '    a = os.environ.pop("API_KEY", "default-key")\n'
+        '    if "API_HOST" in os.environ:\n'
+        '        pass\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"], r["kind"], r["symbol"]) for r in result["reads"]] == [
+        (3, "API_URL", "environment", "run"),
+        (4, "API_KEY", "environment", "run"),
+        (5, "API_HOST", "environment", "run"),
+    ]
+    assert "default-url" not in str(result)
+    assert "default-key" not in str(result)
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_lookalikes_and_dynamic_names_are_not_reads(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run():\n'
+        '    settings.setdefault("LOOKALIKE", "value")\n'
+        '    config.pop("LOOKALIKE_TWO", None)\n'
+        '    if "LOOKALIKE_THREE" in settings:\n'
+        '        pass\n'
+        '    os.environ.setdefault(key, "value")\n'
+        '    if "LOOKALIKE_FOUR" in os.environ.get("OTHER"):\n'
+        '        pass\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [(8, "OTHER")]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_reads_require_matching_quotes(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run(key, settings):\n'
+        '    os.environ.setdefault("PREFIX\',suffix" + key, "default")\n'
+        "    os.environ.pop('PREFIX\",suffix' + key, None)\n"
+        '    if "TOKEN\' in os.environ" in settings:\n'
+        '        pass\n'
+        '    os.environ["SUB\'" + key]\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert result["reads"] == []
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_membership_handles_chains_and_requires_direct_environ(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run(candidate):\n'
+        '    candidate == "TOKEN" in os.environ\n'
+        '    "A" in os.environ == "B" in os.environ\n'
+        '    "SUB" in os.environ["MESSAGE"]\n'
+        '    "LOOK" in os.environ.get("OTHER")\n'
+        '    "STR" in os.environ and "NEXT" in os.environ\n'
+        '    candidate == "FIRST" in os.environ \\\n'
+        '        == "SECOND" in os.environ\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [
+        (3, "TOKEN"),
+        (4, "A"), (4, "B"),
+        (5, "MESSAGE"),
+        (6, "OTHER"),
+        (7, "NEXT"), (7, "STR"),
+        (8, "FIRST"), (9, "SECOND"),
+    ]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_python_environ_membership_uses_direct_operands(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'import os\n'
+        'def run(msg, prefix):\n'
+        '    ("A" in os.environ) == True\n'
+        '    msg == \'"B" in os.environ\'\n'
+        '    prefix + "C" in os.environ\n'
+        '    "D" "E" in os.environ\n'
+        '    # "COMMENT" in os.environ\n'
+        '    "REAL" in os.environ\n'
+    )
+    result = detect_env_reads(tmp_path)
+    assert [(r["line"], r["name"]) for r in result["reads"]] == [(3, "A"), (8, "REAL")]
+    assert not result["read_coverage"]["skipped_files"]
+
+
+def test_vite_env_reads_skip_built_ins_and_unrelated_objects(tmp_path):
+    code = '''// import.meta.env.COMMENT
+const url = import.meta.env.VITE_API_URL;
+const mode = import.meta.env.VITE_MODE ?? "secret-default";
+const builtIns = [import.meta.env.MODE, import.meta.env.DEV, import.meta.env.PROD, import.meta.env.SSR, import.meta.env.BASE_URL];
+const other = config.meta.env.VITE_OTHER;
+const upper = import.meta.env.VITE_NAME.toUpperCase();
+import.meta.env.VITE_WRITE = "secret";
+'''
+    for name in ("app.js", "app.ts", "app.tsx"):
+        (tmp_path / name).write_text(code)
+    result = detect_env_reads(tmp_path)
+    assert [(x["source"], x["name"], x["line"]) for x in result["reads"]] == [
+        (source, name, line)
+        for source in ("app.js", "app.ts", "app.tsx")
+        for name, line in (("VITE_API_URL", 2), ("VITE_MODE", 3), ("VITE_NAME", 6))
+    ]
+    assert "secret" not in str(result)

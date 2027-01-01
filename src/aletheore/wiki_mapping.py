@@ -79,7 +79,13 @@ def _fallback_name(file_paths: list[str]) -> str:
     """
     if not file_paths:
         return "Unnamed subsystem"
-    common = os.path.commonpath(file_paths) if len(file_paths) > 1 else os.path.dirname(file_paths[0])
+    if len(file_paths) > 1:
+        try:
+            common = os.path.commonpath(file_paths)
+        except ValueError:
+            common = ""
+    else:
+        common = os.path.dirname(file_paths[0])
     return common or file_paths[0]
 
 

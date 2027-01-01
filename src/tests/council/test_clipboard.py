@@ -64,3 +64,16 @@ def test_oversized_clipboard_image_is_rejected_before_read_bytes(tmp_path, monke
     monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
     assert read_clipboard_image(tmp_path, run=run, platform="darwin") is None
     assert not list(tmp_path.glob("*.png"))
+
+
+def test_clipboard_image_returns_none_when_file_stat_raises_oserror(tmp_path, monkeypatch):
+    run = FakeRun({"clipboard info": (0, "«class PNGf», 100", None), "write": (0, "", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)})
+    orig_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self.suffix == ".png":
+            raise OSError("disappeared")
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    assert read_clipboard_image(tmp_path, run=run, platform="darwin") is None

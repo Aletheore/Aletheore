@@ -1,0 +1,15 @@
+rules:
+  - id: swift-tls-verification-disabled
+    languages: [swift]
+    severity: INFO
+    metadata:
+      cwe: "CWE-295"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "This URLSession challenge handler accepts a server trust credential without checking the certificate. Validate the trust result first."
+    message: >
+      This URLSession challenge handler accepts a server trust credential
+      without checking the certificate. Validate the trust result first.
+    pattern: 'completionHandler(.useCredential, URLCredential(trust: $TRUST))'

@@ -119,8 +119,23 @@ def test_an_empty_repo_is_checked_and_empty(tmp_path):
     result = map_error_handling(tmp_path)
     assert result == {
         "checked": True, "error_types": [], "raise_sites": [], "handlers": [],
-        "by_error_type": [], "truncated": False,
+        "by_error_type": [], "truncated": False, "tools_skipped": [],
     }
+
+
+def test_mapping_race_is_reported_and_does_not_fail_error_scan(tmp_path, monkeypatch):
+    import aletheore.error_handling as eh
+
+    _write(tmp_path, "changing.py", "class SampleError(Exception):\n    pass\n")
+
+    def fail_mapping(*_args, **_kwargs):
+        raise ValueError("file was truncated before mapping")
+
+    monkeypatch.setattr(eh, "mapped_or_read", fail_mapping)
+    result = map_error_handling(tmp_path)
+
+    assert result["error_types"] == []
+    assert any("changing.py" in reason and "changed" in reason for reason in result["tools_skipped"])
 
 
 def test_handler_cap_exists():
@@ -303,6 +318,19 @@ def test_plain_c_files_are_skipped(tmp_path):
     assert result["error_types"] == [] and result["raise_sites"] == [] and result["handlers"] == []
 
 
+def test_error_handling_maps_source_past_two_megabytes(tmp_path, monkeypatch):
+    # Keep the padding as one comment line: the test exercises source reading,
+    # not parser cost from millions of extra syntax nodes.
+    _write(tmp_path, "large.py", "#" + ("x" * (2 * 1024 * 1024)) + "\nclass LargeError(Exception):\n    pass\n")
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("error-handling scanner must parse mapped source")
+
+    monkeypatch.setattr(Path, "read_bytes", reject_whole_file_read)
+    result = map_error_handling(tmp_path)
+    assert "LargeError" in _names(result["error_types"])
+
+
 def test_parallel_and_sequential_paths_give_identical_output(tmp_path, monkeypatch):
     import aletheore.error_handling as eh
 
@@ -387,7 +415,7 @@ def test_extract_many_recovers_real_results_when_a_worker_dies(monkeypatch):
 
     monkeypatch.setattr(eh, "PARALLEL_PARSE_MIN_FILES", 0)
     monkeypatch.setattr(graph, "_available_parallelism", lambda: 4)
-    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], []))
+    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], [], []))
     monkeypatch.setattr(graph, "ProcessPoolExecutor", _fake_pool_factory([1, None], [], []))
 
     results = eh._extract_many([(Path(n), n) for n in ("a.py", "b.py", "c.py")])
@@ -403,7 +431,7 @@ def test_extract_many_fails_instead_of_caching_empty_extractions_for_unparsed_fi
 
     monkeypatch.setattr(eh, "PARALLEL_PARSE_MIN_FILES", 0)
     monkeypatch.setattr(graph, "_available_parallelism", lambda: 2)
-    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], []))
+    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], [], []))
     monkeypatch.setattr(graph, "ProcessPoolExecutor", _fake_pool_factory([1, 0, 0], [], []))
 
     with pytest.raises(BrokenProcessPool, match="2 of 3 files were not parsed"):

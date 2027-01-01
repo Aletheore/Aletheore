@@ -874,6 +874,12 @@
               },
               "type": "array"
             },
+            "tools_skipped": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "truncated": {
               "type": "boolean"
             }
@@ -1176,6 +1182,149 @@
     },
     "security": {
       "properties": {
+        "cloud_posture": {
+          "properties": {
+            "findings": {
+              "items": {
+                "properties": {
+                  "check_id": {
+                    "type": "string"
+                  },
+                  "evidence_type": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "boolean"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "resource_types": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "severity": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "check_id",
+                  "evidence_type",
+                  "hint",
+                  "provider",
+                  "resource_types",
+                  "severity",
+                  "status",
+                  "tool"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "schema_version": {
+              "type": "integer"
+            },
+            "source": {
+              "type": "string"
+            },
+            "summary": {
+              "properties": {
+                "failed_checks_imported": {
+                  "type": "integer"
+                },
+                "provider_record_counts": {
+                  "type": "object"
+                },
+                "records_total": {
+                  "type": "integer"
+                },
+                "status_counts": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "failed_checks_imported",
+                "provider_record_counts",
+                "records_total",
+                "status_counts"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "findings",
+            "schema_version",
+            "source",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "dependency_inventory": {
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "component_count": {
+              "type": "integer"
+            },
+            "components": {
+              "items": {
+                "properties": {
+                  "ecosystem": {
+                    "type": "string"
+                  },
+                  "manifests": {
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ecosystem",
+                  "manifests",
+                  "name",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "manifest_dirs": {
+              "type": "array"
+            },
+            "note": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unreadable_manifest_dirs": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "component_count",
+            "components",
+            "reason"
+          ],
+          "type": "object"
+        },
         "dependency_licenses": {
           "properties": {
             "checked": {
@@ -1236,6 +1385,47 @@
           ],
           "type": "object"
         },
+        "network_access_audit": {
+          "properties": {
+            "attempts": {
+              "type": "array"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "configured_services": {
+              "type": "array"
+            },
+            "dropped_attempts": {
+              "type": "integer"
+            },
+            "dropped_processes": {
+              "type": "integer"
+            },
+            "expected_domains": {
+              "type": "array"
+            },
+            "external_processes": {
+              "type": "array"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "unplanned_dns_lookups": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "attempts",
+            "checked",
+            "configured_services",
+            "dropped_attempts",
+            "dropped_processes",
+            "external_processes",
+            "scope"
+          ],
+          "type": "object"
+        },
         "secrets": {
           "properties": {
             "findings": {
@@ -1280,6 +1470,41 @@
         },
         "static_analysis": {
           "properties": {
+            "category_counts": {
+              "properties": {
+                "correctness": {
+                  "type": "integer"
+                },
+                "other": {
+                  "type": "integer"
+                },
+                "performance": {
+                  "type": "integer"
+                },
+                "portability": {
+                  "type": "integer"
+                },
+                "reliability": {
+                  "type": "integer"
+                },
+                "security": {
+                  "type": "integer"
+                },
+                "supply-chain": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "correctness",
+                "other",
+                "performance",
+                "portability",
+                "reliability",
+                "security",
+                "supply-chain"
+              ],
+              "type": "object"
+            },
             "checked": {
               "type": "boolean"
             },
@@ -1289,6 +1514,24 @@
             "findings": {
               "items": {
                 "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "confidence": {
+                    "type": "string"
+                  },
+                  "cwe": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "boolean"
+                  },
                   "line": {
                     "type": "integer"
                   },
@@ -1297,6 +1540,12 @@
                   },
                   "path": {
                     "type": "string"
+                  },
+                  "references": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "rule_id": {
                     "type": "string"
@@ -1323,6 +1572,28 @@
                 "type": "object"
               },
               "type": "array"
+            },
+            "guarded_flows": {
+              "type": "array"
+            },
+            "tier_counts": {
+              "properties": {
+                "HIGH": {
+                  "type": "integer"
+                },
+                "INFO": {
+                  "type": "integer"
+                },
+                "MEDIUM": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "HIGH",
+                "INFO",
+                "MEDIUM"
+              ],
+              "type": "object"
             },
             "tools_run": {
               "type": "array"

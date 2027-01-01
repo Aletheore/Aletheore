@@ -430,3 +430,10 @@ def test_comparisons_pair_as_type_arguments_only_where_a_language_has_them():
     assert is_backward_compatible_change("(a)", "(a, *, limit=x<y, other=z>w)", "m.py") is True
     assert is_backward_compatible_change("(a)", "(a, f = g<x, y>(c))", "m.ts") is True
     assert is_backward_compatible_change("(a)", "(a, m: Map<string, number>)", "m.ts") is False
+
+
+def test_index_functions_handles_malformed_evidence():
+    from aletheore.signature_diff import _index_functions
+
+    assert _index_functions({"repository": None}) == {}
+    assert _index_functions({"repository": {"modules": [None, {"path": "a.py", "symbols": None}, {"path": "b.py", "symbols": {"functions": [None, {"name": "f", "params": "(x)"}]}}]}}) == {("b.py", "f"): "(x)"}

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess  # nosec B404 B603 - fixed argv built by Aletheore, no shell
 import tempfile
+import time
 from pathlib import Path
 
 from aletheore.static_analysis._exclusions import count_real_files, excluded_dir_names, filter_findings
@@ -91,7 +92,7 @@ def _reports(document: object) -> list[dict]:
     return []
 
 
-def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
+def _check_checkov(repo_path: Path, timeout: int | None = None) -> dict:
     binary = shutil.which("checkov")
     if binary is None:
         return {"checked": False, "reason": "infrastructure scanner not installed", "findings": []}
@@ -167,3 +168,39 @@ def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
             break
 
     return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}
+
+
+def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
+    """Run the opt-in local IaC policy engines and report each unavailable tool."""
+    from aletheore.static_analysis.prowler_scanner import check_prowler_iac
+
+    budget = timeout if timeout is not None else _timeout(repo_path)
+    deadline = time.monotonic() + max(1, budget)
+    checkov_result = _check_checkov(repo_path, max(1, int(deadline - time.monotonic())))
+    prowler_remaining = int(deadline - time.monotonic())
+    if prowler_remaining > 10:
+        # The adapter reserves ten seconds for subprocess startup/cleanup;
+        # both engines share one repository-scaled wall-clock budget.
+        prowler_result = check_prowler_iac(repo_path, prowler_remaining - 10)
+    else:
+        prowler_result = {
+            "checked": False,
+            "reason": "shared infrastructure scan time budget exhausted",
+            "findings": [],
+        }
+    results = [("Checkov", checkov_result), ("Prowler IaC", prowler_result)]
+    available = [result for _name, result in results if result.get("checked")]
+    skipped = [f"{name}: {result.get('reason') or 'not available'}" for name, result in results if not result.get("checked")]
+    if not available:
+        return {
+            "checked": False,
+            "reason": "; ".join(skipped) or "no local IaC scanner is available",
+            "findings": [],
+        }
+    findings = [finding for result in available for finding in result.get("findings", [])]
+    return {
+        "checked": True,
+        "reason": None,
+        "findings": filter_findings(findings, repo_path),
+        "tools_skipped": skipped,
+    }

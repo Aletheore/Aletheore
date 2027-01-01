@@ -1,0 +1,49 @@
+rules:
+  - id: cpp-xss-taint
+    languages: [cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      taint_source_models: [cpp.cgi_request_fields]
+      taint_sanitizer_models: [cpp.html_xml_sanitizer]
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Encode CGI query data before writing an HTML response body."
+    message: CGI query data reaches printf output marked as text/html; encode it for the HTML context.
+    pattern-sinks:
+      - pattern: 'std::printf("Content-Type: text/html\r\n\r\n%s", $DATA)'
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  $RETURN $FUNC(...) {
+                    ...
+                    std::printf("Content-Type: text/html\r\n\r\n");
+                    ...
+                    std::printf($FORMAT, $DATA);
+                    ...
+                  }
+              - pattern: |
+                  $RETURN $FUNC(...) {
+                    ...
+                    std::puts("Content-Type: text/html\r\n\r\n");
+                    ...
+                    std::printf($FORMAT, $DATA);
+                    ...
+                  }
+              - pattern: |
+                  $RETURN $FUNC(...) {
+                    ...
+                    std::fputs("Content-Type: text/html\r\n\r\n", stdout);
+                    ...
+                    std::printf($FORMAT, $DATA);
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $FORMAT
+              regex: '.*%s.*'
+          - focus-metavariable: $DATA

@@ -167,6 +167,20 @@ def test_invoke_raises_clean_error_on_non_utf8_evidence_bytes(tmp_path):
             adapter.invoke("audit this repo", cwd=str(repo))
 
 
+def test_invoke_rejects_oversized_evidence_before_model_call(monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    (repo / ".aletheore" / "air.toon").write_bytes(b"x" * 9)
+    monkeypatch.setattr("aletheore.evidence_view.MAX_AIR_TOON_BYTES", 8)
+    adapter = _adapter(tmp_path)
+
+    with patch("aletheore.adapters.anthropic_native.get_api_key", return_value="sk-ant-test"):
+        with patch("anthropic.Anthropic") as mock_anthropic:
+            with pytest.raises(AdapterInvocationError, match="over the size limit"):
+                adapter.invoke("audit this repo", cwd=str(repo))
+            mock_anthropic.return_value.messages.create.assert_not_called()
+
+
 @patch("anthropic.Anthropic")
 def test_read_evidence_section_reports_encoding_failure_instead_of_crashing(
     mock_anthropic_class, tmp_path

@@ -107,3 +107,13 @@ def test_the_current_device_cannot_be_revoked(tmp_path):
             assert s.calls == []
 
     asyncio.run(go())
+
+
+def test_devices_text_handles_nonfinite_and_bool_created_at():
+    from aletheore.council.tui_devices import _added, devices_text
+
+    assert _added(True, 100.0) == "unknown"
+    assert _added(float("nan"), 100.0) == "unknown"
+    assert _added(float("inf"), 100.0) == "unknown"
+    out = devices_text({"handle": "alice", "devices": [{"device_id": "d1", "words": "a-b-c-d", "created_at": None}], "pending": []}, 100.0, 0, False, False).plain
+    assert "added unknown" in out

@@ -11,18 +11,18 @@ from __future__ import annotations
 
 import re
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from aletheore.call_edges.store import carried_note, language_for
 from aletheore.fuzzy import close_matches
+from aletheore.safe_io import read_text_or_none
 from aletheore.git_exec import git_executable, git_grep_commands
 from aletheore.scope_filter import normalize_under
 from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 
 USAGES_MAX_HITS = 200
 _GIT_GREP_TIMEOUT_S = 15.0
-_MAX_FILE_BYTES = 1_000_000
 
 
 class UsagesError(Exception):
@@ -107,12 +107,13 @@ def _plain_scan_usages(repo_path: Path, evidence: dict, symbol: str) -> list[tup
         path = module.get("path")
         if not path:
             continue
-        try:
-            full = Path(repo_path) / path
-            if full.stat().st_size > _MAX_FILE_BYTES:
-                continue
-            text = full.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        full = Path(repo_path) / path
+        text = read_text_or_none(
+            full,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if text is None:
             continue
         for lineno, line in enumerate(text.split("\n"), start=1):
             if pattern.search(line):
@@ -197,7 +198,10 @@ def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: obj
     """Files whose mtime is later than the scan, so a stale answer can say so. None when the scan time is missing
     or unreadable: "nothing changed" and "could not check" must never look the same."""
     try:
-        scan_time = datetime.fromisoformat(str(scanned_at)).timestamp()
+        parsed = datetime.fromisoformat(str(scanned_at))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        scan_time = parsed.timestamp()
     except ValueError:
         return None
     changed = []

@@ -39,9 +39,12 @@ _STATE_DIRNAME = "read_guard"
 
 def _state_path(repo_path: Path, session_id: str) -> Path | None:
     """None when there's nowhere safe to keep state (no `.aletheore/` dir, or a bad session id)."""
-    if not session_id or "/" in session_id or "\\" in session_id or session_id in (".", ".."):
+    if not session_id or "/" in session_id or "\\" in session_id or "\0" in session_id or session_id in (".", ".."):
         return None
-    if not (repo_path / ".aletheore").is_dir():
+    try:
+        if not (repo_path / ".aletheore").is_dir():
+            return None
+    except OSError:
         return None
     return repo_path / ".aletheore" / _STATE_DIRNAME / f"{session_id}.json"
 

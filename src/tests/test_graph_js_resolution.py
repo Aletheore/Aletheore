@@ -15,6 +15,29 @@ def imports_of(repo: Path) -> dict[str, list[str]]:
     return {m["path"]: sorted(m["imports"]) for m in modules}
 
 
+def test_exports_flatten_keeps_condition_priority_without_recursion():
+    from aletheore.scanner.js_resolve import _flatten
+
+    target = {
+        "require": ["./cjs.js", {"default": "./fallback.js"}],
+        "import": {"default": "./esm.js"},
+    }
+
+    assert _flatten(target, ["import", "require", "default"]) == [
+        "./esm.js", "./cjs.js", "./fallback.js"
+    ]
+
+
+def test_exports_flatten_caps_adversarial_nesting(monkeypatch, caplog):
+    from aletheore.scanner import js_resolve
+
+    monkeypatch.setattr(js_resolve, "_MAX_EXPORTS_DEPTH", 2)
+    target = {"import": {"default": {"require": "./too-deep.js"}}}
+
+    assert js_resolve._flatten(target, ["import", "default", "require"]) == []
+    assert "nesting limit" in caplog.text
+
+
 def test_workspace_package_exports_with_custom_condition(tmp_path):
     repo = tmp_path / "r"
     write(repo, "pnpm-workspace.yaml", "packages:\n  - packages/*\n")
@@ -144,6 +167,16 @@ def test_a_directory_import_prefers_package_json_main_over_an_index_file(tmp_pat
         "app.js": "const lib = require('./lib')\n",
     })
     assert imp["app.js"] == {"lib/entry.js"}
+
+
+def test_package_json_main_resolves_when_manifest_exceeds_one_megabyte(tmp_path):
+    manifest = '{"main":"entry.js","padding":"' + ("x" * 1_000_001) + '"}'
+    imp = _js_repo(tmp_path, {
+        "pkg/package.json": manifest,
+        "pkg/entry.js": "module.exports = 1\n",
+        "app.js": "const p = require('./pkg')\n",
+    })
+    assert imp["app.js"] == {"pkg/entry.js"}
 
 
 def test_an_extensionless_import_of_a_declaration_file_resolves_to_it(tmp_path):

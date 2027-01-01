@@ -58,8 +58,11 @@ def _value(v: dict):
             return v[key]
     for key in ("intValue", "int_value"):
         if key in v:
+            raw = v[key]
+            if isinstance(raw, bool):
+                return None
             try:
-                return int(v[key])
+                return int(raw)
             except (TypeError, ValueError):
                 return None
     for key in ("doubleValue", "double_value"):
@@ -70,7 +73,8 @@ def _value(v: dict):
             return v[key]
     arr = v.get("arrayValue") or v.get("array_value")
     if isinstance(arr, dict):
-        return [_value(x) for x in arr.get("values") or []]
+        values = arr.get("values")
+        return [_value(x) for x in values] if isinstance(values, list) else []
     return None
 
 

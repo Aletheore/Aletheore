@@ -1,0 +1,25 @@
+rules:
+  - id: python-xss-taint
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+      taint_sanitizer_models: [python.html_escape]
+      cwe: "CWE-79"
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Keep request data escaped for HTML output; avoid mark_safe or Markup until a context-aware sanitizer has processed the value."
+    message: Request data reaches an unsafe HTML-marking function; escape it for the output context before marking it safe.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: mark_safe($DATA)
+          - pattern: django.utils.safestring.mark_safe($DATA)
+          - pattern: Markup($DATA)
+          - pattern: markupsafe.Markup($DATA)

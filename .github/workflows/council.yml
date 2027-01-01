@@ -34,7 +34,7 @@ env:
 jobs:
   pytest:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:

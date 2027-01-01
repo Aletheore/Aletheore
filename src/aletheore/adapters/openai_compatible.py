@@ -10,7 +10,7 @@ import toon
 
 from aletheore.adapters.base import AdapterInvocationError, AgentAdapter
 from aletheore.credentials import DEFAULT_CREDENTIALS_PATH, get_api_key, has_api_key
-from aletheore.evidence_view import read_bounded
+from aletheore.evidence_view import read_air_toon_bytes, read_bounded
 from aletheore.toon_encoding import ToonEncodingError
 
 # Default ceiling for the round-based tool-calling loop (.invoke(), below) -
@@ -191,7 +191,7 @@ git.hotspots[]                      - {path, churn_count, co_change_partners[]: 
 security.secrets                    - {scanned_files, findings[], history_scanned_commits, history_findings[]}
 security.dependency_vulnerabilities - {checked, reason, findings[]: {ecosystem, package, installed_version, advisory_id, summary, severity}}
 security.dependency_licenses        - {checked, reason, repo_license: {category, detected_from}, findings[]: {ecosystem, package, installed_version, license, category}}
-security.static_analysis            - {checked, tools_run[], tools_skipped[]: {tool, reason}, findings[]: {tool, rule_id, severity, type, path, line, message}}
+security.static_analysis            - {checked, tools_run[], tools_skipped[]: {tool, reason}, findings[]: {tool, rule_id, severity, type, path, line, message, fix?, references?, hint?}; hint=true means advisory and unconfirmed}
 architecture.clusters[]             - {id, modules[], internal_edges}
 architecture.cross_cluster_edges
 architecture.layer_violations       - {convention_detected, layers[], violations[]}
@@ -475,10 +475,14 @@ class OpenAICompatibleAdapter(AgentAdapter):
         manual_dir = Path(__file__).resolve().parent.parent / "manual"
         evidence_path = Path(cwd) / ".aletheore" / "air.toon"
 
+        raw_evidence = read_air_toon_bytes(evidence_path)
+        if raw_evidence is None:
+            raise AdapterInvocationError(
+                f"could not read evidence at {evidence_path} "
+                "(missing, unreadable, or over the size limit)"
+            )
         try:
-            evidence = toon.decode(evidence_path.read_text(encoding="utf-8"))
-        except OSError as exc:
-            raise AdapterInvocationError(f"could not read evidence at {evidence_path}") from exc
+            evidence = toon.decode(raw_evidence.decode("utf-8"))
         except UnicodeDecodeError as exc:
             # Same failure class as the ToonDecodeError case below (a
             # malformed air.toon crashing with a raw traceback instead of a

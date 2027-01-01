@@ -637,7 +637,8 @@ def _notebook(source: bytes) -> tuple[bytes, str, list[int]] | None:
     def get(obj, name: str):
         return next((v for k, v in obj.items() if key(k) == name), None) if isinstance(obj, dict) else None
     meta = get(book, "metadata")
-    language = key(get(get(meta, "kernelspec"), "language") or get(get(meta, "language_info"), "name") or "python").lower()
+    raw_lang = get(get(meta, "kernelspec"), "language") or get(get(meta, "language_info"), "name")
+    language = key(raw_lang if isinstance(raw_lang, str) else "python").lower()
     language = {"c#": "csharp", ".net (c#)": "csharp", "ipython": "python"}.get(language, language)
     if language not in SUFFIX_OF:
         return None

@@ -135,7 +135,7 @@ def test_the_cheap_prechecks_let_every_credential_through():
     for name, (pattern, _group) in zip(redact._SHAPE_NAMES, redact._SHAPES, strict=True):
         if name == "private_key_header":
             continue                                     # replaced as a whole before this step
-        samples = {"slack_token": ["xoxb-" + "a1" * 8], "stripe_key": ["sk_live_" + "a1" * 10], "pypi_token": ["pypi-AgE" + "a1" * 12], "openai_api_key": ["sk-proj-" + "a1" * 12, "sk-" + "a1" * 24],
+        samples = {"infisical_service_token": ["st.11111111-2222-3333-4444-555555555555." + "a1" * 16], "slack_token": ["xoxb-" + "a1" * 8], "stripe_key": ["sk_live_" + "a1" * 10], "pypi_token": ["pypi-AgE" + "a1" * 12], "openai_api_key": ["sk-proj-" + "a1" * 12, "sk-" + "a1" * 24],
                    "sendgrid_key": ["SG." + "a" * 22 + "." + "b" * 43], "postman_api_key": ["PMAK-" + "a" * 24 + "-" + "b" * 34], "grafana_token": ["glsa_" + "a" * 32 + "_" + "b" * 8, "glc_" + "a" * 40]}
         lengths = (10, 12, 16, 20, 32, 34, 35, 36, 40, 64)
         made = [t for start in redact._STARTS_WITH[name] for n in lengths for t in (start + "a" * n, start + "A" * n, start + "-" + "a" * n)] + samples.get(name, [])

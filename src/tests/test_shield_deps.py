@@ -53,6 +53,13 @@ def test_new_manifest_entry_is_reported(tmp_path):
     assert len(refs) == 2 and not_checked == []
 
 
+def test_dependency_change_reader_reads_manifest_past_former_byte_limit(tmp_path):
+    content = '{"dependencies":{"large-package":"1.0"},"padding":"' + ("x" * 2_000_001) + '"}'
+    (tmp_path / "package.json").write_text(content, encoding="utf-8")
+
+    assert _deps._read(tmp_path, "package.json") == content
+
+
 def test_dependency_already_in_base_is_not_new(tmp_path):
     repo = _init(tmp_path / "r", {"requirements.txt": "fastjsonx==1.0\n"})
     _write(repo, "requirements.txt", "fastjsonx==2.0\n")

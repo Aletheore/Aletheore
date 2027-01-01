@@ -11,6 +11,7 @@ per-directory parsers on each of them.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Collection, Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -23,8 +24,12 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 # them is a manifest directory), plus the two suffix families.
 MANIFEST_FILENAMES = frozenset(
     {
+        "package.json", "package-lock.json", "npm-shrinkwrap.json",
+        "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "deno.json", "deno.jsonc", "deno.lock",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock",
-        "requirements.txt", "pyproject.toml", "setup.cfg", "poetry.lock", "uv.lock", "Pipfile.lock",
+        "requirements.txt", "pyproject.toml", "setup.cfg", "poetry.lock", "uv.lock", "Pipfile.lock", "pylock.toml",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
@@ -32,6 +37,11 @@ MANIFEST_FILENAMES = frozenset(
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
+        "Package.swift", "Package.resolved",
+        "pubspec.yaml", "pubspec.lock",
+        "Directory.Packages.props", "packages.lock.json", "packages.config",
+        "mix.exs", "mix.lock", "paket.lock", "Podfile", "Podfile.lock",
+        "vcpkg.json", "vcpkg-lock.json", "conanfile.txt", "conanfile.py", "conan.lock",
         "Package.resolved",
         "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
@@ -50,12 +60,17 @@ MANIFEST_SUFFIXES = (*NUGET_PROJECT_SUFFIXES, ".gemspec")
 # lock file or a settings file alone does not make a package root).
 _PROJECT_MANIFESTS = frozenset(
     {
-        "package.json", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml",
+        "package.json", "requirements.txt", "pyproject.toml", "Pipfile", "pubspec.yaml",
+        "deno.json", "deno.jsonc",
+        "mix.exs", "Podfile", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
+        "Package.swift",
+        "vcpkg.json", "conanfile.txt", "conanfile.py",
     }
 )
 _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
+    "deno.json": "Deno", "deno.jsonc": "Deno",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
     "pubspec.lock": "Pub",
@@ -89,8 +104,15 @@ def nuget_props_dir(folder: str, files: Mapping[str, Collection[str]]) -> str | 
         folder = folder.rpartition("/")[0] or "."
 
 
-def _is_manifest_name(name: str) -> bool:
-    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES)
+# PEP 751 lock files are `pylock.toml` or `pylock.<name>.toml` (`pylock.dev.toml`)
+PYLOCK_NAME = re.compile(r"pylock\.(?:[^.]+\.)?toml")
+
+
+def is_manifest_name(name: str) -> bool:
+    return name in MANIFEST_FILENAMES or name.endswith(MANIFEST_SUFFIXES) or PYLOCK_NAME.fullmatch(name) is not None
+
+
+_is_manifest_name = is_manifest_name
 
 
 def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, set[str]]:

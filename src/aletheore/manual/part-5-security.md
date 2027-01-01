@@ -9,7 +9,7 @@ rules in Part I for everything below.
 - `secrets.findings`: each with `path`, `line`, `pattern` (which rule matched),
   `match_preview` (redacted — never the real value), and `likely_placeholder` (a heuristic
   based on the file path containing "test"/"example"/"fixture"/"mock").
-- `dependency_vulnerabilities.checked`: whether the OSV.dev check actually ran.
+- `dependency_vulnerabilities.checked`: whether the dependency-advisory check actually ran.
 - `dependency_vulnerabilities.reason`: why it didn't run or failed, when `checked` is `false`.
 - `dependency_vulnerabilities.findings`: each with `ecosystem`, `package`,
   `installed_version`, `advisory_id`, `summary`, and `severity` (a list of CVSS entries —

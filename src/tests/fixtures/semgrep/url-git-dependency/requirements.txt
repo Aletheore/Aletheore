@@ -1,0 +1,2 @@
+git+https://github.com/example/private-lib.git@deadbeef#egg=private_lib  # ruleid: python-url-git-dependency
+requests==2.31.0

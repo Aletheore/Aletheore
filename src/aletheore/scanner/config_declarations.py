@@ -18,6 +18,54 @@ _LIMIT = 2 * 1024 * 1024
 _MAX_ENTRIES_PER_FILE = 20_000  # a YAML alias can make one mapping appear under many parents: the output is bounded, not the input
 
 
+def _closing(text, quote, escapes=True):
+    """Index after the first unescaped ``quote`` in ``text``, or -1. With ``escapes=False`` a backslash is literal."""
+    escaped = False
+    for position, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == "\\" and escapes:
+            escaped = True
+        elif char == quote:
+            return position + 1
+    return -1
+
+
+def _dotenv_names(text, shell=False):
+    """Yield (line, name) for each assignment in a .env file.
+
+    python-dotenv, dotenv and dotenvy let a quoted value span lines (a PEM key, for example). The lines
+    inside it are part of the value, not assignments, and reporting them would put the value in the
+    output. The value ends at the next line whose first unescaped quote is followed only by spaces or
+    a comment. If that line has more after the quote (``LAST="y"`` after an unclosed ``BROKEN="x``),
+    the quote is read as part of its own line, as before, so it cannot hide the next assignments.
+    With ``shell`` (a .envrc), a backslash inside single quotes is literal, as in the shell, so
+    ``'ends\\'`` is closed; .env parsers let ``\\'`` escape the quote.
+    """
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        match = _DOTENV.match(line)
+        if not match:
+            continue
+        yield index, match.group(1)
+        value = line[match.end():].lstrip()
+        quote = value[:1]
+        escapes = not (shell and quote == "'")
+        if quote not in {'"', "'"} or _closing(value[1:], quote, escapes) >= 0:
+            continue
+        for end in range(index, len(lines)):
+            position = _closing(lines[end], quote, escapes)
+            if position < 0:
+                continue
+            rest = lines[end][position:].strip()
+            if not rest or rest.startswith("#"):
+                index = end + 1
+            break
+
+
 def _unique(entries):
     """One entry per (name, line, format): an aliased node is one declaration however many places refer to it."""
     seen, out = set(), []
@@ -155,7 +203,8 @@ def detect_declarations(repo_path, ignored_paths=None):
     for path in _iter_source_files(repo_path, ignored_paths):
         rel = path.relative_to(repo_path).as_posix()
         dotenv = path.name == ".env" or path.name.startswith(".env.") or path.name == "env.example"
-        fmt = "dotenv" if dotenv else _format(Path(rel))
+        # direnv's .envrc is a shell script: only its assignment lines are read, and it is never run.
+        fmt = "dotenv" if dotenv else "envrc" if path.name == ".envrc" else _format(Path(rel))
         if not fmt:
             continue
         try:
@@ -168,12 +217,10 @@ def detect_declarations(repo_path, ignored_paths=None):
         if data is None:
             skipped.append({"path": rel, "reason": "unreadable"})
             continue
-        if fmt == "dotenv":
-            for line_no, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-                match = _DOTENV.match(line)
-                if match:
-                    found.append({"name": match.group(1), "source": rel, "line": line_no,
-                                  "format": fmt, "evidence_type": "declared-config", "confidence": "exact"})
+        if fmt in {"dotenv", "envrc"}:
+            for line_no, name in _dotenv_names(data.decode("utf-8", "replace"), shell=fmt == "envrc"):
+                found.append({"name": name, "source": rel, "line": line_no,
+                              "format": fmt, "evidence_type": "declared-config", "confidence": "exact"})
             continue
         try:
             docs = yaml.compose_all(data, Loader=yaml.SafeLoader)
@@ -223,7 +270,7 @@ def detect_declarations(repo_path, ignored_paths=None):
     found = _unique_sites(found)
     found.sort(key=lambda item: (item["source"], item["line"], item["name"]))
     skipped.sort(key=lambda item: (item["path"], item["reason"]))
-    return {"declaration_sites": found, "declaration_coverage": {"formats": ["dotenv", "compose", "kubernetes", "helm-values", "github-actions"],
+    return {"declaration_sites": found, "declaration_coverage": {"formats": ["dotenv", "envrc", "compose", "kubernetes", "helm-values", "github-actions"],
             "skipped_files": skipped, "unresolved_env_from": sorted(unresolved, key=lambda x: (x["source"], x["line"], x["name"])), "limitations": "Declarations in supported, non-ignored files only; no interpolation, Helm rendering, resolved values or runtime observation; envFrom links use literal names and namespaces."}}
 
 

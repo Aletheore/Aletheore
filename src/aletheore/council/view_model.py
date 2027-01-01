@@ -46,6 +46,8 @@ def relative_time(iso: str, now: datetime) -> str:
         then = datetime.fromisoformat(iso.replace("Z", "+00:00"))
     except (ValueError, AttributeError):
         return ""
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
     secs = int((now - then).total_seconds())
     if secs < 45:
         return "now"
@@ -326,7 +328,10 @@ def presence(events: list[Event], now: datetime, window: int = 300) -> list[Pres
     out = []
     for person, stamp in sorted(last.items()):
         try:
-            secs = (now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+            then = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if then.tzinfo is None:
+                then = then.replace(tzinfo=timezone.utc)
+            secs = (now - then).total_seconds()
         except (ValueError, AttributeError):
             secs = float("inf")
         out.append(Presence(person, "active" if secs < window else "away", stamp))

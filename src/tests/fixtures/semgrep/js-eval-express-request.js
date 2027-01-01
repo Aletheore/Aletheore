@@ -13,6 +13,20 @@ function unsafeEvalVariants(req) {
   globalThis.eval(`(${req.params.expr})`);
 }
 
+function unsafeHeaderGetterEval(req) {
+  // ruleid: js-eval-express-request
+  eval(req.get("x-code"));
+  // ruleid: js-eval-express-request
+  new Function(req.header("x-code"));
+}
+
+function unsafeNamedRequestHeaderGetterEval(request) {
+  // ruleid: js-eval-express-request
+  eval(request.get("x-code"));
+  // ruleid: js-eval-express-request
+  new Function(request.header("x-code"));
+}
+
 function unsafeFunctionVariants(req) {
   // ruleid: js-eval-express-request
   const fn = new Function(req.body.fn);

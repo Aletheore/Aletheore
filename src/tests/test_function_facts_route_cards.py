@@ -181,3 +181,12 @@ def test_scanner_matches_a_literal_call_only_to_the_literal_route(tmp_path: Path
     assert {m["endpoint_path"] for m in matches} >= {"/articles/feed"}          # the query string is stripped: this part works
     if {m["endpoint_path"] for m in matches} != {"/articles/feed"}:
         pytest.xfail("the endpoint matcher still lists the parameter route /articles/:slug for a literal /articles/feed call (fix is separate)")
+
+
+def test_route_cards_line_no_guards_bool_and_non_numeric():
+    from aletheore.function_facts.route_cards import _find_handler, _line_no
+
+    assert _line_no(True, 0) == 0
+    assert _line_no("bad", 5) == 5
+    assert _line_no("12", 0) == 12
+    assert _find_handler({"file": "a.py", "line": "bad", "handler": "h"}, {}, {}) is None

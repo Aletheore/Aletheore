@@ -403,3 +403,10 @@ def test_non_dict_repository_is_handled_safely(tmp_path):
         json.dumps({"aletheore_version": EVIDENCE_VERSION, "repository": None})
     )
     assert load_verifiable_evidence(repo) is None
+
+
+def test_known_file_paths_handles_malformed_lists():
+    from aletheore.citation_verifier import _known_file_paths
+
+    assert _known_file_paths({"repository": {"modules": None, "unparseable_files": "bad"}}) == set()
+    assert _known_file_paths({"repository": {"modules": [None, {"path": 123}, {"path": "ok.py"}], "unparseable_files": [{}]}}) == {"ok.py"}

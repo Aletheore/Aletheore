@@ -249,7 +249,10 @@ class CodexRunner:
 
     def run(self, instruction: str, worktree: Path, mcp_config: Path, identity_env: dict[str, str], timeout_s: int,
             images: tuple[Path, ...] = (), read_only: bool = False) -> RunResult:
-        entry = json.loads(Path(mcp_config).read_text(encoding="utf-8")).get("mcpServers", {}).get("council")
+        try:
+            entry = json.loads(Path(mcp_config).read_text(encoding="utf-8")).get("mcpServers", {}).get("council")
+        except (OSError, ValueError, AttributeError):
+            entry = None
         overrides = []
         if entry and not read_only:  # a read-only run gets no council tools: it cannot post, and everything it needs is in its prompt
             mcp_env = {**entry.get("env", {}), **identity_env}
