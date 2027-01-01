@@ -676,6 +676,44 @@ def test_wrapper_jar_with_unknown_hash_is_not_trusted_by_shape(tmp_path):
     assert _best(findings, "gradle/wrapper/gradle-wrapper.jar") == 1
 
 
+@pytest.mark.parametrize("vanishes", [False, True], ids=["denied", "vanished"])
+def test_wrapper_read_failure_keeps_findings(tmp_path, monkeypatch, vanishes):
+    from aletheore.static_analysis import binary_artifact_scanner as scanner
+
+    wrapper = tmp_path / "gradle-wrapper.jar"
+    _wrapper_jar(wrapper)
+    (tmp_path / "other").write_bytes(b"\x7fELF")
+    original_read_bytes = Path.read_bytes
+
+    def read_bytes(path):
+        if path == wrapper.resolve():
+            if vanishes:
+                path.unlink()
+            else:
+                raise PermissionError(path)
+        return original_read_bytes(path)
+
+    def probe(path, display):
+        if path.name == wrapper.name:
+            return [{"kind": "zip-archive", "flags": {"wrapper_shape": True, "unsafe_names": ["../outside"]}}], None
+        return [{"kind": "elf"}], None
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(scanner, "_run_probe", probe)
+    findings = _scan(tmp_path)
+    assert _rules(findings, wrapper.name) == {"wrapper-jar-unverified", "archive-unsafe"}
+    assert _rules(findings, "other") == {"artifact"}
+    assert any("could not be read" in f["message"] for f in findings if f["path"] == wrapper.name)
+
+
+def test_unread_wrapper_with_a_signature_keeps_the_payload_rule():
+    from aletheore.static_analysis.binary_artifact_scanner import _findings_for
+
+    facts = [{"kind": "zip-archive", "flags": {"wrapper_shape": True, "wrapper_unreadable": True},
+              "text": {"signatures": ["download-and-run"], "secrets": []}}]
+    assert [f["rule_id"] for f in _findings_for("src.zip", ".zip", facts, False)] == ["committed-binary-payload"]
+
+
 def test_official_gradle_wrapper_hash_is_recognised():
     from aletheore.static_analysis.wrapper_hashes import GRADLE_WRAPPER_SHA256, MAVEN_WRAPPER_SHA1
 
@@ -984,6 +1022,52 @@ def test_artifacts_left_when_the_stage_budget_runs_out_are_reported(tmp_path, mo
     limits = [f for f in result["findings"] if f.get("rule_id", "").endswith("limit")]
     assert limits and "budget ran out" in limits[0]["message"]
     assert result["artifacts_analyzed"] == 0
+
+
+def test_discovery_reports_unreadable_paths(tmp_path, monkeypatch):
+    from aletheore.safe_io import collect_unreadable, reset_unreadable
+    from aletheore.static_analysis import binary_artifact_scanner as scanner
+
+    root = tmp_path.resolve()
+    for name in ("a-stat", "b-open", "c-vanished", "tool"):
+        (root / name).write_bytes(b"\x7fELF")
+    (root / "tiny").write_bytes(b"123")
+    blocked = root / "vendor" / "blocked"
+    blocked.mkdir(parents=True)
+    if sys.platform != "win32":  # creating symlinks can require privileges on Windows
+        (root / "link").symlink_to(root / "missing")
+    original_lstat, original_open, original_scandir = Path.lstat, Path.open, os.scandir
+
+    def lstat_path(path):
+        if path == root / "a-stat":
+            raise PermissionError(path)
+        return original_lstat(path)
+
+    def open_path(path, *args, **kwargs):
+        if path == root / "b-open":
+            raise PermissionError(path)
+        if path == root / "c-vanished":
+            path.unlink()
+        assert path.name not in {"tiny", "link"}
+        return original_open(path, *args, **kwargs)
+
+    def scandir(path):
+        if Path(path) == blocked:
+            raise PermissionError(13, "Permission denied", path)
+        return original_scandir(path)
+
+    reset_unreadable()
+    monkeypatch.setattr(Path, "lstat", lstat_path)
+    monkeypatch.setattr(Path, "open", open_path)
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(scanner, "_run_probe", lambda path, display: ([{"kind": "elf"}], None))
+    result = scanner.check_binary_artifacts(root)
+    assert _rules(result["findings"], "tool") == {"artifact"}
+    (notice,) = result["tools_skipped"]
+    assert "4 path(s)" in notice and "starting with a-stat" in notice
+    recorded = {entry["path"] for entry in collect_unreadable(root)}
+    reset_unreadable()
+    assert recorded == {"a-stat", "b-open", "c-vanished", "vendor/blocked"}
 
 
 def test_nobits_and_debug_sections_do_not_count_toward_packing_entropy():

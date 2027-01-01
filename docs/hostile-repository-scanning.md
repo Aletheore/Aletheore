@@ -36,6 +36,8 @@ strings, signatures, archives, JVM, wasm, dex and phar; import tables, section e
 reduced. The finding then says its imports were not read, and the scan lists the scanner under skipped checks. Zword is found through `ALETHEORE_ZWORD` or `PATH`; without it, hidden-string
 recovery is skipped and the executable is still reported.
 
+Skipped checks also give the number of paths that could not be read while looking for binaries, and the first of them.
+
 ## Measured
 
 - Hook scanner: 0 false MEDIUM/HIGH on 46 real repositories.
