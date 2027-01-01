@@ -894,3 +894,19 @@ def test_go_coverprofile_bounds_the_work_of_repeating_one_range(tmp_path):
 
     with pytest.raises(CoverageReportError, match="expands to more than 100 lines"):
         parse_go_coverprofile(path, repo, max_locations=10)
+
+
+def test_parse_jacoco_rejects_non_integer_ci_mi(tmp_path):
+    from aletheore.coverage_reports import parse_jacoco
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report = tmp_path / "jacoco.xml"
+    report.write_text(
+        '<report name="x"><sourcefiles><sourcefile name="A.java">'
+        '<line nr="1" mi="bad" ci="0"/>'
+        '</sourcefile></sourcefiles></report>',
+        encoding="utf-8",
+    )
+    with pytest.raises(CoverageReportError, match="line counts must be integers"):
+        parse_jacoco(report, repo)
