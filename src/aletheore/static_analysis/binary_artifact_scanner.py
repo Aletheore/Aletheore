@@ -266,6 +266,9 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     max_file_bytes = _CONSTRAINED_MAX_FILE_BYTES if constrained else _MAX_FILE_BYTES
 
     def discovery_error(error: OSError, path: Path) -> None:
+        # Gone between the walk and the read (a SQLite journal, say): there is no file left to miss.
+        if isinstance(error, FileNotFoundError):
+            return
         record_unreadable(path, f"binary discovery could not read path: {error.strerror or type(error).__name__}")
         unreadable.append(path.relative_to(root).as_posix())
 
