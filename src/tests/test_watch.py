@@ -325,7 +325,8 @@ def test_rebuild_carries_forward_vulnerabilities_and_licenses(tmp_path):
     assert len(after["security"]["dependency_vulnerabilities"]["findings"]) == 32
     assert after["security"]["dependency_licenses"]["checked"] is True
     assert len(after["security"]["dependency_licenses"]["findings"]) == 1
-    assert after["security"]["dependency_inventory"] == fake_inventory
+    # The inventory is local, so a rebuild recomputes it rather than carrying the old one forward.
+    assert after["security"]["dependency_inventory"] != fake_inventory
 
 
 def test_rebuild_carries_forward_git_history_secrets_but_keeps_working_tree_findings_fresh(

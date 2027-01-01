@@ -90,6 +90,8 @@ def build_evidence_summary(evidence: dict) -> dict:
                 "component_count": dependency_inventory.get("component_count", len(dependency_components)),
                 "components": dependency_components[:100],
                 "truncated": len(dependency_components) > 100,
+                "note": dependency_inventory.get("note"),
+                "unreadable_manifest_dirs": dependency_inventory.get("unreadable_manifest_dirs", []),
             },
             "licenses": {
                 "checked": evidence["security"]["dependency_licenses"]["checked"],
@@ -1698,11 +1700,13 @@ function renderDependencies(data) {
     return;
   }
   summary.textContent = data.component_count + ' dependencies inventoried';
+  const limits = checkDetail(data, '');
+  if (checkStatus(data)) summary.textContent += ' (limited coverage)';
   if (components.length === 0) {
-    el.innerHTML = '<div class="tool-row">No dependencies found in supported manifests.</div>';
+    el.innerHTML = '<div class="tool-row">' + escapeHtml(limits || 'No dependencies found in supported manifests.') + '</div>';
     return;
   }
-  el.innerHTML = components.map(function (component) {
+  el.innerHTML = (limits ? '<div class="tool-row">' + escapeHtml(limits) + '</div>' : '') + components.map(function (component) {
     return '<div class="tool-row"><span class="tool-name">' + escapeHtml(component.name) +
       '@' + escapeHtml(component.version) + '</span> <span class="muted">' +
       escapeHtml(component.ecosystem) + '</span><div class="tool-detail">' +

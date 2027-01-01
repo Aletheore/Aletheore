@@ -442,9 +442,6 @@ def _carry_forward_skipped_analysis(evidence: dict, repo_path: Path) -> None:
     _carry_forward_call_graph(evidence, previous, repo_path)
 
     previous_security = previous.get("security") or {}
-    previous_inventory = previous_security.get("dependency_inventory")
-    if previous_inventory and previous_inventory.get("checked"):
-        evidence.setdefault("security", {})["dependency_inventory"] = previous_inventory
     previous_vulnerabilities = previous_security.get("dependency_vulnerabilities")
     if previous_vulnerabilities and previous_vulnerabilities.get("checked"):
         evidence.setdefault("security", {})["dependency_vulnerabilities"] = previous_vulnerabilities

@@ -164,3 +164,67 @@ def test_conan_packages_are_reported_as_unchecked_and_never_queried(tmp_path):
     assert check_dependency_inventory(tmp_path)["component_count"] == 1
     request.assert_not_called()
     assert _fetch_one_license(("openssl", "3.4.0", "ConanCenter"), timeout=1) is None
+
+
+def test_conan_1_lockfile_nodes_are_read(tmp_path):
+    _write(tmp_path, "conan.lock", json.dumps({
+        "version": "0.4",
+        "graph_lock": {"nodes": {"0": {"path": "conanfile.py"}, "1": {"ref": "zlib/1.3.1#rev"}}},
+    }))
+    assert [c["name"] for c in check_dependency_inventory(tmp_path)["components"]] == ["zlib"]
+
+
+def test_conanfile_attributes_are_read_and_comments_are_not(tmp_path):
+    _write(tmp_path, "conanfile.py", (
+        "from conan import ConanFile\n"
+        "class Package(ConanFile):\n"
+        '    requires = "zlib/1.3.1"\n'
+        '    tool_requires = ("cmake/3.23.5", "ninja/1.11.1")\n'
+        "    def requirements(self):\n"
+        '        self.requires("fmt/10.0.0")\n'
+        '        # self.requires("removed/1.0.0")\n'
+    ))
+    names = {c["name"] for c in check_dependency_inventory(tmp_path)["components"]}
+    assert names == {"zlib", "cmake", "ninja", "fmt"}
+
+
+def test_ignored_conan_files_are_not_read(tmp_path):
+    _write(tmp_path, "conanfile.txt", "[requires]\nzlib/1.3.1\n")
+    _write(tmp_path, ".aletheore.json", json.dumps({"ignored_paths": ["conanfile.txt"]}))
+    assert check_dependency_inventory(tmp_path)["components"] == []
+
+
+def test_unreadable_conan_manifest_is_reported(tmp_path):
+    _write(tmp_path, "sub/conanfile.txt", "[requires]\nzlib/1.3.1\n")
+    import aletheore.vulnerabilities as module
+
+    real = module._read_manifest_text
+
+    def refuse(path):
+        if path.name == "conanfile.txt":
+            raise PermissionError("denied")
+        return real(path)
+
+    with patch.object(module, "_read_manifest_text", refuse):
+        result = check_dependency_inventory(tmp_path)
+    assert result["unreadable_manifest_dirs"] == ["sub"]
+
+
+def test_a_parser_crash_leaves_the_inventory_unchecked(tmp_path):
+    with patch("aletheore.dependency_inventory.collect_pins", side_effect=AttributeError("boom")):
+        result = check_dependency_inventory(tmp_path)
+    assert result["checked"] is False and "boom" in result["reason"]
+
+
+def test_dashboard_keeps_inventory_coverage_warnings():
+    from aletheore.dashboard import build_evidence_summary
+    from tests.air_fixtures import minimal_air_evidence
+
+    evidence = minimal_air_evidence()
+    evidence["security"]["dependency_licenses"]["repo_license"] = {"category": "permissive", "detected_from": "LICENSE"}
+    evidence["security"]["dependency_inventory"] = {
+        "checked": True, "reason": None, "component_count": 0, "components": [],
+        "note": "only the shallowest were checked", "unreadable_manifest_dirs": ["app"],
+    }
+    summary = build_evidence_summary(evidence)["security"]["dependencies"]
+    assert summary["note"] and summary["unreadable_manifest_dirs"] == ["app"]

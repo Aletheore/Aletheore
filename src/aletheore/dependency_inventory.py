@@ -43,7 +43,7 @@ def check_dependency_inventory(repo_path: Path) -> dict:
     """
     try:
         pins, manifests_by_pin, info = collect_pins(repo_path)
-    except OSError as exc:
+    except Exception as exc:  # the inventory runs on every scan: a bad manifest must cost it, never the scan
         return {
             "checked": False,
             "reason": f"could not read a dependency manifest: {exc}",

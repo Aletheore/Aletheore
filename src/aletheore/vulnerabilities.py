@@ -1,4 +1,5 @@
 import configparser
+import ast
 import json
 import math
 import re
@@ -2311,54 +2312,82 @@ def _parse_conan_reference(reference: object) -> tuple[str, str, str] | None:
     return (name, version, "ConanCenter")
 
 
-def _parse_conan_pins(repo_path: Path) -> list[tuple[str, str, str]]:
-    """Read ConanCenter references from a Conan lockfile or static manifest."""
-    lockfile = repo_path / "conan.lock"
-    pins = []
-    if lockfile.exists() and not lockfile.is_symlink():
+def _conanfile_py_references(source: str) -> list[str]:
+    """References a recipe declares, read from its syntax tree: the recipe is never run."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    names = {"requires", "tool_requires", "build_requires"}
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            values = node.args[:1] if called in names else []
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
+            value = node.value
+            values = value.elts if isinstance(value, (ast.Tuple, ast.List)) else [value]
+        else:
+            continue
+        found.extend(v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str))
+    return found
+
+
+def _conan_lock_references(data: object) -> list[object]:
+    if not isinstance(data, dict):
+        return []
+    references: list[object] = []
+    for key in ("requires", "build_requires"):
+        references.extend(list_or_empty(data.get(key)))
+    # Conan 1 lockfiles keep one reference per graph node.
+    for node in dict_or_empty(dict_or_empty(data.get("graph_lock")).get("nodes")).values():
+        references.append(dict_or_empty(node).get("ref"))
+    return references
+
+
+def _parse_conan_pins(repo_path: Path, names: list[str] | None = None) -> list[tuple[str, str, str]]:
+    """Read ConanCenter references from a Conan lockfile or static manifest.
+
+    `names` are the manifests discovery kept, so an ignored file is not read. A read failure propagates,
+    and `collect_pins` records the directory as unreadable.
+    """
+    def present(filename: str) -> Path | None:
+        path = repo_path / filename
+        if (names is not None and filename not in names) or path.is_symlink() or not path.is_file():
+            return None
+        return path
+
+    references: list[object] = []
+    lockfile = present("conan.lock")
+    if lockfile:
         try:
-            data = json.loads(_read_manifest_text(lockfile))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-            data = {}
-        if isinstance(data, dict):
-            for key in ("requires", "build_requires"):
-                references = data.get(key, [])
-                if isinstance(references, list):
-                    pins.extend(filter(None, (_parse_conan_reference(ref) for ref in references)))
+            references = _conan_lock_references(json.loads(_read_manifest_text(lockfile)))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            references = []
+        pins = list(dict.fromkeys(filter(None, map(_parse_conan_reference, references))))
         if pins:
-            return list(dict.fromkeys(pins))
-    conan_txt = repo_path / "conanfile.txt"
-    if conan_txt.exists() and not conan_txt.is_symlink():
-        try:
-            in_requires = False
-            for line in _read_manifest_text(conan_txt).splitlines():
-                stripped = line.strip()
-                if stripped.startswith("[") and stripped.endswith("]"):
-                    in_requires = stripped.lower() in {"[requires]", "[tool_requires]"}
-                elif in_requires and stripped and not stripped.startswith("#"):
-                    pin = _parse_conan_reference(stripped)
-                    if pin:
-                        pins.append(pin)
-        except (OSError, UnicodeDecodeError):
-            pass
-    conan_py = repo_path / "conanfile.py"
-    if conan_py.exists() and not conan_py.is_symlink():
-        try:
-            source = _read_manifest_text(conan_py)
-        except (OSError, UnicodeDecodeError):
-            source = ""
-        for match in re.finditer(r"(?:self\.)?(?:tool_)?requires\s*\(\s*['\"]([^'\"]+)['\"]", source):
-            pin = _parse_conan_reference(match.group(1))
-            if pin:
-                pins.append(pin)
-    return list(dict.fromkeys(pins))
+            return pins
+    references = []
+    conan_txt = present("conanfile.txt")
+    if conan_txt:
+        in_requires = False
+        for line in _read_manifest_text(conan_txt).splitlines():
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                in_requires = stripped.lower() in {"[requires]", "[tool_requires]"}
+            elif in_requires and stripped and not stripped.startswith("#"):
+                references.append(stripped)
+    conan_py = present("conanfile.py")
+    if conan_py:
+        references.extend(_conanfile_py_references(_read_manifest_text(conan_py)))
+    return list(dict.fromkeys(filter(None, map(_parse_conan_reference, references))))
 
 
-def _pin_parsers(nuget_parser, python_parser=_parse_python_pins):
+def _pin_parsers(nuget_parser, python_parser=_parse_python_pins, conan_parser=_parse_conan_pins):
     return (
         python_parser, _parse_npm_pins, _parse_deno_lock_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, nuget_parser, _parse_gradle_pins,
-        _parse_podfile_lock_pins, _parse_vcpkg_pins, _parse_conan_pins, _parse_paket_lock_pins,
+        _parse_podfile_lock_pins, _parse_vcpkg_pins, conan_parser, _parse_paket_lock_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_rebar_lock_pins,
         _parse_pubspec_lock_pins,
         _parse_julia_manifest_pins,
@@ -2406,7 +2435,7 @@ def directory_pins(
     python_parser = partial(_parse_python_pins, names=names)
     pins = _DependencyPins()
     reasons: set[str] = set()
-    for parser in _pin_parsers(nuget_parser, python_parser):
+    for parser in _pin_parsers(nuget_parser, python_parser, partial(_parse_conan_pins, names=names)):
         parsed = parser(directory)
         pins.extend(parsed)
         reason = getattr(parsed, "truncation_reason", None)
