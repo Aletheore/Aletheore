@@ -269,8 +269,9 @@ class AdapterRunner:
         entry = None
         try:
             found = json.loads(Path(mcp_config).read_text(encoding="utf-8")).get("mcpServers", {}).get("council")
-            if found:
-                entry = {**found, "env": {**found.get("env", {}), **identity_env}}
+            if isinstance(found, dict):
+                raw_env = found.get("env")
+                entry = {**found, "env": {**(raw_env if isinstance(raw_env, dict) else {}), **identity_env}}
         except (OSError, ValueError, AttributeError):
             entry = None
         try:

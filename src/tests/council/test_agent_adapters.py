@@ -264,3 +264,15 @@ def test_adapter_runner_for_an_unknown_kind_says_which_kinds_exist(tmp_path, mon
     with pytest.raises(AdapterError, match="opencode"):
         adapter_runner("nonesuch")
     assert isinstance(adapter_runner("opencode"), AdapterRunner) and runners.WORKER_KINDS[:2] == ("claude", "codex")
+
+
+def test_adapter_runner_handles_non_dict_mcp_council_and_env(tmp_path, monkeypatch):
+    from aletheore.council import agent_adapters as aa
+
+    monkeypatch.setattr(aa, "_resolve", lambda name: (_ for _ in ()).throw(runners.AgentLaunchError("missing")))
+    runner = adapter_runner("opencode")
+    for payload in ('{"mcpServers": {"council": "bad"}}', '{"mcpServers": {"council": {"command": "x", "env": null}}}'):
+        cfg = tmp_path / "mcp.json"
+        cfg.write_text(payload, encoding="utf-8")
+        res = runner.run("hi", tmp_path, cfg, {"A": "1"}, 5)
+        assert not res.ok and "missing" in res.final_text
