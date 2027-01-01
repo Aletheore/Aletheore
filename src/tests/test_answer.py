@@ -111,3 +111,14 @@ def test_answer_question_does_not_confidence_gate_high_bm25_keyword_only_hits(mo
     assert result["confidence_gated"] is False
     assert result["cited_chunks"] == ["auth.py::login"]
     adapter.simple_completion.assert_called_once()
+
+
+def test_answer_question_gates_nan_and_bool_scores(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    for bad in (float("nan"), float("inf"), True):
+        adapter = MagicMock()
+        with patch("aletheore.answer.search_index", return_value=[{"label": "a.py::f", "score": bad, "text": "x"}]):
+            res = answer_question(tmp_path, "q", adapter)
+        assert res["confidence_gated"] is True
+        adapter.simple_completion.assert_not_called()
