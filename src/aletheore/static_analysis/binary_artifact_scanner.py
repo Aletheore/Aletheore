@@ -366,8 +366,7 @@ def _python_source_exists(pyc: Path) -> bool:
     """Source for foo.pyc is foo.py beside it, or, for __pycache__/foo.cpython-312.pyc, foo.py one level up."""
     if pyc.suffix.lower() != ".pyc":
         return True
-    stem = pyc.stem.split(".", 1)[0]
-    candidates = [pyc.with_name(stem + ".py")]
     if pyc.parent.name == "__pycache__":
-        candidates.append(pyc.parent.parent / (stem + ".py"))
-    return any(candidate.is_file() for candidate in candidates)
+        stem = pyc.stem.rsplit(".", 1)[0]
+        return (pyc.parent.parent / (stem + ".py")).is_file()
+    return pyc.with_name(pyc.stem + ".py").is_file()
