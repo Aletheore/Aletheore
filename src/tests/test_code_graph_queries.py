@@ -225,3 +225,10 @@ def test_neighbors_keeps_strongest_confidence_across_duplicate_edges(tmp_path):
     assert down["levels"][0]["nodes"] == [{"id": "b.py::b", "confidence": "exact"}]
     up = queries.neighbors(st, "a.py::a", 1, "up")
     assert up["levels"][0]["nodes"] == [{"id": "b.py::b", "confidence": "resolved"}]
+
+
+def test_freshness_handles_naive_and_non_string_timestamps(tmp_path):
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    st.apply(CodeGraphRows({}, [], []), GraphMeta("2026-01-01T00:00:00", "abc", "0.11.0", 2))
+    assert queries.freshness(st, {"scanned_at": "2026-01-01T00:00:00+00:00"})["stale"] is False
+    assert queries.freshness(st, {"scanned_at": None}) == {"stale": False, "reason": None}

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import difflib
-from datetime import datetime
+from datetime import datetime, timezone
 
 from aletheore.tests_for import _is_test_path
 from aletheore.usages import parse_selector
@@ -220,8 +220,14 @@ def freshness(store: CodeGraphStore, evidence: dict | None, repo_path=None) -> d
     if commit and meta.head_sha and commit != meta.head_sha:
         return {"stale": True, "reason": "the index was written for a different commit than the last scan"}
     try:
-        gap = (datetime.fromisoformat(evidence["scanned_at"]) - datetime.fromisoformat(meta.scanned_at)).total_seconds()
-    except (KeyError, ValueError):
+        scanned_at = datetime.fromisoformat(evidence["scanned_at"])
+        meta_at = datetime.fromisoformat(meta.scanned_at)
+        if scanned_at.tzinfo is None:
+            scanned_at = scanned_at.replace(tzinfo=timezone.utc)
+        if meta_at.tzinfo is None:
+            meta_at = meta_at.replace(tzinfo=timezone.utc)
+        gap = (scanned_at - meta_at).total_seconds()
+    except (KeyError, TypeError, ValueError):
         return {"stale": False, "reason": None}
     if gap > _STALE_SECONDS:
         return {"stale": True, "reason": "the index is older than the last scan"}
