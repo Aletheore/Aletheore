@@ -37,7 +37,7 @@ _BIDI = re.compile("[\u202a-\u202e\u2066-\u2069]")
 _TAGS = re.compile("[\U000e0000-\U000e007f]")
 _INVISIBLE = re.compile("[\u200b-\u200d\u2060\u2062-\u2064\u180e\u00ad\u115f\u1160\u3164\uffa0]")
 _NONASCII_WORD = re.compile(r"\w*[^\x00-\x7f]\w*")
-_PADDING = re.compile(r"[ \t]{200,}\S")
+_PADDING = re.compile(r"(?<![ \t])[ \t]{200,}+\S")  # one start per run, so it stays linear
 _WORD_ASCII = re.compile(r"[A-Za-z0-9_]")
 # Cyrillic and Greek letters that are visually indistinguishable from a Latin letter. Letters such as the Greek mu in
 # "\u03bcs" (microseconds) or pi are real symbols and are not look-alikes, so a token holding only those is fine.
@@ -81,6 +81,11 @@ def _finding(path: str, line: int, rule: str, message: str, confidence: str, cwe
         "confidence": confidence, "cwe": cwe, "path": path, "line": line, "message": message, "hint": False,
         "payload_signatures": [], "fix": fix,
     }
+
+
+def _limit(path: str, line: int, message: str) -> dict:
+    return {**_finding(path, line, "limit", message, "LOW", "CWE-1050", "Review the file manually, or split it."),
+            "severity": "minor", "hint": True}
 
 
 def _is_candidate(name: str) -> tuple[bool, bool]:
@@ -131,10 +136,16 @@ def analyze_text(path: str, text: str, is_code: bool) -> list[dict]:
             "MEDIUM", "CWE-1007", "Remove the invisible character.")
     mixed = []
     covered = -1
-    for hit, found in zip(range(_MAX_HITS_PER_RULE * 4), _NONASCII_CHAR.finditer(text)):
+    examined = 0
+    exhausted = None
+    for found in _NONASCII_CHAR.finditer(text):
         position = found.start()
-        if position < covered:
-            continue  # already inside a token that was examined
+        if position < covered or not _WORD_CHAR.match(found.group()):
+            continue  # inside an examined token, or punctuation or an emoji, which is not part of a name
+        examined += 1
+        if examined > _MAX_HITS_PER_RULE * 4:
+            exhausted = position
+            break
         left = position
         while left > 0 and position - left < _MAX_TOKEN and _WORD_CHAR.match(text[left - 1]):
             left -= 1
@@ -145,6 +156,9 @@ def analyze_text(path: str, text: str, is_code: bool) -> list[dict]:
         token = text[left:right]
         if _ASCII_LETTER.search(token) and any(ch in _CONFUSABLES for ch in token):
             mixed.append(left)
+    if exhausted is not None:
+        findings.append(_limit(path, located.line(exhausted), "This file has more non-ASCII words than the scanner examines; "
+                               "review the rest for look-alike letters by hand."))
     if mixed:
         add("mixed-script-identifier", mixed, "An identifier mixes Latin letters with look-alike Cyrillic or Greek letters (homoglyph attack).",
             "MEDIUM", "CWE-1007", "Rewrite the identifier with a single script.")
@@ -164,6 +178,7 @@ def check_source_integrity(repo_path: Path) -> dict:
     findings: list[dict] = []
     files_seen = 0
     truncated = False
+    cut: list[str] = []
     for current, dirs, names in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         prefix = "" if current == root_text else current[len(root_text) + 1:].replace(os.sep, "/") + "/"
@@ -180,15 +195,20 @@ def check_source_integrity(repo_path: Path) -> dict:
                 break
             try:
                 with path.open("rb") as handle:
-                    raw = handle.read(_MAX_BYTES)
+                    raw = handle.read(_MAX_BYTES + 1)
             except OSError:
                 record_unreadable(path, "source integrity scan could not read the file")
                 continue
-            findings.extend(analyze_text(prefix + name, raw.decode("utf-8", errors="replace"), is_code))
+            if len(raw) > _MAX_BYTES:
+                cut.append(prefix + name)
+            findings.extend(analyze_text(prefix + name, raw[:_MAX_BYTES].decode("utf-8", errors="replace"), is_code))
         else:
             continue
         break
     result = {"checked": True, "reason": None, "findings": findings, "files_scanned": files_seen}
-    if truncated:
-        result["tools_skipped"] = [f"source_integrity: stopped after {_MAX_FILES} candidate files"]
+    notes = [f"source_integrity: stopped after {_MAX_FILES} candidate files"] if truncated else []
+    if cut:
+        notes.append(f"source_integrity: only the start of {len(cut)} oversized file(s) was examined, including {cut[0]}")
+    if notes:
+        result["tools_skipped"] = notes
     return result

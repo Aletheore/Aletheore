@@ -124,7 +124,8 @@ def test_packed_binary_marker(tmp_path):
     _run(["clang", "-o", str(repo / "packed"), "b.c"], tmp_path)
     data = (repo / "packed").read_bytes()
     (repo / "packed").write_bytes(data + b"UPX!" + os.urandom(64))
-    assert "packed" in _rules(_scan(repo), "packed")
+    findings = _scan(repo)
+    assert "packed" in _rules(findings, "packed"), [f["message"] for f in findings]
 
 
 # ---------------------------------------------------------------------------------------------- Rust, Go, Swift
@@ -641,11 +642,11 @@ def test_finding_and_scan_say_when_imports_were_not_read(tmp_path, monkeypatch):
 def test_partial_scanner_coverage_reaches_the_scan_result(tmp_path, monkeypatch):
     from aletheore import static_analysis
 
-    partial = {"checked": True, "reason": None, "findings": [], "tools_skipped": ["binary_artifacts: 1 left"]}
+    partial = {"checked": True, "reason": None, "findings": [], "tools_skipped": ["1 left"]}
     monkeypatch.setattr(static_analysis, "_SCANNERS", [("binary_artifacts", lambda repo: partial)])
     result = static_analysis.check_static_analysis(tmp_path)
     assert "binary_artifacts" in result["tools_run"]
-    assert {"tool": "binary_artifacts", "reason": "binary_artifacts: 1 left"} in result["tools_skipped"]
+    assert {"tool": "binary_artifacts", "reason": "1 left"} in result["tools_skipped"]
 
 
 def test_missing_bytecode_reader_is_not_reported_as_a_malformed_file(tmp_path, monkeypatch):
