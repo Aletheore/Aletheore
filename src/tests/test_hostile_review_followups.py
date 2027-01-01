@@ -327,3 +327,45 @@ def test_rust_renamed_include_macro_with_directory_link_stops_crate(tmp_path):
     inventory = {"rust": [root]}
     assert language_tools._drop_hazardous_sources(inventory, repo)
     assert inventory["rust"] == []
+
+
+def test_rust_plain_include_identifier_and_string_keep_inventory_with_unrelated_link(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    fn_file = _write(repo / "src" / "lib.rs", 'pub fn include() {}\npub const HELP: &str = "include";\n')
+    try:
+        (repo / "docs").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [fn_file]}
+    assert language_tools._drop_hazardous_sources(inventory, repo) == []
+    assert inventory["rust"] == [fn_file]
+
+
+def test_rust_raw_path_attribute_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", '#[r#path = "\\x62ar/mod.rs"]\nmod foo;\n')
+    try:
+        (repo / "src" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_nfc_equivalent_module_name_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "mod \u212a;\n")
+    try:
+        (repo / "src" / "K").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []

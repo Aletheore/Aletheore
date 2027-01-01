@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
 import tempfile
+import unicodedata
 from bisect import bisect_left
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -41,9 +42,9 @@ for _extension, (_language, _grammar) in LANGUAGE_BY_EXTENSION.items():
 # file that includes a file outside the repository (an absolute path, "..", a symlink out, or a path built
 # by a macro) can make the checker copy that file into a finding. Such files are never handed to a
 # compiler; each one is reported instead, because the construct is a hostile indicator in itself.
-_RUST_INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)\s*!|#\s*!?\s*\[\s*path\b")
+_RUST_INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)\s*!|#\s*!?\s*\[\s*(?:r#)?path\b")
 _RUST_LITERAL_INCLUDE = re.compile(r'\b(?:include_str|include_bytes|include)\s*!\s*[(\[{]\s*"([^"\\\n]*)"\s*[)\]}]')
-_RUST_LITERAL_PATH = re.compile(r'#\s*!?\s*\[\s*path\s*=\s*"([^"\\\n]*)"\s*\]')
+_RUST_LITERAL_PATH = re.compile(r'#\s*!?\s*\[\s*(?:r#)?path\s*=\s*"([^"\\\n]*)"\s*\]')
 _C_INCLUDE = re.compile(r"^[ \t]*(?:%:|#)[ \t]*(include_next|include|import|embed)\b(.*)$", re.MULTILINE)
 _C_INCLUDE_TARGET = re.compile(r'^\s*(?:"([^"\n]*)"|<([^>\n]*)>)')
 _OUTSIDE_FINDING_ID = "source-reads-outside-repository"
@@ -178,8 +179,9 @@ def _leaves_repo(path: Path, repo: Path) -> bool:
 
 
 _RUST_DYNAMIC_MOD = re.compile(
-    r"\b(?:macro_rules|include|include_str|include_bytes)\b"
-    r"|#\s*!?\s*\[\s*(?:path|cfg_attr)\b"
+    r"\b(?:macro_rules|include|include_str|include_bytes)\s*!"
+    r"|\buse\b[^;]*\b(?:include|include_str|include_bytes)\b"
+    r"|#\s*!?\s*\[\s*(?:r#)?(?:path|cfg_attr)\b"
     r"|\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{"
 )
 
@@ -190,8 +192,10 @@ def _reachable_outside_dir(text: str, outside_dirs: list[Path]) -> Path | None:
         return None
     if _RUST_DYNAMIC_MOD.search(text):
         return outside_dirs[0]
+    nfc_text = unicodedata.normalize("NFC", text)
     for directory in outside_dirs:
-        if re.search(rf"\b{re.escape(directory.name)}\b", text):
+        name = unicodedata.normalize("NFC", directory.name)
+        if re.search(rf"\b{re.escape(name)}\b", nfc_text):
             return directory
     return None
 
