@@ -952,8 +952,10 @@ def _dependency_files(directory: Path, relative_dir: str) -> list[tuple[str, Pat
                 for pattern in ("*.pth", "sitecustomize.py", "usercustomize.py"):
                     for target in sorted(site.glob(pattern)):
                         entry = (f"{relative_dir}/{os.path.relpath(target, directory)}".replace(os.sep, "/"), target)
+                        if target.is_symlink() or not target.is_file():  # first: resolving a link loop raises on Python 3.11
+                            continue
                         inside = target.resolve().is_relative_to(directory.resolve())  # no symlinked parent leading out
-                        if inside and target.is_file() and not target.is_symlink() and entry not in found:
+                        if inside and entry not in found:
                             found.append(entry)
     except OSError:
         record_unreadable(directory, "build hook scan could not list the dependency directory")
@@ -973,7 +975,7 @@ def _followed_script_text(root: Path, package_json_relative: str, command: str) 
                     continue
                 with open(target, "rb") as handle:
                     content = handle.read(400_000).decode("utf-8", "replace")
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):  # RuntimeError: a link loop on 3.11
                 continue
             markers = _script_behavior_markers(content)
             out.append(f"\n# followed {target_name}\n{markers}\n{content[:100_000]}")

@@ -151,3 +151,14 @@ def test_a_symlinked_site_packages_is_not_read(tmp_path):
     except OSError:
         pytest.skip("symlinks are not available")
     assert check_build_hooks(repo)["findings"] == []
+
+
+def test_a_symlink_loop_among_startup_files_does_not_lose_other_findings(tmp_path):
+    site = tmp_path / ".venv" / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    (tmp_path / ".envrc").write_text(f"{PIPE}\n")
+    try:
+        (site / "loop.pth").symlink_to("loop.pth")
+    except OSError:
+        pytest.skip("symlinks are not available")
+    assert "MEDIUM" in _confidences(check_build_hooks(tmp_path))
