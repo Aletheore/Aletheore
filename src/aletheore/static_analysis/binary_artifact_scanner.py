@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -182,7 +183,9 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
                                  extra={"reduced_analysis": True} if reduced else None))
     wrapper = any(flag.get("wrapper_shape") for flag in flags_all) and not signatures
     if wrapper:
-        if any(flag.get("wrapper_official") for flag in flags_all):
+        if any(flag.get("wrapper_unreadable") for flag in flags_all):
+            findings.append(_finding(path, "wrapper-jar-unverified", "This file holds a build-tool wrapper jar but could not be read again to verify its checksum; treat it as untrusted.", "MEDIUM", cwe="CWE-494"))
+        elif any(flag.get("wrapper_official") for flag in flags_all):
             findings.append(_finding(path, "wrapper-jar", "Build-tool wrapper jar matches the vendor's published checksum.", "LOW", cwe="CWE-829"))
         else:
             findings.append(_finding(path, "wrapper-jar-unverified", "Build-tool wrapper jar does not match any published Gradle or Maven wrapper checksum; it runs on every build, so treat it as untrusted until replaced.", "MEDIUM", cwe="CWE-494"))
@@ -257,24 +260,30 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     candidates: list[tuple[Path, str]] = []
     findings: list[dict] = []
     skipped: list[str] = []
+    unreadable: list[str] = []
     walked = 0
     constrained = _parallel_parse_disabled()
     max_file_bytes = _CONSTRAINED_MAX_FILE_BYTES if constrained else _MAX_FILE_BYTES
-    for current, dirs, names in os.walk(root, followlinks=False):
+
+    def discovery_error(error: OSError, path: Path) -> None:
+        record_unreadable(path, f"binary discovery could not read path: {error.strerror or type(error).__name__}")
+        unreadable.append(path.relative_to(root).as_posix())
+
+    for current, dirs, names in os.walk(root, followlinks=False, onerror=lambda error: discovery_error(error, Path(error.filename or root))):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         prefix = "" if current == root_text else current[len(root_text) + 1:].replace(os.sep, "/") + "/"
         for name in sorted(names):
             walked += 1
             path = Path(current) / name
             try:
-                if path.is_symlink() or not path.is_file():
-                    continue
-                size = path.stat().st_size
-                if size < 4:
+                info = path.lstat()
+                size = info.st_size
+                if not stat.S_ISREG(info.st_mode) or size < 4:
                     continue
                 with path.open("rb") as handle:
                     head = handle.read(_HEAD_BYTES)
-            except OSError:
+            except OSError as error:
+                discovery_error(error, path)
                 continue
             relative = prefix + name
             if not _is_candidate(head, name):
@@ -306,9 +315,14 @@ def check_binary_artifacts(repo_path: Path) -> dict:
 
             from aletheore.static_analysis.wrapper_hashes import GRADLE_WRAPPER_SHA256, MAVEN_WRAPPER_SHA1
 
-            raw = path.read_bytes()
-            official = hashlib.sha256(raw).hexdigest() in GRADLE_WRAPPER_SHA256 or hashlib.sha1(raw).hexdigest() in MAVEN_WRAPPER_SHA1  # nosec B324 - published checksum lookup
-            facts[0].setdefault("flags", {})["wrapper_official"] = official
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                record_unreadable(path, "binary scan could not read the file again to verify its wrapper checksum")
+                facts[0].setdefault("flags", {})["wrapper_unreadable"] = True
+            else:
+                official = hashlib.sha256(raw).hexdigest() in GRADLE_WRAPPER_SHA256 or hashlib.sha1(raw).hexdigest() in MAVEN_WRAPPER_SHA1  # nosec B324 - published checksum lookup
+                facts[0].setdefault("flags", {})["wrapper_official"] = official
         sibling_missing = False
         if any(f.get("kind") == "python-bytecode" for f in facts):
             sibling_missing = not _python_source_exists(path)
@@ -335,6 +349,8 @@ def check_binary_artifacts(repo_path: Path) -> dict:
         reasons.append(f"binary_artifacts: stopped after {_MAX_ARTIFACTS} artifacts")
     if out_of_time:
         reasons.append(f"binary_artifacts: {len(out_of_time)} artifacts left when the {_TOTAL_BUDGET_SECONDS}s budget ran out")
+    if unreadable:
+        reasons.append(f"binary_artifacts: {len(unreadable)} path(s) could not be read during discovery, starting with {unreadable[0]}")
     reduced = sum(1 for finding in findings if finding.get("reduced_analysis"))
     if reduced:
         reasons.append(f"binary_artifacts: the imports of {reduced} artifact(s) were not read; install the optional packages with pip install 'aletheore[binary]'")
