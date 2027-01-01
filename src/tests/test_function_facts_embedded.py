@@ -283,3 +283,9 @@ def test_a_percent_sign_inside_an_expression_is_not_a_magic(read):
 def test_a_page_whose_scripts_cannot_be_read_says_so(read):
     facts = read("a.php", "<?php top(); ?>\n" + "<script <!--\n" * 5000)
     assert ("top", 1) in _calls(facts) and facts.partial
+
+
+def test_notebook_handles_non_string_language_metadata(read):
+    doc = {"metadata": {"kernelspec": {"language": 123}}, "cells": [{"cell_type": "code", "source": "x = foo()\n"}]}
+    facts = read("a.ipynb", json.dumps(doc))
+    assert ("foo", 1) in _calls(facts)
