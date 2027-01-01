@@ -77,9 +77,12 @@ def build_overview_diagram(evidence: dict, cluster_names: dict[int, str] | None 
     build_subsystem_diagram's own docstring for why.
     """
     cluster_names = cluster_names or {}
-    clusters = evidence.get("architecture", {}).get("clusters", [])
-    modules = evidence.get("repository", {}).get("modules", [])
-    edges = evidence.get("repository", {}).get("dependency_graph", {}).get("edges", [])
+    architecture = evidence.get("architecture")
+    repository = evidence.get("repository")
+    clusters = (architecture.get("clusters") if isinstance(architecture, dict) else None) or []
+    modules = (repository.get("modules") if isinstance(repository, dict) else None) or []
+    dep_graph = repository.get("dependency_graph") if isinstance(repository, dict) else None
+    edges = (dep_graph.get("edges") if isinstance(dep_graph, dict) else None) or []
     ambiguous = _ambiguous_edges(modules)
 
     file_to_cluster = _file_to_cluster_map(clusters)

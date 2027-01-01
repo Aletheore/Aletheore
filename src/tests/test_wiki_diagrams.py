@@ -165,3 +165,8 @@ def test_diagrams_handle_null_modules_and_imports():
     assert build_overview_diagram(evidence) == 'flowchart TD\n    C0["Cluster 0"]'
     cluster = {"id": 1, "modules": ["a.py"]}
     assert build_subsystem_diagram(evidence, cluster) == 'flowchart TD\n    N0["a.py"]'
+
+
+def test_build_overview_diagram_handles_null_top_level_sections():
+    assert build_overview_diagram({"architecture": None, "repository": None}) == "flowchart TD"
+    assert build_overview_diagram({"architecture": {"clusters": [{"id": 0, "modules": ["a.py"]}]}, "repository": {"modules": None, "dependency_graph": None}}) == 'flowchart TD\n    C0["Cluster 0"]'
