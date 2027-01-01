@@ -1215,3 +1215,13 @@ def test_extract_schema_orm_raw_sql_prefers_path_dialect_over_repo_default(tmp_p
 
     assert result["unsupported"] == []
     assert [c["name"] for c in result["tables"][0]["columns"]] == ["id", "new_name"]
+
+
+def test_extract_schema_reads_sql_migration_past_two_megabytes(tmp_path):
+    repo = write_migrations(
+        tmp_path,
+        {"001_large.sql": "--" + ("x" * (2 * 1024 * 1024)) + "\nCREATE TABLE after_limit (id BIGINT PRIMARY KEY);"},
+    )
+    result = extract_schema(repo, ["migrations"])
+    assert [table["name"] for table in result["tables"]] == ["after_limit"]
+    assert result["unsupported"] == []

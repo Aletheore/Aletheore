@@ -1,4 +1,4 @@
 # The lock overrides two of Semgrep's pins (mcp==1.29.0, wcmatch~=8.3) with the versions that fix their
 # security advisories, so install it with --no-deps. After pip-compile, set mcp>=1.30.0 and wcmatch>=13.0 again.
 # Drop the override once a Semgrep release accepts them.
-semgrep>=1.189.0,<2.0
+semgrep>=1.190.0,<2.0

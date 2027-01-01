@@ -1,0 +1,23 @@
+rules:
+  - id: rust-tls-hostname-boolean-inversion-hint
+    languages: [rust]
+    severity: INFO
+    metadata:
+      cwe: "CWE-295"
+      category: security
+      confidence: LOW
+      references:
+        - https://rustsec.org/advisories/RUSTSEC-2026-0141.html
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "Negate the accept_invalid_hostnames setting when passing it to an API whose argument enables hostname verification."
+    message: >
+      A value named accept_invalid_hostnames is passed directly to a hostname
+      verification API. Review the boolean meaning; this API may require the
+      inverse value to preserve hostname checks.
+    patterns:
+      - pattern-either:
+          - pattern: $CONFIG.verify_hostname($FLAG)
+          - pattern: $CONFIG.set_verify_hostname($FLAG)
+      - metavariable-regex:
+          metavariable: $FLAG
+          regex: "^\\*?accept_invalid_hostnames$"

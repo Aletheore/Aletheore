@@ -1,0 +1,35 @@
+rules:
+  - id: thread-or-process-spawn-in-loop
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: performance
+      confidence: LOW
+      fix: "A loop appears near a thread, task, worker, or process creation call. For large or untrusted input, use a bounded worker pool or concurrency limit to avoid resource exhaustion."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      A loop appears near a thread, task, worker, or process creation call.
+      For large or untrusted input, use a bounded worker pool or concurrency
+      limit to avoid resource exhaustion.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.cpp"
+        - "**/*.h"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?is)\b(?:for|while|loop|foreach)\b[^\r\n]{0,220}[\s\S]{0,220}(?:threading\.Thread|asyncio\.create_task|new\s+Worker|child_process\.spawn|go\s+(?:func\b|[A-Za-z_]\w*\s*\()|std::thread(?:::\w+|\s*\()|\bthread\s*\{|new\s+Thread|Thread\.new|new\s+\w*Thread\s*\(|pthread_create|Task\.Run|DispatchQueue[^\r\n]*\.async|ProcessBuilder)

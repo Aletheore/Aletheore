@@ -4,9 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
-      cwe:
-        "CWE-502: Deserialization of Untrusted Data"
+      cwe: "CWE-502"
       confidence: LOW
+      hint: true
+      fix: "Avoid Java native deserialization for request-controlled bytes. Prefer a data-only format or install a restrictive ObjectInputFilter allowlist before reading any object."
       references:
         - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data

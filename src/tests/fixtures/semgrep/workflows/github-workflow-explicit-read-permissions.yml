@@ -1,0 +1,8 @@
+name: Least privilege
+on: push
+permissions: # ok: github-workflow-missing-permissions; ok: github-workflow-write-all-permissions
+  contents: read
+jobs:
+  build:
+    steps:
+      - run: echo build

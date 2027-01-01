@@ -1,0 +1,39 @@
+rules:
+  - id: python-yaml-alias-bomb
+    languages: [python]
+    mode: taint
+    severity: INFO
+    metadata:
+      cwe: "CWE-776"
+      category: reliability
+      confidence: LOW
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+        - python.json_body
+        - python.interactive_input
+        - python.stdin_stream
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/776.html
+        - https://pyyaml.org/wiki/PyYAMLDocumentation
+      fix: "Untrusted YAML aliases can create shared or recursive structures that expand during later traversal. Reject aliases or enforce node and depth limits before traversing the parsed value."
+    message: >
+      Untrusted YAML reaches a loader that accepts aliases. Shared or
+      recursive structures can expand during later traversal; reject aliases
+      or enforce node and depth limits before walking the parsed value.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: yaml.load($DATA, ...)
+          - pattern: yaml.load_all($DATA, ...)
+          - pattern: yaml.full_load($DATA, ...)
+          - pattern: yaml.full_load_all($DATA, ...)
+          - pattern: yaml.safe_load($DATA)
+          - pattern: yaml.safe_load_all($DATA)
+          - pattern: load($DATA, ...)
+          - pattern: load_all($DATA, ...)
+          - pattern: full_load($DATA, ...)
+          - pattern: full_load_all($DATA, ...)
+          - pattern: safe_load($DATA)
+          - pattern: safe_load_all($DATA)

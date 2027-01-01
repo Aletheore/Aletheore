@@ -1,0 +1,14 @@
+# Language name repository-url commit-sha
+python typer https://github.com/tiangolo/typer 6d6383fca42f7f451cc04c49b7bf828e18245a53
+javascript axios https://github.com/axios/axios 307610704699ba531ded4c3cb22b2806af57f646
+typescript zod https://github.com/colinhacks/zod d40c329910436e528d3c26cb1b9179e05abebf05
+go cli https://github.com/urfave/cli d5c06cb04479eeacbbb9378ea26261b6be516320
+java commons-io https://github.com/apache/commons-io 5fd146fdf094321a3fd6f420eb5663a6b9ec900a
+ruby sinatra https://github.com/sinatra/sinatra 2e3f79139154b8bfdaad7ad516f35dcb0e70446a
+php symfony-http-foundation https://github.com/symfony/http-foundation 80e67440881b53f628a6cb2146af6f3caaacaecd
+csharp AutoMapper https://github.com/AutoMapper/AutoMapper 79d10deec5881a617c38e7373f354694044bf83d
+rust anyhow https://github.com/dtolnay/anyhow c89c9b82b155f701a20eb4a9d3609ad09df5a62f
+c cJSON https://github.com/DaveGamble/cJSON 6d9f2443ab071f86e5d9b43025a40929ec41c46c
+cpp fmt https://github.com/fmtlib/fmt 066237840565ccb48cb192f3585f4fe634bce3c8
+kotlin kotlinpoet https://github.com/square/kotlinpoet 181ca64ce263098505d2014d6cd6967e74231082
+swift Alamofire https://github.com/Alamofire/Alamofire d0c82bba2866cf4e62da6e7f49c2b7f0f050c9ca

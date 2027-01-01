@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Pod
+spec:
+  volumes:
+    - name: host
+      # ruleid-next-line: container-host-access-enabled
+      hostPath:
+        path: /var/run

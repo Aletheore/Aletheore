@@ -25,6 +25,27 @@ def test_save_snapshot_writes_readable_json(tmp_path):
     assert json.loads(path.read_text())["scanned_at"] == "2026-07-15T10:00:00.000000+00:00"
 
 
+def test_full_diff_reports_deep_evidence_truncation_without_recursing():
+    nested = "leaf"
+    for _ in range(2_000):
+        nested = {"child": nested}
+
+    diff = compute_diff({}, {"payload": nested}, full=True)
+
+    assert diff["truncated"] is True
+    assert "maximum nesting depth exceeded" in diff["truncation_reasons"]
+
+
+def test_full_diff_bounds_wide_evidence_walk(monkeypatch):
+    from aletheore import history
+
+    monkeypatch.setattr(history, "_MAX_DIFF_FLATTEN_NODES", 8)
+    diff = compute_diff({}, {"wide": list(range(10_000))}, full=True)
+
+    assert diff["truncated"] is True
+    assert "maximum node count exceeded" in diff["truncation_reasons"]
+
+
 def test_list_snapshots_returns_empty_list_when_no_history_dir(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -533,6 +554,39 @@ def test_compute_diff_uses_the_full_static_analysis_identity_once_both_sides_are
     assert len(diff["static_analysis"]["resolved"]) == 1
 
 
+def test_compute_diff_reports_hint_classification_changes_as_new_and_resolved():
+    old = base_evidence()
+    old["security"]["static_analysis"]["findings"] = [
+        _static_analysis_finding(line=10, hint=True)
+    ]
+    new = base_evidence()
+    new["security"]["static_analysis"]["findings"] = [
+        _static_analysis_finding(line=10, hint=False)
+    ]
+
+    diff = compute_diff(old, new)
+
+    assert diff["static_analysis"]["new"][0]["hint"] is False
+    assert diff["static_analysis"]["resolved"][0]["hint"] is True
+
+
+def test_compute_diff_preserves_hint_classification_across_fingerprint_upgrade():
+    old = base_evidence()
+    old["security"]["static_analysis"]["findings"] = [
+        _static_analysis_finding(line=10, hint=True)
+    ]
+    del old["security"]["static_analysis"]["findings"][0]["content_fingerprint"]
+    new = base_evidence()
+    new["security"]["static_analysis"]["findings"] = [
+        _static_analysis_finding(line=10, hint=False)
+    ]
+
+    diff = compute_diff(old, new)
+
+    assert diff["static_analysis"]["new"][0]["hint"] is False
+    assert diff["static_analysis"]["resolved"][0]["hint"] is True
+
+
 def test_compute_diff_filters_new_vulnerabilities_by_severity_threshold(tmp_path):
     (tmp_path / ".aletheore.json").write_text(json.dumps({"severity_threshold": "high"}))
 
@@ -641,6 +695,33 @@ def test_compute_diff_detects_a_resolved_endpoint():
 
     assert len(diff["endpoints"]["resolved"]) == 1
     assert diff["endpoints"]["new"] == []
+
+
+def test_compute_diff_lists_literal_cross_service_callers_of_a_removed_route(tmp_path):
+    old = base_evidence()
+    new = base_evidence()
+    old["repo_path"] = new["repo_path"] = str(tmp_path)
+    old["repository"]["api_endpoints"]["endpoints"][0]["file"] = "services/catalog-api/routes.py"
+    new["repository"]["api_endpoints"]["endpoints"] = []
+
+    server = tmp_path / "services" / "catalog-api"
+    client = tmp_path / "services" / "checkout"
+    server.mkdir(parents=True)
+    client.mkdir(parents=True)
+    (server / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (server / "routes.py").write_text("# GET /users was removed\n", encoding="utf-8")
+    (client / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (client / "api.py").write_text('requests.get("/users")\n', encoding="utf-8")
+
+    diff = compute_diff(old, new)
+
+    impact = diff["removed_route_callers"]
+    assert impact["checked"] is True
+    assert impact["tools_skipped"] == []
+    assert len(impact["findings"]) == 1
+    assert impact["findings"][0]["file"] == "services/checkout/api.py"
+    assert impact["findings"][0]["endpoint_path"] == "/users"
+    assert impact["findings"][0]["client_service"] == "services/checkout"
 
 
 def test_compute_diff_aggregate_deltas_reflect_real_changes():

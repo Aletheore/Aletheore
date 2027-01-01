@@ -121,4 +121,4 @@ def test_ingest_sarif_and_query_dataflow_valid_roundtrip(tmp_path):
     query_out = runner.invoke(app, ["query-dataflow", "--path", str(repo)])
     assert query_out.exit_code == 0, query_out.output
     assert "1 source-to-sink path(s)" in query_out.output
-    assert "codeql:py/sql-injection app.py:3 -> app.py:12" in query_out.output
+    assert "Aletheore:py/sql-injection app.py:3 -> app.py:12" in query_out.output

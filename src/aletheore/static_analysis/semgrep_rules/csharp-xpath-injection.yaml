@@ -1,0 +1,22 @@
+rules:
+  - id: csharp-xpath-injection
+    languages: [csharp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      taint_source_models: [csharp.aspnet_request]
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep XPath expressions fixed and use a safe variable or structured query API for request values."
+    message: ASP.NET request data reaches an XPath expression; keep XPath structure server controlled and validate dynamic values.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $XPATH.Select($EXPRESSION, ...)
+              - pattern: $XPATH.Evaluate($EXPRESSION, ...)
+              - pattern: System.Xml.XPath.XPathExpression.Compile($EXPRESSION, ...)
+          - focus-metavariable: $EXPRESSION

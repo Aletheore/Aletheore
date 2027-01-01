@@ -1,0 +1,20 @@
+rules:
+  - id: crlf-sensitive-multiline-regex
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: LOW
+      references:
+        - https://docs.python.org/3/library/re.html
+      fix: "Check whether this multiline regular expression needs to accept a carriage return before the line ending; `$` alone can miss CRLF input."
+    message: >
+      Check whether this multiline regular expression needs to accept a carriage
+      return before the line ending; `$` alone can miss CRLF input.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.go"
+    pattern-regex: >-
+      (?i)(?:re\.(?:compile|search|match|findall)\s*\(\s*[rubf]*["'][^"'\r\n]*(?<!\\r\?)\$["'][^\r\n]*(?:re\.(?:MULTILINE|M))|/(?:\\.|[^/\r\n])*(?<!\\r\?)\$/(?:[dgimsuvy]*m)|regexp\.(?:Compile|MustCompile)\s*\(\s*(?:`[^`\r\n]*|"[^"\r\n]*)\(\?m\)[^"`\r\n]*(?<!\\r\?)\$)

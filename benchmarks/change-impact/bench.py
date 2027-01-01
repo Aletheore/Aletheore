@@ -88,7 +88,10 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict]) -> list[di
     git(work, "clean", "-fdxq")
     started = time.time()
     try:
-        evidence = scan_repository(work, check_vulnerabilities=False, check_licenses=False, scan_git_history=False)
+        evidence = scan_repository(
+            work, check_vulnerabilities=False, check_licenses=False, scan_git_history=False,
+            run_language_tools=False,
+        )
     except Exception as exc:  # noqa: BLE001
         return [{"skipped": f"scan failed: {type(exc).__name__}: {exc}"[:160], "sha": sha, "file": t["file"]} for t in trials]
     scan_seconds = round(time.time() - started, 1)
