@@ -528,6 +528,10 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     added_config_warnings = [
         w for w in new.get("config_warnings") or [] if isinstance(w, str) and w not in old_config_warnings
     ]
+    added_config_warnings += _newly_accepted_warnings(
+        old["security"]["secrets"]["findings"] + old["security"]["secrets"].get("history_findings", []),
+        new["security"]["secrets"]["findings"] + new["security"]["secrets"].get("history_findings", []),
+    )
     if added_config_warnings:
         result["config_changes"] = {"new": added_config_warnings}
 
@@ -665,6 +669,21 @@ def _has_legacy_previews(findings: list[dict]) -> bool:
         not str(finding.get("match_preview", "")).startswith(_HASHED_PREVIEW_PREFIX)
         for finding in findings
     )
+
+
+def _newly_accepted_warnings(old_findings: list[dict], new_findings: list[dict]) -> list[str]:
+    """One warning per secret that is accepted now and was not before, even if the accepted count is unchanged."""
+    fields = _secret_identity_fields(old_findings, new_findings)
+
+    def identity(finding: dict) -> tuple:
+        return tuple(finding.get(field) for field in fields)
+
+    before = {identity(f) for f in old_findings if f.get("accepted")}
+    added = {identity(f): f for f in new_findings if f.get("accepted") and identity(f) not in before}
+    return sorted({
+        f".aletheore.json now accepts a secret finding: {f.get('path', '?')} ({f.get('pattern', '?')})"
+        for f in added.values()
+    })
 
 
 def _secret_identity_fields(old_findings: list[dict], new_findings: list[dict]) -> tuple[str, ...]:

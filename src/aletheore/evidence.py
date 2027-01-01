@@ -652,7 +652,8 @@ def scan_repository(
     # scan itself carries on with the defaults for whatever was invalid.
     config_warnings = load_repo_config_warnings(repo_path)
     # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
-    config_warnings = [*config_warnings, *describe_suppressions(repo_path, repo_config)["warnings"]]
+    # Suppression warnings go first: the PR comment shows only the first 20.
+    config_warnings = [*describe_suppressions(repo_path, repo_config)["warnings"], *config_warnings]
     for problem in config_warnings:
         warnings.warn(problem, UserWarning, stacklevel=2)
     reset_unreadable()

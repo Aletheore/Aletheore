@@ -45,15 +45,29 @@ _RUST_LITERAL_PATH = re.compile(r'#\s*!?\s*\[\s*path\s*=\s*"([^"\\\n]*)"\s*\]')
 _C_INCLUDE = re.compile(r"^[ \t]*(?:%:|#)[ \t]*(include_next|include|import|embed)\b(.*)$", re.MULTILINE)
 _C_INCLUDE_TARGET = re.compile(r'^\s*(?:"([^"\n]*)"|<([^>\n]*)>)')
 _OUTSIDE_FINDING_ID = "source-reads-outside-repository"
+_MAX_INCLUDE_CLOSURE = 1_000
+# Strings and character literals are matched first so that a "/*" inside one is not taken for a comment.
+_C_LIKE_TOKEN = re.compile(
+    r'r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|(/\*[\s\S]*?\*/|//[^\n]*)'
+)
+
+
+def _without_comments(text: str) -> str:
+    def blank(match: re.Match[str]) -> str:
+        comment = match.group(2)
+        return match.group(0) if comment is None else " " + "\n" * comment.count("\n")
+
+    return _C_LIKE_TOKEN.sub(blank, text.replace("\\\n", ""))
 
 
 def _path_stays_inside(reference: str, source: Path, repo: Path) -> bool:
     if not reference or "\x00" in reference or "\\" in reference or reference.startswith(("/", "~")) or ":" in reference:
         return False
-    if ".." in reference.split("/"):
-        return False
     try:
         resolved = (source.parent / reference).resolve()
+        # ".." is fine only when it names something that is really there, inside the repository.
+        if ".." in reference.split("/") and not resolved.exists():
+            return False
     except (OSError, RuntimeError):
         return False
     return resolved == repo or repo in resolved.parents
@@ -67,16 +81,26 @@ def _outside_include_hazards(language: str, source: Path, repo: Path) -> list[tu
         text = source.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return [(1, "unreadable source")]
+    # Read the text as written and again with comments removed: a comment can split a directive, and the
+    # second pass can only add hazards, so a mistake in removing comments cannot hide one.
+    find = _rust_hazards if language == "rust" else _c_hazards
+    return sorted(set(find(text, source, repo)) | set(find(_without_comments(text), source, repo)))
+
+
+def _rust_hazards(text: str, source: Path, repo: Path) -> list[tuple[int, str]]:
     hazards: list[tuple[int, str]] = []
-    if language == "rust":
-        literal_spans = {m.start(): m.group(1) for m in _RUST_LITERAL_INCLUDE.finditer(text)}
-        literal_spans.update({m.start(): m.group(1) for m in _RUST_LITERAL_PATH.finditer(text)})
-        for match in _RUST_INCLUDE.finditer(text):
-            line = text.count("\n", 0, match.start()) + 1
-            reference = literal_spans.get(match.start())
-            if reference is None or not _path_stays_inside(reference, source, repo):
-                hazards.append((line, "include path is not a plain relative path inside the repository"))
-        return hazards
+    literal_spans = {m.start(): m.group(1) for m in _RUST_LITERAL_INCLUDE.finditer(text)}
+    literal_spans.update({m.start(): m.group(1) for m in _RUST_LITERAL_PATH.finditer(text)})
+    for match in _RUST_INCLUDE.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        reference = literal_spans.get(match.start())
+        if reference is None or not _path_stays_inside(reference, source, repo):
+            hazards.append((line, "include path is not a plain relative path inside the repository"))
+    return hazards
+
+
+def _c_hazards(text: str, source: Path, repo: Path) -> list[tuple[int, str]]:
+    hazards: list[tuple[int, str]] = []
     for match in _C_INCLUDE.finditer(text):
         line = text.count("\n", 0, match.start()) + 1
         target = _C_INCLUDE_TARGET.match(match.group(2))
@@ -85,22 +109,55 @@ def _outside_include_hazards(language: str, source: Path, repo: Path) -> list[tu
             continue
         quoted, angled = target.group(1), target.group(2)
         reference = quoted if quoted is not None else angled
-        if reference.startswith("/") or ".." in reference.split("/") or "\\" in reference or ":" in reference:
+        if reference.startswith("/") or "\\" in reference or ":" in reference or (angled is not None and ".." in reference.split("/")):
             hazards.append((line, "include path is absolute or leaves the repository"))
-        elif quoted is not None and (source.parent / reference).exists() and not _path_stays_inside(reference, source, repo):
+        elif quoted is not None and (".." in reference.split("/") or (source.parent / reference).exists()) \
+                and not _path_stays_inside(reference, source, repo):
             hazards.append((line, "include resolves outside the repository"))
     return hazards
+
+
+def _included_hazard(source: Path, repo: Path) -> tuple[int, str] | None:
+    """A hazard in any repository file that `source` pulls in through quoted includes."""
+    seen = {source}
+    pending: list[tuple[Path, int]] = [(source, 0)]
+    while pending:
+        current, top_line = pending.pop()
+        try:
+            text = _without_comments(current.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return (top_line or 1, "an included file could not be read")
+        for match in _C_INCLUDE.finditer(text):
+            target = _C_INCLUDE_TARGET.match(match.group(2))
+            if target is None or target.group(1) is None:
+                continue
+            child = (current.parent / target.group(1)).resolve()
+            if child in seen or not child.is_file() or repo not in child.parents:
+                continue
+            line = top_line or text.count("\n", 0, match.start()) + 1
+            if len(seen) >= _MAX_INCLUDE_CLOSURE:
+                return (line, "too many included files to check")
+            seen.add(child)
+            if _outside_include_hazards("c", child, repo):
+                return (line, "an included file reads outside the repository")
+            pending.append((child, line))
+    return None
 
 
 def _drop_hazardous_sources(inventory: dict[str, list[Path]], repo: Path) -> list[dict]:
     findings: list[dict] = []
     for language, files in inventory.items():
         safe: list[Path] = []
+        dropped = False
         for path in files:
             hazards = _outside_include_hazards(language, path, repo)
+            if not hazards and language in {"c", "cpp"}:
+                included = _included_hazard(path, repo)
+                hazards = [included] if included else []
             if not hazards:
                 safe.append(path)
                 continue
+            dropped = True
             line, reason = hazards[0]
             findings.append({
                 "tool": "language_tools", "rule_id": _OUTSIDE_FINDING_ID, "severity": "major", "type": "security",
@@ -109,7 +166,9 @@ def _drop_hazardous_sources(inventory: dict[str, list[Path]], repo: Path) -> lis
                            "the file was not passed to the compiler.",
                 "hint": False,
             })
-        inventory[language] = safe
+        # A Rust module file is pulled in by `mod`, so leaving it off the command line does not keep the
+        # compiler away from it: compile none of the crate.
+        inventory[language] = [] if dropped and language == "rust" else safe
     return findings
 
 

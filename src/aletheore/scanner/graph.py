@@ -4317,6 +4317,18 @@ def _csharp_project_index(repo_path: Path, source_paths: list[Path]) -> tuple[di
     return project_of, visible
 
 
+def _transitive_bases(type_name: str, base_names: dict[str, set[str]]) -> set[str]:
+    # Iterative: a long inheritance chain must not exhaust the stack and leave a half-filled cache behind.
+    found: set[str] = set()
+    pending = list(base_names.get(type_name, ()))
+    while pending:
+        parent = pending.pop()
+        if parent not in found:
+            found.add(parent)
+            pending.extend(base_names.get(parent, ()))
+    return found
+
+
 def _build_csharp_index(repo_path: Path, summaries: dict[Path, dict]) -> dict:
     project_of, visible = _csharp_project_index(repo_path, list(summaries))
     global_usings: dict[Path | None, set[str]] = {}
@@ -4383,15 +4395,9 @@ def _build_csharp_index(repo_path: Path, summaries: dict[Path, dict]) -> dict:
 
     def ancestors(type_name: str) -> set[str]:
         """Every base type name (transitively, by simple name) a repo type lists."""
-        if type_name in ancestor_cache:
-            return ancestor_cache[type_name]
-        ancestor_cache[type_name] = set()  # a cycle terminates here
-        found: set[str] = set()
-        for parent in base_names.get(type_name, ()):
-            found.add(parent)
-            found |= ancestors(parent)
-        ancestor_cache[type_name] = found
-        return found
+        if type_name not in ancestor_cache:
+            ancestor_cache[type_name] = _transitive_bases(type_name, base_names)
+        return ancestor_cache[type_name]
 
     return {
         "files": summaries, "project_of": project_of, "visible": visible,

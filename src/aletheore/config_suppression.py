@@ -8,34 +8,25 @@ the config into numbers, and a warning when the effect is broad.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from aletheore.repo_config import is_ignored
+from aletheore.scanner.detect import _iter_source_files
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 
 # Checks whose removal blinds the security part of the scan.
 SECURITY_CHECKS = ("static_analysis", "secrets_history", "vulnerabilities")
 CATCH_ALL_PATTERNS = {"*", "**", "**/*", "/**", ".", "./", "/", "*/", "**/"}
 BROAD_SHARE = 0.25
-_MAX_FILES_WALKED = 200_000
-_SKIP_DIRS = {".git"}
 
 
 def _source_files(repo_path: Path) -> list[str]:
-    """Repo-relative POSIX paths of recognised source files (bounded walk, no symlink following)."""
-    found: list[str] = []
-    walked = 0
-    for current, dirs, files in os.walk(repo_path, followlinks=False):
-        dirs[:] = [name for name in dirs if name not in _SKIP_DIRS]
-        for name in files:
-            walked += 1
-            if walked > _MAX_FILES_WALKED:
-                return found
-            if os.path.splitext(name)[1].lower() in LANGUAGE_BY_EXTENSION:
-                relative = os.path.relpath(os.path.join(current, name), repo_path)
-                found.append(relative.replace(os.sep, "/"))
-    return found
+    """Repo-relative POSIX paths of the source files the scanner itself would read."""
+    return [
+        path.relative_to(repo_path).as_posix()
+        for path in _iter_source_files(repo_path)
+        if path.suffix.lower() in LANGUAGE_BY_EXTENSION
+    ]
 
 
 def describe_suppressions(repo_path: Path, config: dict) -> dict:
