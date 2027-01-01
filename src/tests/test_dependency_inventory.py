@@ -268,3 +268,21 @@ def test_dashboard_keeps_inventory_coverage_warnings():
     }
     summary = build_evidence_summary(evidence)["security"]["dependencies"]
     assert summary["note"] and summary["unreadable_manifest_dirs"] == ["app"]
+
+
+def test_conanfile_class_attributes_inside_control_flow_are_read(tmp_path):
+    _write(tmp_path, "conanfile.py", (
+        "import os\n"
+        "from conan import ConanFile\n"
+        "class Package(ConanFile):\n"
+        "    if os.name == 'nt':\n"
+        '        requires = "zlib/1.3.1"\n'
+        "    else:\n"
+        '        requires = "bzip2/1.0.8"\n'
+        "    try:\n"
+        '        tool_requires = "cmake/3.23.5"\n'
+        "    except ImportError:\n"
+        '        tool_requires = "ninja/1.11.1"\n'
+    ))
+    names = {c["name"] for c in check_dependency_inventory(tmp_path)["components"]}
+    assert names == {"zlib", "bzip2", "cmake", "ninja"}

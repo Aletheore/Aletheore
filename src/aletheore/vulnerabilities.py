@@ -2326,7 +2326,16 @@ def _conanfile_py_references(source: str) -> list[str]:
             values = node.args[:1] if called in names else []
             found.extend(v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str))
         elif isinstance(node, ast.ClassDef):
-            for stmt in node.body:
+            # Everything that runs in the class body counts, including `if` and `try` blocks; functions do not.
+            pending = list(node.body)
+            while pending:
+                stmt = pending.pop(0)
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                pending.extend(
+                    child for child in ast.iter_child_nodes(stmt)
+                    if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+                )
                 if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in stmt.targets):
                     value = stmt.value
                     values = value.elts if isinstance(value, (ast.Tuple, ast.List)) else [value]
