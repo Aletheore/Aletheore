@@ -156,7 +156,8 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     for finding in findings:
         path = finding.get("path")
         line = finding.get("line")
-        if isinstance(path, str) and path and isinstance(line, int):
+        # A binary finding's "line 1" names the file, not a line: never read an artifact into memory as text.
+        if isinstance(path, str) and path and isinstance(line, int) and finding.get("tool") != "binary_artifacts":
             finding["content_fingerprint"] = _content_fingerprint(repo_path, path, line, file_cache)
         else:
             finding["content_fingerprint"] = None

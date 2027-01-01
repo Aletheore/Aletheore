@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -26,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from aletheore.safe_io import record_unreadable
+from aletheore.scanner.graph import _parallel_parse_disabled
 from aletheore.static_analysis.binary_probe import sniff
 from aletheore.static_analysis.build_hook_scanner import payload_signatures  # noqa: F401  (re-exported for tests)
 
@@ -37,6 +40,9 @@ _PROBE_TIMEOUT_SECONDS = 60
 # hold a scan for 400 x 60 s / 4 workers, about 100 minutes; artifacts left when it runs out are reported.
 _TOTAL_BUDGET_SECONDS = 600
 _WORKERS = 4
+# A probe holds its whole artifact in memory, so a memory-constrained worker (ALETHEORE_DISABLE_PARALLEL_PARSE)
+# runs one at a time and takes smaller files.
+_CONSTRAINED_MAX_FILE_BYTES = 128 * 1024 * 1024
 _HEAD_BYTES = 1_048_576 + 64
 _STRONG = {"download-and-run", "decode-and-run", "reverse-shell", "persistence"}
 
@@ -59,32 +65,60 @@ def _source_root() -> str:
     return str(Path(__file__).resolve().parents[2])
 
 
+def _stop_tree(process: subprocess.Popen) -> None:
+    """Kill the probe and everything it started (an archive extractor would otherwise outlive it)."""
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)  # the probe leads its own group
+        except (ProcessLookupError, PermissionError):
+            pass
+    elif process.poll() is None:
+        taskkill = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
+        try:
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=30, check=False)  # nosec B603
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    process.kill()
+
+
 def _run_probe(path: Path, display: str) -> tuple[list[dict] | None, str | None]:
-    code = "import sys; sys.path[:0]=[sys.argv.pop(1)]; from aletheore.static_analysis.binary_probe import main; main()"
-    scratch = tempfile.gettempdir()
-    environment = {"PATH": os.environ.get("PATH", ""), "ALETHEORE_SRC": _source_root(), "PYTHONDONTWRITEBYTECODE": "1",
-                   "HOME": scratch, "TMPDIR": scratch}
-    # Windows needs SYSTEMROOT (and the temp variables) for a child interpreter to start at all.
-    for name in ("SYSTEMROOT", "TEMP", "TMP"):
-        if name in os.environ:
-            environment[name] = os.environ[name]
+    # The parent owns the probe's scratch space: a killed probe cannot remove its own copies of the artifact.
+    scratch = tempfile.mkdtemp(prefix="aletheore-scan-")
     try:
-        completed = subprocess.run(  # nosec B603 - fixed argv, no shell, the interpreter is our own
+        return _run_probe_in(path, display, scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _run_probe_in(path: Path, display: str, scratch: str) -> tuple[list[dict] | None, str | None]:
+    code = "import sys; sys.path[:0]=[sys.argv.pop(1)]; from aletheore.static_analysis.binary_probe import main; main()"
+    environment = {"PATH": os.environ.get("PATH", ""), "ALETHEORE_SRC": _source_root(), "PYTHONDONTWRITEBYTECODE": "1",
+                   "HOME": scratch, "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch}
+    # Windows needs SYSTEMROOT for a child interpreter to start at all.
+    if "SYSTEMROOT" in os.environ:
+        environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    try:
+        process = subprocess.Popen(  # nosec B603 - fixed argv, no shell, the interpreter is our own
             [sys.executable, "-I", "-c", code, _source_root(), str(path), display],
-            capture_output=True, timeout=_PROBE_TIMEOUT_SECONDS, env=environment, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment, start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        return None, f"analysis exceeded {_PROBE_TIMEOUT_SECONDS}s"
     except OSError as error:
         return None, f"could not start the analyzer ({type(error).__name__})"
-    if completed.returncode != 0:
-        reason = "the analyzer crashed" if completed.returncode < 0 else f"the analyzer exited {completed.returncode}"
-        lines = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+    try:
+        stdout, stderr = process.communicate(timeout=_PROBE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None, f"analysis exceeded {_PROBE_TIMEOUT_SECONDS}s"
+    finally:
+        _stop_tree(process)
+        process.communicate()
+    if process.returncode != 0:
+        reason = "the analyzer crashed" if process.returncode < 0 else f"the analyzer exited {process.returncode}"
+        lines = stderr.decode("utf-8", "replace").strip().splitlines()
         if lines:
             reason += f": {lines[-1][:200]}"
         return None, reason
     try:
-        return json.loads(completed.stdout.decode("utf-8", "replace"))["facts"], None
+        return json.loads(stdout.decode("utf-8", "replace"))["facts"], None
     except (ValueError, KeyError):
         return None, "the analyzer returned unreadable output"
 
@@ -177,10 +211,11 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
     if any(flag.get("malformed") for flag in flags_all):
         findings.append(_finding(path, "malformed", "Binary structure is malformed in a way that defeats standard parsers.", "MEDIUM", cwe="CWE-1050"))
     unsafe = [flag for flag in flags_all if flag.get("unsafe_names") or flag.get("symlinks") or flag.get("device_members") or flag.get("bomb_members")
-              or flag.get("bomb_or_corrupt") or flag.get("too_many_entries") or flag.get("depth_limit") or flag.get("truncated") or flag.get("declared_size")]
+              or flag.get("extraction_limit") or flag.get("bomb_or_corrupt") or flag.get("too_many_entries") or flag.get("depth_limit") or flag.get("truncated") or flag.get("declared_size")]
     if unsafe:
         reasons = sorted({key for flag in unsafe for key in flag if key in {"unsafe_names", "symlinks", "device_members", "bomb_members", "bomb_or_corrupt",
-                                                                            "too_many_entries", "depth_limit", "truncated", "declared_size"}})
+                                                                            "too_many_entries", "depth_limit", "truncated", "declared_size",
+                                                                            "extraction_limit"}})
         findings.append(_finding(path, "archive-unsafe", f"Archive is unsafe or evades inspection ({', '.join(reasons)}).", "MEDIUM", cwe="CWE-22"))
     if any(flag.get("encrypted") for flag in flags_all):
         weak = next((flag["weak_password"] for flag in flags_all if flag.get("weak_password")), None)
@@ -190,6 +225,13 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
             findings.append(_finding(path, "archive-encrypted", "Encrypted archive that no common password opens; its contents cannot be inspected, so treat it as hostile until the owner can account for it.", "MEDIUM", cwe="CWE-312"))
     elif any(flag.get("not_inspected") for flag in flags_all):
         findings.append(_finding(path, "archive-not-inspected", "This archive format cannot be opened, so its contents were not inspected.", "LOW", cwe="CWE-829"))
+    left_out: list[str] = []
+    for flag in flags_all:
+        oversized = flag.get("oversized_member")
+        left_out += ([oversized] if oversized else []) + list(flag.get("unreadable_members") or [])
+    if left_out:
+        findings.append(_finding(path, "partly-inspected", f"{len(left_out)} member(s) of this archive were not inspected because they are too large or unreadable, starting with {left_out[0][:120]}.",
+                                 "LOW", cwe="CWE-829", extra={"partial_coverage": True}))
     for flag in flags_all:
         manifest = flag.get("manifest") or {}
         if manifest.get("Premain-Class") or manifest.get("Agent-Class") or manifest.get("Launcher-Agent-Class"):
@@ -216,6 +258,8 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     findings: list[dict] = []
     skipped: list[str] = []
     walked = 0
+    constrained = _parallel_parse_disabled()
+    max_file_bytes = _CONSTRAINED_MAX_FILE_BYTES if constrained else _MAX_FILE_BYTES
     for current, dirs, names in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         prefix = "" if current == root_text else current[len(root_text) + 1:].replace(os.sep, "/") + "/"
@@ -235,8 +279,8 @@ def check_binary_artifacts(repo_path: Path) -> dict:
             relative = prefix + name
             if not _is_candidate(head, name):
                 continue
-            if size > _MAX_FILE_BYTES:
-                findings.append(_finding(relative, "unanalyzable", f"Binary is {size // (1024 * 1024)} MB, over the {_MAX_FILE_BYTES // (1024 * 1024)} MB analysis limit, so it was not inspected.", "MEDIUM", cwe="CWE-1050"))
+            if size > max_file_bytes:
+                findings.append(_finding(relative, "unanalyzable", f"Binary is {size // (1024 * 1024)} MB, over the {max_file_bytes // (1024 * 1024)} MB analysis limit, so it was not inspected.", "MEDIUM", cwe="CWE-1050"))
                 continue
             if len(candidates) >= _MAX_ARTIFACTS:
                 skipped.append(relative)
@@ -275,7 +319,7 @@ def check_binary_artifacts(repo_path: Path) -> dict:
             result = deepen(path, relative, facts, result)
         return result
 
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=1 if constrained else _WORKERS) as pool:
         for result in pool.map(analyze, candidates):
             findings.extend(result)
     if out_of_time:
@@ -294,6 +338,9 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     reduced = sum(1 for finding in findings if finding.get("reduced_analysis"))
     if reduced:
         reasons.append(f"binary_artifacts: the imports of {reduced} artifact(s) were not read; install the optional packages with pip install 'aletheore[binary]'")
+    partial = sum(1 for finding in findings if finding.get("partial_coverage"))
+    if partial:
+        reasons.append(f"binary_artifacts: {partial} archive(s) had members that were not inspected")
     if reasons:
         output["tools_skipped"] = reasons
     return output

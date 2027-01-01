@@ -21,6 +21,7 @@ import struct
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 
 MAX_ARCHIVE_ENTRIES = 20_000
@@ -1068,6 +1069,8 @@ def analyze_tar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
         flags["device_members"] = devices[:5]
     if depth < MAX_DEPTH:
         _analyze_members(members, depth, state, name, facts, flags)
+    elif members:
+        flags["depth_limit"] = True
     facts.insert(0, {"kind": "tar-archive", "capabilities": {}, "notes": [], "flags": flags, "entries": len(infos),
                      "text": {"signatures": [], "secrets": [], "urls": []}})
     return facts
@@ -1077,15 +1080,22 @@ def analyze_ar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
     facts: list[dict] = []
     members = []
     position = 8
+    long_names = b""  # GNU and MSVC keep names over 15 characters in a "//" table and refer to them as "/<offset>"
     while position + 60 <= len(data) and len(members) < MAX_ARCHIVE_ENTRIES:
         header = data[position:position + 60]
-        member_name = header[:16].decode("latin-1").strip().rstrip("/")
+        raw_name = header[:16].decode("latin-1").strip()
+        member_name = raw_name.rstrip("/")
         try:
             size = int(header[48:58].decode("latin-1").strip() or "0")
         except ValueError:
             break
         start = position + 60
         body = data[start:start + size]
+        if raw_name == "//":
+            long_names, member_name = body, ""
+        elif re.fullmatch(r"/\d+", raw_name):
+            entry = re.split(rb"[\n\x00]", long_names[int(raw_name[1:]):], maxsplit=1)[0]
+            member_name = entry.decode("utf-8", "replace").rstrip("/").rsplit("/", 1)[-1] or f"member{raw_name[1:]}"
         if member_name.startswith("#1/"):  # BSD long name: the name precedes the member data
             try:
                 name_length = int(member_name[3:])
@@ -1098,6 +1108,8 @@ def analyze_ar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
     flags: dict = {}
     if depth < MAX_DEPTH:
         _analyze_members(members, depth, state, name, facts, flags)
+    elif members:
+        flags["depth_limit"] = True
     facts.insert(0, {"kind": "static-library", "capabilities": {}, "notes": [], "flags": flags, "entries": len(members),
                      "text": {"signatures": [], "secrets": [], "urls": []}})
     return facts
@@ -1182,7 +1194,12 @@ def analyze_7z(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
     members = []
     if total > MAX_TOTAL_BYTES // 4:
         flags["declared_size"] = total  # a solid archive is decompressed in one pass, so refuse rather than expand a bomb
-    elif depth < MAX_DEPTH:
+    elif depth >= MAX_DEPTH:
+        flags["depth_limit"] = True
+    else:
+        for info in infos:
+            if not info.is_directory and int(info.uncompressed or 0) > MAX_MEMBER_BYTES:
+                flags["oversized_member"] = info.filename[:120]  # the reader below keeps only its first bytes
         try:
             opened = py7zr.SevenZipFile(io.BytesIO(data), password=password) if password else py7zr.SevenZipFile(io.BytesIO(data))
             if hasattr(opened, "readall"):  # py7zr < 1.0
@@ -1266,6 +1283,54 @@ def _limit_child() -> None:
             continue
 
 
+class ExtractionLimit(Exception):
+    """An extractor wrote more bytes or files than the archive is allowed to expand to."""
+
+
+def _over_limit(out_dir: str) -> bool:
+    files = total = 0
+    for current, _dirs, names in os.walk(out_dir, followlinks=False):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(current, name)).st_size
+            except OSError:
+                continue
+            files += 1
+    return files > MAX_ARCHIVE_ENTRIES or total > MAX_TOTAL_BYTES // 4
+
+
+def _run_extractor(argv: list[str], out_dir: str, env: dict) -> int:
+    """Run one extractor, measuring what it has written as it goes: the sizes an archive declares can be absent or false."""
+    process = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env, preexec_fn=_limit_child if os.name == "posix" else None)  # nosec B603 - fixed argv, no shell
+    deadline = time.monotonic() + 120
+    try:
+        while process.poll() is None:
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(argv, 120)
+            if _over_limit(out_dir):
+                raise ExtractionLimit
+            try:
+                process.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if _over_limit(out_dir):
+        raise ExtractionLimit
+    return process.returncode
+
+
+def _empty_directory(out_dir: str) -> None:
+    for current, _dirs, names in os.walk(out_dir, topdown=False):
+        for name in names:
+            try:
+                os.unlink(os.path.join(current, name))
+            except OSError:
+                pass
+
+
 def _extract_rar_once(tool: str | None, path: str, out_dir: str, password: str | None) -> bool:
     """Extract with the first of 7-Zip, unar, bsdtar that yields any regular file. Never follows or keeps symlinks."""
     env = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C"}
@@ -1280,21 +1345,20 @@ def _extract_rar_once(tool: str | None, path: str, out_dir: str, password: str |
         attempts.append([bsdtar, "-xf", path, "-C", out_dir])
     for argv in attempts:
         try:
-            completed = subprocess.run(argv, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, env=env, preexec_fn=_limit_child if os.name == "posix" else None, check=False)  # nosec B603 - fixed argv, no shell
+            returncode = _run_extractor(argv, out_dir, env)
+        except ExtractionLimit:
+            _empty_directory(out_dir)
+            raise
         except (OSError, subprocess.TimeoutExpired, subprocess.SubprocessError):
+            _empty_directory(out_dir)
             continue
         extracted = any(
             stat.S_ISREG(os.lstat(os.path.join(current, name)).st_mode)
             for current, _dirs, names in os.walk(out_dir, followlinks=False) for name in names
         )
-        if extracted and completed.returncode == 0:
+        if extracted and returncode == 0:
             return True
-        for current, _dirs, names in os.walk(out_dir, topdown=False):  # a failed or partial attempt leaves nothing behind for the next tool
-            for name in names:
-                try:
-                    os.unlink(os.path.join(current, name))
-                except OSError:
-                    pass
+        _empty_directory(out_dir)  # a failed or partial attempt leaves nothing behind for the next tool
     return False
 
 
@@ -1335,18 +1399,23 @@ def analyze_rar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
         password: str | None = None
         if total > MAX_TOTAL_BYTES // 4:
             flags["declared_size"] = total  # refuse to expand what claims to be a bomb
-        elif depth < MAX_DEPTH:
-            for candidate in (None, *_COMMON_PASSWORDS):
-                shutil.rmtree(out_dir, ignore_errors=True)
-                os.mkdir(out_dir)
-                if _extract_rar_once(tool, path, out_dir, candidate):
-                    extracted, password = True, candidate
-                    break
+        elif depth >= MAX_DEPTH:
+            flags["depth_limit"] = True
+        else:
+            try:
+                for candidate in (None, *_COMMON_PASSWORDS):
+                    shutil.rmtree(out_dir, ignore_errors=True)
+                    os.mkdir(out_dir)
+                    if _extract_rar_once(tool, path, out_dir, candidate):
+                        extracted, password = True, candidate
+                        break
+            except ExtractionLimit:
+                flags["extraction_limit"] = True
         if password:
             flags["weak_password"] = password
         if (listed_encrypted and not extracted) or password:
             flags["encrypted"] = True
-        if not extracted and depth < MAX_DEPTH and total <= MAX_TOTAL_BYTES // 4:
+        if not extracted and depth < MAX_DEPTH and total <= MAX_TOTAL_BYTES // 4 and not flags.get("extraction_limit"):
             flags["not_inspected"] = True
             facts.append({"kind": "rar-archive", "capabilities": {}, "notes": ["archive is encrypted and no common password opened it" if flags.get("encrypted")
                           else "no installed extractor could read this RAR (install 7-Zip or unar)"], "flags": {}, "text": _empty_text()})
@@ -1360,7 +1429,10 @@ def analyze_rar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
                         info = os.lstat(full)
                     except OSError:
                         continue
-                    if not stat.S_ISREG(info.st_mode) or not os.path.realpath(full).startswith(root + os.sep) or info.st_size > MAX_MEMBER_BYTES:
+                    if not stat.S_ISREG(info.st_mode) or not os.path.realpath(full).startswith(root + os.sep):
+                        continue
+                    if info.st_size > MAX_MEMBER_BYTES:
+                        flags["oversized_member"] = member[:120]
                         continue
                     members.append((os.path.relpath(full, out_dir).replace(os.sep, "/"), (lambda f=full: open(f, "rb").read(MAX_MEMBER_BYTES + 1)), info.st_size))
             _analyze_members(members, depth, state, name, facts, flags)
@@ -1396,7 +1468,12 @@ def _analyze_rar_with_rarfile(path: str, name: str, depth: int, state: dict) -> 
         flags["symlinks"] = links[:5]
     if sum(int(i.file_size or 0) for i in infos if not i.is_dir()) > MAX_TOTAL_BYTES // 4:
         flags["declared_size"] = True
-    elif depth < MAX_DEPTH:
+    elif depth >= MAX_DEPTH:
+        flags["depth_limit"] = True
+    else:
+        for info in infos:
+            if not (info.is_dir() or info.is_symlink()) and info.file_size > MAX_MEMBER_BYTES:
+                flags["oversized_member"] = info.filename[:120]
         readable = [(i.filename, (lambda i=i: archive.read(i)), i.file_size) for i in infos if not (i.is_dir() or i.is_symlink() or i.file_size > MAX_MEMBER_BYTES)]
         _analyze_members(readable, depth, state, name, facts, flags)
         if readable and len(flags.get("unreadable_members") or []) == len(readable):
@@ -1442,7 +1519,7 @@ def analyze_bytes(name: str, data: bytes, depth: int, state: dict) -> list[dict]
                      "flags": {"bomb_or_corrupt": True}, "text": {"signatures": [], "secrets": [], "urls": []}}]
         if depth < MAX_DEPTH:
             return analyze_bytes(name, inner, depth + 1, state)
-        return []
+        return [{"kind": f"{kind}-compressed", "capabilities": {}, "notes": [], "flags": {"depth_limit": True}, "text": _empty_text()}]
     if kind == "7z":
         return analyze_7z(data, name, depth, state)
     if kind == "rar":
