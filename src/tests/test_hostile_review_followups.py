@@ -296,3 +296,34 @@ def test_rust_included_file_with_directory_link_stops_crate(tmp_path):
     inventory = {"rust": [root]}
     assert language_tools._drop_hazardous_sources(inventory, repo)
     assert inventory["rust"] == []
+
+
+def test_rust_cfg_attr_path_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", '#[cfg_attr(all(), path = "\\x62ar/mod.rs")]\nmod foo;\n')
+    try:
+        (repo / "src" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_renamed_include_macro_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(
+        repo / "src" / "lib.rs",
+        'use std::include_str as read;\nconst S: &str = read!("\\x62ar/secret.txt");\n',
+    )
+    try:
+        (repo / "src" / "bar").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []

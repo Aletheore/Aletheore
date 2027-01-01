@@ -178,7 +178,9 @@ def _leaves_repo(path: Path, repo: Path) -> bool:
 
 
 _RUST_DYNAMIC_MOD = re.compile(
-    r"\b(?:macro_rules|include)\s*!|#\s*!?\s*\[\s*path\b|\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{"
+    r"\b(?:macro_rules|include|include_str|include_bytes)\b"
+    r"|#\s*!?\s*\[\s*(?:path|cfg_attr)\b"
+    r"|\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{"
 )
 
 
