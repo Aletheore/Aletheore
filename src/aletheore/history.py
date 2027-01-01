@@ -522,6 +522,19 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
         "unexpected_tool_skips": _unexpected_tool_skips(new_static_analysis_tool_skips),
     }
 
+    # .aletheore.json is read from the scanned tree, so a pull request can add suppressions (ignored paths,
+    # disabled checks). Warnings present in the new scan but not the old one are surfaced, never dropped.
+    old_config_warnings = {w for w in old.get("config_warnings") or [] if isinstance(w, str)}
+    added_config_warnings = [
+        w for w in new.get("config_warnings") or [] if isinstance(w, str) and w not in old_config_warnings
+    ]
+    added_config_warnings = _order_config_warnings(added_config_warnings, _newly_accepted_warnings(
+        old["security"]["secrets"]["findings"] + old["security"]["secrets"].get("history_findings", []),
+        new["security"]["secrets"]["findings"] + new["security"]["secrets"].get("history_findings", []),
+    ))
+    if added_config_warnings:
+        result["config_changes"] = {"new": added_config_warnings}
+
     new_violations, resolved_violations = _new_and_resolved(
         old["architecture"]["layer_violations"]["violations"],
         new["architecture"]["layer_violations"]["violations"],
@@ -656,6 +669,26 @@ def _has_legacy_previews(findings: list[dict]) -> bool:
         not str(finding.get("match_preview", "")).startswith(_HASHED_PREVIEW_PREFIX)
         for finding in findings
     )
+
+
+def _order_config_warnings(validation: list[str], accepted: list[str]) -> list[str]:
+    """Newly accepted secrets go first: the PR comment shows only the first 20 warnings."""
+    return [*accepted, *validation]
+
+
+def _newly_accepted_warnings(old_findings: list[dict], new_findings: list[dict]) -> list[str]:
+    """One warning per secret that is accepted now and was not before, even if the accepted count is unchanged."""
+    fields = _secret_identity_fields(old_findings, new_findings)
+
+    def identity(finding: dict) -> tuple:
+        return tuple(finding.get(field) for field in fields)
+
+    before = {identity(f) for f in old_findings if f.get("accepted")}
+    added = {identity(f): f for f in new_findings if f.get("accepted") and identity(f) not in before}
+    return sorted({
+        f".aletheore.json now accepts a secret finding: {f.get('path', '?')} ({f.get('pattern', '?')})"
+        for f in added.values()
+    })
 
 
 def _secret_identity_fields(old_findings: list[dict], new_findings: list[dict]) -> tuple[str, ...]:

@@ -27,6 +27,8 @@
     "coverprofiles",
     "Huma",
     "Alamofire",
+    "semgrepignore",
+    "passthru",
     "Serilog",
     "callees",
     "dataclasses",

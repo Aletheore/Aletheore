@@ -5,6 +5,10 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: a repository can no longer silently hide findings from the scan. `.aletheore.json` suppression (broad `ignored_paths`, disabled security checks, `accepted_secrets` covering live secrets) is reported in `config_warnings` and, for a PR, in a "Scan configuration changed" section; a repo `.semgrepignore` or `.gitignore` no longer removes files from Semgrep directory scans.
+- Fixed: the secrets scan has no file-size cap (large files are mapped rather than read whole) and now includes committed files under skipped build-output directories such as `dist/`, `build/` and `node_modules/`.
+- Fixed: PR comments neutralize repository-controlled text (links, mentions, HTML, images); Rust, C and C++ sources that read files outside the repository are not handed to the compiler and are reported instead; a source file nested past what an extractor can follow is reported as skipped instead of crashing the scan.
+
 - Tightened Rust header/log taint reporting: validated `HeaderValue::from_str` and `from_bytes` construction is no longer called a header-injection sink, and the rule checks tainted values in formatted tracing/log arguments.
 
 - Removed the native CSP scanner's 1,000,000-byte file cap. A regression verifies a weak policy after the former limit is still analyzed and reported.

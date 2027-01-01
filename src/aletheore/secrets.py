@@ -960,6 +960,55 @@ def _scan_lines_for_secrets(
 _TRACKED_EXTRA_FILE_LIMIT = 50_000
 
 
+def _tracked_files_in_skipped_dirs(repo_path: Path, ignored_paths: list[str], already: set[str]) -> list[tuple[Path, str]]:
+    """Committed files under directories the walk skips (dist/, build/, node_modules/, .next/, coverage/ ...).
+
+    A skipped directory is only build output when it is untracked. Committed, it is repository content, and a hostile or
+    careless commit can park a live credential there (a bundle that inlines an API key is the usual case) where the
+    walk never looks. Uses `git ls-files` with the config that can run code switched off.
+    """
+    if not (repo_path / ".git").exists():
+        return []
+    try:
+        completed = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
+            [git_executable(absolute_path_only=True), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo_path), "ls-files", "-z", "--cached"],
+            capture_output=True, timeout=60, check=False,
+            # An inherited GIT_DIR or GIT_INDEX_FILE would override -C and list some other repository.
+            env={k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if completed.returncode != 0:
+        return []
+    root = repo_path.resolve()
+    seen: set[str] = set()
+    extras: list[tuple[Path, str]] = []
+    for raw in completed.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", "surrogateescape").replace(os.sep, "/")
+        if rel in already or rel in seen or not (set(rel.split("/")[:-1]) & IGNORED_DIRS) or rel.startswith(".git/"):
+            continue
+        if Path(rel).suffix in BINARY_EXTENSIONS or is_ignored(rel, ignored_paths):
+            continue
+        full = repo_path / rel
+        try:
+            # A parent directory replaced by a symlink must not lead the scan elsewhere.
+            if full.parent.resolve() != root / Path(rel).parent:
+                continue
+            if not stat.S_ISREG(os.lstat(full).st_mode):
+                continue
+        except (OSError, RuntimeError):
+            continue
+        seen.add(rel)
+        # The reported path must be valid text even when the file name is not.
+        extras.append((full, rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")))
+        if len(extras) >= _TRACKED_EXTRA_FILE_LIMIT:
+            record_unreadable(repo_path, f"secrets scan stopped adding committed files from skipped directories after {_TRACKED_EXTRA_FILE_LIMIT}")
+            break
+    return extras
+
+
 def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
     from aletheore.file_cache import cached_per_file, code_version
 
@@ -971,6 +1020,7 @@ def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
     repo_path = Path(os.path.abspath(repo_path))
     root_len = len(str(repo_path)) + 1
     jobs = [(path, str(path)[root_len:].replace(os.sep, "/")) for path in iter_all_files(repo_path, ignored_paths)]
+    jobs += _tracked_files_in_skipped_dirs(repo_path, ignored_paths, {rel for _, rel in jobs})
     # Unchanged files reuse their findings from the last scan (file_cache.py).
     per_file = cached_per_file(repo_path, "secrets", code_version(__file__), jobs, _scan_many_for_secrets)
     findings = _apply_baseline([finding for file_findings in per_file for finding in file_findings], baseline, repo_path)
