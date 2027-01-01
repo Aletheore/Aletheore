@@ -225,6 +225,10 @@ def test_is_ignored_multiple_wildcard_segments_does_not_blow_up():
     assert elapsed < 1.0
 
 
+def test_is_ignored_deep_wildcard_pattern_matches_a_directory_prefix():
+    assert is_ignored("src/generated/app.py", ["**/" * 600 + "generated"])
+
+
 def _schema_path() -> Path:
     return Path(__file__).resolve().parents[2] / "schemas" / "aletheore-config.schema.json"
 
