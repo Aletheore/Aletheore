@@ -180,22 +180,48 @@ def _leaves_repo(path: Path, repo: Path) -> bool:
 
 _RUST_DYNAMIC_MOD = re.compile(
     r"\b(?:macro_rules|include|include_str|include_bytes)\s*!"
-    r"|\buse\b[^;]*\b(?:include|include_str|include_bytes)\b"
     r"|#\s*!?\s*\[\s*(?:r#)?(?:path|cfg_attr)\b"
-    r"|\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{"
+    r"|\bmod\s+[^\s;{]+\s*\{"
 )
+_RUST_USE_KEYWORD = re.compile(r"\buse\b")
+_RUST_INCLUDE_NAME = re.compile(r"\b(?:include|include_str|include_bytes)\b")
+
+
+def _is_rust_ident_char(ch: str) -> bool:
+    return ch == "_" or ch.isalnum() or unicodedata.category(ch).startswith("M")
+
+
+def _contains_rust_ident(text: str, name: str) -> bool:
+    if not name:
+        return False
+    start = 0
+    while (pos := text.find(name, start)) != -1:
+        before_ok = pos == 0 or not _is_rust_ident_char(text[pos - 1])
+        end = pos + len(name)
+        after_ok = end == len(text) or not _is_rust_ident_char(text[end])
+        if before_ok and after_ok:
+            return True
+        start = pos + 1
+    return False
+
+
+def _imports_rust_include_macro(text: str) -> bool:
+    for statement in text.split(";"):
+        if _RUST_USE_KEYWORD.search(statement) and _RUST_INCLUDE_NAME.search(statement):
+            return True
+    return False
 
 
 def _reachable_outside_dir(text: str, outside_dirs: list[Path]) -> Path | None:
     """Fail-closed check: return an outside-leaving directory link if Rust code could possibly reach it."""
     if not outside_dirs:
         return None
-    if _RUST_DYNAMIC_MOD.search(text):
+    if _RUST_DYNAMIC_MOD.search(text) or _imports_rust_include_macro(text):
         return outside_dirs[0]
-    nfc_text = unicodedata.normalize("NFC", text)
+    folded_text = unicodedata.normalize("NFC", text).casefold()
     for directory in outside_dirs:
-        name = unicodedata.normalize("NFC", directory.name)
-        if re.search(rf"\b{re.escape(name)}\b", nfc_text):
+        name = unicodedata.normalize("NFC", directory.name).casefold()
+        if _contains_rust_ident(folded_text, name):
             return directory
     return None
 

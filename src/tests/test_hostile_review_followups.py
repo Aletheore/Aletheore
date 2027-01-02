@@ -11,7 +11,7 @@ from aletheore.static_analysis import language_tools
 
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -369,3 +369,45 @@ def test_rust_nfc_equivalent_module_name_with_directory_link_stops_crate(tmp_pat
     inventory = {"rust": [root]}
     assert language_tools._drop_hazardous_sources(inventory, repo)
     assert inventory["rust"] == []
+
+
+def test_rust_case_insensitive_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "mod docs;\n")
+    try:
+        (repo / "src" / "Docs").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_combining_mark_module_name_with_directory_link_stops_crate(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", "mod a\u0305 { mod inner; }\n")
+    try:
+        (repo / "src" / "a\u0305").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo)
+    assert inventory["rust"] == []
+
+
+def test_rust_repeated_use_tokens_stay_linear_with_unrelated_link(tmp_path):
+    repo = tmp_path.resolve() / "repo"
+    outside = tmp_path.resolve() / "outside"
+    outside.mkdir()
+    root = _write(repo / "src" / "lib.rs", f'pub const S: &str = "{"use " * 4000}";\n')
+    try:
+        (repo / "docs").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    inventory = {"rust": [root]}
+    assert language_tools._drop_hazardous_sources(inventory, repo) == []
+    assert inventory["rust"] == [root]
