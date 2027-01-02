@@ -26,6 +26,33 @@ def test_payload_shapes_in_source_files_are_medium_or_higher(tmp_path, name, bod
     assert hit and finding_tier(hit[0]) in ("MEDIUM", "HIGH"), findings
 
 
+@pytest.mark.parametrize("padding", [400_000, 399_960])
+def test_javascript_reverse_shell_can_extend_past_the_marker_head(tmp_path, padding):
+    body = " " * padding + "\nrequire('net').connect(1);\n" + "\n" * 40 + "spawn('sh');\n"
+    findings = _scan(tmp_path, "index.js", body)
+    assert [(f["rule_id"], f["line"]) for f in findings] == [("source-payload-reverse-shell", 2)]
+
+
+@pytest.mark.parametrize("gap, expected", [
+    (4000, ["source-payload-reverse-shell"]),
+    (4001, []),
+])
+def test_javascript_require_connect_gap_is_bounded(tmp_path, gap, expected):
+    body = ".connect();\nrequire('net');\nrequire('net')" + " " * gap + ".connect \t(1);\nspawn('sh');\n"
+    assert [f["rule_id"] for f in _scan(tmp_path, "index.js", body)] == expected
+
+
+@pytest.mark.parametrize("body", ["require('net').connect(1);", "spawn('sh');", "require('net'); spawn('sh');"])
+def test_long_javascript_without_both_reverse_shell_behaviors_is_clean(tmp_path, body):
+    assert _scan(tmp_path, "index.js", " " * 400_001 + "\n" + body + "\n") == []
+
+
+def test_javascript_socket_constructor_and_shell_spawn_are_sufficient(tmp_path):
+    body = " " * 400_001 + "\nspawn('sh');\nnew\t net.Socket ();\n"
+    findings = _scan(tmp_path, "index.js", body)
+    assert [(f["rule_id"], f["line"]) for f in findings] == [("source-payload-reverse-shell", 3)]
+
+
 @pytest.mark.parametrize("length", [600, 5000])
 @pytest.mark.parametrize("name, command", [
     ("script.sh", "{} |\n sh"),
