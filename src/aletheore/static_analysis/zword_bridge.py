@@ -63,12 +63,12 @@ def decompile(path: Path) -> list[tuple[str, str, str]]:
     binary = _zword_binary()
     if binary is None:
         return []
-    with tempfile.TemporaryDirectory(prefix="aletheore-zword-") as scratch:
-        store = Path(scratch) / "store"
-        store.mkdir(mode=0o700)
-        out = Path(scratch) / "out.tsv"
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch, "TMPDIR": scratch}
-        try:
+    try:
+        with tempfile.TemporaryDirectory(prefix="aletheore-zword-") as scratch:
+            store = Path(scratch) / "store"
+            store.mkdir(mode=0o700)
+            out = Path(scratch) / "out.tsv"
+            env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch, "TMPDIR": scratch}
             subprocess.run(  # nosec B603 - fixed argv, no shell
                 [binary, "sweep-export", str(path), "--store", str(store), "--output", str(out), "--workers", "2",
                  "--candidate-deadline-ms", "20000", "--max-scan-bytes", "134217728"],
@@ -91,8 +91,8 @@ def decompile(path: Path) -> list[tuple[str, str, str]]:
                     break
                 rows.append((parts[0], parts[1], code))
             return rows
-        except (subprocess.TimeoutExpired, OSError):
-            return []
+    except (subprocess.TimeoutExpired, OSError):
+        return []
 
 
 def _to_int(text: str) -> int:
