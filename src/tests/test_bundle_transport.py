@@ -55,3 +55,14 @@ def test_import_bundle_rejects_malformed_list_heads_line(tmp_path):
     with patch.object(bt, "_git", side_effect=fake_git):
         with pytest.raises(bt.TransportError, match="expected branch"):
             bt.import_bundle(tmp_path, "bob", "council/room1/worker1", bundle, sha)
+
+
+def test_check_new_commits_blocks_case_and_trailing_dot_variants(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    for bad_name in (".GITATTRIBUTES", "sub/.Gitmodules", ".gitattributes."):
+        raw = f":000000 100644 {'0' * 40} {'1' * 40} A\0{bad_name}\0"
+        with patch.object(bt, "_git", return_value=SimpleNamespace(returncode=0, stdout=raw, stderr="")):
+            with pytest.raises(bt.TransportError, match="not allowed"):
+                bt._check_new_commits(tmp_path, "refs/heads/b")

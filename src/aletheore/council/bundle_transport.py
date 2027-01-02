@@ -117,7 +117,7 @@ def _check_new_commits(repo: Path, ref: str) -> None:
         new_mode = fields[1] if len(fields) > 1 else ""
         if new_mode in ("120000", "160000"):
             raise TransportError(f"not allowed in a peer's branch: symlink or submodule at {path!r}")
-        if path.rsplit("/", 1)[-1] in _FORBIDDEN_NAMES:
+        if path.rsplit("/", 1)[-1].rstrip(". ").lower() in _FORBIDDEN_NAMES:
             raise TransportError(f"not allowed in a peer's branch: {path!r}")
 
 
