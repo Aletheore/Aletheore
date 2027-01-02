@@ -1143,7 +1143,7 @@ def _extract_flask_fastapi_routes(
                         if key_text == "response_model" and value_node.type in {"identifier", "attribute", "subscript"}:
                             route_metadata["response_type"] = value_text
                         elif key_text == "status_code" and value_node.type == "integer":
-                            route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {int(value_text)})
+                            route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {*_status_literal(value_text)})
                         elif key_text == "dependencies":
                             dependencies = re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)
                             route_metadata["middleware"] = list(dict.fromkeys(route_metadata["middleware"] + dependencies))
@@ -1604,6 +1604,17 @@ def _java_auth_annotations(node: Node, source: bytes) -> list[str]:
     return annotation_pattern.findall(class_prefix)
 
 
+def _statement_around(lines: list[str], index: int) -> str:
+    """The one statement holding `lines[index]`, so a neighbouring route's auth is not read as this one's."""
+    ends = (";", "{", "}")
+    start = end = min(index, max(0, len(lines) - 1))
+    while start > max(0, index - 8) and not lines[start - 1].rstrip().endswith(ends) and lines[start - 1].strip():
+        start -= 1
+    while end < min(len(lines) - 1, index + 8) and not lines[end].rstrip().endswith(ends):
+        end += 1
+    return "\n".join(lines[start:end + 1])
+
+
 def _endpoint_field_provenance(endpoint: dict) -> dict:
     """Return compact, field-scoped source evidence for route metadata.
 
@@ -1681,7 +1692,27 @@ def _looks_like_express_path(path: str) -> bool:
     return path == "*" or path.startswith("/")
 
 
+def _status_literal(text: str) -> list[int]:
+    """The status code a numeric literal states (201, 0xC9, 2e2), or nothing when it cannot be read."""
+    text = text.replace("_", "")
+    try:
+        return [int(text, 0)]
+    except ValueError:
+        pass
+    try:
+        value = float(text)
+    except ValueError:
+        return []
+    return [int(value)] if value.is_integer() else []
+
+
+_CONTRACT_SUFFIXES = frozenset({".yaml", ".yml", ".json", ".graphql", ".graphqls", ".gql", ".proto"})
+
+
 def _looks_like_test_path(path: str) -> bool:
+    if Path(path).suffix.lower() in _CONTRACT_SUFFIXES:
+        # "spec" and "specs" mean an API specification for these, not an RSpec-style test.
+        path = re.sub(r"(?i)(?<![A-Za-z])specs?(?![A-Za-z])", "contract", path)
     parts = {part.lower() for part in Path(path).parts}
     name = Path(path).name.lower()
     return (
@@ -4267,7 +4298,7 @@ def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> 
             security = []
             security_texts = []
             for scope in (method_node, method_node.parent):
-                if scope is None:
+                if scope is None or (scope is not method_node and security):
                     continue
                 for candidate in _spring_annotations(scope):
                     candidate_name = candidate.child_by_field_name("name")
@@ -4361,7 +4392,8 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
         security_annotations = []
         security_texts = []
         for scope in (n, parent):
-            if scope is None:
+            # A method annotation takes precedence over the class one.
+            if scope is None or (scope is not n and security_annotations):
                 continue
             for security_annotation in _spring_annotations(scope):
                 security_name = security_annotation.child_by_field_name("name")
@@ -7303,7 +7335,7 @@ def _extract_nestjs_routes(root: Node, source: bytes, rel_path: str, global_pref
                         if info[0] == "HttpCode" and info[1] is not None:
                             status = next((arg for arg in info[1].named_children if arg.type == "number"), None)
                             if status is not None:
-                                status_codes.append(int(source[status.start_byte:status.end_byte].decode(errors="replace")))
+                                status_codes.extend(_status_literal(source[status.start_byte:status.end_byte].decode(errors="replace")))
                 route_metadata["middleware"] = list(dict.fromkeys(middleware))
                 route_metadata["auth"] = {"evidence": list(dict.fromkeys(guards)), "source": "NestJS guard decorator"} if guards else None
                 route_metadata["status_codes"] = sorted(set(status_codes))
@@ -7801,6 +7833,8 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
             lines = route_source.decode(errors="replace").splitlines()
             line = max(1, int(endpoint.get("line") or 1))
             context = "\n".join(lines[max(0, line - 4):min(len(lines), line + 4)])
+            if framework in ("laravel", "aspnet_minimal"):
+                context = _statement_around(lines, line - 1)
             if framework == "laravel":
                 middleware = re.findall(r"(?:->|::)middleware\s*\(\s*['\"]([^'\"]+)['\"]", context)
                 middleware += re.findall(r"(?:->|::)middleware\s*\(\s*\[([^\]]+)\]", context)

@@ -23,7 +23,7 @@ async def run():
         await session2.get('/health')
 ''')
     assert {(c['line'], c['method'], c['path']) for c in result['calls']} == {
-        (4, 'GET', '/items'), (5, 'POST', '/create'), (7, 'DELETE', '/items/1'),
+        (4, 'GET', '/items?token={value}'), (5, 'POST', '/create'), (7, 'DELETE', '/items/1'),
         (10, 'GET', '/api/users'), (12, 'GET', '/health'),
     }
     assert 'example.test' not in str(result)

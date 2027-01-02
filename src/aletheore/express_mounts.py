@@ -500,9 +500,11 @@ def resolve(all_facts: list[dict]):
             return []
         values = [name for file, offset, name in own_middleware.get(node, [])
                   if before is None or file != before[0] or offset < before[1]]
-        for recv, mount_site, middleware in incoming_middleware.get(node, []):
-            values.extend(inherited_for(recv, mount_site, (*seen, node)))
-            values.extend(middleware)
+        # A router mounted twice keeps only what every mount applies; one mount's auth is not the other's.
+        per_mount = [inherited_for(recv, mount_site, (*seen, node)) + list(middleware)
+                     for recv, mount_site, middleware in incoming_middleware.get(node, [])]
+        if per_mount:
+            values.extend(name for name in per_mount[0] if all(name in other for other in per_mount[1:]))
         return list(dict.fromkeys(values))
 
     receiver_node.middleware_for = inherited_for
@@ -1069,7 +1071,7 @@ def extract_routes(
             path = string_text(named[0], source)
             if not looks_like_path(path):
                 continue
-            handler_node = named[1] if len(named) > 1 else None
+            handler_node = named[-1] if len(named) > 1 else None
             if method_name in _VERBS:
                 client_receiver = receiver_name or (
                     _text(source, obj) if obj is not None and obj.type == "identifier" else None

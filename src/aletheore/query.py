@@ -1126,8 +1126,8 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
     if target:
         matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
         selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
-        calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
-        unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
+        calls = [c for c in calls if target in {c['file'], c['path'], c['path'].split('?')[0]} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
+        unmatched = [c for c in unmatched if target in {c['file'], c['path'], c['path'].split('?')[0]}]
         unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
         drift_candidates = [candidate for candidate in drift_candidates
                             if target in {candidate.get('call_file'), candidate.get('call_path'),
