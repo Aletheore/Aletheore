@@ -83,3 +83,15 @@ def test_cpp_wrappers_require_complete_namespace_collection(tmp_path, depth):
     else:
         assert any(item['path'] == 'api.hpp' for item in collect_unreadable(tmp_path))
     assert paths == expected
+
+
+def test_a_constant_from_an_incomplete_file_still_resolves_its_dependents(tmp_path):
+    (tmp_path / 'a.hpp').write_text('const char* FINAL_URL = COMPOSED_URL + "/details";\n')
+    (tmp_path / 'b.hpp').write_text(header(
+        1500,
+        'const char* BASE_URL = "/base";\n'
+        'const char* COMPOSED_URL = BASE_URL + "/users";',
+    ))
+    (tmp_path / 'client.cpp').write_text('#include "a.hpp"\n#include "b.hpp"\n')
+    constants = http_calls._repo_url_constants_and_env(tmp_path, sorted(tmp_path.iterdir()))
+    assert constants['client.cpp']['FINAL_URL'] == '/base/users/details'
