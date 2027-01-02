@@ -171,3 +171,11 @@ def test_short_list_with_oversized_strings_still_trims_under_budget():
     assert size_of(out) <= 20000
     assert all("chars omitted" in item for item in out["items"])
     assert "_budget" not in out
+
+
+def test_apply_budget_rejects_bool_limit_and_offset():
+    data = {"items": rows(5)}
+    out_limit = call(data, section="items", limit=True)
+    assert "error" in out_limit
+    out_offset = call(data, section="items", offset=True)
+    assert "error" in out_offset

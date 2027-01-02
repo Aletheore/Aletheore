@@ -292,10 +292,10 @@ def apply_budget(
     that list, after the optional case-insensitive `filter`, in a deterministic order.
     """
     # Range errors first: with no section, a bad limit used to be reported as "pass section".
-    if limit is not None and limit < 1:
-        return BudgetError({"error": f"limit must be at least 1, got {limit}"})
-    if offset < 0:
-        return BudgetError({"error": f"offset must be at least 0, got {offset}"})
+    if isinstance(limit, bool) or (limit is not None and limit < 1):
+        return BudgetError({"error": f"limit must be an integer at least 1, got {limit}"})
+    if isinstance(offset, bool) or offset < 0:
+        return BudgetError({"error": f"offset must be an integer at least 0, got {offset}"})
     lists = _find_lists(data)
     if section is None:
         if offset or limit is not None or filter:
