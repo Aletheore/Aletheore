@@ -183,11 +183,12 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
         label = primary_kind if primary_kind not in _CONTAINER_KINDS else f"{primary_kind} holding {', '.join(k for k in kinds if k in _EXECUTABLE_KINDS)}"
         findings.append(_finding(path, "artifact", f"Executable artifact committed without source ({label}); it can do: {summary}.{_REDUCED_NOTE if reduced else ''}", "LOW", cwe="CWE-829",
                                  extra={"reduced_analysis": True} if reduced else None))
-    wrapper = any(flag.get("wrapper_shape") for flag in flags_all) and not signatures
+    top_flags = top.get("flags") or {}
+    wrapper = bool(top_flags.get("wrapper_shape")) and not signatures
     if wrapper:
-        if any(flag.get("wrapper_unreadable") for flag in flags_all):
+        if top_flags.get("wrapper_unreadable"):
             findings.append(_finding(path, "wrapper-jar-unverified", "This file holds a build-tool wrapper jar but could not be read again to verify its checksum; treat it as untrusted.", "MEDIUM", cwe="CWE-494"))
-        elif any(flag.get("wrapper_official") for flag in flags_all):
+        elif top_flags.get("wrapper_official"):
             findings.append(_finding(path, "wrapper-jar", "Build-tool wrapper jar matches the vendor's published checksum.", "LOW", cwe="CWE-829"))
         else:
             findings.append(_finding(path, "wrapper-jar-unverified", "Build-tool wrapper jar does not match any published Gradle or Maven wrapper checksum; it runs on every build, so treat it as untrusted until replaced.", "MEDIUM", cwe="CWE-494"))
@@ -315,7 +316,7 @@ def check_binary_artifacts(repo_path: Path) -> dict:
         if facts is None:
             record_unreadable(path, f"binary analysis failed: {error}")
             return [_finding(relative, "unanalyzable", f"Binary could not be analyzed within resource bounds ({error}); treat it as hostile.", "MEDIUM", cwe="CWE-1050")]
-        if any((fact.get("flags") or {}).get("wrapper_shape") for fact in facts):
+        if facts and (facts[0].get("flags") or {}).get("wrapper_shape"):
             import hashlib
 
             from aletheore.static_analysis.wrapper_hashes import GRADLE_WRAPPER_SHA256, MAVEN_WRAPPER_SHA1
