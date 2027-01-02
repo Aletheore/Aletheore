@@ -349,12 +349,34 @@ _JS_NETWORK = re.compile(r"https?\.(?:request|get)\s*\(|\bfetch\s*\(|\baxios\b|d
 _JS_SPAWN = re.compile(r"child_process|\bexecSync\s*\(|\bspawnSync\s*\(|\bexec\s*\(|\bspawn\s*\(")
 _JS_WRITE_OR_EVAL = re.compile(r"writeFile(?:Sync)?\s*\(|chmod|\beval\s*\(|new\s+Function\s*\(")
 _JS_HEX_REQUIRE = re.compile(r"Buffer\.from\(\s*['\"][0-9a-fA-F]{4,}['\"]\s*,\s*['\"]hex['\"]\s*\)\s*\.toString\(")
-_JS_NET_CONNECT = re.compile(r"require\(['\"]net['\"]\)[\s\S]{0,4000}?\.connect\s*\(|new\s+net\.Socket\s*\(")
+_JS_NET_REQUIRE = re.compile(r"require\(['\"]net['\"]\)")
+_JS_CONNECT_CALL = re.compile(r"\.connect\s*\(")
+_JS_NET_SOCKET = re.compile(r"new\s+net\.Socket\s*\(")
 _JS_SHELL_SPAWN = re.compile(r"spawn\s*\(\s*['\"](?:/bin/)?(?:sh|bash|zsh|cmd(?:\.exe)?|powershell)['\"]")
 _JS_OBFUSCATOR = re.compile(r"_0x[0-9a-f]{4,6}")
 _RUN_SCRIPT = re.compile(r"^\s*(?:npm|yarn|pnpm)\s+(?:run(?:-script)?\s+)?([\w:.-]+)\s*$")
 _RUN_FILE = re.compile(r"(?:^|[;&|(]\s*|\s)(?:node(?:js)?|sh|bash|zsh|python3?|ruby|perl|php)\s+(?:-[-\w]+(?:=\S+)?\s+)*(['\"]?)([^\s'\"|&;<>$`]+\.(?:c?m?js|ts|sh|py|rb|pl|php))\1")
 _RUN_EXEC = re.compile(r"(?:^|[;&|(]\s*)(?:\./)([^\s'\"|&;<>$`]+)")
+
+
+def _has_js_reverse_shell(text: str) -> bool:
+    if not _JS_SHELL_SPAWN.search(text):
+        return False
+    if _JS_NET_SOCKET.search(text):
+        return True
+
+    # Each whitespace run follows a fixed token. Walk both match streams forward
+    # so dense requires do not rescan the same 4,000-character gap.
+    connections = _JS_CONNECT_CALL.finditer(text)
+    connection = next(connections, None)
+    for required in _JS_NET_REQUIRE.finditer(text):
+        while connection is not None and connection.start() < required.end():
+            connection = next(connections, None)
+        if connection is None:
+            return False
+        if connection.start() - required.end() <= 4000:
+            return True
+    return False
 
 
 def _script_behavior_markers(text: str) -> str:
@@ -365,7 +387,7 @@ def _script_behavior_markers(text: str) -> str:
         markers.append("[aletheore:install-time-exfil]")
     if len(_JS_OBFUSCATOR.findall(head)) >= 25 or len(_JS_HEX_REQUIRE.findall(head)) >= 3:
         markers.append("[aletheore:obfuscated-script]")
-    if _JS_NET_CONNECT.search(head) and _JS_SHELL_SPAWN.search(head):
+    if _has_js_reverse_shell(head):
         markers.append("[aletheore:js-reverse-shell]")
     return "\n".join(markers)
 

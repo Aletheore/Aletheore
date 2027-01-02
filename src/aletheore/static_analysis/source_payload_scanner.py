@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from aletheore.safe_io import record_unreadable
-from aletheore.static_analysis.build_hook_scanner import _SIGNATURES, _script_behavior_markers, piped_downloads
+from aletheore.static_analysis.build_hook_scanner import _SIGNATURES, _has_js_reverse_shell, piped_downloads
 from aletheore.static_analysis.source_integrity_scanner import _CODE_EXTENSIONS, _SKIP_DIRS
 
 _MAX_FILES = 200_000
@@ -189,10 +189,10 @@ def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncate
         position, pipeline_capped = _whole_source_pipeline(text, shell)
         if position is not None:
             matched["download-and-run"] = position
-    if "reverse-shell" not in matched and _NET_REVERSE.search(text):
-        markers = _script_behavior_markers(text)
-        if "js-reverse-shell" in markers:
-            matched["reverse-shell"] = _NET_REVERSE.search(text).start()
+    if "reverse-shell" not in matched:
+        network = _NET_REVERSE.search(text)
+        if network and _has_js_reverse_shell(text):
+            matched["reverse-shell"] = network.start()
     findings = []
     if capped:
         findings.append({
