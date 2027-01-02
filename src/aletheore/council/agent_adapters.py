@@ -154,11 +154,14 @@ def _command_list(kind: str, key: str, value, required_placeholder: bool = True)
 
 
 def _fill(argv: list[str], s: Spec) -> list[str]:
-    out = []
-    for i, a in enumerate(argv):
-        a = a.replace("{instruction}", s.instruction).replace("{worktree}", str(s.worktree)).replace("{mcp_config}", str(s.mcp_config)).replace("{session}", s.session or "")
-        out.append(s.binary if i == 0 else a)
-    return out
+    values = {
+        "{instruction}": s.instruction,
+        "{worktree}": str(s.worktree),
+        "{mcp_config}": str(s.mcp_config),
+        "{session}": s.session or "",
+    }
+    pattern = re.compile("|".join(re.escape(k) for k in values))
+    return [s.binary if i == 0 else pattern.sub(lambda m: values[m.group(0)], a) for i, a in enumerate(argv)]
 
 
 def _dig(data, path: str):
