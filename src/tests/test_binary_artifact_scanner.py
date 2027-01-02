@@ -1125,3 +1125,19 @@ def test_python_source_exists_preserves_dots_in_filename(tmp_path):
     missing_cached.write_bytes(b"\x00" * 16)
     (tmp_path / "only.py").write_text("x = 1\n", encoding="utf-8")
     assert _python_source_exists(missing_cached) is False
+
+
+def test_a_file_that_vanishes_during_discovery_is_not_reported_unreadable(tmp_path, monkeypatch):
+    # SQLite journals under .aletheore/ come and go while the scan walks the tree.
+    (tmp_path / ".aletheore").mkdir()
+    (tmp_path / ".aletheore" / "gone.db-journal").write_bytes(b"journal")
+    lstat = Path.lstat
+
+    def vanish(self):
+        if self.name == "gone.db-journal":
+            raise FileNotFoundError(2, "No such file or directory", str(self))
+        return lstat(self)
+
+    monkeypatch.setattr(Path, "lstat", vanish)
+    output = check_binary_artifacts(tmp_path)
+    assert not output.get("tools_skipped")

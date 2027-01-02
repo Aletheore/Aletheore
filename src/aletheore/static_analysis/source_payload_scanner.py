@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from aletheore.safe_io import record_unreadable
-from aletheore.static_analysis.build_hook_scanner import _SIGNATURES, _script_behavior_markers
+from aletheore.static_analysis.build_hook_scanner import _SIGNATURES, _script_behavior_markers, piped_downloads
 from aletheore.static_analysis.source_integrity_scanner import _CODE_EXTENSIONS, _SKIP_DIRS
 
 _MAX_FILES = 200_000
@@ -49,7 +49,8 @@ _ANCHOR_WORDS = (
 _BARE_CALL = re.compile(r"(?<![.\w])(?:eval|exec)[ \t]*\(")  # `.exec(` and `foo_exec(` are ordinary names
 _PER_WORD_CAP = 100
 _EXEC_CONTEXT = re.compile(r"exec|system|spawn|popen|subprocess|child_process|shell|\bsh\s+-c|bash\s+-c|\brun\s*\(|\bcall\s*\(|Runtime|`", re.IGNORECASE)
-_PIPE_SHELL = re.compile(r"(?i)\b(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b")
+_PIPE_DOWNLOADER = re.compile(r"(?i)\b(?:curl|wget)\b")
+_PIPE_SHELL = re.compile(_PIPE_DOWNLOADER.pattern + r"[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b")
 _NET_REVERSE = re.compile(r"net\.Socket|require\(\s*['\"]net['\"]\s*\)")
 _WINDOW_BEFORE = 240
 _WINDOW_AFTER = 560
@@ -103,10 +104,13 @@ def _windows(text: str) -> tuple[list[tuple[int, str]], bool]:
 def _current_command(prefix: str) -> str | None:
     """The simple command a shell line is in the middle of, or None when the line has turned into a comment."""
     start, quote, index = 0, "", 0
+    escaped_index = -2
+    last_case, case_checked = -1, 0
     outer: list[tuple[int, str, str]] = []  # the command around each open substitution
     while index < len(prefix):
         char = prefix[index]
         if char == "\\" and quote != "'":
+            escaped_index = index + 1
             index += 2
             continue
         if quote != "'" and prefix.startswith("$(", index):
@@ -124,16 +128,41 @@ def _current_command(prefix: str) -> str | None:
                 quote = ""
         elif char in "\"'":
             quote = char
-        elif (char == ")" and outer and outer[-1][2] == ")"
-              # a `case` pattern or `f()` has a parenthesis that closes nothing
-              and prefix[index - 1] != "(" and "case " not in prefix[start:index]):
-            start, quote, _ = outer.pop()
+        elif char == ")" and outer and outer[-1][2] == ")" and prefix[index - 1] != "(":
+            # A `case` pattern or `f()` has a parenthesis that closes nothing.
+            # Reuse the earlier search, allowing for a partial "case " at its end.
+            last_case = max(last_case, prefix.rfind("case ", case_checked, index))
+            case_checked = max(0, index - 4)
+            if last_case < start:
+                start, quote, _ = outer.pop()
         elif char in ";&|":
             start = index + 1
-        elif char == "#" and (index == 0 or prefix[index - 1] in " \t;&|("):
+        elif char == "#" and (index == 0 or (index - 1 != escaped_index and prefix[index - 1] in " \t;&|(")):
             return None
         index += 1
     return prefix[start:].lstrip()
+
+
+def _accepts_pipeline(text: str, start: int, shell: bool) -> bool:
+    if shell:
+        line_start = text.rfind("\n", 0, start) + 1
+        command = _current_command(text[line_start:start])
+        return command is not None and not command.startswith(("echo ", "printf "))
+    return _EXEC_CONTEXT.search(text[max(0, start - 160):start]) is not None
+
+
+def _whole_source_pipeline(text: str, shell: bool) -> tuple[int | None, bool]:
+    # Charge repeated shell line prefixes against a file-sized budget.
+    remaining = len(text)
+    for match in piped_downloads(text, _PIPE_DOWNLOADER):
+        start = match.start()
+        if shell:
+            remaining -= start - (text.rfind("\n", 0, start) + 1)
+            if remaining < 0:
+                return None, True
+        if _accepts_pipeline(text, start, shell):
+            return start, False
+    return None, False
 
 
 def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncated: bool = False) -> list[dict]:
@@ -145,20 +174,21 @@ def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncate
             if name in matched:
                 continue
             for match in _SIGNATURES[name].finditer(window):
-                if name == "download-and-run" and _PIPE_SHELL.fullmatch(match.group().strip()):
-                    if shell:  # a shell script runs its lines itself, unless the line is a comment or only prints it
-                        line = window[window.rfind("\n", 0, match.start()) + 1:match.start()]
-                        command = _current_command(line)
-                        if command is None or command.startswith(("echo ", "printf ")):
-                            continue
-                    elif not _EXEC_CONTEXT.search(window[max(0, match.start() - 160):match.start()]):
-                        continue  # `curl | sh` in prose or a data string is not execution
+                if (name == "download-and-run" and _PIPE_SHELL.fullmatch(match.group().strip())
+                        and not _accepts_pipeline(window, match.start(), shell)):
+                    continue
                 matched[name] = offset + match.start()
                 break
         if "oob-callback" not in matched:
             oob = _OOB_HOST.search(window)
             if oob:
                 matched["oob-callback"] = offset + oob.start()
+    pipeline_capped = False
+    if "download-and-run" not in matched:
+        # Preserve window findings and use the whole text to recover pipelines the windows missed.
+        position, pipeline_capped = _whole_source_pipeline(text, shell)
+        if position is not None:
+            matched["download-and-run"] = position
     if "reverse-shell" not in matched and _NET_REVERSE.search(text):
         markers = _script_behavior_markers(text)
         if "js-reverse-shell" in markers:
@@ -170,6 +200,13 @@ def analyze_source(path: str, text: str, *, in_test_code: bool = False, truncate
             "confidence": "LOW", "cwe": "CWE-1050", "path": path, "line": 1, "hint": True, "payload_signatures": [],
             "message": "This file mentions suspicious keywords more often than the scanner examines; a payload could be hidden among them, so review it by hand.",
             "fix": "Split or simplify the file, or review it manually.",
+        })
+    if pipeline_capped:
+        findings.append({
+            "tool": "source_payloads", "rule_id": "source-payload-limit", "severity": "minor", "type": "security", "category": "supply-chain",
+            "confidence": "LOW", "cwe": "CWE-1050", "path": path, "line": 1, "hint": True, "payload_signatures": [],
+            "message": "This script has download-to-shell pipelines so far along very long lines that the scanner stopped examining them; one of them could run a download, so review it by hand.",
+            "fix": "Split the long lines, or review the file manually.",
         })
     if truncated:
         findings.append({
