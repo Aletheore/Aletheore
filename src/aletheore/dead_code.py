@@ -1,10 +1,12 @@
 import json
 import re
 import tomllib
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from aletheore import safe_xml as ET
 from aletheore.safe_io import read_text_lenient
+from aletheore.call_edges.store import stored_edges
+from aletheore.safe_io import decode_requirements, dict_or_empty, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.scanner.graph import _infer_swift_targets
@@ -42,6 +44,14 @@ ENTRY_POINT_FILENAMES = {
     # is added here.
     "routes.rb",
 }
+
+def _read_repo_text(path: Path) -> str:
+    """Read a complete repository text file for deterministic analysis."""
+    return read_text_lenient(
+        path,
+        encoding="utf-8",
+        errors="ignore",
+    )
 
 # Django's own management-command loader (django.core.management,
 # invoked by `python manage.py <name>` or programmatically via
@@ -694,7 +704,7 @@ def _has_main_guard(repo_path: Path, path: str) -> bool:
     if not path.endswith(".py"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_MAIN_GUARD_PATTERN.search(content))
@@ -704,7 +714,7 @@ def _has_swift_main_attribute(repo_path: Path, path: str) -> bool:
     if not path.endswith(".swift"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_SWIFT_MAIN_ATTRIBUTE_PATTERN.search(content))
@@ -714,7 +724,7 @@ def _has_go_main_function(repo_path: Path, path: str) -> bool:
     if not path.endswith(".go"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_GO_PACKAGE_MAIN_PATTERN.search(content) and _GO_FUNC_MAIN_PATTERN.search(content))
@@ -724,7 +734,7 @@ def _has_rust_main_function(repo_path: Path, path: str) -> bool:
     if not path.endswith(".rs"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_RUST_FN_MAIN_PATTERN.search(content))
@@ -734,7 +744,7 @@ def _has_java_main_method(repo_path: Path, path: str) -> bool:
     if not path.endswith(".java"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_JAVA_MAIN_METHOD_PATTERN.search(content))
@@ -744,7 +754,7 @@ def _has_csharp_main_method(repo_path: Path, path: str) -> bool:
     if not path.endswith(".cs"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_CSHARP_MAIN_METHOD_PATTERN.search(content))
@@ -774,7 +784,7 @@ def _has_django_admin_import(repo_path: Path, path: str) -> bool:
     if path.rsplit("/", 1)[-1] != "admin.py":
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(
@@ -787,7 +797,7 @@ def _has_spring_stereotype_annotation(repo_path: Path, path: str) -> bool:
     if not path.endswith((".java", ".kt", ".kts")):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(
@@ -882,7 +892,7 @@ def _aspnet_global_using_mvc_projects(
         if any(part in IGNORED_DIRS for part in rel_parts) or is_ignored(rel_path, patterns):
             continue
         try:
-            content = cs_path.read_text(encoding="utf-8", errors="ignore")
+            content = _read_repo_text(cs_path)
         except OSError:
             continue
         if not _ASPNET_GLOBAL_USING_MVC_PATTERN.search(content):
@@ -908,7 +918,7 @@ def _has_aspnet_controller_convention(
     if not path.endswith(".cs"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     project_root = _nearest_csproj_root(repo_path, path)
@@ -933,7 +943,7 @@ def _has_hilt_dagger_annotation(repo_path: Path, path: str) -> bool:
     if not path.endswith((".kt", ".kts", ".java")):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     if _HILT_ANDROID_APP_PATTERN.search(content) or _HILT_VIEWMODEL_PATTERN.search(content):
@@ -1028,7 +1038,7 @@ def _jvm_package_of(repo_path: Path, path: str) -> str | None:
     if not path.endswith((".kt", ".kts", ".java")):
         return None
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return None
     match = _KOTLIN_PACKAGE_PATTERN.search(content)
@@ -1397,7 +1407,7 @@ def _python_console_script_entry_points(repo_path: Path) -> set[str]:
         return set()
     try:
         data = tomllib.loads(read_text_lenient(pyproject))
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, RecursionError):
         return set()
 
     targets: list[str] = []
@@ -1408,7 +1418,7 @@ def _python_console_script_entry_points(repo_path: Path) -> set[str]:
             if isinstance(table, dict):
                 targets.extend(value for value in table.values() if isinstance(value, str))
 
-    poetry_scripts = data.get("tool", {}).get("poetry", {}).get("scripts", {})
+    poetry_scripts = dict_or_empty(dict_or_empty(data.get("tool")).get("poetry")).get("scripts")
     if isinstance(poetry_scripts, dict):
         for value in poetry_scripts.values():
             if isinstance(value, str):
@@ -1453,7 +1463,7 @@ def _html_script_entry_points(repo_path: Path, ignored_paths: list[str] | None =
         if any(part in IGNORED_DIRS for part in rel_parts) or is_ignored(rel_path, patterns):
             continue
         try:
-            content = html_file.read_text(encoding="utf-8", errors="ignore")
+            content = _read_repo_text(html_file)
         except OSError:
             continue
         for match in _HTML_SCRIPT_SRC_PATTERN.finditer(content):
@@ -1507,11 +1517,11 @@ def _import_root(imported: str, *, dotted: bool = True) -> str:
     return root.lower().replace("-", "_")
 
 
-def _import_roots(modules: list[dict]) -> set[str]:
+def _import_roots(modules: list[dict], *, dotted: bool = True) -> set[str]:
     roots = set()
     for module in modules:
         for imported in module.get("imports", []):
-            root = _import_root(imported)
+            root = _import_root(imported, dotted=dotted)
             if root:
                 roots.add(root)
     return roots
@@ -1566,11 +1576,11 @@ _JS_IMPORT_RE = re.compile(
 _JS_SIDE_EFFECT_IMPORT_RE = re.compile(r"""^\s*import\s*['"]([^'"]+)['"]""", re.MULTILINE)
 
 
-def _module_external_import_roots(repo_path: Path, path: str) -> set[str]:
-    """The normalized top-level package names one source file imports, read from its text (Python and JS/TS only)."""
+def _module_external_import_roots(repo_path: Path, path: str, *, py_dotted: bool = True) -> set[str]:
+    """The normalized package names one source file imports, read from its text (Python and JS/TS only)."""
     if path.endswith(".py"):
         pattern_pairs = (_PY_PLAIN_IMPORT_RE, _PY_FROM_IMPORT_RE)
-        dotted = True
+        dotted = py_dotted
     elif path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
         pattern_pairs = (_JS_IMPORT_RE, _JS_SIDE_EFFECT_IMPORT_RE)
         dotted = False
@@ -1589,10 +1599,10 @@ def _module_external_import_roots(repo_path: Path, path: str) -> set[str]:
     return roots
 
 
-def _raw_external_import_roots(repo_path: Path, modules: list[dict]) -> set[str]:
+def _raw_external_import_roots(repo_path: Path, modules: list[dict], *, py_dotted: bool = True) -> set[str]:
     roots: set[str] = set()
     for module in modules:
-        roots |= _module_external_import_roots(repo_path, module["path"])
+        roots |= _module_external_import_roots(repo_path, module["path"], py_dotted=py_dotted)
     return roots
 
 
@@ -1603,11 +1613,23 @@ def external_importers(repo_path: Path, modules: list[dict], package: str) -> li
     return [m["path"] for m in modules if _module_external_import_roots(repo_path, m["path"]) & wanted]
 
 
-def _package_import_names(package: str) -> set[str]:
+def _package_import_names(package: str, *, dotted: bool = False) -> set[str]:
     normalized = package.lower().replace("-", "_")
     names = {normalized}
+    if dotted and "." in normalized:
+        names.add(normalized.split(".", 1)[0])
     names.update(PACKAGE_IMPORT_ALIASES.get(package.lower(), set()))
     return names
+
+
+def _pypi_package_used(package: str, py_imports: set[str]) -> bool:
+    """Match PyPI distributions against Python imports while distinguishing sibling namespace packages."""
+    pkg_names = _package_import_names(package, dotted=False)
+    return any(
+        imp == pkg or imp.startswith(pkg + ".") or pkg.startswith(imp + ".")
+        for imp in py_imports
+        for pkg in pkg_names
+    )
 
 
 _TOOL_CONFIG_NAMES = (
@@ -1639,7 +1661,8 @@ def _is_compiled_requirements(directory: Path) -> bool:
     """A requirements.txt written by pip-compile / uv pins the whole resolved tree, so most
     of its lines are transitive packages that no source file imports by design."""
     try:
-        text = (directory / "requirements.txt").read_text(encoding="utf-8", errors="ignore")
+        requirements = directory / "requirements.txt"
+        text = decode_requirements(requirements.read_bytes())
     except OSError:
         return False
     return any(marker in text for marker in _COMPILED_REQUIREMENTS_MARKERS)
@@ -1714,12 +1737,56 @@ def _named_in_tool_config(package: str, text: str) -> bool:
     return any(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", text) for name in names)
 
 
+def _apply_call_edges(unreachable: list[dict], call_graph: dict | None) -> tuple[list[dict], list[dict]]:
+    """Split the unimported files by the calls into them.
+
+    A file with a resolved (or exact) call from a file that is in use is not dead. A file whose only such calls are
+    inferred stays reported, naming one. No edge says nothing, and a call from a test is not use."""
+    if not call_graph or not call_graph.get("checked"):
+        return unreachable, []
+    candidates = {entry["path"] for entry in unreachable}
+    incoming: dict[str, list[dict]] = {}
+    for edge in stored_edges(call_graph):
+        caller, callee = edge["caller_file"], edge["callee_file"]
+        if callee in candidates and caller != callee and not is_test_file(caller):
+            incoming.setdefault(callee, []).append(edge)
+
+    # Repeat until nothing changes: a rescued file makes its own callees reachable.
+    rescued: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for path, edges in incoming.items():
+            if path in rescued:
+                continue
+            for edge in edges:
+                caller = edge["caller_file"]
+                if edge["confidence"] != "inferred" and (caller not in candidates or caller in rescued):
+                    rescued[path] = f"{caller}:{edge['line']}"
+                    changed = True
+                    break
+
+    kept = []
+    for entry in unreachable:
+        path = entry["path"]
+        if path in rescued:
+            continue
+        for edge in incoming.get(path, []):
+            caller = edge["caller_file"]
+            if edge["confidence"] == "inferred" and (caller not in candidates or caller in rescued):
+                entry = {**entry, "inferred_caller": f"{caller}:{edge['line']}"}
+                break
+        kept.append(entry)
+    return kept, [{"path": path, "called_from": rescued[path]} for path in sorted(rescued)]
+
+
 def find_dead_code(
     repo_path: Path,
     modules: list[dict],
     config: dict | None,
     ignored_paths: list[str] | None = None,
     api_endpoints: list[dict] | None = None,
+    call_graph: dict | None = None,
 ) -> dict:
     custom_entry_points = set()
     if isinstance(config, dict):
@@ -1788,9 +1855,7 @@ def find_dead_code(
             if not module["path"].endswith(".py"):
                 continue
             try:
-                py_sources[module["path"]] = (repo_path / module["path"]).read_text(
-                    encoding="utf-8", errors="ignore"
-                )
+                py_sources[module["path"]] = _read_repo_text(repo_path / module["path"])
             except OSError:
                 continue
         token_index = _dotted_string_token_index(py_sources)
@@ -1821,9 +1886,7 @@ def find_dead_code(
             if not module["path"].endswith(".rb"):
                 continue
             try:
-                rb_sources[module["path"]] = (repo_path / module["path"]).read_text(
-                    encoding="utf-8", errors="ignore"
-                )
+                rb_sources[module["path"]] = _read_repo_text(repo_path / module["path"])
             except OSError:
                 continue
         # .rake files are real Ruby (Rake tasks routinely dispatch a job
@@ -1844,7 +1907,7 @@ def find_dead_code(
             if any(part in IGNORED_DIRS for part in rel_parts) or is_ignored(rel_path, rake_patterns):
                 continue
             try:
-                rb_sources[rel_path] = rake_file.read_text(encoding="utf-8", errors="ignore")
+                rb_sources[rel_path] = _read_repo_text(rake_file)
             except OSError:
                 continue
         ruby_token_index = _ruby_constant_token_index(rb_sources)
@@ -1873,7 +1936,8 @@ def find_dead_code(
     # root package.json commonly covers every workspace package).
     from aletheore.manifests import manifest_dir_paths
 
-    imported_roots_by_scope: dict[str, set[str]] = {}
+    py_imports_by_scope: dict[str, set[str]] = {}
+    npm_imports_by_scope: dict[str, set[str]] = {}
     unused_dependencies = []
     seen_unused: set[tuple[str, str, str]] = set()
     for rel_dir, directory in manifest_dir_paths(repo_path, ignored_paths):
@@ -1912,15 +1976,26 @@ def find_dead_code(
             # docs requirements): nothing to compare against, so claiming every
             # dependency is unused would be a false positive.
             continue
-        if rel_dir not in imported_roots_by_scope:
-            imported_roots_by_scope[rel_dir] = _import_roots(scoped) | _raw_external_import_roots(
-                repo_path, scoped
+        if rel_dir not in py_imports_by_scope:
+            py_scoped = [m for m in scoped if m["path"].endswith(".py")]
+            non_py_scoped = [m for m in scoped if not m["path"].endswith(".py")]
+            py_imports_by_scope[rel_dir] = _import_roots(py_scoped, dotted=False) | _raw_external_import_roots(
+                repo_path, py_scoped, py_dotted=False
             )
-        imported_roots = imported_roots_by_scope[rel_dir]
+            npm_imports_by_scope[rel_dir] = _import_roots(non_py_scoped) | _raw_external_import_roots(
+                repo_path, non_py_scoped
+            )
+        py_imports = py_imports_by_scope[rel_dir]
+        npm_imports = npm_imports_by_scope[rel_dir]
         for name, _version, ecosystem in declared:
             # Static import-name matching is intentionally conservative. Some packages expose
             # different import roots than their package names; known common aliases live above.
-            if imported_roots.isdisjoint(_package_import_names(name)):
+            is_unused = (
+                not _pypi_package_used(name, py_imports)
+                if ecosystem == "PyPI"
+                else npm_imports.isdisjoint(_package_import_names(name))
+            )
+            if is_unused:
                 # Types packages are consumed by the compiler, and tools such as
                 # linters, bundlers and test runners are named in config, never imported.
                 if (
@@ -1937,8 +2012,12 @@ def find_dead_code(
                         entry["manifest"] = rel_dir
                     unused_dependencies.append(entry)
 
+    # Last, so that a file another filter already cleared counts as a caller in use.
+    unreachable_modules, reachable_by_call = _apply_call_edges(unreachable_modules, call_graph)
+
     return {
         "unreachable_modules": unreachable_modules,
+        "reachable_by_call": reachable_by_call,
         "unused_dependencies": unused_dependencies,
         "entry_points_detected": sorted(entry_points_detected),
     }

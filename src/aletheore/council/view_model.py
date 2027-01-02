@@ -46,6 +46,8 @@ def relative_time(iso: str, now: datetime) -> str:
         then = datetime.fromisoformat(iso.replace("Z", "+00:00"))
     except (ValueError, AttributeError):
         return ""
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
     secs = int((now - then).total_seconds())
     if secs < 45:
         return "now"
@@ -95,6 +97,15 @@ def _notice(e: Event, age: str, text: str, muted: bool = True) -> StreamItem:
     return StreamItem(e.seq, "notice", e.sender_participant, e.sender_agent, "", text, age, e.thread_id, muted)
 
 
+def _size_kb(raw: object) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return 1
+    try:
+        return max(1, int(raw) // 1024)
+    except (ValueError, TypeError, OverflowError):
+        return 1
+
+
 def build_stream(events: list[Event], state: RoomState, now: datetime) -> list[StreamItem]:
     items: list[StreamItem] = []
     for e in events:
@@ -102,7 +113,7 @@ def build_stream(events: list[Event], state: RoomState, now: datetime) -> list[S
         b = e.body if isinstance(e.body, dict) else {}
         if e.type in _MESSAGE_TYPES and not (e.type is EventType.PROPOSAL and isinstance(b.get("plan_id"), str)):
             text = clean_text(b.get("text", ""))
-            files = [f"[image] {clean_text(a.get('name', 'image'))[:60]} ({max(1, int(a.get('size', 0)) // 1024)} KB)"
+            files = [f"[image] {clean_text(a.get('name', 'image'))[:60]} ({_size_kb(a.get('size', 0))} KB)"
                      for a in b.get("attachments", []) if isinstance(a, dict)][:4] if isinstance(b.get("attachments"), list) else []
             if files:
                 text = (text + "\n" if text else "") + "\n".join(files)
@@ -317,7 +328,10 @@ def presence(events: list[Event], now: datetime, window: int = 300) -> list[Pres
     out = []
     for person, stamp in sorted(last.items()):
         try:
-            secs = (now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+            then = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if then.tzinfo is None:
+                then = then.replace(tzinfo=timezone.utc)
+            secs = (now - then).total_seconds()
         except (ValueError, AttributeError):
             secs = float("inf")
         out.append(Presence(person, "active" if secs < window else "away", stamp))

@@ -1,0 +1,875 @@
+[
+ {
+  "id": "kotlin-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which HTTP routes are reachable without any Authorization header being required, and which of those still read a token if one is sent?",
+  "gold_facts": [
+   {
+    "fact": "GET /healthcheck returns 200 with no auth filter",
+    "evidence": "src/main/kotlin/conduit/Router.kt:53"
+   },
+   {
+    "fact": "POST /api/users/login has no token filter",
+    "evidence": "src/main/kotlin/conduit/Router.kt:55"
+   },
+   {
+    "fact": "POST /api/users (register) has no token filter",
+    "evidence": "src/main/kotlin/conduit/Router.kt:57"
+   },
+   {
+    "fact": "GET /api/tags is bound directly to the tags handler with no tokenAuth",
+    "evidence": "src/main/kotlin/conduit/Router.kt:90"
+   },
+   {
+    "fact": "GET /api/profiles/{username} uses tokenAuth.optional()",
+    "evidence": "src/main/kotlin/conduit/Router.kt:67"
+   },
+   {
+    "fact": "GET /api/articles and GET /api/articles/{slug} use tokenAuth.optional()",
+    "evidence": "src/main/kotlin/conduit/Router.kt:75;src/main/kotlin/conduit/Router.kt:79"
+   }
+  ],
+  "answer_summary": "Healthcheck, login, register and tags need no token. Profile, article list, single article and comment list accept an optional token.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-02",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens when a request with a malformed or invalid Authorization header reaches a route that uses the optional token filter?",
+  "gold_facts": [
+   {
+    "fact": "optional() wraps the lens call in try/catch of any Exception",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:52-58"
+   },
+   {
+    "fact": "On any exception it throws HttpException(Status.UNAUTHORIZED)",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:57"
+   },
+   {
+    "fact": "The lens reads the Authorization header and maps it through extractTokenFromHeader",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:66-68"
+   },
+   {
+    "fact": "extractTokenFromHeader throws unless the first six characters lowercased equal 'token '",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:71"
+   },
+   {
+    "fact": "The remainder after 6 chars is parsed as a JWT via jwt.parse, which can also throw",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:72-73"
+   },
+   {
+    "fact": "CatchHttpExceptions turns the HttpException into an error response with that status",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:23-25"
+   }
+  ],
+  "answer_summary": "A bad header does not fall back to anonymous: optional() converts any parse failure to a 401 HttpException. CatchHttpExceptions then renders it as a JSON error body.",
+  "files_needed": [
+   "src/main/kotlin/conduit/util/Filters.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-03",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the global exception filter return for an exception that is not an HttpException, and what status does that use?",
+  "gold_facts": [
+   {
+    "fact": "CatchHttpExceptions catches Throwable after the HttpException branch",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:26"
+   },
+   {
+    "fact": "It responds with a custom Status(422, \"Unprocessable Entity\")",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:28"
+   },
+   {
+    "fact": "The message list is the single string 'Unexpected error'",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:28"
+   },
+   {
+    "fact": "The error is logged with logger.error",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:27"
+   }
+  ],
+  "answer_summary": "Any non-HttpException becomes status 422 with errors body ['Unexpected error'], after logging.",
+  "files_needed": [
+   "src/main/kotlin/conduit/util/Filters.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-04",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What is the JSON shape of an error response produced by createErrorResponse?",
+  "gold_facts": [
+   {
+    "fact": "createErrorResponse builds Response(status) with a GenericErrorModel body",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:81-82"
+   },
+   {
+    "fact": "GenericErrorModel has a single field errors",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:14"
+   },
+   {
+    "fact": "errors is a GenericErrorModelBody holding body: List<String>",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:13"
+   }
+  ],
+  "answer_summary": "Errors look like {\"errors\": {\"body\": [messages...]}} with the given HTTP status.",
+  "files_needed": [
+   "src/main/kotlin/conduit/util/Filters.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-05",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the login handler decide a login is invalid, and what does it return when the email is unknown versus when the password is wrong?",
+  "gold_facts": [
+   {
+    "fact": "User is looked up by email inside a transaction",
+    "evidence": "src/main/kotlin/conduit/handler/LoginHandler.kt:19-21"
+   },
+   {
+    "fact": "Unknown email throws InvalidUserPassException",
+    "evidence": "src/main/kotlin/conduit/handler/LoginHandler.kt:20"
+   },
+   {
+    "fact": "Password is hashed with hash() and compared to the stored password; mismatch throws the same exception",
+    "evidence": "src/main/kotlin/conduit/handler/LoginHandler.kt:23"
+   },
+   {
+    "fact": "InvalidUserPassException is an HttpException with 401 and 'Invalid username or password.'",
+    "evidence": "src/main/kotlin/conduit/handler/LoginHandler.kt:37"
+   },
+   {
+    "fact": "On success a JWT is generated from username and email",
+    "evidence": "src/main/kotlin/conduit/handler/LoginHandler.kt:25"
+   }
+  ],
+  "answer_summary": "Both unknown email and wrong password produce the same 401 'Invalid username or password.' On success a fresh token is returned in the UserDto.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/LoginHandler.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-06",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "When a new user registers, in what order are conflicts checked, what status is returned on conflict, and what does the successful response contain for bio and image?",
+  "gold_facts": [
+   {
+    "fact": "Looks up existing user by username, then by email with elvis",
+    "evidence": "src/main/kotlin/conduit/handler/RegisterUserHandler.kt:23"
+   },
+   {
+    "fact": "Any match throws HttpException CONFLICT 'The specified user already exists.'",
+    "evidence": "src/main/kotlin/conduit/handler/RegisterUserHandler.kt:24-26"
+   },
+   {
+    "fact": "The password is hashed before NewUser is built and inserted",
+    "evidence": "src/main/kotlin/conduit/handler/RegisterUserHandler.kt:27-29"
+   },
+   {
+    "fact": "The returned UserDto has null bio and null image",
+    "evidence": "src/main/kotlin/conduit/handler/RegisterUserHandler.kt:35-36"
+   },
+   {
+    "fact": "Router answers a successful registration with Status.CREATED",
+    "evidence": "src/main/kotlin/conduit/Router.kt:106"
+   }
+  ],
+  "answer_summary": "A username or email collision gives 409 with a fixed message. Success returns 201 with a token and null bio and image in the response, although insertUser stores bio as an empty string.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt",
+   "src/main/kotlin/conduit/handler/RegisterUserHandler.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-07",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What does the repository store in the bio and image columns when a user is inserted?",
+  "gold_facts": [
+   {
+    "fact": "insertUser sets bio to the empty string",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:62"
+   },
+   {
+    "fact": "insertUser sets image to null",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:63"
+   },
+   {
+    "fact": "Both columns are nullable varchar(255)",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:14-15"
+   }
+  ],
+  "answer_summary": "New rows get bio '' and image NULL. Both columns are nullable varchar(255).",
+  "files_needed": [
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt",
+   "src/main/kotlin/conduit/repository/tables.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-08",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the password hash function work and what does it produce?",
+  "gold_facts": [
+   {
+    "fact": "Uses MessageDigest SHA-256",
+    "evidence": "src/main/kotlin/conduit/util/HashUtils.kt:7"
+   },
+   {
+    "fact": "Digest bytes are converted with toString(Charsets.UTF_8) rather than hex or base64 encoding",
+    "evidence": "src/main/kotlin/conduit/util/HashUtils.kt:8"
+   },
+   {
+    "fact": "Result is wrapped in a Password value",
+    "evidence": "src/main/kotlin/conduit/util/HashUtils.kt:8"
+   },
+   {
+    "fact": "Login compares hashed login password to the stored value",
+    "evidence": "src/main/kotlin/conduit/handler/LoginHandler.kt:23"
+   }
+  ],
+  "answer_summary": "SHA-256 with no salt; the raw digest bytes are decoded as a UTF-8 string, not an encoded hash string, and wrapped in Password.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/LoginHandler.kt",
+   "src/main/kotlin/conduit/util/HashUtils.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-09",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What claims and expiry does the JWT generator put in a token, and what algorithm signs it?",
+  "gold_facts": [
+   {
+    "fact": "Claims map has username and email",
+    "evidence": "src/main/kotlin/conduit/util/JWT.kt:28-33"
+   },
+   {
+    "fact": "Expiration is now plus expirationMillis",
+    "evidence": "src/main/kotlin/conduit/util/JWT.kt:34"
+   },
+   {
+    "fact": "Signed with HS256 using the signing key",
+    "evidence": "src/main/kotlin/conduit/util/JWT.kt:35"
+   },
+   {
+    "fact": "Signing key built from the secret bytes with the configured algorithm or HS256's JCA name",
+    "evidence": "src/main/kotlin/conduit/util/JWT.kt:19-22"
+   }
+  ],
+  "answer_summary": "Tokens carry username and email claims, expire after the configured millis and are HS256 signed.",
+  "files_needed": [
+   "src/main/kotlin/conduit/util/JWT.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-10",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "What local configuration values are set for the JWT, database and server port?",
+  "gold_facts": [
+   {
+    "fact": "JWT secret is 'Top Secret'",
+    "evidence": "src/main/kotlin/conduit/config/local.kt:19"
+   },
+   {
+    "fact": "issuer is 'thinkster.io'",
+    "evidence": "src/main/kotlin/conduit/config/local.kt:20"
+   },
+   {
+    "fact": "expiration is 36_000_000 ms",
+    "evidence": "src/main/kotlin/conduit/config/local.kt:21"
+   },
+   {
+    "fact": "DB url is jdbc:h2:~/conduit-db/conduit with the H2 driver",
+    "evidence": "src/main/kotlin/conduit/config/local.kt:9-10"
+   },
+   {
+    "fact": "port is 9000",
+    "evidence": "src/main/kotlin/conduit/config/local.kt:23"
+   }
+  ],
+  "answer_summary": "Local config uses an H2 file DB, secret 'Top Secret', issuer thinkster.io, 10 hours expiry and port 9000.",
+  "files_needed": [
+   "src/main/kotlin/conduit/config/local.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-11",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What default values does JwtConfig take from the environment, and what happens if they are not set?",
+  "gold_facts": [
+   {
+    "fact": "secret defaults to System.getenv(\"JWT_SECRET\")",
+    "evidence": "src/main/kotlin/conduit/config/AppConfig.kt:19"
+   },
+   {
+    "fact": "algorithm defaults to System.getenv(\"JWT_ALGORITHM\") and is nullable",
+    "evidence": "src/main/kotlin/conduit/config/AppConfig.kt:20"
+   },
+   {
+    "fact": "expirationMillis defaults to JWT_EXPIRATION_MILLIS parsed with toLong()",
+    "evidence": "src/main/kotlin/conduit/config/AppConfig.kt:21"
+   },
+   {
+    "fact": "issuer has no default",
+    "evidence": "src/main/kotlin/conduit/config/AppConfig.kt:22"
+   }
+  ],
+  "answer_summary": "Secret, algorithm and expiry default to env vars (getenv returns a nullable platform type; unset secret/expiry would fail when the default is evaluated). Issuer must be supplied.",
+  "files_needed": [
+   "src/main/kotlin/conduit/config/AppConfig.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": false
+ },
+ {
+  "id": "kotlin-12",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "How do the DELETE /api/articles/{slug} handler and the update handler treat a caller who is not the article's author?",
+  "gold_facts": [
+   {
+    "fact": "DELETE only calls deleteArticle when article.authorId equals the current user id",
+    "evidence": "src/main/kotlin/conduit/handler/DeleteArticleHandler.kt:26-28"
+   },
+   {
+    "fact": "There is no else branch, so a non-author gets no error from the handler",
+    "evidence": "src/main/kotlin/conduit/handler/DeleteArticleHandler.kt:29"
+   },
+   {
+    "fact": "Router returns Response(Status.OK) after deleteArticle",
+    "evidence": "src/main/kotlin/conduit/Router.kt:257-258"
+   },
+   {
+    "fact": "Update only calls updateArticle when authorId matches",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt:28-35"
+   },
+   {
+    "fact": "Update still returns the article DTO afterwards",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt:45-56"
+   }
+  ],
+  "answer_summary": "Non-authors are silently ignored: delete returns 200 without deleting and update returns 200 with the unchanged article.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt",
+   "src/main/kotlin/conduit/handler/DeleteArticleHandler.kt",
+   "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-13",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "In the update-article handler, what profile and following flag is returned in the response, and is it the article author's?",
+  "gold_facts": [
+   {
+    "fact": "authorFollowedByCurrentUser is getFollowing(currentUser.id, currentUser.id)",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt:38"
+   },
+   {
+    "fact": "The author profile in the DTO is built from currentUser, not the article's author",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt:55"
+   },
+   {
+    "fact": "The article is reloaded by slug after the update",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt:41-42"
+   },
+   {
+    "fact": "Tags and favorites count are read using the original article.id",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt:43-44"
+   }
+  ],
+  "answer_summary": "The response profile is the caller's own, with following computed as self-follow (normally false); it is only the author's when the caller is the author. Slug is not changed by a title update.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/UpdateArticleHandler.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": false
+ },
+ {
+  "id": "kotlin-14",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How is a new article's slug computed and what do the create response's favorited and favoritesCount contain?",
+  "gold_facts": [
+   {
+    "fact": "Slug is the title with every space replaced by '-'",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleHandler.kt:29"
+   },
+   {
+    "fact": "Created and updated timestamps both use one DateTime.now()",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleHandler.kt:21;src/main/kotlin/conduit/handler/CreateArticleHandler.kt:30-31"
+   },
+   {
+    "fact": "favorited is false and favoritesCount 0 in the response",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleHandler.kt:44-45"
+   },
+   {
+    "fact": "Author profile uses following=false",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleHandler.kt:46"
+   },
+   {
+    "fact": "Router answers with Status.CREATED",
+    "evidence": "src/main/kotlin/conduit/Router.kt:200"
+   }
+  ],
+  "answer_summary": "Slug is title with spaces to dashes, no uniqueness handling in the handler (the DB has a unique index). Response is 201 with favorited false and count 0.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt",
+   "src/main/kotlin/conduit/handler/CreateArticleHandler.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-15",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "Which uniqueness and length constraints do the users and articles tables declare?",
+  "gold_facts": [
+   {
+    "fact": "users.email is varchar(254) with a unique index",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:11"
+   },
+   {
+    "fact": "users.name (username) is varchar(50) with a unique index",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:13"
+   },
+   {
+    "fact": "users.password is varchar(255)",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:12"
+   },
+   {
+    "fact": "articles.slug is varchar(255) with a unique index",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:24"
+   },
+   {
+    "fact": "articles.body is text",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:27"
+   }
+  ],
+  "answer_summary": "Email, username and slug have unique indexes; lengths are 254, 50 and 255 respectively, and article body is unbounded text.",
+  "files_needed": [
+   "src/main/kotlin/conduit/repository/tables.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-16",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "Which tables cascade deletes when a user or article is removed, and which reference does not cascade?",
+  "gold_facts": [
+   {
+    "fact": "following source_id and target_id cascade on user delete",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:19-20"
+   },
+   {
+    "fact": "tags.article_id cascades",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:34"
+   },
+   {
+    "fact": "favorites user_id and article_id cascade",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:39-40"
+   },
+   {
+    "fact": "comments author_id and article_id cascade",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:47-48"
+   },
+   {
+    "fact": "articles.author_id reference has no ReferenceOption so no cascade",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:30"
+   }
+  ],
+  "answer_summary": "All link tables cascade, but articles.author_id does not declare a cascade option.",
+  "files_needed": [
+   "src/main/kotlin/conduit/repository/tables.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-17",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the favorite handler avoid inserting a duplicate favorite, and how does unfavoriting differ?",
+  "gold_facts": [
+   {
+    "fact": "It checks isArticleFavorited first and inserts only if false",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleFavoriteHandler.kt:25-28"
+   },
+   {
+    "fact": "isArticleFavorited counts rows matching article and user and tests == 1",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:113-117"
+   },
+   {
+    "fact": "The create response hardcodes favorited true",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleFavoriteHandler.kt:46"
+   },
+   {
+    "fact": "Delete handler calls deleteFavorite unconditionally and returns favorited false",
+    "evidence": "src/main/kotlin/conduit/handler/DeleteArticleFavoriteHandler.kt:26;src/main/kotlin/conduit/handler/DeleteArticleFavoriteHandler.kt:44"
+   },
+   {
+    "fact": "Author's following flag is computed for the current user",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleFavoriteHandler.kt:36"
+   }
+  ],
+  "answer_summary": "Favorite is idempotent via a pre-check; unfavorite just deletes. Responses hardcode favorited true/false.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/CreateArticleFavoriteHandler.kt",
+   "src/main/kotlin/conduit/handler/DeleteArticleFavoriteHandler.kt",
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-18",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does GET /api/articles combine the tag, author and favorited query filters, and what happens when the author username does not exist?",
+  "gold_facts": [
+   {
+    "fact": "author username resolves to user id or -1 if not found",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesHandler.kt:34"
+   },
+   {
+    "fact": "favorited username not found throws NOT_FOUND",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesHandler.kt:35-38"
+   },
+   {
+    "fact": "Tag filter gives article ids from Tags",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesHandler.kt:33;src/main/kotlin/conduit/repository/ConduitRepository.kt:167-168"
+   },
+   {
+    "fact": "Repository applies each non-null filter with andWhere",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:192-194"
+   },
+   {
+    "fact": "Results ordered by createdAt descending with limit and offset",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:196"
+   }
+  ],
+  "answer_summary": "Filters are ANDed. An unknown author yields id -1 and so an empty result, while an unknown favorited user is a 404.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/GetArticlesHandler.kt",
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-19",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "What are the default values for limit and offset on article list and feed endpoints, and which query parameters does GET /api/articles accept?",
+  "gold_facts": [
+   {
+    "fact": "limit defaults to 20",
+    "evidence": "src/main/kotlin/conduit/Router.kt:148"
+   },
+   {
+    "fact": "offset defaults to 0",
+    "evidence": "src/main/kotlin/conduit/Router.kt:149"
+   },
+   {
+    "fact": "tag, author and favorited are optional string query params",
+    "evidence": "src/main/kotlin/conduit/Router.kt:163-165"
+   },
+   {
+    "fact": "The feed route requires a token",
+    "evidence": "src/main/kotlin/conduit/Router.kt:76"
+   }
+  ],
+  "answer_summary": "limit=20, offset=0; list also takes tag, author, favorited. The feed route is auth-required.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-20",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What does the articles feed handler return, and in what order, and how is authorFollowed determined for each article?",
+  "gold_facts": [
+   {
+    "fact": "It gets ids of users the current user follows",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesFeedHandler.kt:23"
+   },
+   {
+    "fact": "Count and page both query articles whose authorId is in that list",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesFeedHandler.kt:24-25"
+   },
+   {
+    "fact": "Repository sorts by createdAt DESC with limit(limit, offset)",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:98-103"
+   },
+   {
+    "fact": "authorFollowed is whether followedUserIds contains the article's author",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesFeedHandler.kt:36"
+   },
+   {
+    "fact": "A missing author throws an Error",
+    "evidence": "src/main/kotlin/conduit/handler/GetArticlesFeedHandler.kt:48-49"
+   }
+  ],
+  "answer_summary": "Feed returns newest-first articles by followed authors, with the follow flag derived from the followed id list and a hard Error if an author row is missing.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/GetArticlesFeedHandler.kt",
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-21",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "What would be affected if the Token authorization scheme prefix check in extractTokenFromHeader changed, and which components depend on this parsing?",
+  "gold_facts": [
+   {
+    "fact": "extractTokenFromHeader is used by both required and optional lenses",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:63-68"
+   },
+   {
+    "fact": "It checks the 'token ' prefix",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:71"
+   },
+   {
+    "fact": "The parsed claims feed extractEmail",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:84"
+   },
+   {
+    "fact": "Handlers get the email via tokenInfo.extractEmail()",
+    "evidence": "src/main/kotlin/conduit/handler/DeleteArticleHandler.kt:17;src/main/kotlin/conduit/handler/GetArticleHandler.kt:28"
+   }
+  ],
+  "answer_summary": "Changing the prefix check would change auth for every protected and optional route, since all handlers derive the user from the email claim.",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/DeleteArticleHandler.kt",
+   "src/main/kotlin/conduit/handler/GetArticleHandler.kt",
+   "src/main/kotlin/conduit/util/Filters.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": false
+ },
+ {
+  "id": "kotlin-22",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "If the email claim in the JWT is missing or not matching any user, how do protected handlers behave?",
+  "gold_facts": [
+   {
+    "fact": "extractEmail does Email(claims[\"email\"].toString())",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:84"
+   },
+   {
+    "fact": "A missing claim becomes the string 'null'",
+    "evidence": "src/main/kotlin/conduit/util/Filters.kt:84"
+   },
+   {
+    "fact": "Handlers look up user by email and throw NOT_FOUND if missing, e.g. get current user",
+    "evidence": "src/main/kotlin/conduit/handler/GetCurrentUserHandler.kt:16-18"
+   },
+   {
+    "fact": "Create article does the same with 404",
+    "evidence": "src/main/kotlin/conduit/handler/CreateArticleHandler.kt:19-20"
+   }
+  ],
+  "answer_summary": "A missing claim yields the email 'null' which matches no user, so handlers respond 404 'User with email ... not found.'",
+  "files_needed": [
+   "src/main/kotlin/conduit/handler/CreateArticleHandler.kt",
+   "src/main/kotlin/conduit/handler/GetCurrentUserHandler.kt",
+   "src/main/kotlin/conduit/util/Filters.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": false
+ },
+ {
+  "id": "kotlin-23",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does deleting a comment authorize the caller?",
+  "gold_facts": [
+   {
+    "fact": "Route requires token",
+    "evidence": "src/main/kotlin/conduit/Router.kt:83-85"
+   },
+   {
+    "fact": "Router reads commentId and passes only it to the handler",
+    "evidence": "src/main/kotlin/conduit/Router.kt:231-232"
+   },
+   {
+    "fact": "Handler signature takes only commentId",
+    "evidence": "src/main/kotlin/conduit/handler/DeleteArticleCommentHandler.kt:6"
+   },
+   {
+    "fact": "Handler deletes the row by id without checking author or article",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:220-222"
+   }
+  ],
+  "answer_summary": "Any authenticated user can delete any comment by id; no ownership check, and the slug is ignored.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt",
+   "src/main/kotlin/conduit/handler/DeleteArticleCommentHandler.kt",
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-24",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where are all routes defined and where are handlers wired together with the transaction manager?",
+  "gold_facts": [
+   {
+    "fact": "Router.invoke builds the routes tree",
+    "evidence": "src/main/kotlin/conduit/Router.kt:41-92"
+   },
+   {
+    "fact": "startApp constructs each HandlerImpl with txManager",
+    "evidence": "src/main/kotlin/conduit/Main.kt:30-48"
+   },
+   {
+    "fact": "Router is created with config.corsPolicy and jwt and served by Jetty on config.port",
+    "evidence": "src/main/kotlin/conduit/Main.kt:50-75"
+   }
+  ],
+  "answer_summary": "Routes live in Router.kt; Main.kt startApp wires handlers and starts Jetty on the configured port.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Main.kt",
+   "src/main/kotlin/conduit/Router.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-25",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the transaction manager run repository calls, and how are the database tables created at startup?",
+  "gold_facts": [
+   {
+    "fact": "tx runs the block with the repository inside Exposed transaction(database)",
+    "evidence": "src/main/kotlin/conduit/repository/TransactionManager.kt:16-19"
+   },
+   {
+    "fact": "createDb connects with the url and driver",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:52"
+   },
+   {
+    "fact": "It creates Users, Following, Articles, Tags, Favorites, Comments in that order",
+    "evidence": "src/main/kotlin/conduit/repository/tables.kt:54-59"
+   },
+   {
+    "fact": "startApp calls createDb with config.db.url and driver",
+    "evidence": "src/main/kotlin/conduit/Main.kt:25"
+   }
+  ],
+  "answer_summary": "Each tx opens one Exposed transaction. Tables are auto-created at startup in dependency order.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Main.kt",
+   "src/main/kotlin/conduit/repository/TransactionManager.kt",
+   "src/main/kotlin/conduit/repository/tables.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-26",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does updating the current user change and what happens with null fields?",
+  "gold_facts": [
+   {
+    "fact": "Repository only sets columns whose update value is non-null",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:69-72"
+   },
+   {
+    "fact": "Handler updates then re-reads user by id",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateCurrentUserHandler.kt:23-27"
+   },
+   {
+    "fact": "The returned token is the one from the request, not regenerated",
+    "evidence": "src/main/kotlin/conduit/handler/UpdateCurrentUserHandler.kt:32"
+   },
+   {
+    "fact": "Router replies 200",
+    "evidence": "src/main/kotlin/conduit/Router.kt:121"
+   }
+  ],
+  "answer_summary": "Partial update: null fields are left alone. The response reuses the request token even if email or username changed.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt",
+   "src/main/kotlin/conduit/handler/UpdateCurrentUserHandler.kt",
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ },
+ {
+  "id": "kotlin-27",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "How does the GET /api/tags handler produce its list?",
+  "gold_facts": [
+   {
+    "fact": "Repository selects Tags.tag with distinct",
+    "evidence": "src/main/kotlin/conduit/repository/ConduitRepository.kt:224-228"
+   },
+   {
+    "fact": "Handler returns getAllTags inside tx",
+    "evidence": "src/main/kotlin/conduit/handler/GetTagsHandler.kt:11-13"
+   },
+   {
+    "fact": "Router wraps in TagsResponse",
+    "evidence": "src/main/kotlin/conduit/Router.kt:187"
+   }
+  ],
+  "answer_summary": "Distinct tag strings across all articles, wrapped as {tags: [...]}.",
+  "files_needed": [
+   "src/main/kotlin/conduit/Router.kt",
+   "src/main/kotlin/conduit/handler/GetTagsHandler.kt",
+   "src/main/kotlin/conduit/repository/ConduitRepository.kt"
+  ],
+  "repo": "rw-kotlin",
+  "verified": true
+ }
+]

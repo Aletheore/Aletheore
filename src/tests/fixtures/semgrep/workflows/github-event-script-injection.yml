@@ -1,0 +1,6 @@
+name: Unsafe title interpolation
+on: pull_request
+jobs:
+  test:
+    steps:
+      - run: echo "${{ github.event.pull_request.title }}" # ruleid: github-event-script-injection

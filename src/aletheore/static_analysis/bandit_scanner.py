@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from aletheore.safe_io import read_text_or_none
 from aletheore.subprocess_utils import command_argv
 from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings, has_real_file
 
@@ -107,8 +108,8 @@ def _root_binop(node: ast.BinOp) -> ast.BinOp:
 
 
 def _enclosing_call(node: ast.AST) -> ast.Call | None:
-    """Climbs past the string-building expression `node` participates in (a
-    +/%-chain, or a .format()/.replace() call) to whatever directly
+    """Climbs past the string-building expression `node` participates in (an
+    f-string, +/%-chain, or a .format()/.replace() call) to whatever directly
     consumes the resulting value. A real db.execute(...)/executemany(...)
     call there is a strong, independent signal that this really is a SQL
     query, regardless of whether its literal text alone looks SQL-shaped -
@@ -116,16 +117,17 @@ def _enclosing_call(node: ast.AST) -> ast.Call | None:
     confidence scoring asks, used here to decide whether to flag at all.
     """
     current = node
-    parent = getattr(current, "_sql_parent", None)
-    while isinstance(parent, ast.BinOp):
-        current, parent = parent, getattr(parent, "_sql_parent", None)
-    if (
-        isinstance(current, ast.Constant)
-        and isinstance(parent, ast.Attribute)
-        and parent.attr in ("format", "replace")
-    ):
-        current, parent = parent, getattr(parent, "_sql_parent", None)
-    return parent if isinstance(parent, ast.Call) else None
+    while True:
+        parent = getattr(current, "_sql_parent", None)
+        if isinstance(parent, (ast.BinOp, ast.JoinedStr)):
+            current = parent
+            continue
+        if isinstance(parent, ast.Attribute) and parent.attr in ("format", "replace"):
+            fmt_call = getattr(parent, "_sql_parent", None)
+            if isinstance(fmt_call, ast.Call) and fmt_call.func is parent:
+                current = fmt_call
+                continue
+        return parent if isinstance(parent, ast.Call) else None
 
 
 def _sql_injection_is_plausible(source: str, line: int) -> bool:
@@ -172,6 +174,40 @@ def _sql_injection_is_plausible(source: str, line: int) -> bool:
         call = _enclosing_call(node)
         if call is not None and isinstance(call.func, ast.Attribute) and call.func.attr in _DB_EXECUTE_METHOD_NAMES:
             return True
+    return False
+
+
+def _command_argument_is_nonliteral(source: str, line: int) -> bool | None:
+    """Return whether a Bandit subprocess call has a nonliteral command argument.
+
+    ``None`` means the source could not be matched confidently, so callers
+    should preserve Bandit's original finding without changing its tier.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+    candidates = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"run", "Popen", "call", "check_call", "check_output", "popen"}
+        and node.lineno <= line <= getattr(node, "end_lineno", node.lineno)
+    ]
+    if not candidates:
+        return None
+    call = min(candidates, key=lambda node: (node.end_lineno - node.lineno, node.col_offset))
+    command = call.args[0] if call.args else next(
+        (keyword.value for keyword in call.keywords if keyword.arg in {"args", "command"}),
+        None,
+    )
+    if command is None:
+        return None
+    try:
+        ast.literal_eval(command)
+    except (ValueError, TypeError, SyntaxError, RecursionError):
+        return True
     return False
 
 
@@ -281,26 +317,90 @@ def check_bandit(repo_path: Path, timeout: int = DEFAULT_BANDIT_TIMEOUT_SECONDS)
             continue
         rel_path = _relative_path(item.get("filename", ""), repo_path)
         line = item.get("line_number", 0)
-        if test_id == "B608":
+        if test_id in {"B602", "B608"}:
             if rel_path not in source_cache:
-                try:
-                    source_cache[rel_path] = (repo_path / rel_path).read_text(
-                        encoding="utf-8", errors="ignore"
-                    )
-                except OSError:
-                    source_cache[rel_path] = None
+                source_cache[rel_path] = read_text_or_none(
+                    repo_path / rel_path,
+                    encoding="utf-8",
+                    errors="ignore",
+                )
             source = source_cache[rel_path]
-            if source is not None and not _sql_injection_is_plausible(source, line):
+            if test_id == "B608" and source is not None and not _sql_injection_is_plausible(source, line):
                 continue
-        findings.append(
-            {
-                "tool": "bandit",
-                "rule_id": test_id,
-                "severity": _SEVERITY_MAP.get(item.get("issue_severity", ""), "minor"),
-                "type": "vulnerability",
-                "path": rel_path,
-                "line": line,
-                "message": (item.get("issue_text") or "").strip(),
-            }
-        )
+            command_is_dynamic = (
+                _command_argument_is_nonliteral(source, line)
+                if source is not None and test_id == "B602"
+                else None
+            )
+        else:
+            command_is_dynamic = None
+        finding = {
+            "tool": "bandit",
+            "rule_id": test_id,
+            "severity": _SEVERITY_MAP.get(item.get("issue_severity", ""), "minor"),
+            "type": "vulnerability",
+            "path": rel_path,
+            "line": line,
+            "message": (item.get("issue_text") or "").strip(),
+        }
+        if test_id == "B404":
+            # Importing subprocess alone does not show whether any command
+            # receives untrusted data. Keep this context visible as a hint;
+            # call-site findings such as B603 and B602 carry the actionable
+            # evidence when a process invocation needs review.
+            finding.update(
+                category="security",
+                confidence="LOW",
+                hint=True,
+                confidence_basis=(
+                    "subprocess is imported; this does not establish that an untrusted value reaches a command"
+                ),
+            )
+        elif test_id == "B604":
+            # Bandit reports any non-subprocess callable with a shell keyword,
+            # including ordinary helpers whose parameter is named ``shell``.
+            # The warning does not prove that the callable starts a process.
+            finding.update(
+                category="security",
+                confidence="LOW",
+                hint=True,
+                confidence_basis=(
+                    "a callable receives a shell-named argument; process execution and untrusted command data are unproven"
+                ),
+            )
+        elif test_id == "B603":
+            # Bandit's B603 identifies a subprocess call without shell=True;
+            # it does not establish a dangerous argument or external source.
+            # Native graph/taint findings can add that evidence separately.
+            finding.update(
+                category="security",
+                severity="minor",
+                confidence="LOW",
+                hint=True,
+                confidence_basis=(
+                    "subprocess is called without shell=True; an external source-to-sink flow is not established"
+                ),
+            )
+        elif test_id == "B602" and command_is_dynamic is not None:
+            if command_is_dynamic:
+                finding.update(
+                    category="security",
+                    severity="major",
+                    confidence="MEDIUM",
+                    evidence_type="dangerous_api_variable_input",
+                    confidence_basis=(
+                        "subprocess receives a nonliteral command argument; an external source-to-sink flow is not established"
+                    ),
+                )
+            else:
+                finding.update(
+                    category="security",
+                    severity="minor",
+                    confidence="LOW",
+                    hint=True,
+                    confidence_basis=(
+                        "subprocess command arguments are literal constants; no untrusted command input is established"
+                    ),
+                )
+        findings.append(finding)
     return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}

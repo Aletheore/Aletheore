@@ -1,0 +1,78 @@
+rules:
+  - id: python-unsynchronized-lazy-init
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-362"
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This null check and assignment may initialize shared state concurrently. Protect lazy initialization with a lock or a thread-safe lazy primitive."
+      references:
+        - "https://cwe.mitre.org/data/definitions/362.html"
+    message: >
+      This null check and assignment may initialize shared state concurrently.
+      Protect lazy initialization with a lock or a thread-safe lazy primitive.
+    patterns:
+      - pattern: |
+          if $INSTANCE is None:
+            $INSTANCE = $VALUE
+      - pattern-inside: |
+          def $FUNCTION(...):
+            ...
+            global $INSTANCE
+            ...
+      - pattern-not-inside: |
+          with $LOCK:
+            ...
+  - id: java-unsynchronized-lazy-init
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-362"
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This null check and assignment may initialize shared state concurrently. Use synchronized initialization, a correctly implemented holder, or a volatile field with double-checked locking."
+      references:
+        - "https://cwe.mitre.org/data/definitions/362.html"
+    message: >
+      This null check and assignment may initialize shared state concurrently.
+      Use synchronized initialization, a correctly implemented holder, or a
+      volatile field with double-checked locking.
+    patterns:
+      - pattern: |
+          if ($INSTANCE == null) {
+            $INSTANCE = new $TYPE(...);
+          }
+      - pattern-not-inside: |
+          synchronized ($LOCK) {
+            ...
+          }
+      - pattern-not-inside: |
+          synchronized $RET $FUNC(...) {
+            ...
+          }
+  - id: csharp-unsynchronized-lazy-init
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      cwe: "CWE-362"
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This null check and assignment may initialize shared state concurrently. Protect initialization with a lock or a thread-safe lazy primitive."
+      references:
+        - "https://cwe.mitre.org/data/definitions/362.html"
+    message: >
+      This null check and assignment may initialize shared state concurrently.
+      Protect initialization with a lock or a thread-safe lazy primitive.
+    patterns:
+      - pattern: |
+          if ($INSTANCE == null) {
+            $INSTANCE = new $TYPE(...);
+          }
+      - pattern-not-inside: |
+          lock ($LOCK) {
+            ...
+          }

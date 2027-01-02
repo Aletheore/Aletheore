@@ -68,3 +68,20 @@ def test_body_must_be_dict_and_not_too_deep():
 def test_thread_id_must_be_plain(bad):
     with pytest.raises(ProtocolError):
         validate_draft(raw(thread_id=bad), **SENDER)
+
+
+def test_is_host_only_handles_unhashable_subtype_or_op():
+    from aletheore.council.protocol import is_host_only
+
+    assert is_host_only(EventType.SYSTEM, {"subtype": []}) is False
+    assert is_host_only(EventType.SYSTEM, {"subtype": {"k": "v"}}) is False
+    assert is_host_only(EventType.TASK, {"op": []}) is False
+    assert is_host_only(EventType.TASK, {"op": {"k": "v"}}) is False
+    assert is_host_only(EventType.SYSTEM, {"subtype": "room_created"}) is True
+    assert is_host_only(EventType.TASK, {"op": "assign"}) is True
+
+
+@pytest.mark.parametrize("start,end", [(True, 2), (1, True), ("1", 2), (1, "2")])
+def test_evidence_ref_rejects_bool_and_non_int_line_numbers(start, end):
+    with pytest.raises(ProtocolError, match="line range"):
+        evidence_ref("a" * 40, "a.py", start, end)

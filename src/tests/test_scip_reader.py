@@ -66,3 +66,12 @@ def test_read_index_reads_a_file(tmp_path):
     p = tmp_path / "index.scip"
     p.write_bytes(encode_index(documents=[doc("a.ts", [])]))
     assert read_index(p).documents[0].path == "a.ts"
+
+
+def test_relationship_ignores_non_int_flag_payload():
+    from aletheore.scip.reader import _relationship
+
+    # field 2 (is_reference) encoded as wire type 2 (length-delimited bytes b"x")
+    data = bytes([(2 << 3) | 2, 1]) + b"x"
+    rel = _relationship(data)
+    assert rel.is_reference is False

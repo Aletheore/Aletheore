@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "repo-tools": {
+      "command": "node", // ok: mcp-risky-server-command
+      "args": ["./dist/server.js"]
+    }
+  }
+}

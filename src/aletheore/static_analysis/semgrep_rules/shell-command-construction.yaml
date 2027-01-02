@@ -1,0 +1,22 @@
+rules:
+  - id: shell-command-construction
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/subprocess.html#security-considerations
+      fix: "Avoid building a shell command as one interpolated string. Pass the executable and arguments separately, and quote values when a shell is required."
+    message: >
+      Avoid building a shell command as one interpolated string. Pass the
+      executable and arguments separately, and quote values when a shell is required.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+    pattern-regex: >-
+      (?is)(?:subprocess\.(?:run|Popen|call|check_output)\s*\(\s*(?:f["'][^"']*["']|["'][^"']*["']\s*\+)[\s\S]{0,240}?\bshell\s*=\s*True|(?:child_process\.)?exec(?:Sync)?\s*\(\s*(?:`[^`]*\$\{|["'][^"']*["']\s*\+)|\bspawn(?:Sync)?\s*\(\s*["'](?:sh|bash)["']\s*,\s*\[[^\]]*["']-c["'])

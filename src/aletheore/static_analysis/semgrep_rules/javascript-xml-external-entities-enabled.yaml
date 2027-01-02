@@ -1,0 +1,21 @@
+rules:
+  - id: javascript-xml-external-entities-enabled
+    languages: [javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "Do not enable libxmljs entity substitution for untrusted XML. Leave noent disabled and use an explicitly hardened parser configuration."
+    message: >
+      libxmljs entity substitution is enabled. External XML entities can expose
+      local files or trigger network access; keep noent disabled for untrusted
+      XML.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $LIBXML.parseXml($XML, { ..., noent: true, ... })
+          - pattern: |
+              $LIBXML.parseXmlString($XML, { ..., noent: true, ... })

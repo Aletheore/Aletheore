@@ -39,6 +39,7 @@ from pathlib import Path
 
 import yaml
 
+from aletheore import safe_yaml
 from aletheore.secrets import find_secrets
 
 ALLOWED_LICENSES = frozenset({"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"})
@@ -183,8 +184,15 @@ def load_exemptions(skills_root: Path) -> dict[str, list[dict]]:
         data = json.loads((skills_root / EXEMPTIONS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    exemptions = data.get("exemptions")
+    if not isinstance(exemptions, dict):
+        return {}
     out: dict[str, list[dict]] = {}
-    for skill_id, entries in (data.get("exemptions") or {}).items():
+    for skill_id, entries in exemptions.items():
+        if not isinstance(entries, list):
+            continue
         valid = [e for e in entries if isinstance(e, dict) and all(isinstance(e.get(k), str) and e[k].strip() for k in ("reason", "detail_contains", "why"))]
         if valid:
             out[skill_id] = valid
@@ -224,10 +232,10 @@ def vet_skill_directory(skill_dir: Path) -> list[VettingFailure]:
 
     skill_md = skill_dir / "SKILL.md"
     try:
-        text = skill_md.read_text(encoding="utf-8")
+        text = skill_md.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
         match = _FRONTMATTER.match(text)
         if match is not None:
-            frontmatter = yaml.safe_load(match.group(1))
+            frontmatter = safe_yaml.safe_load(match.group(1))
             body = match.group(2)
             if isinstance(frontmatter, dict):
                 license_id = frontmatter.get("license")

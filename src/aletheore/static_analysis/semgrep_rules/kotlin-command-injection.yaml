@@ -1,0 +1,24 @@
+rules:
+  - id: kotlin-command-injection
+    languages: [kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-78"
+      taint_source_models:
+        - kotlin.web_request_fields
+        - kotlin.process_environment
+      taint_sanitizer_models:
+        - kotlin.numeric_scalar
+      references:
+        - https://owasp.org/www-community/attacks/Command_Injection
+      fix: "Untrusted request input reaches a process command. Use a fixed executable and validated arguments instead of composing a command string."
+    message: >
+      Untrusted request input reaches a process command. Use a fixed executable
+      and validated arguments instead of composing a command string.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec($CMD)
+          - pattern: ProcessBuilder($CMD)

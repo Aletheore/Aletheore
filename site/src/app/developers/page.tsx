@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Cta } from "@/components/site/cta";
 import { DevFlow, type FlowStep } from "@/components/site/dev-flow";
 import { Chip, CopyPre, PageHero, Section, Shead, Small } from "@/components/site/kit";
@@ -8,13 +9,13 @@ import {
 } from "@/data/developers";
 
 export const metadata: Metadata = {
-  title: "Developers: CLI, MCP, AIR, and Source-Grounded Tools",
+  title: "Local Codebase Analysis: CLI and MCP Server",
   description:
-    "Developer guide for Aletheore: pip install, CLI commands, query subcommands, MCP tools, AIR evidence files, semantic search, AIRview, and managed audits.",
+    "Analyze your codebase locally with the Aletheore CLI and MCP server. Map dependencies, search code, and give coding agents file-and-line evidence.",
   alternates: { canonical: "/developers" },
   openGraph: {
-    title: "Aletheore Developers: CLI, MCP, AIR, and Source-Grounded Tools",
-    description: "Install Aletheore from PyPI, scan repositories locally, query AIR evidence, run MCP tools for coding agents, and use AIRview for architecture intelligence.",
+    title: "Aletheore Local Codebase Analysis: CLI and MCP Server",
+    description: "Install Aletheore from PyPI, scan repositories locally, query AIR evidence, and run MCP tools for coding agents.",
     url: "/developers",
   },
 };
@@ -36,8 +37,16 @@ const steps: FlowStep[] = flow.map((f) => ({ id: f.id, k: f.k, title: f.title, b
 export default function DevelopersPage() {
   return (
     <>
-      <PageHero eyebrow={developersHead.eyebrow} title={<>Start local.<br />Stay local <span className="serif">as long</span>.</>} intro={developersHead.intro}
+      <PageHero eyebrow={developersHead.eyebrow} title={<>Analyze your codebase.<br />Stay <span className="serif">local</span>.</>} intro={developersHead.intro}
         meta={<><Chip tone="stamp">pip install Aletheore</Chip><Chip>{mcpTools.defaults.length} MCP tools</Chip><Chip>{queryKindCount} query kinds</Chip><Chip>AGPL-3.0</Chip></>} />
+      <Section id="try-the-demo">
+        <Shead eyebrow="No project required" title="Try the local demo" intro="With uv installed, run a scan on a bundled example repository and see the evidence Aletheore returns. No account, API key, or repository setup needed." />
+        <CopyPre code="uvx --python 3.12 aletheore demo --plain" />
+        <div className="callout" style={{ marginTop: "1.5rem" }}>
+          <b>Worked Python example</b>
+          <p><Link href="/guides/python-change-impact">Which tests should I run after changing a file?</Link> Trace indirect imports and candidate tests with a disposable sample.</p>
+        </div>
+      </Section>
       <DevFlow steps={steps} />
 
       <Section id="quickstart">

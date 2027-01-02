@@ -1,0 +1,980 @@
+[
+ {
+  "id": "swift-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which middleware protects GET /user, and what does that middleware put on the request for the handler to use?",
+  "gold_facts": [
+   {
+    "fact": "GET /user is registered with the authThenSearchUser middleware (AuthenticateThenSearchUserMiddleware)",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:37"
+   },
+   {
+    "fact": "The middleware reads the token from request.headers.tokenAuthorization and fails the future with Error(\"failed\") when it is absent",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateThenSearchUserMiddleware.swift:34-36"
+   },
+   {
+    "fact": "It calls useCase.user(by: token), which verifies the JWT and loads the user from storage",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateThenSearchUserMiddleware.swift:40;Sources/Domain/UseCase/AuthenticateMiddlewareUseCase.swift:50-53"
+   },
+   {
+    "fact": "On success it stores a VerifiedUser (id, email, token, username, bio, image) under VerifiedUser.Key in request.storage",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateThenSearchUserMiddleware.swift:43-50"
+   },
+   {
+    "fact": "UsersController.getUser reads request.storage[VerifiedUser.Key.self]?.user and calls fatalError if it is missing, then wraps it in a UserResponse",
+    "evidence": "Sources/Presentation/Controller/UsersController.swift:66-70"
+   }
+  ],
+  "answer_summary": "GET /user uses AuthenticateThenSearchUserMiddleware, which verifies the token and loads the user, storing a VerifiedUser in request storage. getUser reads it back and returns it as a UserResponse.",
+  "files_needed": [
+   "Sources/Presentation/ApplicationMain.swift",
+   "Sources/Presentation/Middleware/AuthenticateThenSearchUserMiddleware.swift",
+   "Sources/Domain/UseCase/AuthenticateMiddlewareUseCase.swift",
+   "Sources/Presentation/Controller/UsersController.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-02",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What exactly does the Authorization header have to look like for the app to extract a token, and what happens in each of the three auth middlewares when extraction yields nothing?",
+  "gold_facts": [
+   {
+    "fact": "The header value is split on spaces and must have exactly two parts, otherwise tokenAuthorization is nil",
+    "evidence": "Sources/Domain/Extension/HTTPHeaders+Extension.swift:22-25"
+   },
+   {
+    "fact": "The first part must be the literal \"Token\" (not \"Bearer\"), otherwise nil",
+    "evidence": "Sources/Domain/Extension/HTTPHeaders+Extension.swift:26-28"
+   },
+   {
+    "fact": "AuthenticateThenExpandPayloadMiddleware fails the request future with Error(\"failed\") when there is no token",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateThenExpandPayloadMiddleware.swift:36-38"
+   },
+   {
+    "fact": "AuthenticateThenSearchUserMiddleware also fails with Error(\"failed\") when there is no token",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateThenSearchUserMiddleware.swift:34-36"
+   },
+   {
+    "fact": "AuthenticateOptionalMiddleware simply continues to the next responder with no user stored when there is no token",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:37-40"
+   }
+  ],
+  "answer_summary": "The header must be 'Token <jwt>' with exactly two space-separated parts. Without a token the two required-auth middlewares fail with Error(\"failed\") while the optional one passes the request through.",
+  "files_needed": [
+   "Sources/Domain/Extension/HTTPHeaders+Extension.swift",
+   "Sources/Presentation/Middleware/AuthenticateThenExpandPayloadMiddleware.swift",
+   "Sources/Presentation/Middleware/AuthenticateThenSearchUserMiddleware.swift",
+   "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-03",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "On a route that uses the optional-auth middleware, what happens if the client sends a token that fails verification? Is it treated as anonymous?",
+  "gold_facts": [
+   {
+    "fact": "The optional middleware only skips verification when no token is present (guard on the token returns next.respond)",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:37-40"
+   },
+   {
+    "fact": "When a token is present it calls useCase.payload(by: jwt) inside do/catch",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:43-45"
+   },
+   {
+    "fact": "If verification throws, it returns a failed future with Error(error.localizedDescription) instead of continuing anonymously",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:46-48"
+   },
+   {
+    "fact": "On success it stores VerifiedUserEntity(id: payload.id, username: payload.username, token: token) in request.storage and continues",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:51-53"
+   },
+   {
+    "fact": "The doc comment claims no error is thrown on verify failure, but the code returns a failed future",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:26;Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift:46-48"
+   }
+  ],
+  "answer_summary": "No: an invalid or expired token produces a failed future, contrary to the doc comment. Only a missing token is treated as anonymous.",
+  "files_needed": [
+   "Sources/Presentation/Middleware/AuthenticateOptionalMiddleware.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-04",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "Which routes use the optional authentication middleware, and what does each controller do with the optional user id?",
+  "gold_facts": [
+   {
+    "fact": "GET /profiles/:username uses authOptional",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:41"
+   },
+   {
+    "fact": "GET /articles, GET /articles/:slug and GET /articles/:slug/comments use authOptional",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:46;Sources/Presentation/ApplicationMain.swift:48;Sources/Presentation/ApplicationMain.swift:54"
+   },
+   {
+    "fact": "getArticles reads request.storage[VerifiedUserEntity.Key.self]?.id as an optional readingUserId",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:46"
+   },
+   {
+    "fact": "getComments does not read the user id at all and only passes the slug to the use case",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:239-244"
+   },
+   {
+    "fact": "GET /tags has no middleware",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:63"
+   }
+  ],
+  "answer_summary": "Four GET routes use authOptional (profile, articles list, single article, comments). Article and profile handlers pass the optional id so following/favorited flags can be computed, while getComments ignores it.",
+  "files_needed": [
+   "Sources/Presentation/ApplicationMain.swift",
+   "Sources/Presentation/Controller/ArticlesController.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-05",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "How is GET /articles/feed wired, and what database query does it end up running?",
+  "gold_facts": [
+   {
+    "fact": "It is registered with method .get, path articles/feed and the authThenExpandPayload middleware",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:51"
+   },
+   {
+    "fact": "getArticlesMyFeed reads only offset and limit query parameters",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:163-164"
+   },
+   {
+    "fact": "It calls useCase.getArticles(feeder: userId, offset:, limit:, readingUserId: userId)",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:169"
+   },
+   {
+    "fact": "In ArticlesUseCase the feeder argument is checked first and produces ArticleCondition.feed(feeder)",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:38"
+   },
+   {
+    "fact": "The feed SQL left-joins Follows on Articles.author = Follows.followee and filters Follows.follower = the user id",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:61-67"
+   }
+  ],
+  "answer_summary": "The feed route requires auth and passes the user id as feeder, which becomes the .feed condition. That SQL returns articles from authors the user follows.",
+  "files_needed": [
+   "Sources/Presentation/ApplicationMain.swift",
+   "Sources/Presentation/Controller/ArticlesController.swift",
+   "Sources/Domain/UseCase/ArticlesUseCase.swift",
+   "Sources/Domain/Utility/RawSQLQueries.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-06",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "In the article list use case, what happens when a request carries several filters at once (author, favorited, tag), and what does articlesCount in the response represent?",
+  "gold_facts": [
+   {
+    "fact": "The condition is chosen by a closure checking feeder, then author, then favorited username, then tag, else .global",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:37-43"
+   },
+   {
+    "fact": "Only one condition is applied; lower-priority filters are ignored",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:38-42"
+   },
+   {
+    "fact": "articlesCount is set to articles.count of the returned rows, not a total across pages",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:47-49"
+   },
+   {
+    "fact": "limit is appended to the SQL only when non-nil, as 'limit N'",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:97"
+   },
+   {
+    "fact": "offset is appended after limit only when non-nil",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:101"
+   }
+  ],
+  "answer_summary": "Priority is feeder > author > favorited > tag > global, and only the first match filters. articlesCount is just the number of rows in the returned page.",
+  "files_needed": [
+   "Sources/Domain/UseCase/ArticlesUseCase.swift",
+   "Sources/Domain/Utility/RawSQLQueries.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-07",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What fields does the article SELECT query return, and which of them are only computed when a reading user is known?",
+  "gold_facts": [
+   {
+    "fact": "It selects id, slug, title, description, body, author, createdAt, updatedAt from Articles plus username, bio, image from Users",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:39-40"
+   },
+   {
+    "fact": "tagCSV is a GROUP_CONCAT(DISTINCT tag) subquery over Tags for the article",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:41"
+   },
+   {
+    "fact": "favoritesCount is a count(*) subquery over Favorites",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:42"
+   },
+   {
+    "fact": "following and favorited exist-subqueries are added only when a reading user id is provided",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:46-50"
+   },
+   {
+    "fact": "The row is mapped with tagList from splitting tagCSV on commas (or [] when nil) and favorited/following defaulting to false",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:344"
+   }
+  ],
+  "answer_summary": "The query returns article and author columns, a tag CSV and a favorites count always. following and favorited are added only for an authenticated reader and default to false when absent.",
+  "files_needed": [
+   "Sources/Domain/Utility/RawSQLQueries.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-08",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Walk through creating an article: how is the slug produced, how are tags normalized, and what happens after the insert?",
+  "gold_facts": [
+   {
+    "fact": "The slug is title.convertedToSlug() plus '-' plus an 8-character random string",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:310"
+   },
+   {
+    "fact": "The random suffix is drawn from a-z, A-Z and 0-9",
+    "evidence": "Sources/Infrastructure/Extension/String+Infrastructure.swift:25-26"
+   },
+   {
+    "fact": "Tags are mapped through camelcased and de-duplicated with a Set before insert",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:316-318"
+   },
+   {
+    "fact": "camelcased replaces ',', '_', '-' and space with spaces, capitalizes, splits and joins",
+    "evidence": "Sources/Infrastructure/Extension/String+Infrastructure.swift:15"
+   },
+   {
+    "fact": "insertArticle saves the Articles row then saves each Tags row inside one transaction (serialized)",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:362-376"
+   },
+   {
+    "fact": "It then re-reads the article via selectArticles(condition: .slug(slug)) and throws Error status 500 if none is found",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:378-385"
+   },
+   {
+    "fact": "The Articles table slug column is varchar(100) with a UNIQUE KEY",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Articles.swift:113;Sources/Infrastructure/FluentMySQL/Table/Articles.swift:121"
+   }
+  ],
+  "answer_summary": "The slug is a converted title plus random 8 chars, tags are camel-cased and deduped via Set, rows are inserted in a transaction, then the article is re-selected. A missing row afterward yields a 500.",
+  "files_needed": [
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Infrastructure/Extension/String+Infrastructure.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Articles.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-09",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "How does updating an article treat the optional fields and the tag list? Describe the two code paths.",
+  "gold_facts": [
+   {
+    "fact": "The article is fetched by slug and a missing row throws a status-500 Error",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:405-411"
+   },
+   {
+    "fact": "Only non-nil title, description and body are assigned",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:414-416"
+   },
+   {
+    "fact": "If tagList is nil the update runs in a transaction without touching tags, then reads the article back",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:436-440"
+   },
+   {
+    "fact": "With a tagList it loads the article's existing tags",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:450"
+   },
+   {
+    "fact": "Existing tags not in the new list are deleted",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:454-456"
+   },
+   {
+    "fact": "New tags not already present are inserted, and deletions plus insertions are run serially",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:457-460"
+   },
+   {
+    "fact": "In the repository the tag list is camelcased and de-duplicated before being passed down, only when non-nil",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:347-350"
+   }
+  ],
+  "answer_summary": "Fields are updated only when provided. A nil tagList leaves tags alone, while a provided one is diffed against existing tags to delete the missing ones and insert new ones.",
+  "files_needed": [
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-10",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "When a user calls DELETE /articles/:slug, what checks that the caller is the author, and which rows get deleted?",
+  "gold_facts": [
+   {
+    "fact": "The route uses authThenExpandPayload, which only verifies the JWT",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:49"
+   },
+   {
+    "fact": "deleteArticle in the controller reads only the slug and never reads the authenticated user id",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:111-122"
+   },
+   {
+    "fact": "The use case and repository pass only the slug down",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:107;Sources/Domain/Repository/ConduitMySQLRepository.swift:329"
+   },
+   {
+    "fact": "The SQL deletes Articles, Tags, Favorites and Comments rows joined by article id where Articles.slug equals the slug",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:112-119"
+   },
+   {
+    "fact": "No author comparison appears anywhere in this chain",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:111-122"
+   }
+  ],
+  "answer_summary": "Nothing checks authorship: the token is verified but the user id is never used, so any authenticated user can delete any article. One joined DELETE removes the article and its tags, favorites and comments.",
+  "files_needed": [
+   "Sources/Presentation/ApplicationMain.swift",
+   "Sources/Presentation/Controller/ArticlesController.swift",
+   "Sources/Domain/UseCase/ArticlesUseCase.swift",
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/Utility/RawSQLQueries.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": false
+ },
+ {
+  "id": "swift-11",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What happens on DELETE /articles/:slug/comments/:commentId with respect to the slug and the comment id?",
+  "gold_facts": [
+   {
+    "fact": "The controller requires slug and a commentId convertible to Int, otherwise it calls fatalError",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:289-295"
+   },
+   {
+    "fact": "The use case forwards both slug and id to the repository",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:169"
+   },
+   {
+    "fact": "The repository drops the slug and calls database.deleteComments(commentId: id)",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:278-280"
+   },
+   {
+    "fact": "The SQL is a delete from Comments where id equals the comment id, with no article or author condition",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:209-212"
+   },
+   {
+    "fact": "The controller returns an empty JSON response on success",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:298-300"
+   }
+  ],
+  "answer_summary": "Only the comment id matters: the slug is parsed but discarded before SQL. No author or article match is checked.",
+  "files_needed": [
+   "Sources/Presentation/Controller/ArticlesController.swift",
+   "Sources/Domain/UseCase/ArticlesUseCase.swift",
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/Utility/RawSQLQueries.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-12",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does following a user do, and what are the failure cases and the returned profile?",
+  "gold_facts": [
+   {
+    "fact": "The user is looked up by username; no match throws Error \"Insert process is failed. Followee is not found.\"",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:155-160"
+   },
+   {
+    "fact": "A Follows row is created with followee = that user's id and follower = the caller",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:162"
+   },
+   {
+    "fact": "The row is saved inside a transaction",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:152;Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:165"
+   },
+   {
+    "fact": "The returned Profile always has following: true",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:168"
+   },
+   {
+    "fact": "Domain Error defaults to status 404",
+    "evidence": "Sources/Domain/Model/System/Error.swift:27"
+   },
+   {
+    "fact": "The Follows table has a UNIQUE KEY on (followee, follower)",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Follows.swift:63"
+   }
+  ],
+  "answer_summary": "Follow inserts a Follows row for the looked-up user and returns that profile with following true. An unknown username yields a 404 domain error.",
+  "files_needed": [
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Domain/Model/System/Error.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Follows.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-13",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does unfollowing do, and when does it return a 500?",
+  "gold_facts": [
+   {
+    "fact": "It runs RawSQLQueries.deleteFollows inside a transaction",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:182-184"
+   },
+   {
+    "fact": "The delete matches followee by a subselect on username and follower by id",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:250-251"
+   },
+   {
+    "fact": "It then re-selects the followee profile with the follower id",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:185-188"
+   },
+   {
+    "fact": "If no row is returned it throws Error with status 500 ('... Logically impossible.')",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:191-193"
+   },
+   {
+    "fact": "The returned following flag is user.following ?? false",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:194"
+   }
+  ],
+  "answer_summary": "Unfollow deletes the Follows row and re-reads the profile. If the profile row is not returned, it raises a 500.",
+  "files_needed": [
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Domain/Utility/RawSQLQueries.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-14",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does user login verify the password, and what are the exact failure outcomes for unknown email versus wrong password?",
+  "gold_facts": [
+   {
+    "fact": "The user is selected by email",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:126"
+   },
+   {
+    "fact": "An unknown email throws Error(\"User not found.\", status: 404)",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:128-130"
+   },
+   {
+    "fact": "The hash is PBKDF2 over the password using the stored salt's UTF-8 bytes with keyLength 32 as hex",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:131"
+   },
+   {
+    "fact": "A hash mismatch throws ValidationError with errors [\"email or password\": [\"is invalid\"]]",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:132-134"
+   },
+   {
+    "fact": "The repository returns the user with an empty token; the JWT is issued afterwards in UsersUseCase.login",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:138;Sources/Domain/UseCase/UsersUseCase.swift:39"
+   }
+  ],
+  "answer_summary": "Login uses PBKDF2 with the per-user salt. Unknown email is a 404 domain error, wrong password is a 400 validation error with the key 'email or password'.",
+  "files_needed": [
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/UseCase/UsersUseCase.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-15",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What validations run when a user registers, and how are failures reported to the client?",
+  "gold_facts": [
+   {
+    "fact": "username must be non-blank, at least 1 and at most 20 characters, and unique",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:65-68"
+   },
+   {
+    "fact": "email must be non-blank, a valid email and unique",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:69-71"
+   },
+   {
+    "fact": "password must be non-blank and at least 8 characters",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:72-73"
+   },
+   {
+    "fact": "All checks run and the collected issues are thrown together as one ValidationError when any exist",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:74-77"
+   },
+   {
+    "fact": "Messages include \"can't be blank\", \"is too short (minimum is N characters)\" and \"has already been taken\"",
+    "evidence": "Sources/Domain/Utility/Validation.swift:83;Sources/Domain/Utility/Validation.swift:59;Sources/Domain/Utility/Validation.swift:145"
+   },
+   {
+    "fact": "ValidationError maps to an HTTP 400 response whose body is the error dictionary",
+    "evidence": "Sources/Domain/Extension/Errors+Response.swift:43-48"
+   }
+  ],
+  "answer_summary": "Registration runs username, email and password checks in parallel, collects every issue per field, and returns a 400 with the messages.",
+  "files_needed": [
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/Utility/Validation.swift",
+   "Sources/Domain/Extension/Errors+Response.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-16",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Trace how a password is stored on registration and how the JWT is created for the new user.",
+  "gold_facts": [
+   {
+    "fact": "The salt is AES.randomIV(16) rendered as hex",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:100"
+   },
+   {
+    "fact": "The hash is PBKDF2 of the password with that salt, keyLength 32, as hex",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:101-105"
+   },
+   {
+    "fact": "insertUser stores both hash and salt on the Users row",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:108-109;Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:88"
+   },
+   {
+    "fact": "The repository returns the new user id with token set to an empty string",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:111"
+   },
+   {
+    "fact": "UsersUseCase.register then calls jwt.issueJWT(id:username:)",
+    "evidence": "Sources/Domain/UseCase/UsersUseCase.swift:64"
+   },
+   {
+    "fact": "issueJWT signs a SessionPayload with HS256 and an expiry of 60*60*24 seconds",
+    "evidence": "Sources/Domain/Repository/JWTWithVaporRepository.swift:40-41"
+   }
+  ],
+  "answer_summary": "Registration creates a random salt, stores a PBKDF2 hash plus salt, then issues an HS256 JWT valid for 24 hours.",
+  "files_needed": [
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Domain/UseCase/UsersUseCase.swift",
+   "Sources/Domain/Repository/JWTWithVaporRepository.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-17",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "Which environment variables must be set for the app to start, and what happens if they are missing?",
+  "gold_facts": [
+   {
+    "fact": "SECRET_FOR_JWT is read from the environment; missing triggers fatalError",
+    "evidence": "Sources/Domain/Repository/JWTWithVaporRepository.swift:21-23"
+   },
+   {
+    "fact": "MYSQL_HOSTNAME, MYSQL_USERNAME, MYSQL_PASSWORD and MYSQL_DATABASE are all required",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:24-27"
+   },
+   {
+    "fact": "A missing MySQL variable triggers fatalError",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:28-33"
+   },
+   {
+    "fact": "The MySQL port defaults to 3306 and TLS certificate verification is disabled by default",
+    "evidence": "Sources/Infrastructure/FluentMySQL/MySQLDatabaseManager.swift:21;Sources/Infrastructure/FluentMySQL/MySQLDatabaseManager.swift:25"
+   },
+   {
+    "fact": "The default connection pool timeout is 10 seconds with 1 connection per event loop",
+    "evidence": "Sources/Infrastructure/FluentMySQL/MySQLDatabaseManager.swift:26-27"
+   }
+  ],
+  "answer_summary": "Five variables are required (SECRET_FOR_JWT and four MYSQL_ ones) and absence crashes the app via fatalError. MySQL defaults are port 3306, no cert verification, one connection per loop, 10s timeout.",
+  "files_needed": [
+   "Sources/Domain/Repository/JWTWithVaporRepository.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Infrastructure/FluentMySQL/MySQLDatabaseManager.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-18",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does the app convert thrown errors into HTTP responses?",
+  "gold_facts": [
+   {
+    "fact": "Errors conforming to AbortError use their own status and put the reason in a GenericErrorModel body",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:92-93;Sources/Domain/Extension/Errors+Response.swift:23-29"
+   },
+   {
+    "fact": "ValidationError yields status 400 with the errors dictionary as body",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:94-95;Sources/Domain/Extension/Errors+Response.swift:43-48"
+   },
+   {
+    "fact": "The domain Error yields its own status code and an HTTPErrorResponse of the status string and the reason",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:96-97;Sources/Domain/Extension/Errors+Response.swift:62-68"
+   },
+   {
+    "fact": "Any other error returns 500 with GenericErrorModelErrors(body: [error.localizedDescription])",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:98-105"
+   },
+   {
+    "fact": "If building the response itself throws, a 500 plain text 'Oops' response is returned",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:107-112"
+   },
+   {
+    "fact": "The handler is installed through ErrorMiddleware after the CORS middleware",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:48-51"
+   }
+  ],
+  "answer_summary": "Four branches (Abort, Validation, domain Error, other) map to JSON error bodies; a failure while encoding falls back to plain text 500.",
+  "files_needed": [
+   "Sources/Domain/Repository/VaporApplicationRepository.swift",
+   "Sources/Domain/Extension/Errors+Response.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-19",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What response does GET /articles/:slug give for a slug that does not exist?",
+  "gold_facts": [
+   {
+    "fact": "ArticlesUseCase.getArticle queries with condition .slug(slug)",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:59"
+   },
+   {
+    "fact": "It takes articles.first and throws Error(\"Article by slug is not found.\") when empty",
+    "evidence": "Sources/Domain/UseCase/ArticlesUseCase.swift:61-63"
+   },
+   {
+    "fact": "Domain.Error's default status is 404",
+    "evidence": "Sources/Domain/Model/System/Error.swift:27"
+   },
+   {
+    "fact": "toResponse builds HTTPErrorResponse(\"\\(status)\", error: reason) with JSON headers",
+    "evidence": "Sources/Domain/Extension/Errors+Response.swift:64-68"
+   },
+   {
+    "fact": "HTTPErrorResponse has a String status field and a String error field",
+    "evidence": "Sources/Domain/Model/Response/HTTPErrorResponse.swift:16-19"
+   }
+  ],
+  "answer_summary": "The response is 404 with JSON of the form {status: \"404\", error: \"Article by slug is not found.\"}.",
+  "files_needed": [
+   "Sources/Domain/UseCase/ArticlesUseCase.swift",
+   "Sources/Domain/Model/System/Error.swift",
+   "Sources/Domain/Extension/Errors+Response.swift",
+   "Sources/Domain/Model/Response/HTTPErrorResponse.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-20",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What fields can PUT /user actually change, and what does the response token contain?",
+  "gold_facts": [
+   {
+    "fact": "The controller decodes UpdateUserRequest and takes id and token from the stored VerifiedUserEntity",
+    "evidence": "Sources/Presentation/Controller/UsersController.swift:87;Sources/Presentation/Controller/UsersController.swift:90-94"
+   },
+   {
+    "fact": "UsersUseCase.update passes email, username, bio and image to the repository",
+    "evidence": "Sources/Domain/UseCase/UsersUseCase.swift:80"
+   },
+   {
+    "fact": "The repository's call to the database drops username: it calls updateUser(id:email:bio:image:)",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:172"
+   },
+   {
+    "fact": "Only non-nil email, bio and image are assigned to the user",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:114-116"
+   },
+   {
+    "fact": "The response reuses the token from the request rather than issuing a new JWT",
+    "evidence": "Sources/Domain/UseCase/UsersUseCase.swift:82"
+   }
+  ],
+  "answer_summary": "Only email, bio and image are updated; username in the request is silently ignored, and the response echoes the existing token.",
+  "files_needed": [
+   "Sources/Presentation/Controller/UsersController.swift",
+   "Sources/Domain/UseCase/UsersUseCase.swift",
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-21",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does POST /articles/:slug/comments require and how does it behave when the article is missing?",
+  "gold_facts": [
+   {
+    "fact": "The route uses authThenExpandPayload",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:55"
+   },
+   {
+    "fact": "The controller decodes NewCommentRequest and uses req.comment.body",
+    "evidence": "Sources/Presentation/Controller/ArticlesController.swift:271-273"
+   },
+   {
+    "fact": "The article is looked up by slug in a transaction",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:277-280"
+   },
+   {
+    "fact": "If no article is found it throws Error(\"No article to comment was found\") with the default 404 status",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:282-284;Sources/Domain/Model/System/Error.swift:27"
+   },
+   {
+    "fact": "The returned comment's author profile has following: false",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:307-311"
+   }
+  ],
+  "answer_summary": "Auth is required. A missing article yields a 404 domain error, and the response contains the saved comment with following false.",
+  "files_needed": [
+   "Sources/Presentation/ApplicationMain.swift",
+   "Sources/Presentation/Controller/ArticlesController.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Domain/Model/System/Error.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-22",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "Trace the call chain that verifies a JWT for an authenticated route, and say where the secret comes from.",
+  "gold_facts": [
+   {
+    "fact": "The middleware calls useCase.payload(by: token)",
+    "evidence": "Sources/Presentation/Middleware/AuthenticateThenExpandPayloadMiddleware.swift:43"
+   },
+   {
+    "fact": "AuthenticateMiddlewareUseCase.payload delegates to jwt.verifyJWT",
+    "evidence": "Sources/Domain/UseCase/AuthenticateMiddlewareUseCase.swift:36"
+   },
+   {
+    "fact": "verifyJWT builds a JWTSigner.hs256 from the secret and verifies the token as SessionPayload",
+    "evidence": "Sources/Domain/Repository/JWTWithVaporRepository.swift:52"
+   },
+   {
+    "fact": "SessionPayload.verify only checks the expiration claim is not expired",
+    "evidence": "Sources/Domain/Model/JWT/SessionPayload.swift:48-50"
+   },
+   {
+    "fact": "The secret is the SECRET_FOR_JWT environment variable",
+    "evidence": "Sources/Domain/Repository/JWTWithVaporRepository.swift:21"
+   }
+  ],
+  "answer_summary": "The middleware goes through the use case into JWTWithVaporRepository.verifyJWT (HS256, secret from environment). The only payload check is expiry.",
+  "files_needed": [
+   "Sources/Presentation/Middleware/AuthenticateThenExpandPayloadMiddleware.swift",
+   "Sources/Domain/UseCase/AuthenticateMiddlewareUseCase.swift",
+   "Sources/Domain/Repository/JWTWithVaporRepository.swift",
+   "Sources/Domain/Model/JWT/SessionPayload.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-23",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "Where are the HTTP routes handed to Vapor and what global middleware is added?",
+  "gold_facts": [
+   {
+    "fact": "VaporApplicationRepository.routing registers each APICollection with app.grouped(middlewares).on(method.raw, paths, use: closure)",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:66-68"
+   },
+   {
+    "fact": "A root GET returning 'It works!' is also registered there",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:61-63"
+   },
+   {
+    "fact": "CORS is configured to allow all origins and the methods GET, POST, PUT, OPTIONS, DELETE",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:40-43"
+   },
+   {
+    "fact": "The CORS and error middlewares are added in initialize",
+    "evidence": "Sources/Domain/Repository/VaporApplicationRepository.swift:50-51"
+   },
+   {
+    "fact": "applicationMain builds the route list and calls useCase.routing(collections:)",
+    "evidence": "Sources/Presentation/ApplicationMain.swift:33"
+   }
+  ],
+  "answer_summary": "VaporApplicationRepository.routing turns each APICollection into a Vapor route. Initialize adds permissive CORS and the error middleware.",
+  "files_needed": [
+   "Sources/Domain/Repository/VaporApplicationRepository.swift",
+   "Sources/Presentation/ApplicationMain.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-24",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What uniqueness constraints do the database tables define, and how are tables created at startup?",
+  "gold_facts": [
+   {
+    "fact": "Users has a UNIQUE KEY on username but none on email",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Users.swift:103"
+   },
+   {
+    "fact": "Articles has a UNIQUE KEY on slug",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Articles.swift:121"
+   },
+   {
+    "fact": "Tags has a UNIQUE KEY on (article, tag)",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Tags.swift:63"
+   },
+   {
+    "fact": "Follows has a UNIQUE KEY on (followee, follower)",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Follows.swift:63"
+   },
+   {
+    "fact": "Favorites has only the primary key",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Favorites.swift:63"
+   },
+   {
+    "fact": "Tables are created with CREATE TABLE IF NOT EXISTS in one transaction in ifneededPreparetion",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:36-45"
+   }
+  ],
+  "answer_summary": "Unique keys exist on username, slug, tags and follows pairs, but not email or favorites. Tables are created at startup if missing.",
+  "files_needed": [
+   "Sources/Infrastructure/FluentMySQL/Table/Users.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Articles.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Tags.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Follows.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Favorites.swift",
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ },
+ {
+  "id": "swift-25",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "What happens when a user favorites an article, including what happens for an unknown slug and for favoriting twice?",
+  "gold_facts": [
+   {
+    "fact": "insertFavorites inserts article id via a subselect on slug and the user id",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:267-272"
+   },
+   {
+    "fact": "After the insert the article is re-selected with the reader id",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:208-212"
+   },
+   {
+    "fact": "If no row comes back it throws Error status 500 'Article is not found. Logically impossible.'",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:214-216"
+   },
+   {
+    "fact": "The Favorites table has only a primary key and no unique constraint",
+    "evidence": "Sources/Infrastructure/FluentMySQL/Table/Favorites.swift:60-63"
+   },
+   {
+    "fact": "favoritesCount counts rows in Favorites for the article",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:42"
+   }
+  ],
+  "answer_summary": "Favorite inserts a row using a slug subselect and re-reads the article. An unknown slug ends as a 500, and there is no uniqueness guard so repeated favorites would create duplicates that inflate the count.",
+  "files_needed": [
+   "Sources/Domain/Utility/RawSQLQueries.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Infrastructure/FluentMySQL/Table/Favorites.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": false
+ },
+ {
+  "id": "swift-26",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "How does GET /profiles/:username build its profile and what if the user is unknown?",
+  "gold_facts": [
+   {
+    "fact": "selectProfile runs raw SQL 'select * ... from Users where username = \"name\"'",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:137-141"
+   },
+   {
+    "fact": "following is only added to the query when a reader id is present",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:138"
+   },
+   {
+    "fact": "The profile uses row.following ?? false",
+    "evidence": "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift:138"
+   },
+   {
+    "fact": "A missing row ends up as Error(\"User not found.\") with the default 404 status",
+    "evidence": "Sources/Domain/Repository/ConduitMySQLRepository.swift:191-193;Sources/Domain/Model/System/Error.swift:27"
+   },
+   {
+    "fact": "The username is interpolated into the SQL string rather than bound as a parameter",
+    "evidence": "Sources/Domain/Utility/RawSQLQueries.swift:141"
+   }
+  ],
+  "answer_summary": "The profile is read through raw SQL, with following only computed for an authenticated reader. Unknown username gives a 404.",
+  "files_needed": [
+   "Sources/Domain/Utility/RawSQLQueries.swift",
+   "Sources/Domain/Extension/MySQLDatabaseManager+Domain.swift",
+   "Sources/Domain/Repository/ConduitMySQLRepository.swift",
+   "Sources/Domain/Model/System/Error.swift"
+  ],
+  "repo": "rw-swift",
+  "verified": true
+ }
+]

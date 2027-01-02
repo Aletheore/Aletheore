@@ -1,0 +1,14 @@
+rules:
+  - id: rust-ignored-result
+    languages: [rust]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      references:
+        - https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html
+      fix: "Review this discarded Rust result. If the value is a Result, propagate or handle the error instead of binding it to the unit pattern."
+    message: >
+      Review this discarded Rust result. If the value is a Result, propagate or
+      handle the error instead of binding it to the unit pattern.
+    pattern: let _ = $CALL;

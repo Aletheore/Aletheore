@@ -1,0 +1,236 @@
+rules:
+  - id: kotlin-object-input-stream-untrusted
+    languages: [kotlin]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-502"
+      confidence: LOW
+      hint: true
+      fix: "Avoid Java native deserialization for request-controlled bytes. Prefer a data-only format or install a restrictive ObjectInputFilter allowlist before reading any object."
+      references:
+        - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      ObjectInputStream.readObject() on an HTTP request body or upload can
+      instantiate arbitrary gadget chains and lead to remote code execution.
+      Prefer JSON or another data-only format, or set an ObjectInputFilter
+      allowlist before reading.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          # Ktor
+          # Any receiver name, or the implicit ApplicationCall receiver.
+          - pattern: $CALL.receiveStream()
+          - pattern: receiveStream()
+          - pattern: $CALL.receiveChannel()
+          - pattern: receiveChannel()
+          - pattern: $CALL.receive<ByteArray>()
+          - pattern: receive<ByteArray>()
+          # Spring and the servlet API
+          - pattern: "($REQ : HttpServletRequest).inputStream"
+          - pattern: "($REQ : HttpServletRequest).getInputStream()"
+          - pattern: "($FILE : MultipartFile).inputStream"
+          - pattern: "($FILE : MultipartFile).getInputStream()"
+          - pattern: "($FILE : MultipartFile).bytes"
+          - patterns:
+              - pattern-inside: |
+                  fun $FUNC(..., @RequestBody $BODY: $TYPE, ...) { ... }
+              - pattern: $BODY
+    pattern-sanitizers:
+      # A filter set on the stream cleans it for the reads that follow.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $OIS.setObjectInputFilter($FILTER)
+              - pattern: $OIS.objectInputFilter = $FILTER
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^(?!null$)'
+          - focus-metavariable: $OIS
+    pattern-propagators:
+      - by-side-effect: true
+        patterns:
+          - pattern-inside: |
+              val $OIS = ObjectInputStream($STREAM)
+              ...
+          - pattern-either:
+              - pattern: $OIS.setObjectInputFilter(null)
+              - pattern: $OIS.objectInputFilter = null
+          - focus-metavariable: $OIS
+        from: $STREAM
+        to: $OIS
+    pattern-sinks:
+      # A stream held in a `val`, including `.use { }` on that variable.
+      - patterns:
+          - pattern-either:
+              - pattern: $OIS.readObject()
+              - pattern: $OIS.readUnshared()
+          - pattern-inside: |
+              val $OIS = ObjectInputStream(...)
+              ...
+          - focus-metavariable: $OIS
+      # A stream built and read in one expression.
+      - patterns:
+          - pattern-either:
+              - pattern: ObjectInputStream($STREAM).readObject()
+              - pattern: ObjectInputStream($STREAM).readUnshared()
+          - focus-metavariable: $STREAM
+      # ObjectInputStream(...).use { it.readObject() }, unless the last filter set before the read is not null.
+      - patterns:
+          - pattern-either:
+              - pattern: ObjectInputStream($STREAM).use { it.readObject() }
+              - pattern: ObjectInputStream($STREAM).use { ...; it.readObject(); ... }
+              - pattern: ObjectInputStream($STREAM).use { $IN -> $IN.readObject() }
+              - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.readObject(); ... }
+          - pattern-not:
+              patterns:
+                - pattern: ObjectInputStream($STREAM).use { ...; $SET; ...; it.readObject(); ... }
+                - metavariable-pattern:
+                    metavariable: $SET
+                    patterns:
+                      - pattern-either:
+                          - pattern: it.setObjectInputFilter($FILTER)
+                          - pattern: it.objectInputFilter = $FILTER
+                      - metavariable-regex:
+                          metavariable: $FILTER
+                          regex: '^(?!null$)'
+                - pattern-not:
+                    patterns:
+                      - pattern: ObjectInputStream($STREAM).use { ...; $SET; ...; $RESET; ...; it.readObject(); ... }
+                      - metavariable-pattern:
+                          metavariable: $RESET
+                          patterns:
+                            - pattern-either:
+                                - pattern: it.setObjectInputFilter(null)
+                                - pattern: it.objectInputFilter = null
+                      - pattern-not:
+                          patterns:
+                            - pattern: ObjectInputStream($STREAM).use { ...; $SET; ...; $RESET; ...; $SET; ...; it.readObject(); ... }
+                            - pattern-not:
+                                patterns:
+                                  - pattern: ObjectInputStream($STREAM).use { ...; $SET; ...; $RESET; ...; $SET; ...; $LAST; ...; it.readObject(); ... }
+                                  - metavariable-pattern:
+                                      metavariable: $LAST
+                                      patterns:
+                                        - pattern-either:
+                                            - pattern: it.setObjectInputFilter(null)
+                                            - pattern: it.objectInputFilter = null
+          - pattern-not:
+              patterns:
+                - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $SET; ...; $IN.readObject(); ... }
+                - metavariable-pattern:
+                    metavariable: $SET
+                    patterns:
+                      - pattern-either:
+                          - pattern: $IN.setObjectInputFilter($FILTER)
+                          - pattern: $IN.objectInputFilter = $FILTER
+                      - metavariable-regex:
+                          metavariable: $FILTER
+                          regex: '^(?!null$)'
+                - pattern-not:
+                    patterns:
+                      - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $SET; ...; $RESET; ...; $IN.readObject(); ... }
+                      - metavariable-pattern:
+                          metavariable: $RESET
+                          patterns:
+                            - pattern-either:
+                                - pattern: $IN.setObjectInputFilter(null)
+                                - pattern: $IN.objectInputFilter = null
+                      - pattern-not:
+                          patterns:
+                            - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $SET; ...; $RESET; ...; $SET; ...; $IN.readObject(); ... }
+                            - pattern-not:
+                                patterns:
+                                  - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $SET; ...; $RESET; ...; $SET; ...; $LAST; ...; $IN.readObject(); ... }
+                                  - metavariable-pattern:
+                                      metavariable: $LAST
+                                      patterns:
+                                        - pattern-either:
+                                            - pattern: $IN.setObjectInputFilter(null)
+                                            - pattern: $IN.objectInputFilter = null
+          - focus-metavariable: $STREAM
+      # A stream held in a `val` and read through `.use { }`, with the same exclusions.
+      - patterns:
+          - pattern-either:
+              - pattern: $OIS.use { it.readObject() }
+              - pattern: $OIS.use { ...; it.readObject(); ... }
+              - pattern: $OIS.use { $IN -> $IN.readObject() }
+              - pattern: $OIS.use { $IN -> ...; $IN.readObject(); ... }
+          - pattern-not:
+              patterns:
+                - pattern: $OIS.use { ...; $SET; ...; it.readObject(); ... }
+                - metavariable-pattern:
+                    metavariable: $SET
+                    patterns:
+                      - pattern-either:
+                          - pattern: it.setObjectInputFilter($FILTER)
+                          - pattern: it.objectInputFilter = $FILTER
+                      - metavariable-regex:
+                          metavariable: $FILTER
+                          regex: '^(?!null$)'
+                - pattern-not:
+                    patterns:
+                      - pattern: $OIS.use { ...; $SET; ...; $RESET; ...; it.readObject(); ... }
+                      - metavariable-pattern:
+                          metavariable: $RESET
+                          patterns:
+                            - pattern-either:
+                                - pattern: it.setObjectInputFilter(null)
+                                - pattern: it.objectInputFilter = null
+                      - pattern-not:
+                          patterns:
+                            - pattern: $OIS.use { ...; $SET; ...; $RESET; ...; $SET; ...; it.readObject(); ... }
+                            - pattern-not:
+                                patterns:
+                                  - pattern: $OIS.use { ...; $SET; ...; $RESET; ...; $SET; ...; $LAST; ...; it.readObject(); ... }
+                                  - metavariable-pattern:
+                                      metavariable: $LAST
+                                      patterns:
+                                        - pattern-either:
+                                            - pattern: it.setObjectInputFilter(null)
+                                            - pattern: it.objectInputFilter = null
+          - pattern-not:
+              patterns:
+                - pattern: $OIS.use { $IN -> ...; $SET; ...; $IN.readObject(); ... }
+                - metavariable-pattern:
+                    metavariable: $SET
+                    patterns:
+                      - pattern-either:
+                          - pattern: $IN.setObjectInputFilter($FILTER)
+                          - pattern: $IN.objectInputFilter = $FILTER
+                      - metavariable-regex:
+                          metavariable: $FILTER
+                          regex: '^(?!null$)'
+                - pattern-not:
+                    patterns:
+                      - pattern: $OIS.use { $IN -> ...; $SET; ...; $RESET; ...; $IN.readObject(); ... }
+                      - metavariable-pattern:
+                          metavariable: $RESET
+                          patterns:
+                            - pattern-either:
+                                - pattern: $IN.setObjectInputFilter(null)
+                                - pattern: $IN.objectInputFilter = null
+                      - pattern-not:
+                          patterns:
+                            - pattern: $OIS.use { $IN -> ...; $SET; ...; $RESET; ...; $SET; ...; $IN.readObject(); ... }
+                            - pattern-not:
+                                patterns:
+                                  - pattern: $OIS.use { $IN -> ...; $SET; ...; $RESET; ...; $SET; ...; $LAST; ...; $IN.readObject(); ... }
+                                  - metavariable-pattern:
+                                      metavariable: $LAST
+                                      patterns:
+                                        - pattern-either:
+                                            - pattern: $IN.setObjectInputFilter(null)
+                                            - pattern: $IN.objectInputFilter = null
+          - pattern-inside: |
+              val $OIS = ObjectInputStream(...)
+              ...
+          - focus-metavariable: $OIS
+    paths:
+      exclude:
+        - "**/*Test.kt"
+        - "**/*Tests.kt"
+        - "**/Test*.kt"
+        - "**/test/**"
+        - "**/tests/**"

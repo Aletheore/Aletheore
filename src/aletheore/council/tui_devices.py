@@ -23,6 +23,9 @@ def _c(token: str) -> str:
 
 
 def _added(ts: float, now: float) -> str:
+    import math
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or not math.isfinite(now):
+        return "unknown"
     secs = int(now - ts)
     return "just now" if secs < 60 else f"{secs // 60}m ago" if secs < 3600 else f"{secs // 3600}h ago" if secs < 86400 else f"{secs // 86400}d ago"
 
@@ -39,7 +42,9 @@ def devices_text(data: dict, now: float, selected: int, words_read: bool, confir
         t.append("● ", style=_c("ok"))
         t.append(fit(d["device_id"][:16], 18), style=f"bold {_c('ink')}")
         t.append(" (this device)" if d.get("current") else "", style=_c("faint"))
-        t.append(f"\n    words {d['words']}   added {_added(float(d.get('created_at', now)), now)}\n", style=_c("muted"))
+        raw_ts = d.get("created_at", now)
+        ts = raw_ts if not isinstance(raw_ts, bool) and isinstance(raw_ts, (int, float)) else float("nan")
+        t.append(f"\n    words {d['words']}   added {_added(ts, now)}\n", style=_c("muted"))
     pending = data.get("pending", [])
     if pending:
         t.append("\n")

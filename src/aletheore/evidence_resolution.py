@@ -6,6 +6,7 @@ from typing import Any
 
 from aletheore.git_exec import git_executable
 from aletheore.dead_code import _package_import_names, external_importers
+from aletheore.safe_io import read_text_lenient
 
 CONFIDENCE_ORDER = {"unavailable": 0, "weak": 1, "inferred": 2, "exact": 3}
 CANONICAL_FIELDS = (
@@ -162,52 +163,26 @@ def _parse_codeowners_line(line: str) -> tuple[str, list[str]] | None:
 
 
 def _glob_segments_match(pattern_segments: list[str], path_segments: list[str]) -> bool:
-    """True if pattern_segments matches path_segments exactly (both fully
-    consumed together) - unlike repo_config.py's sibling _segments_match,
-    which matches a PREFIX (a directory-shaped ignored_paths pattern
-    excludes everything beneath it), a CODEOWNERS pattern attributes one
-    specific file, so nothing is allowed to remain on either side once
-    matching finishes. "**" is the one construct allowed to cross a "/"
-    boundary (matches zero or more whole path segments); a plain "*"/"?"
-    stays scoped to one segment via fnmatch.
+    """Match the whole path. repo_config._segments_match allows a prefix.
 
-    Real bug found via audit (same class already fixed in repo_config.py's
-    _segments_match, same session): a naive recursive "**" branch with no
-    memoization forks into len(path_segments)+1 calls at every "**"
-    segment, exponential in the number of "**" segments a pattern has. A
-    CODEOWNERS file (CODEOWNERS, .github/CODEOWNERS, or docs/CODEOWNERS)
-    lives inside the scanned repo itself - untrusted input by design, the
-    same threat model ignored_paths already has - so a crafted pattern is
-    a real, currently-live denial-of-service vector: confirmed directly,
-    a pattern with ten "**" segments against a 25-segment path took ~65s
-    before this fix. Memoized by (pattern index, path index), scoped to
-    this one call (not a module-level cache, so it can't grow across
-    unrelated calls), bounding the whole match to
-    O(len(pattern_segments) * len(path_segments)) states.
+    "**" matches zero or more whole path segments. Other patterns use
+    fnmatch within one segment. CODEOWNERS comes from the untrusted scanned
+    repo, so tracking reachable positions avoids recursive branching and
+    stack exhaustion.
     """
-    memo: dict[tuple[int, int], bool] = {}
-
-    def match(pi: int, ci: int) -> bool:
-        key = (pi, ci)
-        cached = memo.get(key)
-        if cached is not None:
-            return cached
-        if pi == len(pattern_segments):
-            result = ci == len(path_segments)
+    reachable = {0}
+    path_length = len(path_segments)
+    for segment in pattern_segments:
+        if segment == "**":
+            reachable = set(range(min(reachable), path_length + 1))
         else:
-            head = pattern_segments[pi]
-            if head == "**":
-                result = any(
-                    match(pi + 1, ci + skip) for skip in range(len(path_segments) - ci + 1)
-                )
-            elif ci == len(path_segments):
-                result = False
-            else:
-                result = fnmatch.fnmatch(path_segments[ci], head) and match(pi + 1, ci + 1)
-        memo[key] = result
-        return result
-
-    return match(0, 0)
+            reachable = {
+                position + 1 for position in reachable
+                if position < path_length and fnmatch.fnmatch(path_segments[position], segment)
+            }
+            if not reachable:
+                return False
+    return path_length in reachable
 
 
 _GLOB_BRACKET_RE = re.compile(r"[\[\]]")
@@ -282,7 +257,10 @@ def resolve_owner(repo_path: Path, file_path: str) -> dict:
         return empty_resolution("owner")
 
     owners: list[str] | None = None
-    for raw_line in codeowners.read_text(encoding="utf-8", errors="ignore").splitlines():
+    text = read_text_lenient(codeowners, encoding="utf-8", errors="ignore")
+    if not text:
+        return empty_resolution("owner")
+    for raw_line in text.splitlines():
         parsed = _parse_codeowners_line(raw_line)
         if parsed is None:
             continue

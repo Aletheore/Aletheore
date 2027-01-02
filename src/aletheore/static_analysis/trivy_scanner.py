@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -124,18 +125,34 @@ def check_trivy(repo_path: Path, timeout: int | None = None) -> dict:
             "findings": [],
         }
 
+    if not result.stdout.strip():
+        return {
+            "checked": False,
+            "reason": f"trivy exited {result.returncode} without any output: {(result.stderr or '')[-500:]}",
+            "findings": [],
+        }
+
     try:
-        payload = json.loads(result.stdout or "{}")
+        payload = json.loads(result.stdout)
     except json.JSONDecodeError:
         return {
             "checked": False,
             "reason": f"trivy produced unparseable output: {(result.stderr or '')[:300]}",
             "findings": [],
         }
+    if not isinstance(payload, dict):
+        return {
+            "checked": False,
+            "reason": f"trivy produced unexpected output type: {type(payload).__name__}",
+            "findings": [],
+        }
 
     findings = []
-    for target_result in payload.get("Results", []):
-        path = target_result.get("Target", "")
+    for target_result in payload.get("Results") or []:
+        if not isinstance(target_result, dict):
+            continue
+        raw_target = target_result.get("Target") or ""
+        path = re.sub(r"^(?:\./)+", "", raw_target.replace("\\", "/"))
         for secret in target_result.get("Secrets") or []:
             rule_id = secret.get("RuleID", "")
             line = secret.get("StartLine", 0)

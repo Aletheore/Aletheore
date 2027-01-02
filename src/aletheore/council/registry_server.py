@@ -13,11 +13,13 @@ from fastapi.responses import HTMLResponse
 
 from . import crypto
 from .identity import PublicIdentity
+from .http_body import read_request_body_limited
 from .server_config import RateLimiter, client_ip
 from .sponsor import SPONSOR
 from .tunnel_registry import Registry, RegistryError
 
 SIGNATURE_WINDOW_S = 60
+MAX_REGISTRY_REQUEST_BYTES = 64 * 1024
 
 
 def signing_message(method: str, path: str, stamp: str, nonce: str, body: bytes) -> bytes:
@@ -67,7 +69,7 @@ def create_registry_app(registry: Registry, clock: Callable[[], float] = time.ti
 
     @app.post("/v1/claim")
     async def claim(request: Request) -> dict:
-        public = authenticate(request, await request.body())
+        public = authenticate(request, await read_request_body_limited(request, MAX_REGISTRY_REQUEST_BYTES, "request too large"))
         if not claims.allow(public.device_id):
             raise HTTPException(status_code=429, detail="too many requests from this device; wait a minute")
         c = registry.claim(public)
@@ -81,7 +83,7 @@ def create_registry_app(registry: Registry, clock: Callable[[], float] = time.ti
 
     @app.post("/v1/heartbeat")
     async def heartbeat(request: Request) -> dict:
-        public = authenticate(request, await request.body())
+        public = authenticate(request, await read_request_body_limited(request, MAX_REGISTRY_REQUEST_BYTES, "request too large"))
         try:
             return {"lease_expires": registry.heartbeat(public.device_id)}
         except RegistryError as exc:
@@ -89,7 +91,7 @@ def create_registry_app(registry: Registry, clock: Callable[[], float] = time.ti
 
     @app.post("/v1/release")
     async def release(request: Request) -> dict:
-        public = authenticate(request, await request.body())
+        public = authenticate(request, await read_request_body_limited(request, MAX_REGISTRY_REQUEST_BYTES, "request too large"))
         return {"released": registry.release(public.device_id)}
 
     @app.get("/v1/lookup/{host}")
@@ -110,7 +112,7 @@ def create_registry_app(registry: Registry, clock: Callable[[], float] = time.ti
         c = registry.counter()
         return (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
                 f"<title>Aletheore Council tunnels</title><body style='font:16px system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem'>"
-                f"<h1>Free tunnels</h1><p><strong>free slots in use: {c['in_use']} / {c['total']}</strong>"
+                f"<h1>Council tunnels</h1><p><strong>free slots in use: {c['in_use']} / {c['total']}</strong>"
                 f"{'' if not c['queued'] else f' ({c[chr(113)+chr(117)+chr(101)+chr(117)+chr(101)+chr(100)]} waiting)'}</p>"
                 f"<p>{html.escape(SPONSOR)}</p></body>")
 

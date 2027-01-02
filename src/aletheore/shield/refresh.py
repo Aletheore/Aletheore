@@ -36,10 +36,9 @@ def main(argv: list[str] | None = None) -> int:
             written.append(guard_evidence.evidence_mtime_ns(repo))
 
     try:
-        # allow_hosted=False: a background process the user never asked for must not send chunks to a hosted
-        # embedding provider; an existing local index is still refreshed. edit_gitignore=False: Shield never
+        # An existing local index is refreshed too. edit_gitignore=False: Shield never
         # touches .gitignore (setup hides .aletheore/ through .git/info/exclude).
-        watch.rebuild(repo, report, allow_hosted=False, edit_gitignore=False)
+        watch.rebuild(repo, report, edit_gitignore=False)
     except Exception:  # noqa: BLE001  # nosec B110 - detached, nothing to report to
         return 1
     if started is not None and written:

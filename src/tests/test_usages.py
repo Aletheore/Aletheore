@@ -47,6 +47,17 @@ def test_lists_definition_and_usages_with_source_lines(tmp_path: Path):
     assert "a.py:1:" not in text.split("Used")[1]
 
 
+def test_plain_usage_scan_reads_source_past_one_megabyte(tmp_path: Path):
+    from aletheore.usages import _plain_scan_usages
+
+    source = tmp_path / "large.py"
+    source.write_text("#" + ("x" * (1_000_001)) + "\nlate_call = target_symbol()\n")
+    evidence = {"repository": {"modules": [{"path": "large.py"}]}}
+    assert _plain_scan_usages(tmp_path, evidence, "target_symbol") == [
+        ("large.py", 2, "late_call = target_symbol()")
+    ]
+
+
 def test_unknown_symbol_suggests_closest(tmp_path: Path):
     ev = _ev({"a.py": {"functions": [{"name": "parse_config", "start_line": 1, "end_line": 2}]}})
     with pytest.raises(UsagesError, match="parse_config"):
@@ -178,3 +189,53 @@ def test_renamed_import_alias_is_an_honest_gap(tmp_path: Path):
     text = usages_report(ev, repo, "f")
     assert "Used 1 time(s)" in text  # only the import line, "g()" is not found
     assert "renamed imports" in text
+
+
+def test_git_grep_strips_crlf_and_ignores_cwd_or_relative_path_git(tmp_path: Path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from aletheore import usages
+
+    fake = MagicMock(returncode=0, stdout=b"a.py\x001:f()\r\n")
+    monkeypatch.setattr(usages.subprocess, "run", lambda *a, **k: fake)
+    assert usages._git_grep_usages(tmp_path, "f") == [("a.py", 1, "f()")]
+
+    # Planted git binary inside cwd/relative PATH must never be resolved by _git_grep_usages.
+    for name in ("git", "git.exe", "git.cmd"):
+        p = tmp_path / name
+        p.write_text("", encoding="utf-8")
+        p.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", ".")
+    assert usages._git_grep_usages(tmp_path, "f") is None
+
+
+def test_text_matches_ignore_the_users_git_settings_and_include_new_files(tmp_path: Path):
+    from aletheore import usages
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_text("x = f()\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    (tmp_path / "new.py").write_text("y = f()\n")
+    (tmp_path / ".gitignore").write_text("ignored.py\n")
+    (tmp_path / "ignored.py").write_text("z = f()\n")
+    (tmp_path / ".aletheore").mkdir()
+    (tmp_path / ".aletheore" / "air.json").write_text('"f"\n')
+    (tmp_path / "web" / "node_modules" / "x").mkdir(parents=True)
+    (tmp_path / "web" / "node_modules" / "x" / "i.js").write_text("f()\n")
+    for name, value in (("color.ui", "always"), ("grep.column", "true"), ("grep.fullName", "true")):
+        subprocess.run(["git", "config", name, value], cwd=tmp_path, check=True)
+    assert sorted(usages._git_grep_usages(tmp_path, "f")) == [("a.py", 1, "x = f()"), ("new.py", 1, "y = f()")]
+
+
+def test_files_changed_since_scan_treats_naive_scanned_at_as_utc(tmp_path):
+    import os
+    from datetime import datetime, timezone
+    from aletheore.usages import _files_changed_since_scan
+
+    f = tmp_path / "a.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    ts = datetime(2026, 1, 2, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    os.utime(f, (ts, ts))
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T12:00:00") == []
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T11:59:59") == ["a.py"]

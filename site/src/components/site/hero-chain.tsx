@@ -2,12 +2,11 @@
 // The home page's scroll moment: one finding resolves down the evidence chain as the visitor scrolls. Illustrative data.
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import { installGitHubAppHref } from "@/data/site-links";
 import { clamp, drive, easeOutCubic, range } from "@/lib/motion";
 
 const NODES = [
   ["file", "src/billing/webhook.py", "Where the finding lives"],
-  ["line", "L142", "Inside the changed hunk of this PR"],
+  ["line", "L142", "Where the secret is written"],
   ["symbol", "verify_signature()", "Called from 3 endpoints"],
   ["owner", "billing-team", "71% of the lines in this file"],
   ["commit", "a91c3f0 · 9 days ago", "Introduced the literal secret"],
@@ -61,16 +60,16 @@ export function HeroChain() {
         <div className="hero__copy">
           <span className="eyebrow">Repository evidence</span>
           <h1 id="hero-title">Most AI tools summarize.<br />Aletheore <span className="serif">resolves</span>.</h1>
-          <p className="hero__sub">Every alert, review, audit and query traces back to a file, a line, a symbol, an owner, a commit, a dependency and a risk. Deterministic scan first, AI only over what the scanner can prove.</p>
+          <p className="hero__sub">Every finding, audit and query traces back to a file, a line, a symbol, an owner, a commit, a dependency and a risk. Deterministic scan first, AI only over what the scanner can prove.</p>
           <div className="btns">
-            <a className="pill pill--solid" href={installGitHubAppHref} rel="noopener">Install the GitHub App</a>
-            <Link className="pill pill--ghost" href="/developers"><span className="mono">$ pip install Aletheore</span></Link>
+            <Link className="pill pill--solid" href="/developers#quickstart"><span className="mono">$ pip install Aletheore</span></Link>
+            <a className="pill pill--ghost" href="https://github.com/Aletheore/Aletheore" rel="noopener">View on GitHub</a>
           </div>
           <p className="hero__hint" aria-hidden="true">Scroll to resolve one finding <i><b ref={hint} /></i></p>
         </div>
         <div className="chain" role="group" aria-label="Example: one finding resolved to its evidence. Illustrative data.">
-          <div className="chain__head"><span><span className="dot" />Review comment · PR #482</span><span aria-hidden="true">Illustrative</span></div>
-          <p className="chain__find">Hardcoded signing secret<small>Flagged on push, before merge</small></p>
+          <div className="chain__head"><span><span className="dot" />Finding · billing service</span><span aria-hidden="true">Illustrative</span></div>
+          <p className="chain__find">Hardcoded signing secret<small>Found by a local scan</small></p>
           <svg viewBox="0 0 520 470" role="img" aria-label="A line connecting seven evidence nodes: file, line, symbol, owner, commit, dependency, risk.">
             <path d={`M26 ${Y0} V${Y1}`} fill="none" stroke="#C4BEAC" strokeWidth="1.5" strokeDasharray="3 6" />
             <path ref={spine} d={`M26 ${Y0} V${Y1}`} pathLength={1} fill="none" stroke="#A33327" strokeWidth="2" strokeLinecap="round" strokeDasharray="1 1" strokeDashoffset="1" />

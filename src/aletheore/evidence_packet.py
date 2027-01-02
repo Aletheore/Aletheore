@@ -23,7 +23,9 @@ def build_evidence_packet(
     generated. Callers that own a prompt should bump their version string
     whenever they change it.
     """
-    modules_by_path = {m["path"]: m for m in evidence.get("repository", {}).get("modules", [])}
+    repository = evidence.get("repository") if isinstance(evidence.get("repository"), dict) else {}
+    modules = repository.get("modules") if isinstance(repository.get("modules"), list) else []
+    modules_by_path = {m["path"]: m for m in modules if isinstance(m, dict) and isinstance(m.get("path"), str)}
     changed_files = list(cluster.get("modules", []))
 
     changed_symbols: list[str] = []
@@ -54,7 +56,7 @@ def build_evidence_packet(
                 )
 
     return {
-        "repository": evidence.get("repository", {}).get("name"),
+        "repository": repository.get("name"),
         "base_commit": None,
         "head_commit": None,
         "changed_files": changed_files,

@@ -296,6 +296,34 @@ def test_manifest_discovery_finds_nested_and_skips_dependency_dirs(tmp_path):
     assert found["truncated"] is False
 
 
+def test_manifest_discovery_includes_lockfile_ecosystem_project_manifests(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+
+    _write(
+        tmp_path,
+        {
+            "Package.swift": "let package = Package()\n",
+            "Pipfile": "[packages]\nrequests = '*'\n",
+            "pubspec.yaml": "name: sample\n",
+            "mix.exs": "defmodule Sample.MixProject do\nend\n",
+            "Podfile": "target 'App' do\nend\n",
+            "deno.jsonc": '{\n  "imports": {"@std/assert": "jsr:@std/assert@^1"},\n}\n',
+        },
+    )
+    clear_manifest_cache()
+
+    found = discover_manifests(tmp_path)
+
+    assert set(found["files"]["."]) == {
+        "Package.swift",
+        "Pipfile",
+        "pubspec.yaml",
+        "mix.exs",
+        "Podfile",
+        "deno.jsonc",
+    }
+
+
 def test_manifest_discovery_is_capped_with_a_flag(tmp_path):
     from aletheore import manifests
 
@@ -429,8 +457,10 @@ def test_scan_warns_and_records_config_problems_but_continues(tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         evidence = _quick_scan(tmp_path)
-    assert len(evidence["config_warnings"]) == 2
-    assert sum(".aletheore.json" in str(w.message) for w in caught) == 2
+    # unknown key, bad severity, and the ignored_paths suppression warning (this fixture hides 1 of 2 source files)
+    assert len(evidence["config_warnings"]) == 3
+    assert any("ignored_paths hides" in w for w in evidence["config_warnings"])
+    assert sum(".aletheore.json" in str(w.message) for w in caught) == 3
     assert {m["path"] for m in evidence["repository"]["modules"]} == {"a.py"}  # valid ignored_paths still applied
     assert load_repo_config(tmp_path)["severity_threshold"] is None
 
@@ -547,14 +577,14 @@ def test_safe_io_records_unreadable_files(tmp_path, monkeypatch):
 
 def test_unreadable_nested_manifest_skips_only_its_directory_simulated(tmp_path, monkeypatch):
     _write(tmp_path, {"requirements.txt": "flask==2.0\n", "web/package.json": '{"dependencies": {"a": "1.0.0"}}'})
-    real = Path.read_text
+    real = Path.open
 
-    def read_text(self, *a, **k):
+    def open_file(self, *a, **k):
         if self.parent.name == "web":
             raise PermissionError(13, "Permission denied")
         return real(self, *a, **k)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "open", open_file)
     with patch("aletheore.vulnerabilities._query_batch", lambda pins, t: [{"vulns": []}] * len(pins)):
         result = check_vulnerabilities(tmp_path, cache_path=tmp_path / "c.json")
     assert result["checked"] is True and result["unreadable_manifest_dirs"] == ["web"]
@@ -698,3 +728,71 @@ def test_collect_unreadable_root_with_trailing_separator_is_dot(tmp_path):
     safe_io.reset_unreadable()
     safe_io.record_unreadable(str(tmp_path) + "/", "root with slash")
     assert [e["path"] for e in safe_io.collect_unreadable(tmp_path)] == ["."]
+
+
+def test_safe_io_enforces_read_budget_and_records_oversized_input(tmp_path):
+    from aletheore.safe_io import (
+        collect_unreadable,
+        read_bytes_or_none,
+        read_text_lenient,
+        read_text_or_none,
+        reset_unreadable,
+    )
+
+    path = tmp_path / "large.json"
+    path.write_bytes(b'{"x":1}')
+    reset_unreadable()
+
+    assert read_text_or_none(path, max_bytes=8) == '{"x":1}'
+    assert read_text_or_none(path, max_bytes=6) is None
+    assert read_text_lenient(path, max_bytes=6) == ""
+    assert collect_unreadable(tmp_path) == [
+        {"path": "large.json", "reason": "file exceeds 6-byte read limit"}
+    ]
+
+    reset_unreadable()
+    assert read_bytes_or_none(path, max_bytes=6) is None
+    assert collect_unreadable(tmp_path) == [
+        {"path": "large.json", "reason": "file exceeds 6-byte read limit"}
+    ]
+
+def test_relative_to_root_handles_slash_root_and_unicode_normcase_length_changes(monkeypatch):
+    from aletheore import safe_io
+
+    monkeypatch.setattr(safe_io.os.path, "normcase", lambda p: p)
+    monkeypatch.setattr(safe_io.os, "sep", "/")
+    assert safe_io._relative_to_root("/", ["/"]) == "."
+    assert safe_io._relative_to_root("/sub/a.py", ["/"]) == "sub/a.py"
+    assert safe_io._relative_to_root("rel/a.py", ["/"]) == "rel/a.py"
+
+    # Turkish 'İ' (len 1) folds under .lower() to 'i\u0307' (len 2): prefix slicing
+    # must locate the separator boundary rather than indexing with len(folded_root).
+    monkeypatch.setattr(safe_io.os.path, "normcase", lambda p: p.lower())
+    assert safe_io._relative_to_root("/İrepo/sub/a.py", ["/İrepo"]) == "sub/a.py"
+
+
+def test_discover_manifests_preserves_mixed_case_in_git_repo_when_visible_paths_fold_case(tmp_path):
+    from aletheore.manifests import discover_named_files
+
+    repo = tmp_path / "repo"
+    _write(
+        repo,
+        {
+            ".gitignore": "ignored/\n",
+            "crates/Cargo.toml": '[package]\nname = "demo"\n',
+            "ruby/Gemfile": "source 'https://rubygems.org'\n",
+            "Pods/Dep/Package.resolved": "{}\n",
+            "docker/Dockerfile": "FROM python:3.12\n",
+            "ignored/Cargo.toml": '[package]\nname = "skip"\n',
+        },
+    )
+    folded = (
+        frozenset({"crates/cargo.toml", "ruby/gemfile", "pods/dep/package.resolved", "docker/dockerfile"}),
+        frozenset({"crates", "ruby", "pods", "pods/dep", "docker"}),
+    )
+    with patch("aletheore.scanner.detect._CASE_INSENSITIVE_FS", True), \
+         patch("aletheore.manifests.git_visible_paths", return_value=folded):
+        found = discover_manifests(repo, [])
+        named = discover_named_files(repo, frozenset({"Dockerfile"}), [])
+    assert found["files"] == {"crates": ["Cargo.toml"], "ruby": ["Gemfile"]}
+    assert named == ["docker/Dockerfile"]

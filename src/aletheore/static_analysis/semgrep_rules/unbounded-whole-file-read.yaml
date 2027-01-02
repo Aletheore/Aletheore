@@ -1,0 +1,80 @@
+rules:
+  - id: python-repository-file-read-without-visible-size-cap
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This whole-file read has no visible prior size check. Bound repository-controlled input or stream it to avoid excessive memory use."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This whole-file read has no visible prior size check.
+      Bound repository-controlled input or stream it to avoid excessive memory use.
+    patterns:
+      - pattern-either:
+          - pattern: $PATH.read_text(...)
+          - pattern: $PATH.read_bytes(...)
+          # Only a zero-argument read is unbounded by this API shape.
+          - pattern: $FILE.read()
+          - pattern: pd.read_csv(...)
+          - pattern: pandas.read_csv(...)
+          - pattern: mmap.mmap($FD, 0, ...)
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $PATH.stat().st_size
+            ...
+            $PATH.read_text(...)
+            ...
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $PATH.stat().st_size
+            ...
+            $PATH.read_bytes(...)
+            ...
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $FILE.stat().st_size
+            ...
+            $FILE.read(...)
+            ...
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/test.py"
+        - "**/tests.py"
+        - "**/testing.py"
+        - "**/test_*.py"
+        - "**/*_test.py"
+
+  - id: unbounded-whole-file-read
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-789"
+      category: correctness
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/789.html
+      fix: "Review this whole-file or full-dataframe read when its input can be large or repository-controlled. Prefer a size check, streaming, or chunking."
+    message: >
+      Review this whole-file or full-dataframe read when its input can be large
+      or repository-controlled. Prefer a size check, streaming, or chunking.
+    paths:
+      include:
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mjs"
+        - "**/*.cjs"
+        - "**/*.mts"
+        - "**/*.cts"
+    pattern-regex: >-
+      (?i)(?:\b(?:fs\.(?:promises\.)?)?readFile(?:Sync)?\s*\(|\bPath\s*\([^\r\n)]*\)\.(?:read_text|read_bytes)\s*\()
