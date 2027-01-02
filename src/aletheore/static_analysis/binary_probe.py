@@ -1044,7 +1044,12 @@ def analyze_tar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
     facts: list[dict] = []
     try:
         archive = tarfile.open(fileobj=io.BytesIO(data))
-        infos = archive.getmembers()[: MAX_ARCHIVE_ENTRIES + 1]
+        infos = []
+        while len(infos) <= MAX_ARCHIVE_ENTRIES:
+            member = archive.next()
+            if member is None:
+                break
+            infos.append(member)
     except (tarfile.TarError, EOFError, OSError, ValueError) as error:
         return [{"kind": "tar", "capabilities": {}, "notes": [f"corrupt archive: {type(error).__name__}"], "flags": {"malformed": True}, "text": {"signatures": [], "secrets": [], "urls": []}}]
     if len(infos) > MAX_ARCHIVE_ENTRIES:
