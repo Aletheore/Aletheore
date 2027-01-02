@@ -17,7 +17,7 @@ from aletheore.adapters.openai_compatible import (
     _read_manual_text,
 )
 from aletheore.credentials import DEFAULT_CREDENTIALS_PATH, get_api_key, has_api_key
-from aletheore.evidence_view import read_bounded
+from aletheore.evidence_view import read_air_toon_bytes, read_bounded
 from aletheore.toon_encoding import ToonEncodingError
 
 MAX_TOKENS = 8192
@@ -160,10 +160,14 @@ class AnthropicAdapter(AgentAdapter):
         manual_dir = Path(__file__).resolve().parent.parent / "manual"
         evidence_path = Path(cwd) / ".aletheore" / "air.toon"
 
+        raw_evidence = read_air_toon_bytes(evidence_path)
+        if raw_evidence is None:
+            raise AdapterInvocationError(
+                f"could not read evidence at {evidence_path} "
+                "(missing, unreadable, or over the size limit)"
+            )
         try:
-            evidence = toon.decode(evidence_path.read_text(encoding="utf-8"))
-        except OSError as exc:
-            raise AdapterInvocationError(f"could not read evidence at {evidence_path}") from exc
+            evidence = toon.decode(raw_evidence.decode("utf-8"))
         except UnicodeDecodeError as exc:
             # Same failure class as the ToonDecodeError case below (a
             # malformed air.toon crashing with a raw traceback instead of a
@@ -219,7 +223,10 @@ class AnthropicAdapter(AgentAdapter):
                 raise AdapterInvocationError(
                     f"anthropic invocation failed: {type(exc).__name__}"
                 ) from exc
-            if response.usage is None and self._on_call_failed is not None:
+            if response.usage is not None:
+                if self._on_usage is not None:
+                    self._on_usage(response.usage.input_tokens, response.usage.output_tokens)
+            elif self._on_call_failed is not None:
                 # Same real, observed shape simple_completion's own comment
                 # documents: a response with no usage field, which the
                 # except block above never sees since nothing raised.

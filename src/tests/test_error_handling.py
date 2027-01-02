@@ -119,8 +119,23 @@ def test_an_empty_repo_is_checked_and_empty(tmp_path):
     result = map_error_handling(tmp_path)
     assert result == {
         "checked": True, "error_types": [], "raise_sites": [], "handlers": [],
-        "by_error_type": [], "truncated": False,
+        "by_error_type": [], "truncated": False, "tools_skipped": [],
     }
+
+
+def test_mapping_race_is_reported_and_does_not_fail_error_scan(tmp_path, monkeypatch):
+    import aletheore.error_handling as eh
+
+    _write(tmp_path, "changing.py", "class SampleError(Exception):\n    pass\n")
+
+    def fail_mapping(*_args, **_kwargs):
+        raise ValueError("file was truncated before mapping")
+
+    monkeypatch.setattr(eh, "mapped_or_read", fail_mapping)
+    result = map_error_handling(tmp_path)
+
+    assert result["error_types"] == []
+    assert any("changing.py" in reason and "changed" in reason for reason in result["tools_skipped"])
 
 
 def test_handler_cap_exists():
@@ -303,6 +318,19 @@ def test_plain_c_files_are_skipped(tmp_path):
     assert result["error_types"] == [] and result["raise_sites"] == [] and result["handlers"] == []
 
 
+def test_error_handling_maps_source_past_two_megabytes(tmp_path, monkeypatch):
+    # Keep the padding as one comment line: the test exercises source reading,
+    # not parser cost from millions of extra syntax nodes.
+    _write(tmp_path, "large.py", "#" + ("x" * (2 * 1024 * 1024)) + "\nclass LargeError(Exception):\n    pass\n")
+
+    def reject_whole_file_read(_path):
+        raise AssertionError("error-handling scanner must parse mapped source")
+
+    monkeypatch.setattr(Path, "read_bytes", reject_whole_file_read)
+    result = map_error_handling(tmp_path)
+    assert "LargeError" in _names(result["error_types"])
+
+
 def test_parallel_and_sequential_paths_give_identical_output(tmp_path, monkeypatch):
     import aletheore.error_handling as eh
 
@@ -387,7 +415,7 @@ def test_extract_many_recovers_real_results_when_a_worker_dies(monkeypatch):
 
     monkeypatch.setattr(eh, "PARALLEL_PARSE_MIN_FILES", 0)
     monkeypatch.setattr(graph, "_available_parallelism", lambda: 4)
-    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], []))
+    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], [], []))
     monkeypatch.setattr(graph, "ProcessPoolExecutor", _fake_pool_factory([1, None], [], []))
 
     results = eh._extract_many([(Path(n), n) for n in ("a.py", "b.py", "c.py")])
@@ -403,7 +431,7 @@ def test_extract_many_fails_instead_of_caching_empty_extractions_for_unparsed_fi
 
     monkeypatch.setattr(eh, "PARALLEL_PARSE_MIN_FILES", 0)
     monkeypatch.setattr(graph, "_available_parallelism", lambda: 2)
-    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], []))
+    monkeypatch.setattr(eh, "_extract_one", lambda job: ([{"file": job[1]}], [], [], []))
     monkeypatch.setattr(graph, "ProcessPoolExecutor", _fake_pool_factory([1, 0, 0], [], []))
 
     with pytest.raises(BrokenProcessPool, match="2 of 3 files were not parsed"):
@@ -465,3 +493,96 @@ def test_rust_or_else_with_a_function_path_or_error_parameter_is_a_handler(tmp_p
 def test_rust_let_else_on_ok_is_a_handler(tmp_path):
     got = _rust_handlers(tmp_path, "fn f() {\n  let Ok(v) = g() else { return; };\n  let Some(w) = h() else { return; };\n}\n")
     assert got == [["(any)"]]
+
+
+def test_python_missing_class_name_and_non_utf8_bytes_do_not_crash(tmp_path):
+    _write(tmp_path, "broken.py", "class :\n    pass\ndef ok():\n    raise ValueError()\n")
+    (tmp_path / "latin1.cpp").write_bytes(b"void f() { throw MyErr\xe9(); }\n")
+    res = map_error_handling(tmp_path)
+    assert res["checked"] is True
+    assert any(s["file"] == "broken.py" and s["error_type"] == "ValueError" for s in res["raise_sites"])
+    assert any(s["file"] == "latin1.cpp" for s in res["raise_sites"])
+
+
+def _summary(tmp_path, rel, text):
+    _write(tmp_path, rel, text)
+    result = map_error_handling(tmp_path)
+    return result, {e["name"] for e in result["by_error_type"]}
+
+
+def test_raising_a_caught_variable_again_does_not_invent_an_error_type(tmp_path):
+    sources = {
+        "a.py": "def f():\n    try:\n        pass\n    except ValueError as e:\n        raise e\n",
+        "a.kt": "fun f() {\n  try { g() } catch (e: ValueError) { throw e }\n}\n",
+        "a.rb": "def f\n  g\nrescue ValueError => e\n  raise e\nend\n",
+        "a.swift": "func f() throws {\n  do { try g() } catch let e as ValueError { throw e }\n}\n",
+    }
+    for rel, text in sources.items():
+        root = tmp_path / rel.replace(".", "_")
+        result, names = _summary(root, rel, text)
+        assert [s["error_type"] for s in result["raise_sites"]] == ["(re-raise)"], rel
+        assert names == {"ValueError"}, rel
+
+
+def test_raising_a_variable_outside_a_handler_is_a_value(tmp_path):
+    result, names = _summary(tmp_path, "a.py", "def f(last_error):\n    raise last_error\n")
+    assert result["raise_sites"][0]["error_type"] == "(value)" and names == set()
+
+
+def test_a_lowercase_exception_class_defined_in_the_file_keeps_its_name(tmp_path):
+    result, _ = _summary(tmp_path, "a.py", "class error(Exception):\n    pass\ndef f():\n    raise error\n")
+    assert result["raise_sites"][0]["error_type"] == "error"
+
+
+def test_python_exception_groups_are_error_types(tmp_path):
+    result, _ = _summary(tmp_path, "a.py", "class Many(ExceptionGroup):\n    pass\nclass Stop(GeneratorExit):\n    pass\n")
+    assert _names(result["error_types"]) == {"Many", "Stop"}
+
+
+def test_typescript_abstract_and_expression_classes_are_error_types(tmp_path):
+    result, _ = _summary(tmp_path, "a.ts", (
+        "export abstract class BaseErr extends Error {}\n"
+        "export class HttpErr extends BaseErr {}\n"
+        "const LocalErr = class extends HttpErr {};\n"
+        "function f() { try {} catch (e) { throw (e as Error); } }\n"
+    ))
+    assert _names(result["error_types"]) == {"BaseErr", "HttpErr", "LocalErr"}
+    assert result["raise_sites"][0]["error_type"] == "(re-raise)"
+
+
+def test_kotlin_error_objects_are_error_types(tmp_path):
+    result, _ = _summary(tmp_path, "a.kt", "sealed class Dom : Exception() {\n  object NotFound : Dom()\n}\n")
+    assert _names(result["error_types"]) == {"Dom", "NotFound"}
+
+
+def test_ruby_namespaced_and_generated_error_classes(tmp_path):
+    result, names = _summary(tmp_path, "a.rb", (
+        "module M\n  NotFound = Class.new(StandardError)\n  class Gone < M::NotFound; end\nend\n"
+        "def f\n  raise M::NotFound\n  raise M::Gone.new('x')\nend\n"
+    ))
+    assert _names(result["error_types"]) == {"NotFound", "Gone"}
+    assert [s["error_type"] for s in result["raise_sites"]] == ["M::NotFound", "M::Gone"]
+    assert names == {"NotFound", "Gone"}
+
+
+def test_cpp_brace_initialised_throw_names_its_type(tmp_path):
+    result, _ = _summary(tmp_path, "a.cpp", 'void f() {\n  throw std::logic_error{"a"};\n}\n')
+    assert result["raise_sites"][0]["error_type"] == "std::logic_error"
+
+
+def test_rust_macro_called_by_its_path_is_a_raise(tmp_path):
+    result, _ = _summary(tmp_path, "a.rs", 'fn f() {\n  anyhow::bail!("x");\n}\n')
+    assert [s["error_type"] for s in result["raise_sites"]] == ["bail!"]
+
+
+def test_generic_error_types_are_named_without_their_parameters(tmp_path):
+    _write(tmp_path, "a.rs", "impl<T> std::error::Error for Wrap<T> {}\n")
+    result, _ = _summary(tmp_path, "a.go", 'package a\ntype W[T any] struct{}\nfunc (w *W[T]) Error() string { return "" }\n')
+    assert _names(result["error_types"]) == {"Wrap", "W"}
+
+
+def test_php_types_written_with_a_leading_backslash_are_counted_with_the_plain_name(tmp_path):
+    _, names = _summary(tmp_path, "a.php", (
+        "<?php\nfunction f() { try { throw new \\RuntimeException('x'); } catch (RuntimeException $e) {} }\n"
+    ))
+    assert names == {"RuntimeException"}

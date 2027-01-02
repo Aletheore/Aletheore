@@ -108,6 +108,20 @@ def test_partial_checks_keep_findings_and_escape_coverage_notes():
     assert "1 manifest directories could not be read" in body
 
 
+def test_static_analysis_renders_guard_status_safely():
+    result = render("renderStaticAnalysis", {
+        "checked": True, "tools_run": ["graph"], "tools_skipped": [],
+        "findings": [{
+            "path": "src/app.py", "line": 4, "message": "Input reaches the sink",
+            "type": "vulnerability", "severity": "major", "hint": False,
+            "guard": {"status": "unguarded<script>"},
+        }],
+    })
+    body = result["static-analysis"]["innerHTML"]
+    assert "Guard: unguarded&lt;script&gt;" in body
+    assert "<script>" not in body
+
+
 def test_security_overview_and_secret_history_do_not_fake_measurements():
     result = render("renderSecurity", {
         "secrets": {"real_findings": 0, "total_findings": 0, "history_findings": 0, "history_scanned_commits": 0},

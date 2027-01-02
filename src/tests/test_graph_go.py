@@ -1,7 +1,25 @@
 from pathlib import Path
 
 from aletheore.scanner.graph import build_module_graph
+from aletheore.scanner import go_resolve
+from tree_sitter import Parser
 from conftest import symbol_names
+
+
+def test_go_base_type_name_handles_deep_pointer_types_with_a_bound():
+    parser = Parser(go_resolve._LANGUAGE)
+    shallow = b"package p\ntype T " + b"*" * 20 + b"int\n"
+    deep = b"package p\ntype T " + b"*" * (go_resolve._MAX_GO_TYPE_DESC_DEPTH + 10) + b"int\n"
+
+    shallow_root = parser.parse(shallow).root_node
+    deep_root = parser.parse(deep).root_node
+    shallow_decl = next(n for n in shallow_root.children if n.type == "type_declaration")
+    deep_decl = next(n for n in deep_root.children if n.type == "type_declaration")
+    shallow_type = next(n for n in shallow_decl.children if n.type == "type_spec").child_by_field_name("type")
+    deep_type = next(n for n in deep_decl.children if n.type == "type_spec").child_by_field_name("type")
+
+    assert go_resolve._base_type_name(shallow, shallow_type) == "int"
+    assert go_resolve._base_type_name(deep, deep_type) is None
 
 
 def make_go_repo(tmp_path: Path) -> Path:

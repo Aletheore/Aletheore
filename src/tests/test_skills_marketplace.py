@@ -146,3 +146,24 @@ async def test_external_lookup_guidance_matches_consent(tmp_path, network):
     snippet = skill_hub.AGENT_INSTRUCTION_SNIPPET
     assert "is available" in snippet
     assert "user authorized an external lookup" in snippet
+
+
+def test_search_external_skills_rejects_bool_limit(monkeypatch):
+    from aletheore import skills_marketplace as sm
+
+    seen = {}
+
+    class Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"skills": []}
+
+    def fake_get(_url, params, **_kwargs):
+        seen["limit"] = params["limit"]
+        return Resp()
+
+    monkeypatch.setattr(sm.httpx, "get", fake_get)
+    sm.search_external_skills("python testing", limit=True)
+    assert seen["limit"] == "5"

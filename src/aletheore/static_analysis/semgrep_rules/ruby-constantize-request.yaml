@@ -4,8 +4,9 @@ rules:
     severity: ERROR
     metadata:
       category: security
-      cwe: "CWE-470: Use of Externally-Controlled Input to Select Classes or Code ('Unsafe Reflection')"
+      cwe: "CWE-470"
       confidence: HIGH
+      fix: "Map request data through a fixed allow-list before resolving class or constant names."
       references:
         - https://guides.rubyonrails.org/security.html#unsafe-reflection
         - https://cwe.mitre.org/data/definitions/470.html

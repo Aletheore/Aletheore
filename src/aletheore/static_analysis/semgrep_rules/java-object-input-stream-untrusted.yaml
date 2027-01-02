@@ -5,11 +5,12 @@ rules:
     metadata:
       category: security
       cwe:
-        "CWE-502: Deserialization of Untrusted Data"
+        "CWE-502"
       confidence: LOW
       references:
         - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+      fix: 'Use a data-only format or enforce a strict ObjectInputFilter allowlist before deserialization.'
     message: >
       ObjectInputStream.readObject() on data from an HTTP request, multipart
       upload, or socket can instantiate arbitrary Java gadget chains and lead to

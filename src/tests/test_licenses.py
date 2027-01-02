@@ -1,7 +1,10 @@
-import json
-import urllib.error
 from pathlib import Path
+import json
+import time
+import urllib.error
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from aletheore.licenses import categorize_license, check_dependency_licenses, detect_repo_license
 
@@ -39,6 +42,35 @@ def test_categorize_license_recognizes_permissive_spdx_identifiers_missing_from_
     assert categorize_license("WTFPL") == "permissive"  # truncate-utf8-bytes
 
 
+def test_categorize_license_recognizes_common_permissive_spdx_ids():
+    # #1976: these SPDX ids contain none of the older marker words.
+    for spdx_id in (
+        "BSL-1.0", "PostgreSQL", "X11", "NCSA", "UPL-1.0",
+        "Unicode-3.0", "Unicode-DFS-2016", "curl", "HPND",
+        "libpng-2.0", "bzip2-1.0.6",
+    ):
+        assert categorize_license(spdx_id) == "permissive", spdx_id
+
+
+def test_categorize_license_keeps_business_source_license_unknown():
+    # BUSL-1.1 is not open source; the "bsl-1.0" marker must not match it.
+    assert categorize_license("BUSL-1.1") == "unknown"
+
+
+def test_categorize_license_keeps_functional_source_license_unknown():
+    # FSL is source-available (delayed conversion to MIT / Apache-2.0), not permissive.
+    assert categorize_license("FSL-1.1-MIT") == "unknown"
+    assert categorize_license("FSL-1.1-ALv2") == "unknown"
+    assert categorize_license("FSL-1.0-MIT") == "unknown"
+    assert categorize_license("FSL-1.1-Apache-2.0") == "unknown"
+    assert categorize_license("Functional Source License, Version 1.1, MIT Future License") == "unknown"
+    assert categorize_license("FSL-1.1-MIT AND MIT") == "unknown"
+    assert categorize_license("FSL-1.1-MIT OR MIT") == "permissive"
+    assert categorize_license("MIT") == "permissive"
+    assert categorize_license("MIT-0") == "permissive"
+    assert categorize_license("MIT OR Apache-2.0") == "permissive"
+
+
 def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
     assert categorize_license("CC0-1.0") == "permissive"
     assert categorize_license("Public Domain") == "permissive"
@@ -55,6 +87,20 @@ def test_categorize_license_keeps_no_grant_markers_unknown():
 def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GPL v3") == "copyleft-strong"
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"
+
+
+def test_categorize_license_recognizes_versions_written_without_a_separator():
+    for text in ("GPLv3", "GPLv2+", "GNU GPLv3", "AGPLv3"):
+        assert categorize_license(text) == "copyleft-strong", text
+    for text in ("LGPLv3+", "MPLv2"):
+        assert categorize_license(text) == "copyleft-weak", text
+    for text in ("Apache2", "BSD3"):
+        assert categorize_license(text) == "permissive", text
+
+
+def test_categorize_license_version_suffix_does_not_loosen_word_boundaries():
+    assert categorize_license("example") == "unknown"
+    assert categorize_license("BUSL-1.1") == "unknown"
 
 
 def test_categorize_license_recognizes_agpl_before_generic_gpl_match():
@@ -109,6 +155,33 @@ def test_categorize_license_and_expression_still_uses_most_restrictive_component
     assert categorize_license("MIT AND Apache-2.0") == "permissive"
 
 
+@pytest.mark.parametrize(
+    ("expression", "category"),
+    [
+        ("(MIT OR Apache-2.0) AND GPL-3.0-only", "copyleft-strong"),
+        ("GPL-3.0-only AND (MIT OR Apache-2.0)", "copyleft-strong"),
+        ("(MIT OR Apache-2.0) AND Unicode-3.0", "permissive"),
+        ("(MIT AND GPL-3.0-only) OR Apache-2.0", "permissive"),
+        # AND binds tighter than OR.
+        ("MIT OR Apache-2.0 AND GPL-3.0-only", "permissive"),
+        ("LGPL-2.1-only AND MIT", "copyleft-weak"),
+        ("((MIT) OR (GPL-2.0-only)) AND (MPL-2.0 OR GPL-3.0-only)", "copyleft-weak"),
+        ("Apache-2.0 WITH LLVM-exception OR GPL-3.0-only", "permissive"),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", "copyleft-strong"),
+        # Every part of an AND applies, so an unrecognised part is not permissive.
+        ("MIT AND LicenseRef-Acme-Commercial", "unknown"),
+        ("GPL-3.0-only AND LicenseRef-Acme-Commercial", "copyleft-strong"),
+    ],
+)
+def test_categorize_license_follows_spdx_expression_structure(expression, category):
+    assert categorize_license(expression) == category
+
+
+@pytest.mark.parametrize("text", ["(MIT", "MIT)", "MIT AND", "OR MIT", "(" * 5000 + "MIT" + ")" * 5000, "MIT AND " * 5000 + "MIT"])
+def test_categorize_license_still_reads_text_that_is_not_a_valid_expression(text):
+    assert categorize_license(text) == "permissive"
+
+
 def test_categorize_license_unknown_for_none_or_unrecognized():
     assert categorize_license(None) == "unknown"
     assert categorize_license("") == "unknown"
@@ -160,6 +233,214 @@ def test_detect_repo_license_from_pyproject_toml_table_field(tmp_path):
     result = detect_repo_license(repo)
 
     assert result["category"] == "permissive"
+
+
+def test_deeply_nested_pyproject_toml_is_skipped_without_recursion_error(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    nested = "[" * 10_000 + "0" + "]" * 10_000
+    (repo / "pyproject.toml").write_text(f"license = {nested}\n", encoding="utf-8")
+
+    result = detect_repo_license(repo)
+
+    assert result["category"] == "unknown"
+    assert result["detected_from"] is None
+def test_detect_repo_license_from_pyproject_toml_poetry_field(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "x"\nlicense = "MIT"\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "pyproject.toml: MIT"}
+
+
+def test_detect_repo_license_prefers_project_over_poetry_in_pyproject_toml(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = "Apache-2.0"\n'
+        '[tool.poetry]\nname = "x"\nlicense = "GPL-3.0"\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "pyproject.toml: Apache-2.0"}
+
+
+def test_detect_repo_license_from_pyproject_toml_classifiers(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = ["License :: OSI Approved :: MIT License"]\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: MIT License",
+    }
+
+
+def test_detect_repo_license_explicit_license_wins_over_pyproject_classifiers(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = "GPL-3.0-only"\n'
+        'classifiers = ["License :: OSI Approved :: MIT License"]\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "copyleft-strong", "detected_from": "pyproject.toml: GPL-3.0-only"}
+
+
+def test_detect_repo_license_explicit_license_table_and_poetry_win_over_classifiers(tmp_path):
+    repo_table = tmp_path / "repo_table"
+    repo_table.mkdir()
+    (repo_table / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = { text = "GPL-3.0-only" }\n'
+        'classifiers = ["License :: OSI Approved :: MIT License"]\n'
+    )
+
+    assert detect_repo_license(repo_table) == {
+        "category": "copyleft-strong",
+        "detected_from": "pyproject.toml: GPL-3.0-only",
+    }
+
+    repo_poetry = tmp_path / "repo_poetry"
+    repo_poetry.mkdir()
+    (repo_poetry / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = ["License :: OSI Approved :: MIT License"]\n'
+        '[tool.poetry]\nname = "x"\nlicense = "GPL-3.0-only"\n'
+    )
+
+    assert detect_repo_license(repo_poetry) == {
+        "category": "copyleft-strong",
+        "detected_from": "pyproject.toml: GPL-3.0-only",
+    }
+
+
+def test_detect_repo_license_pyproject_classifiers_skips_generic_and_non_license_entries(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = [\n'
+        '    "Programming Language :: Python :: 3",\n'
+        '    "License :: OSI Approved",\n'
+        '    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",\n'
+        ']\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "copyleft-strong",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    }
+
+
+def test_detect_repo_license_pyproject_dual_license_classifiers_uses_most_permissive(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = [\n'
+        '    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",\n'
+        '    "License :: OSI Approved :: MIT License",\n'
+        ']\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: MIT License",
+    }
+
+
+def test_detect_repo_license_from_poetry_classifiers(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "x"\n'
+        'classifiers = ["License :: OSI Approved :: Apache Software License"]\n'
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: Apache Software License",
+    }
+
+
+def test_detect_repo_license_generic_classifier_only_falls_back_to_license_file(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = ["License :: OSI Approved"]\n'
+    )
+    (repo / "LICENSE").write_text("MIT License\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "LICENSE text match"}
+
+
+def test_detect_repo_license_handles_malformed_pyproject_classifiers(tmp_path):
+    repo_non_list = tmp_path / "repo_non_list"
+    repo_non_list.mkdir()
+    (repo_non_list / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = "License :: OSI Approved :: MIT License"\n'
+    )
+
+    assert detect_repo_license(repo_non_list) == {"category": "unknown", "detected_from": None}
+
+    repo_mixed = tmp_path / "repo_mixed"
+    repo_mixed.mkdir()
+    (repo_mixed / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nclassifiers = [123, "License :: OSI Approved :: MIT License"]\n'
+    )
+
+    assert detect_repo_license(repo_mixed) == {
+        "category": "permissive",
+        "detected_from": "pyproject.toml: License :: OSI Approved :: MIT License",
+    }
+
+
+def test_detect_repo_license_from_setup_cfg_license(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text("[metadata]\nname = x\nlicense = BSD-3-Clause\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "setup.cfg: BSD-3-Clause"}
+
+
+def test_detect_repo_license_from_setup_cfg_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text(
+        "[metadata]\nname = x\nlicense_expression = Apache-2.0\n"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "permissive", "detected_from": "setup.cfg: Apache-2.0"}
+
+
+def test_detect_repo_license_skips_malformed_setup_cfg(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "setup.cfg").write_text("not a valid ini header\nlicense = MIT\n")
+
+    result = detect_repo_license(repo)
+
+    assert result == {"category": "unknown", "detected_from": None}
 
 
 def test_detect_repo_license_from_package_json(tmp_path):
@@ -397,6 +678,155 @@ def test_detect_repo_license_from_license_rst_file(tmp_path):
     assert result["detected_from"] == "LICENSE.rst text match"
 
 
+def test_detect_repo_license_reads_licence_and_lower_case_filenames(tmp_path):
+    # #2026: LICENCE (British spelling), COPYING variants, and
+    # lower-case names are real conventions this list used to miss
+    # entirely, so a repo licensed only under one of those names
+    # reported "unknown". Each name gets its own directory so the
+    # lower-case cases stay meaningful on case-insensitive filesystems.
+    for index, filename in enumerate(
+        (
+            "LICENCE", "LICENCE.md", "LICENCE.txt", "LICENCE.rst",
+            "COPYING.md", "COPYING.txt",
+            "license", "license.md", "License.txt", "licence", "licence.txt", "copying",
+        )
+    ):
+        repo = tmp_path / f"repo{index}"
+        repo.mkdir()
+        (repo / filename).write_text("MIT License")
+        result = detect_repo_license(repo)
+        assert result["category"] == "permissive", filename
+        assert result["detected_from"] == f"{filename} text match"
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "UNLICENSE",
+        "UNLICENSE.txt",
+        "LICENSE.markdown",
+        "LICENSE.adoc",
+    ],
+)
+def test_detect_repo_license_reads_additional_license_filenames(tmp_path, filename):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / filename).write_text(
+        "This is free and unencumbered software released into the public domain.\n"
+        "The Unlicense"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == f"{filename} text match"
+
+
+def test_detect_repo_license_prefers_license_over_additional_filenames(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE Version 3")
+    (repo / "UNLICENSE").write_text(
+        "This is free and unencumbered software released into the public domain.\n"
+        "The Unlicense"
+    )
+
+    result = detect_repo_license(repo)
+
+    assert result["category"] == "copyleft-strong"
+    assert result["detected_from"] == "LICENSE text match"
+
+
+def test_detect_repo_license_reads_rust_dual_license_files(tmp_path):
+    # #2026: the Rust dual-license convention ships LICENSE-MIT and
+    # LICENSE-APACHE side by side with no plain LICENSE at all.
+    mit_only = tmp_path / "mit_only"
+    mit_only.mkdir()
+    (mit_only / "LICENSE-MIT").write_text("MIT License")
+    result = detect_repo_license(mit_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT text match"
+
+    apache_only = tmp_path / "apache_only"
+    apache_only.mkdir()
+    (apache_only / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(apache_only)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-APACHE text match"
+
+    both = tmp_path / "both"
+    both.mkdir()
+    (both / "LICENSE-MIT").write_text("MIT License")
+    (both / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(both)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+    # The pair is a choice, so the more permissive of the two contents
+    # wins even when it is not the first file checked.
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "LICENSE-MIT").write_text("GNU GENERAL PUBLIC LICENSE")
+    (mixed / "LICENSE-APACHE").write_text(_REAL_APACHE_2_0_TEXT)
+    result = detect_repo_license(mixed)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENSE-MIT, LICENSE-APACHE text match"
+
+
+def test_detect_repo_license_skips_a_directory_named_like_a_license_file(tmp_path):
+    # A scanned repo is untrusted input: a directory (or FIFO/device)
+    # carrying a license filename must be skipped, not opened -
+    # read_text() on a directory raises, and on a FIFO it blocks.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "LICENSE").mkdir()
+    (repo / "LICENCE").write_text("MIT License")
+    result = detect_repo_license(repo)
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "LICENCE text match"
+
+
+def test_detect_repo_license_falls_back_to_case_variant_candidates(tmp_path, monkeypatch):
+    # Simulate case-only collisions because Windows and default macOS filesystems
+    # cannot create these entries side by side on disk.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    original_iterdir = Path.iterdir
+
+    class Entry:
+        def __init__(self, name, is_file, content=""):
+            self.name = name
+            self._is_file = is_file
+            self.content = content
+
+        def is_file(self):
+            return self._is_file
+
+        def read_text(self, encoding=None, errors=None):
+            return self.content
+
+    def run(entries):
+        def iterdir(path):
+            if path == repo:
+                return iter(entries)
+            return original_iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+        return detect_repo_license(repo)
+
+    # An exact-case directory must not shadow a readable lower-case file.
+    result = run([Entry("LICENSE", False), Entry("license", True, "MIT License")])
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+    # Nor should an exact-case but unrecognized file prevent trying a
+    # differently-cased file that contains a recognized license.
+    result = run(
+        [Entry("LICENSE", True, "unrecognized license text"), Entry("license", True, "MIT License")]
+    )
+    assert result["category"] == "permissive"
+    assert result["detected_from"] == "license text match"
+
+
 def test_detect_repo_license_from_mit_license_file_text(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -458,7 +888,7 @@ def test_check_dependency_licenses_degrades_gracefully_when_a_manifest_read_fail
     (repo / "package.json").write_text('{"dependencies": {"left-pad": "1.0.0"}}')
 
     with patch(
-        "aletheore.licenses.Path.read_text",
+        "aletheore.safe_io.Path.open",
         side_effect=OSError("simulated: path too long"),
     ):
         result = check_dependency_licenses(repo)
@@ -492,6 +922,62 @@ def test_check_dependency_licenses_second_scan_skips_network_call_entirely(tmp_p
 
     mock_urlopen.assert_not_called()
     assert second == first
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.URLError("offline"),
+        TimeoutError("slow"),
+        urllib.error.HTTPError("https://pypi.org", 503, "Service Unavailable", {}, None),
+        urllib.error.HTTPError("https://pypi.org", 429, "Too Many Requests", {}, None),
+    ],
+)
+def test_check_dependency_licenses_does_not_cache_a_failed_lookup(tmp_path, failure):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n")
+    cache_path = tmp_path / "cache.json"
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=failure):
+        offline = check_dependency_licenses(repo, cache_path=cache_path)
+    assert [f["category"] for f in offline["findings"]] == ["unknown"]
+
+    response = _mock_response({"info": {"license": "Apache 2.0", "classifiers": []}})
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        online = check_dependency_licenses(repo, cache_path=cache_path)
+    assert online["findings"] == []
+
+
+def test_check_dependency_licenses_remembers_a_package_the_registry_does_not_have(tmp_path):
+    # A 404 is an answer (a private package), so it is not asked again on every scan.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("acme-internal==1.0.0\n")
+    cache_path = tmp_path / "cache.json"
+    not_found = urllib.error.HTTPError("https://pypi.org", 404, "Not Found", {}, None)
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=not_found) as mock_urlopen:
+        check_dependency_licenses(repo, cache_path=cache_path)
+        check_dependency_licenses(repo, cache_path=cache_path)
+
+    assert mock_urlopen.call_count == 1
+
+
+def test_check_dependency_licenses_asks_again_after_a_day_when_no_license_was_found(tmp_path):
+    # Caches written before failures were left out hold them as "no license", for up to 30 days.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n")
+    cache_path = tmp_path / "cache.json"
+    two_days_ago = time.time() - 2 * 24 * 60 * 60
+    cache_path.write_text(json.dumps({"PyPI|requests|2.31.0": {"license": None, "cached_at": two_days_ago}}))
+
+    response = _mock_response({"info": {"license": "Apache 2.0", "classifiers": []}})
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo, cache_path=cache_path)
+
+    assert result["findings"] == []
 
 
 def test_check_dependency_licenses_different_repo_reuses_the_same_global_cache(tmp_path):
@@ -535,6 +1021,29 @@ def test_check_dependency_licenses_reports_a_copyleft_pypi_dependency(tmp_path):
     assert finding["package"] == "pyqt5"
     assert finding["ecosystem"] == "PyPI"
     assert finding["license"] == "GPL v3"
+    assert finding["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_includes_transitive_python_lock_packages(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "uv.lock").write_text(
+        'version = 1\n\n'
+        '[[package]]\nname = "direct-demo"\nversion = "1.0.0"\n\n'
+        '[[package]]\nname = "transitive-demo"\nversion = "2.0.0"\n'
+    )
+    def license_response(request, **_kwargs):
+        if "direct-demo" in request.full_url:
+            return _mock_response({"info": {"license": "MIT", "classifiers": []}})
+        return _mock_response({"info": {"license": "GPL-3.0-only", "classifiers": []}})
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=license_response):
+        result = check_dependency_licenses(repo, cache_path=tmp_path / "license-cache.json")
+
+    assert len(result["findings"]) == 1
+    finding = result["findings"][0]
+    assert finding["package"] == "transitive-demo"
+    assert finding["installed_version"] == "2.0.0"
     assert finding["category"] == "copyleft-strong"
 
 
@@ -584,6 +1093,46 @@ def test_check_dependency_licenses_falls_back_to_classifiers_when_license_field_
         result = check_dependency_licenses(repo)
 
     assert len(result["findings"]) == 1
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_prefers_pypi_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("pep639pkg==1.0.0\n")
+
+    response = _mock_response(
+        {
+            "info": {
+                "license_expression": "GPL-3.0-only",
+                "license": "MIT",
+                "classifiers": [],
+            }
+        }
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL-3.0-only"
+    assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def test_check_dependency_licenses_ignores_an_empty_license_expression(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("legacylicense==1.0.0\n")
+
+    response = _mock_response(
+        {"info": {"license_expression": "", "license": "GPL v3", "classifiers": []}}
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=response):
+        result = check_dependency_licenses(repo)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["license"] == "GPL v3"
     assert result["findings"][0]["category"] == "copyleft-strong"
 
 
@@ -826,7 +1375,10 @@ def test_check_dependency_licenses_does_not_hang_on_one_slow_drip_registry_respo
 def test_check_dependency_licenses_reports_a_rust_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "Cargo.lock").write_text('[[package]]\nname = "somegpl"\nversion = "1.0.0"\n')
+    (repo / "Cargo.lock").write_text(
+        '[[package]]\nname = "somegpl"\nversion = "1.0.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    )
 
     response = _mock_response({"version": {"license": "GPL-3.0"}})
 
@@ -1027,6 +1579,50 @@ def test_fetch_packagist_license_joins_a_dual_license_array_as_an_or_expression(
     assert categorize_license(result) == "permissive"
 
 
+def test_fetch_packagist_license_expands_minified_metadata():
+    # Packagist's p2 files list newest first and leave out every field equal to the entry above; "__unset" removes one.
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {
+        "minified": "composer/2.0",
+        "packages": {
+            "monolog/monolog": [
+                {"version": "3.14.0", "license": ["MIT"]},
+                {"version": "3.5.0"},
+                {"version": "2.0.0", "license": ["GPL-3.0-only"]},
+                {"version": "1.0.0", "license": "__unset"},
+            ]
+        },
+    }
+
+    def lookup(version):
+        with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+            return _fetch_packagist_license("monolog/monolog", version, timeout=10)
+
+    assert lookup("3.5.0") == "MIT"
+    assert lookup("2.0.0") == "GPL-3.0-only"
+    assert lookup("1.0.0") is None
+
+
+def test_fetch_packagist_license_does_not_carry_a_license_over_in_full_metadata():
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {"packages": {"a/b": [{"version": "2.0.0", "license": ["MIT"]}, {"version": "1.0.0"}]}}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+        assert _fetch_packagist_license("a/b", "1.0.0", timeout=10) is None
+
+
+def test_fetch_packagist_license_matches_a_tag_that_starts_with_v():
+    # composer.lock pins are stored without the "v" that symfony and many others put in their tags.
+    from aletheore.licenses import _fetch_packagist_license
+
+    payload = {"packages": {"symfony/console": [{"version": "v6.4.0", "license": ["MIT"]}]}}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(payload)):
+        assert _fetch_packagist_license("symfony/console", "6.4.0", timeout=10) == "MIT"
+
+
 def test_check_dependency_licenses_reports_a_php_dependency(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1066,6 +1662,64 @@ def test_fetch_nuget_license_matches_exact_version():
         result = _fetch_nuget_license("Newtonsoft.Json", "13.0.3", timeout=10)
 
     assert result == "MIT"
+
+
+def _nuget_registry(pages):
+    """urlopen stand-in for a package whose index only links to its pages, and the URLs asked for."""
+    base = "https://api.nuget.org/v3/registration5-semver1/serilog"
+    asked = []
+
+    def urlopen(request, **_kwargs):
+        asked.append(request.full_url)
+        if request.full_url == f"{base}/index.json":
+            return _mock_response(
+                {"items": [{"@id": f"{base}/page/{i}.json", "lower": low, "upper": up} for i, (low, up, _) in enumerate(pages)]}
+            )
+        number = int(request.full_url.rsplit("/", 1)[1].removesuffix(".json"))
+        return _mock_response(
+            {"items": [{"catalogEntry": {"version": v, "licenseExpression": text}} for v, text in pages[number][2].items()]}
+        )
+
+    return urlopen, asked
+
+
+def test_fetch_nuget_license_reads_the_page_that_holds_the_version():
+    from aletheore.licenses import _fetch_nuget_license
+
+    urlopen, asked = _nuget_registry(
+        [
+            ("0.1.6", "2.9.0", {"2.9.0": "MIT"}),
+            ("2.10.0", "3.1.1", {"2.10.0": "Apache-2.0", "3.1.1": "Apache-2.0"}),
+            ("4.0.0-dev-1", "4.3.0", {"4.3.0": "MIT"}),
+        ]
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=urlopen):
+        result = _fetch_nuget_license("Serilog", "3.1.1", timeout=10)
+
+    assert result == "Apache-2.0"
+    assert [url.rsplit("/", 1)[1] for url in asked] == ["index.json", "1.json"]
+
+
+def test_fetch_nuget_license_finds_a_prerelease_at_the_edge_of_a_page():
+    from aletheore.licenses import _fetch_nuget_license
+
+    urlopen, _ = _nuget_registry(
+        [("1.0.0", "3.0.0-dev-2", {"3.0.0-dev-2": "MIT"}), ("3.0.0-dev-3", "3.1.0", {"3.0.0-dev-3": "Apache-2.0"})]
+    )
+
+    with patch("aletheore.licenses.urllib.request.urlopen", side_effect=urlopen):
+        assert _fetch_nuget_license("Serilog", "3.0.0-dev-3", timeout=10) == "Apache-2.0"
+
+
+def test_fetch_nuget_license_does_not_follow_a_page_link_to_another_host():
+    from aletheore.licenses import _fetch_nuget_license
+
+    index = {"items": [{"@id": "https://example.com/page.json", "lower": "1.0.0", "upper": "2.0.0"}]}
+
+    with patch("aletheore.licenses.urllib.request.urlopen", return_value=_mock_response(index)) as mock_urlopen:
+        assert _fetch_nuget_license("Serilog", "1.5.0", timeout=10) is None
+    assert mock_urlopen.call_count == 1
 
 
 def test_check_dependency_licenses_reports_a_nuget_dependency(tmp_path):
@@ -1151,3 +1805,57 @@ def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path)
         result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
     fetch.assert_not_called()
     assert result["checked"] is True
+
+
+def test_check_dependency_licenses_degrades_unknown_pin_ecosystem_without_keyerror(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pubspec.lock").write_text(
+        "packages:\n"
+        "  http:\n"
+        "    dependency: \"direct main\"\n"
+        "    description:\n"
+        "      name: http\n"
+        "      url: \"https://pub.dev\"\n"
+        "    source: hosted\n"
+        "    version: \"1.2.0\"\n"
+    )
+    result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    assert result["checked"] is True
+    assert [(f["ecosystem"], f["package"], f["license"], f["category"]) for f in result["findings"]] == [
+        ("Pub", "http", None, "unknown")
+    ]
+
+
+def test_a_license_file_that_mentions_gplv2_keeps_its_own_category():
+    from aletheore.licenses import _categorize_license_file_text
+
+    assert _categorize_license_file_text("MIT License\n\nThis text is compatible with GPLv2.") == "permissive"
+    assert categorize_license("GPLv3") == "copyleft-strong"
+
+
+def test_functional_source_license_prose_is_read_before_splitting_on_or():
+    text = "Functional Source License, Version 1.1; commercial or non-commercial use; MIT is the Future License"
+    assert categorize_license(text) == "unknown"
+
+
+def test_a_project_named_like_an_fsl_version_does_not_hide_its_mit_license():
+    assert categorize_license("MIT License\n\nCopyright 2026 FSL-1.1 contributors") == "permissive"
+
+
+def test_a_choice_between_mit_and_the_named_functional_source_license_stays_permissive():
+    assert categorize_license("MIT OR Functional Source License") == "permissive"
+
+
+def test_prose_led_by_an_fsl_identifier_is_not_split_on_or():
+    text = "FSL-1.1-MIT; commercial or non-commercial use; MIT is the Future License"
+    assert categorize_license(text) == "unknown"
+
+
+def test_an_fsl_license_file_is_not_passed_over_for_the_future_mit_one(tmp_path):
+    from aletheore.licenses import detect_repo_license
+
+    (tmp_path / "LICENSE").write_text("Functional Source License, Version 1.1, MIT Future License\n")
+    (tmp_path / "LICENSE-MIT").write_text("MIT License\n")
+
+    assert detect_repo_license(tmp_path) == {"category": "unknown", "detected_from": "LICENSE text match"}

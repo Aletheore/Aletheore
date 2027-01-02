@@ -13,7 +13,12 @@ class VerifiedMarks:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         try:
-            self._data: dict[str, list[str]] = json.loads(self.path.read_text(encoding="utf-8"))
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            self._data: dict[str, list[str]] = {
+                k: [v for v in vs if isinstance(v, str)]
+                for k, vs in loaded.items()
+                if isinstance(k, str) and isinstance(vs, list)
+            } if isinstance(loaded, dict) else {}
         except (OSError, ValueError):
             self._data = {}
 

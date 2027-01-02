@@ -4,11 +4,12 @@ rules:
     severity: ERROR
     metadata:
       category: security
-      cwe: "CWE-98: Improper Control of Filename for Include/Require Statement in PHP Program ('PHP Remote File Inclusion')"
+      cwe: "CWE-98"
       confidence: LOW
       references:
         - https://www.php.net/manual/en/function.include.php
         - https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/11.1-Testing_for_Local_File_Inclusion
+      fix: 'Map request values to fixed server-side files; never build include paths from user input.'
     message: >-
       include/require with a path built from request data allows local or remote
       file inclusion. Map user input to a fixed allow-list of files instead of

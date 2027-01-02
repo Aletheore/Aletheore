@@ -1,0 +1,25 @@
+rules:
+  - id: java-exception-text-in-http-response
+    languages: [java]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      cwe: "CWE-209"
+      hint: true
+      taint_source_models: [java.exception_value]
+      references:
+        - https://cwe.mitre.org/data/definitions/209.html
+      fix: "Log the detailed exception server-side and return a fixed public error message."
+    message: Caught exception details reach an HTTP response; return a generic client message and log the details privately.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $RESPONSE.getWriter().write($DATA)
+          - pattern: $RESPONSE.getWriter().print($DATA)
+          - pattern: $RESPONSE.getWriter().println($DATA)
+          - pattern: $RESPONSE.getWriter().append($DATA)
+          - pattern: $RESPONSE.getWriter().format(..., $DATA, ...)
+          - pattern: new ResponseEntity<>($DATA, ...)
+          - pattern: $RESPONSE.status(...).body($DATA)
+          - pattern: $RESPONSE.status(...).entity($DATA)

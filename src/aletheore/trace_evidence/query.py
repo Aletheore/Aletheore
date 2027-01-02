@@ -25,7 +25,7 @@ def _key(method, path, file) -> tuple:
 def _stored_endpoints(stored: dict) -> dict:
     out: dict[tuple, list[dict]] = {}
     for e in stored.get("endpoints", []):
-        out.setdefault(_key(e["method"], e["path"], e["file"]), []).append(e)
+        out.setdefault(_key(e.get("method"), e.get("path"), e.get("file")), []).append(e)
     return out
 
 
@@ -79,7 +79,7 @@ def _header(stored: dict) -> dict:
 def _stale(stored: dict, evidence_endpoints: list[dict]) -> list[dict]:
     current = {_key(e.get("method"), e.get("path"), e.get("file")) for e in evidence_endpoints}
     return [{k: e.get(k) for k in ("method", "path", "file")} for e in stored.get("endpoints", [])
-            if _key(e["method"], e["path"], e["file"]) not in current]
+            if _key(e.get("method"), e.get("path"), e.get("file")) not in current]
 
 
 def _evidence_endpoints(evidence: dict) -> list[dict]:

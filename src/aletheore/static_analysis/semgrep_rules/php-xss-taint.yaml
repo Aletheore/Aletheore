@@ -1,0 +1,22 @@
+rules:
+  - id: php-xss-taint
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      taint_source_models:
+        - php.web_request_fields
+      taint_sanitizer_models: [php.html_encode]
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "HTML-encode request data for the output context before rendering it."
+    message: Request data reaches raw PHP HTML output; encode it for the HTML context.
+    pattern-sinks:
+      - pattern-either:
+          - pattern: echo $DATA;
+          - pattern: print $DATA;

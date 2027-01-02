@@ -1,0 +1,47 @@
+rules:
+  - id: python-toctou-path-hint
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-367"
+      references:
+        - https://cwe.mitre.org/data/definitions/367.html
+        - https://owasp.org/www-community/pages/vulnerabilities/race_conditions.html
+      fix: "Avoid checking path existence before opening it; open directly and handle the expected error, or use an atomic operation."
+    message: A path is checked before a later open, leaving a possible time-of-check/time-of-use race; open directly or use an atomic operation.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  if os.path.$CHECK($PATH):
+                    ...
+                    open($PATH, ...)
+              - metavariable-regex:
+                  metavariable: $CHECK
+                  regex: "^(?:exists|isfile|isdir|lexists)$"
+          - pattern: |
+              if os.access($PATH, ...):
+                ...
+                open($PATH, ...)
+          - patterns:
+              - pattern: |
+                  if $PATH.$CHECK():
+                    ...
+                    $PATH.$OP(...)
+              - metavariable-regex:
+                  metavariable: $CHECK
+                  regex: "^(?:exists|is_file|is_dir)$"
+              - metavariable-regex:
+                  metavariable: $OP
+                  regex: "^(?:open|read_text|read_bytes)$"
+          - patterns:
+              - pattern: |
+                  if $PATH.$CHECK():
+                    ...
+                    open($PATH, ...)
+              - metavariable-regex:
+                  metavariable: $CHECK
+                  regex: "^(?:exists|is_file|is_dir)$"

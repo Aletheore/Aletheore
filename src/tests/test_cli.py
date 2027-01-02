@@ -32,7 +32,6 @@ from aletheore.cli import (
     app,
 )
 from aletheore import skill_hub
-from aletheore.device_auth import DeviceFlowError
 from aletheore.preferences import is_crash_reporting_enabled, set_crash_reporting_enabled
 from aletheore.evidence import EVIDENCE_VERSION
 from aletheore.query import QUERY_FUNCTIONS
@@ -48,24 +47,6 @@ from aletheore.report import (
 from tests.symlinks import symlink_or_skip
 
 runner = CliRunner()
-
-
-@pytest.fixture(autouse=True)
-def _no_network_pull_merge(monkeypatch):
-    # login() now runs a best-effort skill-hub pull-merge over the network;
-    # keep every test offline by default. The pull-merge test overrides this.
-    from aletheore import skill_hub_sync
-
-    monkeypatch.setattr(skill_hub_sync, "pull_merge_custom_skills", lambda *a, **k: None)
-
-
-@pytest.fixture(autouse=True)
-def _no_network_managed_token_revoke(monkeypatch):
-    # logout now revokes the saved managed-audit token over the network;
-    # keep every test offline by default. The dedicated tests override this.
-    from aletheore import device_auth
-
-    monkeypatch.setattr(device_auth, "revoke_managed_audit_token", lambda *a, **k: None)
 
 
 def test_print_query_result_falls_back_to_json_on_encoding_failure(capsys, monkeypatch):
@@ -336,6 +317,26 @@ def test_main_prints_first_run_notice_once(monkeypatch):
     assert marked == [True]
 
 
+@pytest.mark.parametrize(
+    ("args", "should_save"),
+    [([".", "--dry-run"], False), (["--dry-run", "--", "."], False), (["--", "--dry-run"], True)],
+)
+def test_main_mcp_install_notice_respects_dry_run(monkeypatch, args, should_save):
+    from aletheore.cli import main
+
+    monkeypatch.setattr(sys, "argv", ["aletheore", "mcp-install", *args])
+    monkeypatch.setattr("aletheore.cli.init_cli_sentry", lambda: None)
+    monkeypatch.setattr("aletheore.cli.is_crash_reporting_enabled", lambda: True)
+    monkeypatch.setattr("aletheore.cli.has_shown_crash_reporting_notice", lambda: False)
+    mark = MagicMock()
+    monkeypatch.setattr("aletheore.cli.mark_crash_reporting_notice_shown", mark)
+    monkeypatch.setattr("aletheore.cli.app", lambda: None)
+
+    main()
+
+    assert mark.called is should_save
+
+
 def test_main_omits_first_run_notice_when_already_shown(monkeypatch, capsys):
     from aletheore.cli import main
 
@@ -548,10 +549,11 @@ def test_main_unknown_command_still_errors():
     assert result.exit_code != 0
 
 
-def test_mcp_client_configs_cover_the_eight_json_targets():
+def test_mcp_client_configs_cover_all_json_targets():
     assert set(_MCP_CLIENT_CONFIGS.keys()) == {
         "claude-code",
         "cursor",
+        "trae",
         "vscode",
         "kiro",
         "opencode",
@@ -559,6 +561,11 @@ def test_mcp_client_configs_cover_the_eight_json_targets():
         "roo",
         "zed",
         "gemini-cli",
+        "qwen-code",
+        "junie",
+        "kilo-code",
+        "factory",
+        "augment",
     }
 
 
@@ -948,6 +955,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert (tmp_path / ".mcp.json").exists()
     assert (tmp_path / ".cursor" / "mcp.json").exists()
+    assert (tmp_path / ".trae" / "mcp.json").exists()
     assert (tmp_path / ".vscode" / "mcp.json").exists()
     assert (tmp_path / ".kiro" / "settings" / "mcp.json").exists()
     assert (tmp_path / "opencode.json").exists()
@@ -955,6 +963,11 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".roo" / "mcp.json").exists()
     assert (tmp_path / ".zed" / "settings.json").exists()
     assert (tmp_path / ".gemini" / "settings.json").exists()
+    assert (tmp_path / ".qwen" / "settings.json").exists()
+    assert (tmp_path / ".junie" / "mcp" / "mcp.json").exists()
+    assert (tmp_path / ".kilo" / "kilo.json").exists()
+    assert (tmp_path / ".factory" / "mcp.json").exists()
+    assert (tmp_path / ".augment" / "settings.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -1051,6 +1064,37 @@ def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip
     assert "context_servers" in result.output
 
 
+def test_mcp_install_gemini_cli_leaves_jsonc_with_comments_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    gemini_dir = install_target / ".gemini"
+    gemini_dir.mkdir(parents=True)
+    config_path = gemini_dir / "settings.json"
+    original = '// keep my project comment\n{\n  "theme": "Default",\n}\n'
+    config_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 1
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "mcpServers" in result.output
+
+
+def test_mcp_install_default_run_treats_commented_gemini_cli_settings_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    gemini_dir = tmp_path / ".gemini"
+    gemini_dir.mkdir(parents=True)
+    config_path = gemini_dir / "settings.json"
+    original = "// Folder-specific settings\n{\n}\n"
+    config_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "mcpServers" in result.output
+
+
 def test_mcp_install_writes_gemini_cli_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
     install_target.mkdir()
@@ -1114,6 +1158,113 @@ def test_mcp_install_gemini_cli_refuses_symlink_escape(tmp_path):
     assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
 
 
+def test_mcp_install_writes_qwen_code_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "qwen-code"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".qwen" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["mcpServers"]["aletheore"]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_qwen_code_preserves_other_settings(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    config_path = install_target / ".qwen" / "settings.json"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "Default",
+                "contextFileName": "QWEN.md",
+                "mcpServers": {"other": {"command": "npx", "args": ["-y", "other"]}},
+            }
+        )
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "qwen-code"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text())
+    assert data["theme"] == "Default"
+    assert data["contextFileName"] == "QWEN.md"
+    assert data["mcpServers"]["other"] == {"command": "npx", "args": ["-y", "other"]}
+    assert data["mcpServers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_qwen_code_refuses_symlink_escape(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    (repo / ".qwen").mkdir()
+    symlink_or_skip(repo / ".qwen" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "qwen-code"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+
+
+
+def test_mcp_install_writes_augment_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "augment"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".augment" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_augment_preserves_existing_settings_and_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    augment_dir = install_target / ".augment"
+    augment_dir.mkdir(parents=True)
+    config_path = augment_dir / "settings.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(
+        json.dumps({"theme": "dark", "mcpServers": {"other-server": existing}}),
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "augment"])
+
+    assert result.exit_code == 0
+    payload = json.loads(config_path.read_text(encoding="utf-8"))
+    assert payload["theme"] == "dark"
+    assert payload["mcpServers"] == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_augment_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".augment").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".augment" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "augment"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
+
 
 def test_mcp_install_writes_roo_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
@@ -1156,6 +1307,149 @@ def test_mcp_install_refuses_a_symlinked_roo_config_file(tmp_path):
     symlink_or_skip(repo / ".roo" / "mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "roo"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
+
+
+def test_mcp_install_writes_trae_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "trae"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".trae" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per Trae's docs
+    # (https://docs.trae.ai/ide/add-mcp-servers).
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_trae_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    trae_dir = install_target / ".trae"
+    trae_dir.mkdir(parents=True)
+    config_path = trae_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "trae"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_trae_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".trae").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".trae" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "trae"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
+
+
+def test_mcp_install_writes_factory_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "factory"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".factory" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per Factory Droid's docs
+    # (https://docs.factory.ai/cli/configuration/mcp).
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_factory_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    factory_dir = install_target / ".factory"
+    factory_dir.mkdir(parents=True)
+    config_path = factory_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "factory"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_factory_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".factory").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".factory" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "factory"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
+
+
+def test_mcp_install_writes_junie_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "junie"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".junie" / "mcp" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per JetBrains Junie's docs.
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_junie_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    junie_dir = install_target / ".junie" / "mcp"
+    junie_dir.mkdir(parents=True)
+    config_path = junie_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "junie"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_junie_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".junie" / "mcp").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".junie" / "mcp" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "junie"])
 
     assert result.exit_code == 1
     assert "escapes the repo" in result.stdout
@@ -1507,6 +1801,107 @@ def test_mcp_install_opencode_entry_uses_command_array(tmp_path, monkeypatch):
     assert "args" not in entry
 
 
+def test_mcp_install_writes_kilo_code_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".kilo" / "kilo.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcp"]["aletheore"]
+    assert entry == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_preserves_other_settings_and_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    kilo_dir = install_target / ".kilo"
+    kilo_dir.mkdir(parents=True)
+    config_path = kilo_dir / "kilo.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "mcp": {"other": {"type": "local", "command": ["other-mcp"], "enabled": True}},
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    assert data["mcp"]["other"] == {"type": "local", "command": ["other-mcp"], "enabled": True}
+    assert data["mcp"]["aletheore"] == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_uses_existing_root_kilo_json(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    root_config = install_target / "kilo.json"
+    root_config.write_text(
+        json.dumps({"mcp": {"other": {"type": "local", "command": ["other-mcp"], "enabled": True}}}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 0
+    assert not (install_target / ".kilo" / "kilo.json").exists()
+    data = json.loads(root_config.read_text(encoding="utf-8"))
+    assert data["mcp"]["other"] == {"type": "local", "command": ["other-mcp"], "enabled": True}
+    assert data["mcp"]["aletheore"] == {
+        "type": "local",
+        "command": ["aletheore", "mcp", str(install_target.resolve())],
+        "enabled": True,
+    }
+
+
+def test_mcp_install_kilo_code_leaves_jsonc_file_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    jsonc_path = install_target / "kilo.jsonc"
+    original = '// keep my comment\n{\n  "mcp": {},\n}\n'
+    jsonc_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "kilo-code"])
+
+    assert result.exit_code == 1
+    assert jsonc_path.read_text(encoding="utf-8") == original
+    assert not (install_target / ".kilo" / "kilo.json").exists()
+    assert '"mcp"' in result.output
+
+
+def test_mcp_install_default_run_treats_kilo_jsonc_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    jsonc_path = tmp_path / "kilo.jsonc"
+    original = "// keep my comment\n{\n}\n"
+    jsonc_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert jsonc_path.read_text(encoding="utf-8") == original
+    assert not (tmp_path / ".kilo" / "kilo.json").exists()
+    assert '"mcp"' in result.output
+
+
 def test_mcp_install_writes_codex_cli_target(tmp_path, monkeypatch):
     install_target = tmp_path / "install-target"
     install_target.mkdir()
@@ -1607,6 +2002,73 @@ def test_mcp_install_codex_only_target_still_prints_its_own_guidance(tmp_path):
     assert "PyCharm" not in result.stdout
 
 
+def test_mcp_install_dry_run_all_targets_writes_nothing(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    normalized = result.stdout.replace("\\", "/")
+    assert "would create" in normalized
+    assert ".mcp.json" in normalized
+    assert ".cursor/mcp.json" in normalized
+    assert ".codex/config.toml" in normalized
+    assert list(repo.iterdir()) == []
+    assert not (tmp_path / "fake-home").exists()
+
+
+def test_mcp_install_dry_run_kilo_code_follows_the_same_file_choice_as_a_real_run(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "kilo.json").write_text(json.dumps({"mcp": {}}))
+    out = runner.invoke(app, ["mcp-install", str(root), "--target", "kilo-code", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert "would merge" in out.stdout
+    assert "kilo.json" in out.stdout and ".kilo" not in out.stdout
+    assert not (root / ".kilo").exists()
+
+    jsonc = tmp_path / "jsonc"
+    jsonc.mkdir()
+    (jsonc / "kilo.jsonc").write_text('{ // comment\n "mcp": {} }')
+    out = runner.invoke(app, ["mcp-install", str(jsonc), "--target", "kilo-code", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert "would skip" in out.stdout and "kilo.jsonc" in out.stdout
+    assert not (jsonc / ".kilo").exists()
+
+
+def test_mcp_install_dry_run_reports_create_merge_and_unchanged_without_writing(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # 1) Create case: no .cursor directory yet; dry-run must not create it.
+    create_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert create_out.exit_code == 0, create_out.output
+    assert "would create" in create_out.stdout
+    assert "aletheore" in create_out.stdout
+    assert not (repo / ".cursor").exists()
+
+    # 2) Merge case: existing config with another server; dry-run must leave file untouched.
+    cursor_dir = repo / ".cursor"
+    cursor_dir.mkdir()
+    cursor_file = cursor_dir / "mcp.json"
+    original = json.dumps({"mcpServers": {"other-tool": {"command": "npx", "args": []}}})
+    cursor_file.write_text(original)
+    merge_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert merge_out.exit_code == 0, merge_out.output
+    assert "would merge" in merge_out.stdout
+    assert cursor_file.read_text() == original
+
+    # 3) Already-present case: install once, then dry-run reports unchanged / already present.
+    assert runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor"]).exit_code == 0
+    installed = cursor_file.read_text()
+    same_out = runner.invoke(app, ["mcp-install", str(repo), "--target", "cursor", "--dry-run"])
+    assert same_out.exit_code == 0, same_out.output
+    assert "already" in same_out.stdout.lower()
+    assert cursor_file.read_text() == installed
+
+
 def test_progress_printer_prints_each_distinct_phase_on_its_own_line(capsys):
     report = _make_progress_printer(is_tty=False)
     report("Detecting languages, frameworks, and build tools")
@@ -1649,8 +2111,7 @@ def test_progress_printer_prints_every_license_line_when_not_a_tty(capsys):
 
 def test_progress_printer_overwrites_repeated_embedding_progress_on_a_tty(capsys):
     # index's own progress messages, not license checking - a run that can
-    # take over an hour on a large repo (thrift: 553 sequential hosted
-    # batches at the old char cap) deserves the same in-place treatment.
+    # take over an hour on a large repo (thrift) deserves the same in-place treatment.
     report = _make_progress_printer(is_tty=True)
     report("Embedding chunks: 100/515")
     report("Embedding chunks: 515/515")
@@ -1723,7 +2184,7 @@ def test_main_audit_invokes_audit_flow(tmp_path):
         result = runner.invoke(app, ["audit", str(tmp_path), "--agent", "claude"])
 
     assert result.exit_code == 0
-    mock_audit.assert_called_once_with(str(tmp_path), "claude", None, None, None, None, None, None, None, None, None)
+    mock_audit.assert_called_once_with(str(tmp_path), "claude", None, None, None, None, None, None, None, None, None, None)
 
 
 def test_scan_command_reports_git_analysis_error_cleanly(tmp_path):
@@ -1742,38 +2203,13 @@ def test_scan_command_reports_git_analysis_error_cleanly(tmp_path):
     assert not isinstance(result.exception, GitAnalysisError)
 
 
-def test_scan_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
+def test_scan_command_does_not_advertise_the_closed_github_app(tmp_path):
     (tmp_path / "main.py").write_text("x = 1\n")
 
     result = runner.invoke(app, ["scan", str(tmp_path)])
 
     assert result.exit_code == 0
-    assert "github.com/apps/aletheore/installations/new" in result.output
-
-
-def test_scan_command_nudge_states_the_current_free_review_allowance(tmp_path):
-    # Keep the nudge aligned with the README's current allowance and shared
-    # global budget rather than the old generic rate-limit wording.
-    (tmp_path / "main.py").write_text("x = 1\n")
-
-    result = runner.invoke(app, ["scan", str(tmp_path)])
-
-    assert result.exit_code == 0
-    output = " ".join(result.output.split())
-    assert "20 free AI PR reviews a month per installation" in output
-    assert "shared global monthly budget" in output
-    assert "rate-limited" not in output
-
-
-def test_scan_command_does_not_nudge_after_a_git_analysis_error(tmp_path):
-    with patch(
-        "aletheore.cli.scan_repository",
-        side_effect=GitAnalysisError("git log was killed (likely out of memory)"),
-    ):
-        result = runner.invoke(app, ["scan", str(tmp_path)])
-
-    assert result.exit_code == GIT_ANALYSIS_RESOURCE_EXIT_CODE
-    assert "github.com/apps/aletheore/installations/new" not in result.output
+    assert "github.com/apps/aletheore" not in result.output
 
 
 def test_audit_command_bails_out_cleanly_when_scan_hits_git_analysis_error(tmp_path):
@@ -1787,6 +2223,44 @@ def test_audit_command_bails_out_cleanly_when_scan_hits_git_analysis_error(tmp_p
     assert result.exit_code == GIT_ANALYSIS_RESOURCE_EXIT_CODE
     assert "killed" in result.output
     mock_select_adapter.assert_not_called()
+
+
+def test_scan_command_prints_a_git_analysis_error_to_stderr(tmp_path):
+    with patch(
+        "aletheore.cli.scan_repository",
+        side_effect=GitAnalysisError("git log was killed (likely out of memory)"),
+    ):
+        result = runner.invoke(app, ["scan", str(tmp_path)])
+
+    assert result.exit_code == GIT_ANALYSIS_RESOURCE_EXIT_CODE
+    assert "error: git log was killed (likely out of memory)" in " ".join(result.stderr.split())
+    assert "git log was killed" not in " ".join(result.stdout.split())
+
+
+@pytest.mark.parametrize("error_type", [NoAdapterAvailableError, AmbiguousAdapterError])
+def test_audit_prints_an_agent_selection_error_after_the_scan_to_stderr(tmp_path, error_type):
+    (tmp_path / "main.py").write_text("x = 1\n")
+
+    with patch("aletheore.cli.select_adapter", side_effect=error_type("pass --agent NAME to choose one")):
+        result = runner.invoke(app, ["audit", str(tmp_path)])
+
+    assert result.exit_code == 1
+    stdout = " ".join(result.stdout.split())
+    assert "error: pass --agent NAME to choose one" in " ".join(result.stderr.split())
+    assert "pass --agent NAME" not in stdout
+    assert "Evidence is still available at" in stdout
+
+
+def test_audit_prints_an_agent_invocation_error_to_stderr(tmp_path):
+    (tmp_path / "main.py").write_text("x = 1\n")
+
+    result = _invoke_audit_stopping_after_the_scan([str(tmp_path)])
+
+    assert result.exit_code == 1
+    stdout = " ".join(result.stdout.split())
+    assert "error: stop" in " ".join(result.stderr.split())
+    assert "error: stop" not in stdout
+    assert "Evidence is still available at" in stdout
 
 
 def test_known_adapters_includes_every_provider():
@@ -1876,32 +2350,7 @@ def test_audit_sponsor_panel_does_not_claim_nothing_left_the_machine(tmp_path):
     assert "nothing leaves this machine" not in result.output.lower()
 
 
-def test_audit_helper_itself_does_not_print_the_free_tier_nudge(tmp_path, capsys):
-    # The nudge must live in the top-level `audit` command body, not inside
-    # _audit() - _audit() has exactly one caller today, but a comment
-    # claiming "top-level command bodies only" that's only true by
-    # coincidence of call-site count isn't actually enforcing anything.
-    # Flagged by Aletheore's own Flash Review on PR #385.
-    from aletheore.cli import _audit
-
-    repo = tmp_path
-    (repo / "main.py").write_text("x = 1\n")
-
-    fake_adapter = MagicMock()
-    fake_adapter.name = "openai"
-    fake_adapter.requires_consent = True
-    fake_adapter.invoke.return_value = "## Summary\n\nreport text"
-
-    with patch("aletheore.cli.select_adapter", return_value=fake_adapter):
-        with patch("builtins.input", return_value="y"):
-            exit_code = _audit(str(repo), None, None, None, None, None, None)
-
-    captured = capsys.readouterr()
-    assert exit_code == 0
-    assert "github.com/apps/aletheore/installations/new" not in captured.out
-
-
-def test_audit_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
+def test_audit_command_does_not_advertise_the_closed_github_app(tmp_path):
     repo = tmp_path
     (repo / "main.py").write_text("x = 1\n")
 
@@ -1915,7 +2364,7 @@ def test_audit_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
             result = runner.invoke(app, ["audit", str(repo)])
 
     assert result.exit_code == 0
-    assert "github.com/apps/aletheore/installations/new" in result.output
+    assert "github.com/apps/aletheore" not in result.output
 
 
 def test_audit_cancels_cleanly_when_consent_is_declined(tmp_path):
@@ -2155,64 +2604,6 @@ def test_main_scan_maps_schema_by_default_with_no_entitlement_check(tmp_path, mo
     assert any(t["name"] == "widgets" for t in schema["tables"])
 
 
-def test_main_managed_audit_threads_no_map_schema_flag(tmp_path):
-    repo = tmp_path
-    (repo / "main.py").write_text("x = 1\n")
-
-    with patch("aletheore.cli.get_api_key", return_value="fake-token"), patch(
-        "aletheore.cli.run_managed_audit_request", return_value="fake report"
-    ):
-        runner.invoke(
-            app,
-            ["audit", str(repo), "--managed", "--no-map-schema"],
-        )
-
-    evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
-    assert evidence["repository"]["database"]["schema"]["checked"] is False
-    assert evidence["repository"]["database"]["schema"]["reason"] == "skipped (--no-map-schema)"
-
-
-def test_audit_warns_when_token_passed_without_managed(tmp_path):
-    # --token only has any effect when --managed is also passed - passing
-    # it alone silently did nothing before this fix, with no indication to
-    # the user that the flag they set had no effect.
-    repo = tmp_path
-    (repo / "main.py").write_text("x = 1\n")
-
-    with patch("aletheore.cli._audit", return_value=0):
-        result = runner.invoke(app, ["audit", str(repo), "--token", "sometoken"])
-
-    assert "--token has no effect without --managed" in result.stdout
-
-
-def test_audit_warns_when_agent_passed_with_managed(tmp_path):
-    # --agent is silently dropped when --managed is set (the managed
-    # branch never reads forced_agent) - before this fix, nothing told the
-    # user their --agent choice was being ignored.
-    repo = tmp_path
-    (repo / "main.py").write_text("x = 1\n")
-
-    with patch("aletheore.cli._managed_audit", return_value=0):
-        result = runner.invoke(
-            app, ["audit", str(repo), "--managed", "--agent", "claude-code"]
-        )
-
-    assert "--agent has no effect with --managed" in result.stdout
-
-
-def test_audit_does_not_warn_when_flags_are_used_correctly(tmp_path):
-    repo = tmp_path
-    (repo / "main.py").write_text("x = 1\n")
-
-    with patch("aletheore.cli._audit", return_value=0):
-        result = runner.invoke(app, ["audit", str(repo), "--agent", "claude-code"])
-    assert "has no effect" not in result.stdout
-
-    with patch("aletheore.cli._managed_audit", return_value=0):
-        result = runner.invoke(app, ["audit", str(repo), "--managed", "--token", "sometoken"])
-    assert "has no effect" not in result.stdout
-
-
 def test_main_scan_threads_no_check_licenses_flag(tmp_path):
     repo = tmp_path
     (repo / "main.py").write_text("x = 1\n")
@@ -2236,6 +2627,41 @@ def test_main_scan_positive_check_licenses_flag_is_also_accepted(tmp_path):
     assert result.exit_code == 0
     evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
     assert evidence["security"]["dependency_licenses"]["checked"] is True
+
+
+def test_main_scan_threads_opt_in_language_tools_flag(tmp_path, monkeypatch):
+    from aletheore import static_analysis
+
+    repo = tmp_path
+    (repo / "main.py").write_text("x = 1\n")
+    monkeypatch.setattr(
+        static_analysis,
+        "_SCANNERS",
+        [("fixture", lambda _repo: {"checked": False, "reason": "disabled by test", "findings": []})],
+    )
+    monkeypatch.setattr(
+        static_analysis,
+        "check_language_tools",
+        lambda _repo: {"checked": True, "findings": [], "tools_skipped": []},
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "scan",
+            str(repo),
+            "--no-check-vulnerabilities",
+            "--no-scan-git-history",
+            "--no-check-licenses",
+            "--no-map-schema",
+            "--no-map-endpoints",
+            "--check-language-tools",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
+    assert "language_tools" in evidence["security"]["static_analysis"]["tools_run"]
 
 
 def test_main_scan_honors_disabled_checks_from_config(tmp_path):
@@ -2273,7 +2699,6 @@ def test_every_subcommand_help_runs_cleanly():
         "dashboard",
         "healthcheck",
         "init",
-        "login",
         "logout",
         "status",
     ):
@@ -2563,6 +2988,14 @@ def test_main_dashboard_threads_custom_port(tmp_path):
     mock_dashboard.assert_called_once_with(str(tmp_path), 9000)
 
 
+def test_dashboard_with_an_invalid_port_prints_the_error_to_stderr(tmp_path):
+    result = runner.invoke(app, ["dashboard", str(tmp_path), "--port", "70000"])
+
+    assert result.exit_code == 1
+    assert "--port must be between 1 and 65535 (got 70000)." in result.stderr
+    assert "--port must be between" not in result.stdout
+
+
 def test_dashboard_refuses_to_start_when_port_already_bound(tmp_path, capsys):
     import socket
 
@@ -2582,7 +3015,7 @@ def test_dashboard_refuses_to_start_when_port_already_bound(tmp_path, capsys):
     assert exit_code == 1
     mock_open.assert_not_called()
     captured = capsys.readouterr()
-    assert "already in use" in captured.out
+    assert "already in use" in captured.err
     assert "Dashboard running at" not in captured.out
 
 
@@ -2622,6 +3055,31 @@ def test_main_healthcheck_fails_when_every_endpoint_is_unreachable(tmp_path):
     assert result.exit_code == 1
     assert "0 of 1 endpoint(s) healthy" in result.output
     assert "UNREACHABLE: connection refused" in result.output
+    # A crash also gives exit code 1 here, so check the line after the summary and how it exited.
+    assert "1 unreachable (no HTTP response)." in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_main_healthcheck_summary_counts_error_statuses(tmp_path):
+    evidence = {
+        "repository": {
+            "api_endpoints": {"endpoints": [{"method": "GET", "path": "/health", "file": "app.py"}]}
+        }
+    }
+    error = urllib.error.HTTPError("http://localhost:5000/health", 500, "Server Error", {}, None)
+
+    with (
+        patch("aletheore.cli.load_evidence", return_value=evidence),
+        patch("aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=error),
+    ):
+        result = runner.invoke(
+            app, ["healthcheck", str(tmp_path), "--base-url", "http://localhost:5000"]
+        )
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "0 of 1 endpoint(s) healthy" in result.output
+    assert "1 responded with an error status (4xx or 5xx)." in result.output
 
 
 def test_main_healthcheck_without_evidence_errors_clearly(tmp_path):
@@ -2647,489 +3105,11 @@ def test_main_healthcheck_rejects_evidence_from_an_incompatible_schema_version(t
     assert "re-run" in result.output.lower()
 
 
-def test_login_saves_token_when_installation_auto_resolved(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.return_value = {"installation_id": 100, "account_login": "acme"}
-        mock_mint.return_value = "aletheore-tok-xyz"
-
-        result = runner.invoke(app, ["login"])
-
-    assert result.exit_code == 0
-    assert "acme" in result.output
-    assert "already saved" not in result.output.lower()
-    # Saving a token switches 'aletheore index' to the hosted embedder, which
-    # uploads source chunks - login is where the user learns that.
-    assert "hosted embedding service" in " ".join(result.output.split())
-    saved = json.loads(creds_path.read_text())
-    assert saved["aletheore-managed-audit"] == "aletheore-tok-xyz"
-
-
-def test_login_acknowledges_an_already_saved_token_before_replacing_it(tmp_path, monkeypatch):
-    # Regression: login() previously gave no sign it knew a token already
-    # existed until after a brand new one had already been minted and
-    # saved - running it while already logged in looked identical to
-    # running it for the first time.
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    credentials.save_api_token("aletheore-managed-audit", "old-token", creds_path)
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.return_value = {"installation_id": 100, "account_login": "acme"}
-        mock_mint.return_value = "aletheore-tok-new"
-
-        result = runner.invoke(app, ["login"])
-
-    assert result.exit_code == 0
-    assert "already saved" in result.output.lower()
-    saved = json.loads(creds_path.read_text())
-    assert saved["aletheore-managed-audit"] == "aletheore-tok-new"
-
-
-def test_login_prompts_when_installation_ambiguous(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.return_value = [
-            {"installation_id": 100, "account_login": "acme"},
-            {"installation_id": 200, "account_login": "other"},
-            {"installation_id": 300, "account_login": "third"},
-        ]
-        mock_mint.return_value = "aletheore-tok-xyz"
-
-        result = runner.invoke(app, ["login"], input="0\n-1\n4\nabc\n\n2\n")
-
-    assert result.exit_code == 0
-    called_installation_id = mock_mint.call_args[0][1]
-    assert called_installation_id == 200
-    assert result.output.count("enter a number between 1 and 3") == 5
-
-
-def test_login_prints_error_and_exits_nonzero_on_device_flow_error():
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.side_effect = DeviceFlowError("authorization was denied")
-
-        result = runner.invoke(app, ["login"])
-
-    assert result.exit_code == 1
-    assert "denied" in result.output
-
-
-def test_login_succeeds_with_zero_installations(tmp_path, monkeypatch):
-    # Regression: an account with no Aletheore GitHub App installation
-    # anywhere used to make the whole command exit 1. Skill Hub has no
-    # installation dependency, so login must still succeed.
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.side_effect = DeviceFlowError("no paid Aletheore installations found")
-
-        result = runner.invoke(app, ["login"])
-
-    mock_mint.assert_not_called()
-    assert result.exit_code == 0
-    assert "logged in" in result.output.lower()
-    assert "no aletheore github app installation" in result.output.lower()
-
-
-def test_login_saves_personal_token_slot(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.side_effect = DeviceFlowError("no paid Aletheore installations found")
-
-        runner.invoke(app, ["login"])
-
-    assert credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-    saved = json.loads(creds_path.read_text())
-    assert saved["aletheore-personal"] == "personal-token-value"
-
-
-def test_login_triggers_pull_merge(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-    from aletheore import skill_hub_sync
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    calls = []
-    monkeypatch.setattr(skill_hub_sync, "pull_merge_custom_skills", lambda **kw: calls.append(True))
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.side_effect = DeviceFlowError("no paid Aletheore installations found")
-
-        runner.invoke(app, ["login"])
-
-    assert calls == [True]
-
-
-def test_login_still_fails_on_genuine_installation_lookup_error(tmp_path, monkeypatch):
-    # A real network error resolving installations (as opposed to "no
-    # installations found") must NOT be swallowed into a warning - it
-    # should still surface as a login failure.
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.side_effect = httpx.ConnectError("boom")
-
-        result = runner.invoke(app, ["login"])
-
-    assert result.exit_code == 1
-    assert "boom" in result.output
-    # The personal token must still have been saved before the
-    # installation-resolution failure - that step has no installation
-    # dependency and should not be rolled back by a later failure.
-    assert credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-
-
-def test_logout_clears_saved_token(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    credentials.save_api_token("aletheore-managed-audit", "tok-123", creds_path)
-
-    result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert not credentials.has_api_key(
-        "UNUSED_ENV", "aletheore-managed-audit", credentials_path=creds_path
-    )
-
-
-def _invoke_login_with_mocks(*, mint_personal_side_effect=None, resolve_side_effect=None, resolve_return=None):
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device",
-            user_code="ABCD-1234",
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        if mint_personal_side_effect is not None:
-            mock_mint_personal.side_effect = mint_personal_side_effect
-        if resolve_side_effect is not None:
-            mock_resolve.side_effect = resolve_side_effect
-        else:
-            mock_resolve.return_value = resolve_return
-        mock_mint.return_value = "managed-token-value"
-        return runner.invoke(app, ["login"])
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        httpx.ConnectError("skill hub down"),
-        httpx.HTTPStatusError(
-            "404 Not Found",
-            request=httpx.Request("POST", "https://api.aletheore.com/v1/personal-tokens"),
-            response=httpx.Response(404),
-        ),
-        httpx.ReadTimeout("slow"),
-    ],
-)
-def test_login_succeeds_for_paid_user_when_personal_token_mint_fails(tmp_path, monkeypatch, failure):
-    # Regression: a failing Skill Hub personal-token mint (network error, a
-    # 404 before the endpoint is deployed, a timeout) used to abort the whole
-    # login, blocking a paid user's normal managed-audit login.
-    import aletheore.credentials as credentials
-    from aletheore import skill_hub_sync
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    pull_calls = []
-    monkeypatch.setattr(skill_hub_sync, "pull_merge_custom_skills", lambda **kw: pull_calls.append(True))
-
-    result = _invoke_login_with_mocks(
-        mint_personal_side_effect=failure,
-        resolve_return={"installation_id": 7, "account_login": "acme"},
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "hallbook personal login unavailable" in result.output.lower()
-    assert "acme" in result.output
-    saved = json.loads(creds_path.read_text())
-    assert saved["aletheore-managed-audit"] == "managed-token-value"
-    assert "aletheore-personal" not in saved
-    # No personal token, so nothing to pull-merge with.
-    assert pull_calls == []
-
-
-def test_login_with_personal_mint_failure_and_no_installation_fails_honestly(tmp_path, monkeypatch):
-    # Nothing was saved at all (no personal token, no installation token),
-    # so login must not claim success or a Skill Hub login.
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    result = _invoke_login_with_mocks(
-        mint_personal_side_effect=httpx.ConnectError("down"),
-        resolve_side_effect=DeviceFlowError("no paid Aletheore installations found"),
-    )
-
-    assert result.exit_code == 1, result.output
-    assert "hallbook personal login unavailable" in result.output.lower()
-    assert "nothing was saved" in result.output.lower()
-    assert "you're logged in for hallbook" not in result.output.lower()
-    assert not credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-
-
-def test_logout_clears_the_skill_hub_personal_slot_too(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-managed-audit", "tok-123", creds_path)
-    credentials.save_api_token("aletheore-personal", "personal-123", creds_path)
-
-    result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert not credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-    assert not credentials.has_api_key(
-        "UNUSED_ENV", "aletheore-managed-audit", credentials_path=creds_path
-    )
-
-
-def test_logout_with_only_a_personal_token_saved_reports_logged_out(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    credentials.save_api_token("aletheore-personal", "personal-123", creds_path)
-
-    result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert "logged out" in result.stdout.lower()
-    assert "not logged in" not in result.stdout.lower()
-
-
-def test_logout_when_not_logged_in_says_so(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-
-    result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert "not logged in" in result.stdout.lower()
-
-
-def test_logout_revokes_personal_token_then_clears_both_slots(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-managed-audit", "tok1", creds_path)
-    credentials.save_api_token("aletheore-personal", "tok2", creds_path)
-    calls = []
-
-    def fake_revoke(token, **kwargs):
-        calls.append((token, kwargs.get("all_devices", False)))
-
-    with patch("aletheore.device_auth.revoke_personal_token", fake_revoke):
-        result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert calls == [("tok2", False)]
-    assert not credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-    assert not credentials.has_api_key(
-        "UNUSED_ENV", "aletheore-managed-audit", credentials_path=creds_path
-    )
-
-
-def test_logout_still_clears_locally_when_revoke_fails(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-personal", "tok2", creds_path)
-
-    def failing_revoke(token, **kwargs):
-        raise httpx.ConnectError("down")
-
-    with patch("aletheore.device_auth.revoke_personal_token", failing_revoke):
-        result = runner.invoke(app, ["logout"])
-
-    # Best-effort: offline logout still logs out locally.
-    assert result.exit_code == 0
-    assert not credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-
-
-def test_logout_all_devices_passes_the_flag_through(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-personal", "tok2", creds_path)
-    calls = []
-
-    def fake_revoke(token, **kwargs):
-        calls.append(kwargs.get("all_devices", False))
-
-    with patch("aletheore.device_auth.revoke_personal_token", fake_revoke):
-        runner.invoke(app, ["logout", "--all-devices"])
-
-    assert calls == [True]
-
-
-def test_logout_all_devices_with_no_token_reports_plainly(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-
-    with patch("aletheore.device_auth.revoke_personal_token") as mock_revoke:
-        result = runner.invoke(app, ["logout", "--all-devices"])
-
-    assert result.exit_code == 0
-    assert "not logged in" in result.stdout.lower()
-    assert "nothing to revoke" in result.stdout.lower()
-    mock_revoke.assert_not_called()
-
-
-def test_logout_all_devices_without_personal_token_does_not_silently_log_out(tmp_path, monkeypatch):
-    # Real gap: a saved managed-audit token but no personal token. The user
-    # asked for a server-side revoke-all that cannot happen; logout must say so
-    # (not print "Logged out" as if it had done what was asked) and must not
-    # touch the managed-audit credential.
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-managed-audit", "tok1", creds_path)
-
-    with patch("aletheore.device_auth.revoke_personal_token") as mock_revoke:
-        result = runner.invoke(app, ["logout", "--all-devices"])
-
-    assert result.exit_code == 0
-    assert "nothing to revoke" in result.stdout.lower()
-    assert "logged out" not in result.stdout.lower()
-    mock_revoke.assert_not_called()
-    assert credentials.has_api_key(
-        "UNUSED_ENV", "aletheore-managed-audit", credentials_path=creds_path
-    )
-
-
 def test_init_writes_aletheore_json_with_defaults(tmp_path):
     result = runner.invoke(app, ["init", str(tmp_path)])
 
     assert result.exit_code == 0
+    assert "exact_edges" in result.output
     config_path = tmp_path / ".aletheore.json"
     assert config_path.exists()
     data = json.loads(config_path.read_text())
@@ -3141,7 +3121,24 @@ def test_init_writes_aletheore_json_with_defaults(tmp_path):
         "ignored_paths": [],
         "disabled_checks": [],
         "severity_threshold": None,
+        "exact_edges": {"index": [], "mode": "all"},
     }
+
+
+def test_init_config_loads_without_warnings_and_matches_empty(tmp_path):
+    from aletheore.repo_config import DEFAULT_CONFIG, load_repo_config, load_repo_config_warnings
+
+    scaffolded = tmp_path / "scaffolded"
+    empty = tmp_path / "empty"
+    scaffolded.mkdir()
+    empty.mkdir()
+
+    result = runner.invoke(app, ["init", str(scaffolded)])
+
+    assert result.exit_code == 0
+    assert load_repo_config_warnings(scaffolded) == []
+    assert load_repo_config(scaffolded) == load_repo_config(empty)
+    assert load_repo_config(scaffolded) == DEFAULT_CONFIG
 
 
 def test_init_refuses_to_overwrite_existing_config(tmp_path):
@@ -3152,6 +3149,17 @@ def test_init_refuses_to_overwrite_existing_config(tmp_path):
 
     assert result.exit_code == 1
     assert json.loads(config_path.read_text()) == {"cluster_resolution": 2.0}
+
+
+def test_init_on_an_existing_config_prints_the_error_to_stderr(tmp_path):
+    (tmp_path / ".aletheore.json").write_text("{}")
+
+    result = runner.invoke(app, ["init", str(tmp_path)])
+
+    assert result.exit_code == 1
+    # Joined back up because a long tmp_path can wrap the message onto another line.
+    assert "already exists - not overwriting it." in " ".join(result.stderr.split())
+    assert "already exists" not in " ".join(result.stdout.split())
 
 
 def test_check_for_update_reports_up_to_date():
@@ -3182,186 +3190,6 @@ def test_check_for_update_degrades_gracefully_on_network_error():
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://pypi.org")
     assert _check_for_update("0.3.0", http_client=client) == "couldn't check for updates"
-
-
-def test_fetch_whoami_returns_account_info():
-    from aletheore.cli import _fetch_whoami
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["Authorization"] == "Bearer real-token"
-        return httpx.Response(200, json={"account_login": "acme", "plan": "pro"})
-
-    client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://app.aletheore.com"
-    )
-    assert _fetch_whoami("real-token", http_client=client) == {
-        "account_login": "acme",
-        "plan": "pro",
-    }
-
-
-def test_fetch_whoami_returns_none_on_invalid_token():
-    from aletheore.cli import _fetch_whoami
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, json={"detail": "invalid or revoked token"})
-
-    client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://app.aletheore.com"
-    )
-    assert _fetch_whoami("bad-token", http_client=client) is None
-
-
-def test_fetch_whoami_returns_none_on_malformed_json_body():
-    # A 200 with a body that isn't valid JSON (captive portal, misconfigured
-    # proxy, CDN error page returned with a 200 status) must degrade to None
-    # like any other failure, not raise json.JSONDecodeError uncaught.
-    from aletheore.cli import _fetch_whoami
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"<html>not json</html>")
-
-    client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://app.aletheore.com"
-    )
-    assert _fetch_whoami("real-token", http_client=client) is None
-
-
-def test_status_reports_not_logged_in(monkeypatch):
-    import aletheore.credentials as credentials
-
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", Path("/nonexistent/creds.json"))
-
-    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
-         patch("aletheore.cli._fetch_whoami") as mock_whoami:
-        result = runner.invoke(app, ["status"])
-
-    mock_whoami.assert_not_called()
-
-    assert result.exit_code == 0
-    assert "Not logged in" in result.output
-    assert "aletheore login" in result.output
-
-
-def test_status_reports_logged_in_org_when_token_saved(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    creds_path.write_text(json.dumps({"aletheore-managed-audit": "real-token"}))
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-
-    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
-         patch(
-             "aletheore.cli._fetch_whoami",
-             return_value={"account_login": "acme", "plan": "pro"},
-         ) as mock_whoami:
-        result = runner.invoke(app, ["status"])
-
-    assert result.exit_code == 0
-    assert "acme" in result.output
-    assert "pro" in result.output
-    mock_whoami.assert_called_once_with("real-token")
-
-
-def test_status_reports_unverifiable_token(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    creds_path.write_text(json.dumps({"aletheore-managed-audit": "stale-token"}))
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-
-    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
-         patch("aletheore.cli._fetch_whoami", return_value=None):
-        result = runner.invoke(app, ["status"])
-
-    assert result.exit_code == 0
-    assert "couldn't be verified" in result.output
-
-
-def test_status_shows_skill_hub_login_state_independent_of_installation(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-personal", "tok", creds_path)
-
-    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
-         patch("aletheore.cli._fetch_whoami") as mock_whoami:
-        result = runner.invoke(app, ["status"])
-
-    # No managed-audit token was saved, so the existing installation check
-    # is untouched - it still reports "not logged in" and never calls
-    # whoami - while the new Skill Hub line independently reports logged
-    # in from the separate "aletheore-personal" slot.
-    mock_whoami.assert_not_called()
-    assert result.exit_code == 0
-    assert "not logged in" in result.output.lower()
-    assert "hallbook" in result.output.lower()
-    assert "hallbook: not logged in" not in result.output.lower()
-
-
-def test_status_shows_skill_hub_not_logged_in(monkeypatch):
-    import aletheore.credentials as credentials
-
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", Path("/nonexistent/creds.json"))
-
-    with patch("aletheore.cli._check_for_update", return_value="up to date"):
-        result = runner.invoke(app, ["status"])
-
-    assert result.exit_code == 0
-    assert "hallbook: not logged in" in result.output.lower()
-
-
-def test_status_json_shape_when_logged_in(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "creds.json"
-    creds_path.write_text(json.dumps({"aletheore-managed-audit": "real-token", "aletheore-personal": "personal-token"}))
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "0")
-
-    with patch("aletheore.cli._installed_version", return_value="1.2.3"), \
-         patch("aletheore.cli._check_for_update", return_value="update available: 1.2.4"), \
-         patch("aletheore.cli._fetch_whoami", return_value={"account_login": "acme", "plan": "pro"}):
-        result = runner.invoke(app, ["status", "--json"])
-
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == {
-        "version": "1.2.3",
-        "update": "update available: 1.2.4",
-        "crash_reporting": {"enabled": False, "env_override": "0"},
-        "managed_audit": {"logged_in": True, "verified": True, "account_login": "acme", "plan": "pro"},
-        "hallbook": {"logged_in": True},
-    }
-    assert "real-token" not in result.output
-    assert "personal-token" not in result.output
-
-
-def test_status_json_when_not_logged_in(monkeypatch):
-    import aletheore.credentials as credentials
-
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", Path("/nonexistent/creds.json"))
-
-    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
-         patch("aletheore.cli._fetch_whoami") as mock_whoami:
-        result = runner.invoke(app, ["status", "--json"])
-
-    mock_whoami.assert_not_called()
-    assert result.exit_code == 0, result.output
-    report = json.loads(result.output)
-    assert report["managed_audit"] == {"logged_in": False, "verified": False, "account_login": None, "plan": None}
-    assert report["hallbook"] == {"logged_in": False}
 
 
 def test_main_query_imports_prints_result(tmp_path):
@@ -3880,6 +3708,125 @@ def test_unknown_query_kind_with_no_close_match_still_lists_the_kinds():
     assert "Structure" in result.output
 
 
+def test_index_errors_go_to_stderr_not_stdout(tmp_path):
+    missing = runner.invoke(app, ["index", str(tmp_path)])
+    assert missing.exit_code == 1
+    assert missing.stdout == ""
+    assert "error:" in missing.stderr
+
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hi'\n")
+    scan_result = runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+    assert scan_result.exit_code == 0
+
+    with patch("aletheore.search_index.build_index", side_effect=RuntimeError("boom")):
+        failed = runner.invoke(app, ["index", str(tmp_path)])
+
+    assert failed.exit_code == 1
+    assert "boom" in failed.stderr
+    assert "boom" not in failed.stdout
+
+
+def test_query_schema_missing_evidence_error_goes_to_stderr(tmp_path):
+    result = runner.invoke(app, ["query", "schema", "--path", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "error:" in result.stderr
+
+
+def test_query_changes_errors_go_to_stderr_while_no_prior_notice_stays_on_stdout(tmp_path):
+    (tmp_path / "main.py").write_text("x = 1\n")
+    runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+
+    first = runner.invoke(app, ["query", "changes", "--path", str(tmp_path)])
+    assert first.exit_code == 0
+    assert "no prior snapshot" in first.stdout
+    assert "no prior snapshot" not in first.stderr
+
+    runner.invoke(app, ["scan", str(tmp_path), "--no-check-vulnerabilities"])
+    oldest = sorted((tmp_path / ".aletheore" / "history").glob("*.json"))[0]
+    oldest.write_text("{not valid json")
+
+    corrupt = runner.invoke(app, ["query", "changes", "--path", str(tmp_path)])
+    assert corrupt.exit_code == 1
+    assert corrupt.stdout == ""
+    assert "unreadable" in corrupt.stderr
+
+
+def test_query_unknown_kind_and_subcommand_errors_go_to_stderr(tmp_path):
+    from aletheore.search_index import IndexNotFoundError
+
+    unknown = runner.invoke(app, ["query", "secret", "--path", str(tmp_path)])
+    assert unknown.exit_code == 1
+    assert unknown.stdout == ""
+    assert "not a valid query kind" in unknown.stderr
+    assert "Did you mean" in unknown.stderr
+
+    search_missing = runner.invoke(app, ["query", "search-codebase", "--path", str(tmp_path)])
+    assert search_missing.exit_code == 1
+    assert search_missing.stdout == ""
+    assert "search-codebase" in search_missing.stderr
+
+    with patch("aletheore.search_index.search_index", side_effect=IndexNotFoundError("no index")):
+        search_no_index = runner.invoke(
+            app, ["query", "search-codebase", "auth", "--path", str(tmp_path)]
+        )
+    assert search_no_index.exit_code == 1
+    assert search_no_index.stdout == ""
+    assert "no index" in search_no_index.stderr
+
+    ast_no_target = runner.invoke(
+        app, ["query", "ast-pattern", "--language", "python", "--path", str(tmp_path)]
+    )
+    assert ast_no_target.exit_code == 1
+    assert ast_no_target.stdout == ""
+    assert "requires a tree-sitter query" in ast_no_target.stderr
+
+    ast_no_lang = runner.invoke(
+        app, ["query", "ast-pattern", "(function_definition) @f", "--path", str(tmp_path)]
+    )
+    assert ast_no_lang.exit_code == 1
+    assert ast_no_lang.stdout == ""
+    assert "--language" in ast_no_lang.stderr
+
+    ast_unknown_lang = runner.invoke(
+        app, ["query", "ast-pattern", "(anything)", "--language", "cobol", "--path", str(tmp_path)]
+    )
+    assert ast_unknown_lang.exit_code == 1
+    assert ast_unknown_lang.stdout == ""
+    assert "unknown language" in ast_unknown_lang.stderr.lower()
+
+    (tmp_path / "app.py").write_text("def f():\n    pass\n")
+    ast_invalid = runner.invoke(
+        app,
+        [
+            "query",
+            "ast-pattern",
+            "(this_node_type_does_not_exist)",
+            "--language",
+            "python",
+            "--path",
+            str(tmp_path),
+        ],
+    )
+    assert ast_invalid.exit_code == 1
+    assert ast_invalid.stdout == ""
+    assert "invalid tree-sitter query" in ast_invalid.stderr.lower()
+
+    answer_no_target = runner.invoke(app, ["query", "answer", "--path", str(tmp_path)])
+    assert answer_no_target.exit_code == 1
+    assert answer_no_target.stdout == ""
+    assert "requires a natural-language question" in answer_no_target.stderr
+
+    with patch("aletheore.cli.select_adapter", side_effect=NoAdapterAvailableError("no agent")):
+        answer_no_agent = runner.invoke(
+            app, ["query", "answer", "how does auth work", "--path", str(tmp_path)]
+        )
+    assert answer_no_agent.exit_code == 1
+    assert answer_no_agent.stdout == ""
+    assert "no agent" in answer_no_agent.stderr
+
+
 def test_every_path_taking_command_accepts_the_path_option():
     """`--path` worked on `query` alone, so a user who learned it there got
     "No such option '--path'" from the other eight - reproduced live against
@@ -4093,31 +4040,6 @@ def test_audit_exits_cleanly_when_consent_prompt_has_no_stdin(tmp_path):
     fake_adapter.invoke.assert_not_called()
 
 
-def test_login_exits_cleanly_on_network_error():
-    import httpx
-
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code:
-        mock_request_code.side_effect = httpx.ConnectError("boom")
-
-        result = runner.invoke(app, ["login"])
-
-    assert result.exit_code == 1
-    assert "boom" in result.output
-
-
-def test_managed_audit_reports_network_error_instead_of_traceback(tmp_path):
-    import httpx
-
-    (tmp_path / "main.py").write_text("x = 1\n")
-    with patch("aletheore.cli.get_api_key", return_value="fake-token"), patch(
-        "aletheore.cli.run_managed_audit_request", side_effect=httpx.ConnectError("down")
-    ):
-        result = runner.invoke(app, ["audit", str(tmp_path), "--managed"])
-
-    assert result.exit_code == 1
-    assert "Evidence is still available" in result.output
-
-
 def test_skill_hub_list_shows_curated_skill():
     result = runner.invoke(app, ["skill-hub", "list"])
     assert result.exit_code == 0
@@ -4204,10 +4126,7 @@ def test_skill_hub_add_rejects_unsafe_name(tmp_path):
 
 
 def test_skill_hub_remove_deletes_and_reports(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     skill_file = tmp_path / "input.md"
     skill_file.write_text("x")
     runner.invoke(app, ["skill-hub", "add", "my-review", str(skill_file)])
@@ -4217,10 +4136,7 @@ def test_skill_hub_remove_deletes_and_reports(tmp_path, monkeypatch):
 
 
 def test_skill_hub_remove_unknown_name_clean_message_not_crash(tmp_path, monkeypatch):
-    from aletheore import skill_hub_sync
-
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
-    monkeypatch.setattr(skill_hub_sync, "delete_custom_skill_best_effort", lambda name, **kw: None)
     result = runner.invoke(app, ["skill-hub", "remove", "never-existed"])
     assert result.exit_code == 0  # not an error - "already gone" is a fine outcome for a delete
 
@@ -4228,42 +4144,6 @@ def test_skill_hub_remove_unknown_name_clean_message_not_crash(tmp_path, monkeyp
 def test_skill_hub_remove_rejects_unsafe_name(tmp_path):
     result = runner.invoke(app, ["skill-hub", "remove", "../escape"])
     assert result.exit_code != 0
-
-
-def test_login_prints_sync_disclosure_when_personal_token_saved(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-    from aletheore import skill_hub_sync
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.setattr(skill_hub_sync, "pull_merge_custom_skills", lambda **kw: None)
-
-    result = _invoke_login_with_mocks(
-        resolve_return={"installation_id": 7, "account_login": "acme"},
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "sync to your Aletheore account" in result.output
-    saved = json.loads(creds_path.read_text())
-    assert saved["aletheore-personal"] == "personal-token-value"
-
-
-def test_login_does_not_print_sync_disclosure_when_personal_token_mint_fails(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-    from aletheore import skill_hub_sync
-
-    creds_path = tmp_path / "creds.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.setattr(skill_hub_sync, "pull_merge_custom_skills", lambda **kw: None)
-
-    result = _invoke_login_with_mocks(
-        mint_personal_side_effect=httpx.ConnectError("skill hub down"),
-        resolve_return={"installation_id": 7, "account_login": "acme"},
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "hallbook personal login unavailable" in result.output.lower()
-    assert "sync to your Aletheore account" not in result.output
 
 
 def test_hallbook_categories_lists_shelves_with_counts():
@@ -4391,48 +4271,6 @@ def test_hallbook_hook_prints_valid_settings_json_with_the_hook_module():
     assert hook["command"] == sys.executable
 
 
-def test_logout_all_devices_keeps_the_token_when_the_revoke_fails(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-personal", "tok2", creds_path)
-
-    def failing_revoke(token, **kwargs):
-        raise httpx.ConnectError("down")
-
-    with patch("aletheore.device_auth.revoke_personal_token", failing_revoke):
-        result = runner.invoke(app, ["logout", "--all-devices"])
-
-    # The user asked to revoke everywhere: deleting the only local token would
-    # leave nothing to retry with and the other tokens would stay valid.
-    assert result.exit_code == 1
-    assert credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path
-    )
-    assert "retry" in result.stdout.lower()
-
-
-def test_plain_logout_warning_does_not_claim_the_token_expires(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-personal", "tok2", creds_path)
-
-    def failing_revoke(token, **kwargs):
-        raise httpx.ConnectError("down")
-
-    with patch("aletheore.device_auth.revoke_personal_token", failing_revoke):
-        result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert "until it expires" not in result.stdout
-    assert "no expiry" in result.stdout
-
-
 def test_importing_the_cli_never_exits_even_for_the_hook_command(monkeypatch):
     # The prompt-hook fast path lives in the console-script launcher, not at
     # import time, so importing aletheore.cli must not read argv or exit.
@@ -4475,40 +4313,6 @@ def test_launcher_hands_everything_else_to_the_cli(monkeypatch):
     monkeypatch.setattr("aletheore.cli.main", lambda: called.append(True))
     _launcher.main()
     assert called == [True]
-
-
-def test_logout_all_devices_treats_an_already_revoked_token_as_done(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-personal", "dead-token", creds_path)
-
-    def revoked(token, **kwargs):
-        request = httpx.Request("DELETE", "https://app.aletheore.com/v1/personal-tokens/all")
-        raise httpx.HTTPStatusError("401", request=request, response=httpx.Response(401, request=request))
-
-    with patch("aletheore.device_auth.revoke_personal_token", revoked):
-        result = runner.invoke(app, ["logout", "--all-devices"])
-
-    assert result.exit_code == 0
-    assert not credentials.has_api_key("ALETHEORE_PERSONAL_TOKEN", "aletheore-personal", credentials_path=creds_path)
-
-
-def test_logout_all_devices_with_only_a_managed_audit_token_says_it_was_left_alone(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-managed-audit", "tok1", creds_path)
-
-    result = runner.invoke(app, ["logout", "--all-devices"])
-
-    assert "nothing to revoke" in result.stdout.lower()
-    assert "left as it is" in result.stdout
-    assert credentials.has_api_key("UNUSED_ENV", "aletheore-managed-audit", credentials_path=creds_path)
 
 
 def test_dashboard_without_a_scan_says_so_and_does_not_start(tmp_path, capsys):
@@ -4614,153 +4418,6 @@ def _status_error(status, body=None, content=None):
     return httpx.HTTPStatusError(f"Client error '{status}'", request=request, response=response)
 
 
-def _logout_with_managed_token(tmp_path, monkeypatch, revoke):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
-    credentials.save_api_token("aletheore-managed-audit", "managed-secret", creds_path)
-    with patch("aletheore.device_auth.revoke_managed_audit_token", revoke):
-        result = runner.invoke(app, ["logout"])
-    cleared = not credentials.has_api_key(
-        "UNUSED_ENV", "aletheore-managed-audit", credentials_path=creds_path
-    )
-    return result, cleared
-
-
-def test_logout_revokes_the_managed_audit_token_on_the_server(tmp_path, monkeypatch):
-    calls = []
-    result, cleared = _logout_with_managed_token(tmp_path, monkeypatch, lambda token, **kw: calls.append(token))
-
-    assert result.exit_code == 0
-    assert calls == ["managed-secret"]
-    assert cleared
-    assert "couldn't revoke" not in result.output
-    assert "managed-secret" not in result.output
-
-
-def test_logout_clears_locally_and_points_to_dashboard_when_server_revoke_fails(tmp_path, monkeypatch):
-    def failing(token, **kw):
-        raise httpx.ConnectError("down")
-
-    result, cleared = _logout_with_managed_token(tmp_path, monkeypatch, failing)
-
-    assert result.exit_code == 0
-    assert cleared
-    assert "couldn't revoke the CLI token on the server" in result.output
-    assert "dashboard" in result.output
-    assert "managed-secret" not in result.output
-
-
-def test_logout_clears_locally_when_server_revoke_returns_500(tmp_path, monkeypatch):
-    def failing(token, **kw):
-        raise _status_error(500)
-
-    result, cleared = _logout_with_managed_token(tmp_path, monkeypatch, failing)
-
-    assert result.exit_code == 0
-    assert cleared
-    assert "HTTP 500" in result.output
-    assert "dashboard" in result.output
-
-
-def test_logout_treats_401_from_server_revoke_as_already_done(tmp_path, monkeypatch):
-    def already_revoked(token, **kw):
-        raise _status_error(401, {"detail": "invalid or revoked token"})
-
-    result, cleared = _logout_with_managed_token(tmp_path, monkeypatch, already_revoked)
-
-    assert result.exit_code == 0
-    assert cleared
-    assert "couldn't revoke" not in result.output
-
-
-def test_logout_does_not_call_managed_revoke_without_a_saved_managed_token(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    creds_path = tmp_path / "credentials.json"
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
-    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
-    monkeypatch.setenv("ALETHEORE_API_TOKEN", "env-token-not-ours-to-revoke")
-    calls = []
-
-    with patch("aletheore.device_auth.revoke_managed_audit_token", lambda t, **kw: calls.append(t)):
-        result = runner.invoke(app, ["logout"])
-
-    assert result.exit_code == 0
-    assert calls == []
-
-
-def _login_mint_raises(error):
-    with patch("aletheore.device_auth.request_device_code") as mock_request_code, \
-         patch("aletheore.device_auth.poll_for_access_token") as mock_poll, \
-         patch("aletheore.device_auth.mint_personal_token") as mock_mint_personal, \
-         patch("aletheore.device_auth.resolve_installation") as mock_resolve, \
-         patch("aletheore.device_auth.mint_cli_token") as mock_mint:
-        mock_request_code.return_value = MagicMock(
-            verification_uri="https://github.com/login/device", user_code="ABCD-1234"
-        )
-        mock_poll.return_value = "gho_faketoken"
-        mock_mint_personal.return_value = "personal-token-value"
-        mock_resolve.return_value = {"installation_id": 7, "account_login": "acme"}
-        mock_mint.side_effect = error
-        return runner.invoke(app, ["login"])
-
-
-def test_login_409_shows_server_detail_and_dashboard_hint(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-    from aletheore.device_auth import DASHBOARD_URL
-
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", tmp_path / "creds.json")
-    result = _login_mint_raises(_status_error(409, {"detail": "token limit reached (3)"}))
-    output = " ".join(result.output.split())
-
-    assert result.exit_code == 1
-    assert "token limit reached (3)" in output
-    assert "limit of active CLI tokens" in output
-    assert f"dashboard at {DASHBOARD_URL}" in output
-    assert "aletheore login" in output
-    assert "check your connection" not in output
-    assert "HTTPStatusError" not in output
-
-
-def test_login_402_shows_the_servers_plan_requirement(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", tmp_path / "creds.json")
-    result = _login_mint_raises(_status_error(402, {"detail": "this feature requires the AIR plan"}))
-    output = " ".join(result.output.split())
-
-    assert result.exit_code == 1
-    assert "this feature requires the AIR plan" in output
-    assert "check your connection" not in output
-
-
-def test_login_http_error_without_json_detail_does_not_blame_the_connection(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", tmp_path / "creds.json")
-    result = _login_mint_raises(_status_error(502, content=b"<html>bad gateway</html>"))
-    output = " ".join(result.output.split())
-
-    assert result.exit_code == 1
-    assert "HTTP 502" in output
-    assert "check your connection" not in output
-
-
-def test_login_connection_error_still_shows_the_connection_hint(tmp_path, monkeypatch):
-    import aletheore.credentials as credentials
-
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", tmp_path / "creds.json")
-    result = _login_mint_raises(httpx.ConnectError("boom"))
-    output = " ".join(result.output.split())
-
-    assert result.exit_code == 1
-    assert "check your connection and retry" in output
-
-
 def test_hallbook_search_adds_a_dim_third_line_for_needs_and_alternates(monkeypatch):
     _fake_width(monkeypatch, 100)
     metas = [
@@ -4785,3 +4442,45 @@ def test_hallbook_search_third_line_never_exceeds_the_width(monkeypatch):
     monkeypatch.setattr(skill_hub, "search_skills", lambda *a, **k: metas)
     lines = runner.invoke(app, ["hallbook", "search", "xx"]).stdout.splitlines()
     assert len(lines) == 2 and len(lines[1]) <= 80 and lines[1].startswith("    needs: tool-0")
+
+
+def test_logout_removes_both_saved_tokens_without_any_network_call(tmp_path, monkeypatch):
+    import aletheore.credentials as credentials
+
+    creds_path = tmp_path / "creds.json"
+    creds_path.write_text(json.dumps({"aletheore-managed-audit": "a", "aletheore-personal": "b", "OpenAI": "keep"}))
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
+
+    with patch("httpx.Client", side_effect=AssertionError("no network")):
+        result = runner.invoke(app, ["logout"])
+        again = runner.invoke(app, ["logout"])
+
+    assert result.exit_code == 0 and "Saved tokens removed" in result.output
+    assert json.loads(creds_path.read_text()) == {"OpenAI": "keep"}
+    assert again.exit_code == 0 and "No saved tokens" in again.output
+
+
+def test_status_json_has_no_login_state(monkeypatch):
+    monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "0")
+    with patch("aletheore.cli._installed_version", return_value="1.2.3"), \
+         patch("aletheore.cli._check_for_update", return_value="up to date"):
+        result = runner.invoke(app, ["status", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "version": "1.2.3",
+        "update": "up to date",
+        "crash_reporting": {"enabled": False, "env_override": "0"},
+    }
+
+
+def test_nothing_in_the_package_points_at_the_retired_server():
+    package = Path(skill_hub.__file__).parent
+    hosts = ("app.aletheore.com", "api.aletheore.com", "registry.aletheorecouncil.com")
+    found = [
+        str(path.relative_to(package))
+        for path in package.rglob("*")
+        if path.suffix in (".py", ".json", ".js", ".html") and "skills" not in path.parts
+        and any(host in path.read_text(encoding="utf-8", errors="ignore") for host in hosts)
+    ]
+    assert found == []

@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from datetime import datetime
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -483,9 +483,12 @@ class WorkerDaemon:
     @staticmethod
     def _ts(e: Event) -> float:
         try:
-            return datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+            dt = datetime.fromisoformat(e.created_at.replace("Z", "+00:00"))
+        except (ValueError, AttributeError):
             return 0.0
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
 
     def _fold_activity(self, e: Event) -> None:
         tid = e.body.get("task_id")
@@ -601,17 +604,24 @@ class WorkerDaemon:
                                          {"subtype": "turn_failed", "turn_id": turn_id, "note": f"no local runner for agent {agent}"}))
             return 1
         worktree, _ = self.room._worktree(agent)
+        raw_instruction = body.get("instruction", "")
+        instruction = raw_instruction if isinstance(raw_instruction, str) else ""
         result = runner.run(
-            clip_text(body.get("instruction", "")), worktree, self.room._mcp_config(self.me, agent),
+            clip_text(instruction), worktree, self.room._mcp_config(self.me, agent),
             self.room._identity(self.me, agent), self.task_timeout_s, read_only=True,
         )
         if not result.ok:
             self.store.append(EventDraft(self.room.room_id, f"turn:{turn_id}", e.thread_id, EventType.SYSTEM, self.me, agent, None,
                                          {"subtype": "turn_failed", "turn_id": turn_id, "note": clip_text(result.final_text, 500)}))
             return 1
-        etype = EventType.CLAIM if int(body.get("round", 1)) == 1 else EventType.CHALLENGE
+        raw_round = body.get("round", 1)
+        try:
+            round_no = 1 if isinstance(raw_round, bool) or raw_round is None else int(raw_round)
+        except (ValueError, TypeError, OverflowError):
+            round_no = 1
+        etype = EventType.CLAIM if round_no == 1 else EventType.CHALLENGE
         self.store.append(EventDraft(self.room.room_id, f"turn:{turn_id}", e.thread_id, etype, self.me, agent, None,
-                                     {"text": clip_text(result.final_text), "round": body.get("round", 1), "turn_id": turn_id,
+                                     {"text": clip_text(result.final_text), "round": round_no, "turn_id": turn_id,
                                       **({"kind": "answer"} if body.get("post_kind") == "answer" else {})}))
         return 1
 
@@ -628,10 +638,7 @@ class WorkerDaemon:
                 "instance": e.body.get("instance"), "at": self._ts(e), "thread": e.thread_id, "agent": e.sender_agent,
                 "for": e.body.get("for") or e.reply_to or "", "to": str(e.body.get("to", ""))}
         if e.sender_participant == self.me and e.type is EventType.SYSTEM and e.body.get("subtype") == "wake_skipped" and e.sender_agent:
-            try:
-                at = datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                at = 0.0
+            at = self._ts(e)
             key = (str(e.body.get("reason", "")), e.sender_agent, str(e.body.get("to", "") if e.body.get("reason") != "budget" else ""))
             self._wake_notified[key] = max(self._wake_notified.get(key, 0.0), at)  # a restarted worker keeps the rate limit
             self._trim_notified()
@@ -653,9 +660,12 @@ class WorkerDaemon:
 
     def _age_s(self, e: Event) -> float:
         try:
-            return self.clock() - datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+            dt = datetime.fromisoformat(e.created_at.replace("Z", "+00:00"))
+        except (ValueError, AttributeError):
             return float("inf")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return self.clock() - dt.timestamp()
 
     def _wake_step(self, fresh: list[Event], state: RoomState) -> int:
         if self._gate.max_wakes <= 0:

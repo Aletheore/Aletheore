@@ -58,7 +58,10 @@ def first_item_on_or_after(items, day: date) -> int | None:
     """The seq of the first item created on or after `day` (UTC dates), or None when everything is older."""
     for item in items:
         try:
-            when = datetime.fromisoformat(item.created_at.replace("Z", "+00:00")).astimezone(timezone.utc).date()
+            parsed = datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            when = parsed.astimezone(timezone.utc).date()
         except (ValueError, AttributeError):
             continue
         if when >= day:

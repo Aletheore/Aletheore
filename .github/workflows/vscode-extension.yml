@@ -90,8 +90,10 @@ jobs:
       - name: Install and compile the extension
         working-directory: vscode
         run: npm ci && npm run compile
-      - name: Gate unit tests (a rise under the floor passes, a 2x slowdown fails)
-        run: node --test benchmarks/vscode-extension/gate.test.mjs
+      - name: Gate and activation unit tests (a rise under the floor passes, a 2x slowdown fails)
+        run:
+          node --test benchmarks/vscode-extension/gate.test.mjs
+          benchmarks/vscode-extension/activation.test.mjs
       - name: Benchmark against the committed baseline
         run: |
           args=(--repo "${BENCH_REPO}" --label itsdangerous
@@ -111,6 +113,9 @@ jobs:
         run:
           node benchmarks/vscode-extension/activation.mjs --runs 5 --out
           benchmarks/vscode-extension/results/activation-ci.json
+      - name: Benchmark argument unit tests
+        run: node --test benchmarks/vscode-extension/bench.test.mjs
+
       - name: Upload the benchmark output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -131,16 +136,19 @@ jobs:
   # activation above twice the baseline and 150 ms over it, or a host RSS more
   # than 20% above it, is a red run.
   extension-host:
-    name: Extension host (activation + memory)
-    runs-on: ubuntu-latest
+    name: Extension host (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     # One place for the pinned build: the cache key and the harness argument are
     # read from here, so a bump cannot leave the two disagreeing. The baseline is
     # of this build too: the gate refuses another one until a baseline is
     # recorded for it.
     env:
       VSCODE_VERSION: "1.150.0"
-      BASELINE: benchmarks/vscode-extension/results/host-ci-baseline.json
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -153,7 +161,7 @@ jobs:
       - name: Install and compile the extension
         working-directory: vscode
         run: npm ci && npm run compile
-      - name: Harness argument tests (a run count that measures nothing is refused)
+      - name: Harness unit tests (a run count that measures nothing is refused)
         run: node --test benchmarks/vscode-extension/host/run.test.mjs
       - name: Gate unit tests (the runner's noise passes, a regression fails)
         run: node --test benchmarks/vscode-extension/host/gate.test.mjs
@@ -163,24 +171,46 @@ jobs:
           path: .vscode-test
           key: vscode-test-${{ runner.os }}-${{ env.VSCODE_VERSION }}
       - name: Measure activation and host memory
-        # A display is required: xvfb provides one on the runner. The version is
-        # pinned so the uploaded artifact stays comparable between runs, and the
-        # step above makes the pin cheap.
+        shell: bash
+        # A display is required on Linux: xvfb provides one on the runner. The
+        # version is pinned so the uploaded artifact stays comparable between
+        # runs, and the cache above makes the pin cheap.
         run: |
-          xvfb-run -a node benchmarks/vscode-extension/host/run.mjs --runs 5 \
-            --vscode-version "${VSCODE_VERSION}" \
-            --out benchmarks/vscode-extension/results/host-ci.json
+          args=(--runs 5 --vscode-version "${VSCODE_VERSION}"
+                --out benchmarks/vscode-extension/results/host-ci.json)
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            xvfb-run -a node benchmarks/vscode-extension/host/run.mjs "${args[@]}"
+          else
+            node benchmarks/vscode-extension/host/run.mjs "${args[@]}"
+          fi
       - name: Gate activation and host memory against the committed baseline
+        shell: bash
         run: |
-          node benchmarks/vscode-extension/host/gate.mjs --baseline "${BASELINE}" \
-            --measured benchmarks/vscode-extension/results/host-ci.json \
-            --out benchmarks/vscode-extension/results/host-ci-gate.json
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            baseline="benchmarks/vscode-extension/results/host-ci-baseline.json"
+          else
+            baseline="benchmarks/vscode-extension/results/host-ci-baseline-${RUNNER_OS}.json"
+          fi
+          # Only macOS and Windows may record a first baseline. The Linux one is
+          # committed, so its absence still fails the gate below.
+          if [ -f "${baseline}" ] || [ "${RUNNER_OS}" = "Linux" ]; then
+            node benchmarks/vscode-extension/host/gate.mjs --baseline "${baseline}" \
+              --measured benchmarks/vscode-extension/results/host-ci.json \
+              --out benchmarks/vscode-extension/results/host-ci-gate.json
+          else
+            node benchmarks/vscode-extension/host/gate.mjs --write-baseline \
+              --baseline "${baseline}" \
+              --measured benchmarks/vscode-extension/results/host-ci.json
+            echo "::warning::No CI baseline was committed yet for ${RUNNER_OS}; this run recorded one. \
+          Commit the baseline artifact to arm the gate."
+          fi
       - name: Upload the host measurement
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: vscode-extension-host
+          name: vscode-extension-host-${{ runner.os }}
           path: |
             benchmarks/vscode-extension/results/host-ci.json
             benchmarks/vscode-extension/results/host-ci-gate.json
+            benchmarks/vscode-extension/results/host-ci-baseline-*.json
           if-no-files-found: warn

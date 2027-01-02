@@ -14,6 +14,7 @@ from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_
 from aletheore.api_protocols import extract_pact_interactions, is_pact_file
 from aletheore.extra_routes import extract_extra_routes, wants as _extra_wants
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
+from aletheore import servlet_routes
 from aletheore.text_routes import (extract_c_routes, extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
                                    extract_webpy_routes, groovy_ratpack_mounts, webman_require_mounts)
@@ -1157,7 +1158,7 @@ def _extract_flask_fastapi_routes(
                         if key_text == "response_model" and value_node.type in {"identifier", "attribute", "subscript"}:
                             route_metadata["response_type"] = value_text
                         elif key_text == "status_code" and value_node.type == "integer":
-                            route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {int(value_text)})
+                            route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {*_status_literal(value_text)})
                         elif key_text == "dependencies":
                             dependencies = re.findall(r"(?:Depends|Security)\(\s*([A-Za-z_]\w*(?:\s*\([^()]*\))?)", value_text)
                             route_metadata["middleware"] = list(dict.fromkeys(route_metadata["middleware"] + dependencies))
@@ -1796,7 +1797,7 @@ def _auth_requirement(evidence: list[str], source: str = "") -> bool | None:
         re.I,
     ):
         return False
-    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security|Secured)\b|\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
+    if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security|Secured)\b|(?-i:\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b)|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
         return True
     if source == "Hapi route auth configuration" and evidence:
         return True
@@ -1811,7 +1812,7 @@ def _auth_policy_is_declared(evidence: list[str], source: str = "") -> bool:
         r"mode\s*[:=]\s*['\"]?(?:optional|try|required)\b|"
         r"IS_ANONYMOUS|PermitAll|AllowAnonymous|permitAll|RequireAuthorization|"
         r"@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security)\b|"
-        r"\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b|"
+        r"(?-i:\b(?:PreAuthorize|PostAuthorize|RolesAllowed|Secured)\b)|"
         r"@auth\s+(?:false|true|none|public|optional|protected|required)\b|"
         r"\bauth\s*[:=]\s*['\"][^'\"]+['\"]",
         text,
@@ -1843,6 +1844,20 @@ def _java_auth_annotations(node: Node, source: bytes) -> list[str]:
     body = class_node.child_by_field_name("body")
     class_prefix = source[class_node.start_byte:body.start_byte if body is not None else class_node.start_byte + 1200].decode("utf-8", errors="replace")
     return annotation_pattern.findall(class_prefix)
+
+
+def _statement_around(lines: list[str], index: int) -> str:
+    """The one statement holding `lines[index]`, so a neighbouring route's auth is not read as this one's."""
+    ends = (";", "{", "}")
+    start = end = min(index, max(0, len(lines) - 1))
+    while start > max(0, index - 8) and not lines[start - 1].rstrip().endswith(ends) and lines[start - 1].strip():
+        start -= 1
+    # A "{" inside the call's parentheses opens a closure body, and the policy can follow its closing "})".
+    depth = sum(line.count("(") - line.count(")") for line in lines[start:end + 1])
+    while end < min(len(lines) - 1, index + 40) and (depth > 0 or not lines[end].rstrip().endswith(ends)):
+        end += 1
+        depth += lines[end].count("(") - lines[end].count(")")
+    return "\n".join(lines[start:end + 1])
 
 
 def _endpoint_field_provenance(endpoint: dict) -> dict:
@@ -1922,16 +1937,41 @@ def _looks_like_express_path(path: str) -> bool:
     return path == "*" or path.startswith("/")
 
 
+def _status_literal(text: str) -> list[int]:
+    """The status code a numeric literal states (201, 0xC9, 2e2), or nothing when it cannot be read."""
+    text = text.replace("_", "")
+    try:
+        return [int(text, 0)]
+    except ValueError:
+        pass
+    try:
+        value = float(text)
+    except ValueError:
+        return []
+    return [int(value)] if value.is_integer() else []
+
+
+_TEST_DIRS = frozenset({"test", "tests", "__tests__", "__test__", "e2e", "spec", "specs", "integration_tests", "integrationtests"})
+_ROUTE_DIRS = frozenset({"api", "app", "routes", "routers", "pages", "controllers"})
+_TEST_FILE = re.compile(
+    r"^(?:test_.*\.py|conftest\.py)$|_test\.(?:py|go|rb|exs|dart|c|cc|cpp)$|_spec\.rb$|\.(?:test|spec|e2e|e2e-spec|cy)\.[cm]?[jt]sx?$"
+)
+# "UserControllerTest.java" is a test; "ABTest.java" and "TestResultController.java" are not.
+_TEST_CLASS_FILE = re.compile(r"[a-z0-9](?:Test|Tests|IT)\.(?:java|kt|scala|cs|php|swift)$")
+_CONTRACT_SUFFIXES = frozenset({".yaml", ".yml", ".json", ".graphql", ".graphqls", ".gql", ".proto"})
+
+
 def _looks_like_test_path(path: str) -> bool:
-    parts = {part.lower() for part in Path(path).parts}
-    name = Path(path).name.lower()
-    return (
-        bool(parts & {"test", "tests", "__tests__", "__test__", "e2e", "spec", "specs", "integration_tests", "integrationtests"})
-        or bool(re.search(r"(?:^|[._-])(test|tests|spec|e2e)(?:[._-]|$)", name))
-        or bool(re.match(r"^(test|spec|e2e)[A-Z]", Path(path).name))
-        or bool(re.match(r"^(Test|Tests|Spec|E2E)[A-Z]", Path(path).name))
-        or bool(re.search(r"(?:Test|Tests|Spec|E2E)\.[^.]+$", Path(path).name))
-    )
+    if Path(path).suffix.lower() in _CONTRACT_SUFFIXES:
+        # "spec" and "specs" mean an API specification for these, not an RSpec-style test.
+        path = re.sub(r"(?i)(?<![A-Za-z])specs?(?![A-Za-z])", "contract", path)
+    # A flagged route leaves the evidence, so only conventions that cannot be production names count.
+    parts = [part.lower() for part in Path(path).parts]
+    name = Path(path).name
+    for index, part in enumerate(parts[:-1]):
+        if part in _TEST_DIRS and not (index and parts[index - 1] in _ROUTE_DIRS):
+            return True
+    return bool(_TEST_FILE.search(name) or _TEST_CLASS_FILE.search(name))
 
 
 def _deduplicate_fastapi_partial_mounts(endpoints: list[dict]) -> list[dict]:
@@ -2815,12 +2855,21 @@ def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
 
 
 def _go_handler_name(args_named: list[Node], source: bytes, framework: str | None = None) -> str:
+    if len(args_named) <= 1:
+        return "unknown"
     # Gin, Fiber and chi accept middleware before the final handler, so the handler is the last argument. Echo's
     # signature is `e.GET(path, handler, middleware...)`: the handler comes second and the rest is middleware.
-    if len(args_named) > 1:
-        chosen = args_named[1] if framework == "echo" else args_named[-1]
-        if chosen.type in ("identifier", "selector_expression"):
-            return source[chosen.start_byte : chosen.end_byte].decode(errors="replace")
+    handler = args_named[1] if framework == "echo" else args_named[-1]
+    if handler.type in {"identifier", "selector_expression"}:
+        return source[handler.start_byte : handler.end_byte].decode(errors="replace")
+    # Common registration helpers wrap the handler in a call, for example
+    # Fiber's ProcessHandlers(controller.Method, middleware...). Use only the
+    # first argument when it is a direct function reference.
+    if handler.type == "call_expression":
+        arguments = handler.child_by_field_name("arguments")
+        first = arguments.named_children[0] if arguments is not None and arguments.named_children else None
+        if first is not None and first.type in {"identifier", "selector_expression"}:
+            return source[first.start_byte : first.end_byte].decode(errors="replace")
     return "unknown"
 
 
@@ -3167,6 +3216,11 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             named = named[1:]
         if not methods or not named or named[0].type not in _GO_STRING_LITERALS:
             continue
+        # A route call needs a handler after its path. Without this guard,
+        # Fiber's `ctx.Get("Authorization")` and similar one-argument request
+        # methods are misreported as routes in files that import Fiber.
+        if len(named) < 2:
+            continue
         # `cache.Add("KEY", "VALUE", ttl)` has the shape of `Add(method, path, h)`; a route path starts with a slash
         if generic and not _go_string_literal_text(named[0], source).startswith("/"):
             continue
@@ -3309,6 +3363,251 @@ def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[di
                     "note": "; ".join(route_notes) or None,
                 }
             )
+    return entries
+
+
+_HUMA_VERBS = {
+    "Get": "GET",
+    "Post": "POST",
+    "Put": "PUT",
+    "Delete": "DELETE",
+    "Patch": "PATCH",
+    "Head": "HEAD",
+    "Options": "OPTIONS",
+}
+
+
+def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Routes of Huma (github.com/danielgtaylor/huma/v2): shorthand calls like `huma.Get(api, "/x", h)` and
+    `huma.Register(api, huma.Operation{Method: ..., Path: ...}, h)` (including wrappers such as
+    `mcp.WithTool(huma.Operation{...})`), composed with `huma.NewGroup(api, "/prefix")` bindings."""
+
+    def text(node: Node) -> str:
+        return source[node.start_byte : node.end_byte].decode(errors="replace")
+
+    def literal(node: Node | None) -> str | None:
+        if node is None or node.type not in _GO_STRING_LITERALS:
+            return None
+        return _go_string_literal_text(node, source)
+
+    huma_alias = None
+    for n in _walk_tree(root):
+        if n.type != "import_spec":
+            continue
+        path_node = n.child_by_field_name("path")
+        imp = literal(path_node)
+        if imp is None:
+            continue
+        if re.fullmatch(r"github\.com/danielgtaylor/huma/v\d+", imp):
+            name = n.child_by_field_name("name")
+            huma_alias = text(name) if name is not None else "huma"
+            break
+    if huma_alias is None:
+        return []
+
+    def named(node: Node) -> list[Node]:
+        return [child for child in node.named_children if child.type != "comment"]
+
+    def is_huma_call(node: Node, func_names: set[str] | None = None) -> tuple[str, list[Node]] | None:
+        if node.type != "call_expression":
+            return None
+        func = node.child_by_field_name("function")
+        if func is None or func.type != "selector_expression":
+            return None
+        operand = func.child_by_field_name("operand")
+        field = func.child_by_field_name("field")
+        args = node.child_by_field_name("arguments")
+        if operand is None or field is None or args is None:
+            return None
+        if text(operand) != huma_alias:
+            return None
+        fname = text(field)
+        if func_names is not None and fname not in func_names:
+            return None
+        return fname, named(args)
+
+    def handler_name(node: Node | None) -> str:
+        if node is None:
+            return "unknown"
+        if node.type in ("identifier", "selector_expression"):
+            return text(node)
+        if node.type == "func_literal":
+            return "<inline handler>"
+        return "unknown"
+
+    def find_operation_literal(node: Node) -> Node | None:
+        """Find a `huma.Operation{...}` composite literal inside an argument expression."""
+        if node.type == "composite_literal":
+            type_node = node.child_by_field_name("type")
+            if type_node is not None and text(type_node) == f"{huma_alias}.Operation":
+                return node
+        for child in node.named_children:
+            if child.type in ("composite_literal", "unary_expression", "parenthesized_expression", "call_expression", "argument_list"):
+                found = find_operation_literal(child)
+                if found is not None:
+                    return found
+        return None
+
+    # Group bindings follow Go's lexical scope and source order. A declaration is visible inside its own
+    # block; an assignment made in a nested block may or may not have run, so what it sets is unresolved.
+    declarations: dict[str, list[dict]] = {}
+
+    def enclosing(node: Node) -> list[int]:
+        ids = []
+        current = node.parent
+        while current is not None:
+            if current.type == "block" or current.type in _GO_FUNCTION_SCOPE_TYPES:
+                ids.append(current.id)
+            current = current.parent
+        ids.append(root.id)
+        return ids
+
+    def visible(name: str, node: Node) -> dict | None:
+        scopes = enclosing(node)
+        for decl in reversed(declarations.get(name, [])):
+            if decl["end"] <= node.start_byte and decl["block"] in scopes:
+                return decl
+        return None
+
+    def prefixes(node: Node) -> list[tuple[str, bool]]:
+        """The (prefix, unresolved) pairs an API expression registers under. A group made with several
+        prefixes registers every operation once per prefix."""
+        if node.type == "identifier":
+            decl = visible(text(node), node)
+            if decl is None:
+                return [("", False)]
+            value = decl["value"]
+            scopes = enclosing(node)
+            for start, block, assigned in decl["assigned"]:
+                if start > node.start_byte:
+                    break
+                value = assigned if block in scopes else [(p, True) for p, _ in assigned]
+            return value
+        call = is_huma_call(node, {"NewGroup"})
+        if call is None or not call[1]:
+            return [("", False)]
+        args = call[1]
+        parents = prefixes(args[0])
+        own = [literal(arg) for arg in args[1:]]
+        if not own:
+            return parents
+        return [(base + (part or ""), unknown or part is None) for base, unknown in parents for part in own]
+
+    statements = ("short_var_declaration", "var_spec", "assignment_statement", "parameter_declaration")
+    for n in sorted((n for n in _walk_tree(root) if n.type in statements), key=lambda n: n.start_byte):
+        if n.type == "parameter_declaration":
+            function = n.parent
+            while function is not None and function.type not in _GO_FUNCTION_SCOPE_TYPES:
+                function = function.parent
+            if function is None:
+                continue
+            for name in n.children_by_field_name("name"):
+                declarations.setdefault(text(name), []).append(
+                    {"end": n.end_byte, "block": function.id, "value": [("", False)], "assigned": []}
+                )
+            continue
+        if n.type == "var_spec":
+            names = n.children_by_field_name("name")
+            right = n.child_by_field_name("value")
+        else:
+            left = n.child_by_field_name("left")
+            names = named(left) if left is not None else []
+            right = n.child_by_field_name("right")
+        exprs = named(right) if right is not None else []
+        values = [prefixes(e) for e in exprs] if len(exprs) == len(names) else [[("", False)]] * len(names)
+        for name, value in zip(names, values):
+            if name.type != "identifier":
+                continue
+            if n.type == "assignment_statement":
+                decl = visible(text(name), name)
+                if decl is not None:
+                    decl["assigned"].append((n.end_byte, enclosing(n)[0], value))
+            else:
+                declarations.setdefault(text(name), []).append(
+                    {"end": n.end_byte, "block": enclosing(n)[0], "value": value, "assigned": []}
+                )
+
+    def is_wrapped(op_node: Node, argument: Node) -> bool:
+        """Whether a call other than Huma's own `mcp.WithTool` could have changed the operation."""
+        current = op_node
+        while current.id != argument.id and current.parent is not None:
+            current = current.parent
+            if current.type == "call_expression":
+                func = current.child_by_field_name("function")
+                if func is None or not text(func).endswith(".WithTool"):
+                    return True
+        return False
+
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        call = is_huma_call(n)
+        if call is None:
+            continue
+        fname, args = call
+        if fname in _HUMA_VERBS and len(args) >= 3:
+            path = literal(args[1])
+            if path is None:
+                continue
+            for prefix, prefix_unresolved in prefixes(args[0]):
+                notes = ["group prefix is not a string literal"] if prefix_unresolved else []
+                entries.append(
+                    {
+                        "method": _HUMA_VERBS[fname],
+                        "path": prefix + path,
+                        "framework": "huma",
+                        "file": rel_path,
+                        "line": n.start_point[0] + 1,
+                        "handler": handler_name(args[2]),
+                        "unresolved": bool(notes),
+                        "note": "; ".join(notes) or None,
+                    }
+                )
+        elif fname == "Register" and len(args) >= 3:
+            op_node = find_operation_literal(args[1])
+            if op_node is None:
+                continue
+            body = op_node.child_by_field_name("body")
+            if body is None:
+                continue
+            fields: dict[str, Node] = {}
+            for keyed in body.named_children:
+                if keyed.type != "keyed_element":
+                    continue
+                key = keyed.child_by_field_name("key")
+                value = keyed.child_by_field_name("value")
+                if key is not None and value is not None and named(value):
+                    fields[text(key)] = named(value)[0]
+            path = literal(fields.get("Path"))
+            if path is None:
+                continue
+            method_node = fields.get("Method")
+            method: str | None = None
+            if method_node is not None:
+                method = _go_http_method(method_node, source)
+                if method is None:
+                    lit = literal(method_node)
+                    if lit:
+                        method = lit.upper()
+            for prefix, prefix_unresolved in prefixes(args[0]):
+                notes: list[str] = []
+                if prefix_unresolved:
+                    notes.append("group prefix is not a string literal")
+                if method is None:
+                    notes.append("the Method is not a net/http constant or a string literal")
+                if is_wrapped(op_node, args[1]):
+                    notes.append("a wrapper function may change the operation")
+                entries.append(
+                    {
+                        "method": method,
+                        "path": prefix + path,
+                        "framework": "huma",
+                        "file": rel_path,
+                        "line": n.start_point[0] + 1,
+                        "handler": handler_name(args[2]),
+                        "unresolved": bool(notes),
+                        "note": "; ".join(notes) or None,
+                    }
+                )
     return entries
 
 
@@ -4254,7 +4553,7 @@ def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> 
             security = []
             security_texts = []
             for scope in (method_node, method_node.parent):
-                if scope is None:
+                if scope is None or (scope is not method_node and security):
                     continue
                 for candidate in _spring_annotations(scope):
                     candidate_name = candidate.child_by_field_name("name")
@@ -4308,7 +4607,7 @@ def _spring_join(prefix: str | None, path: str | None) -> str:
 
 _SPRING_ROUTE_NAMES = tuple(name.encode() for name in (*_SPRING_VERB_ANNOTATIONS, "RequestMapping"))
 # Text each non-Spring Java extractor in map_api_endpoints is gated on; a file without any of it cannot reach them.
-_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid",
+_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid", b"WebServlet",
                            b"QueryMapping", b"MutationMapping", b"SubscriptionMapping")
 
 
@@ -4348,7 +4647,8 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
         security_annotations = []
         security_texts = []
         for scope in (n, parent):
-            if scope is None:
+            # A method annotation takes precedence over the class one.
+            if scope is None or (scope is not n and security_annotations):
                 continue
             for security_annotation in _spring_annotations(scope):
                 security_name = security_annotation.child_by_field_name("name")
@@ -4408,6 +4708,54 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                                 "note": note or ("RequestMapping method is not a RequestMethod constant" if method_unreadable else None),
                             }
                         )
+    return entries
+
+
+_SERVLET_METHODS = {"doGet": "GET", "doPost": "POST", "doPut": "PUT", "doDelete": "DELETE", "doPatch": "PATCH", "doHead": "HEAD", "doOptions": "OPTIONS"}
+
+
+def _extract_servlet_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Servlet mappings: class-level @WebServlet value/urlPatterns joined to doX handler methods."""
+    entries: list[dict] = []
+    for cls in _walk_tree(root):
+        if cls.type != "class_declaration":
+            continue
+        for ann in _spring_annotations(cls):
+            ann_name = ann.child_by_field_name("name")
+            if ann_name is None or source[ann_name.start_byte:ann_name.end_byte].decode(errors="replace").split(".")[-1] != "WebServlet":
+                continue
+            args = _spring_annotation_args(ann)
+            paths: list[str] | None = None
+            if args is not None:
+                positional = [child for child in args.named_children if child.type != "element_value_pair"]
+                pairs = {source[p.child_by_field_name("key").start_byte:p.child_by_field_name("key").end_byte].decode(errors="replace"):
+                         p.child_by_field_name("value") for p in args.named_children if p.type == "element_value_pair" and p.child_by_field_name("key") is not None}
+                raw_paths = pairs.get("urlPatterns", pairs.get("value"))
+                if raw_paths is not None:
+                    paths = _spring_literal_strings(raw_paths, source)
+                elif positional:
+                    paths = _spring_literal_strings(positional[0], source)
+            unresolved = paths is None or not paths
+            paths = paths or ["/"]
+            class_name_node = cls.child_by_field_name("name")
+            class_name = source[class_name_node.start_byte:class_name_node.end_byte].decode(errors="replace") if class_name_node is not None else ""
+            class_body = next((child for child in cls.named_children if child.type == "class_body"), None)
+            if class_body is None:
+                continue
+            for method_node in class_body.named_children:
+                if method_node.type != "method_declaration":
+                    continue
+                name_node = method_node.child_by_field_name("name")
+                handler = source[name_node.start_byte:name_node.end_byte].decode(errors="replace") if name_node is not None else "unknown"
+                method = _SERVLET_METHODS.get(handler)
+                if method is None:
+                    continue
+                for path in paths:
+                    entries.append({"method": method, "path": path, "framework": "servlet", "file": rel_path,
+                                    "line": ann.start_point[0] + 1, "handler": handler,
+                                    "qualified_handler": f"{class_name}.{handler}" if class_name else handler,
+                                    "unresolved": unresolved,
+                                    "note": "@WebServlet path is empty or not a string literal" if unresolved else None})
     return entries
 
 
@@ -6353,7 +6701,9 @@ def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
             controller, rest = m.group(3), m.group(4)
             only = re.search(r"\bonly:\s*\[([^\]]*)\]", rest)
             exc = re.search(r"\bexcept:\s*\[([^\]]*)\]", rest)
-            listed = lambda grp: set(re.findall(r":(\w+)", grp.group(1)))
+            def listed(grp):
+                return set(re.findall(r":(\w+)", grp.group(1)))
+
             names = {a for a, _, _ in _PHX_ACTIONS}
             actions = listed(only) if only else names - (listed(exc) if exc else set())
             base = path.strip("/")
@@ -6742,10 +7092,13 @@ def _extract_aspnet_attribute_routes(root: Node, source: bytes, rel_path: str) -
         class_node = _aspnet_enclosing_class(n)
         class_template, has_class_route = _aspnet_class_template(class_node, source)
         controller = ""
+        qualified_handler = handler
         if class_node is not None:
             class_name = class_node.child_by_field_name("name")
             if class_name is not None:
-                controller = source[class_name.start_byte : class_name.end_byte].decode(errors="replace").removesuffix("Controller")
+                class_name_text = source[class_name.start_byte : class_name.end_byte].decode(errors="replace")
+                controller = class_name_text.removesuffix("Controller")
+                qualified_handler = f"{class_name_text}.{handler}"
 
         verb_attrs: list[tuple[str, str | None, Node]] = []
         route_template: str | None = None
@@ -6780,6 +7133,7 @@ def _extract_aspnet_attribute_routes(root: Node, source: bytes, rel_path: str) -
                     "file": rel_path,
                     "line": attr.start_point[0] + 1,
                     "handler": handler,
+                    "qualified_handler": qualified_handler,
                     "unresolved": class_unresolved,  # the class route could not be read: the path is partial
                     "note": note,
                 }
@@ -7283,7 +7637,7 @@ def _extract_nestjs_routes(root: Node, source: bytes, rel_path: str, global_pref
                         if info[0] == "HttpCode" and info[1] is not None:
                             status = next((arg for arg in info[1].named_children if arg.type == "number"), None)
                             if status is not None:
-                                status_codes.append(int(source[status.start_byte:status.end_byte].decode(errors="replace")))
+                                status_codes.extend(_status_literal(source[status.start_byte:status.end_byte].decode(errors="replace")))
                 route_metadata["middleware"] = list(dict.fromkeys(middleware))
                 route_metadata["auth"] = {"evidence": list(dict.fromkeys(guards)), "source": "NestJS guard decorator"} if guards else None
                 route_metadata["status_codes"] = sorted(set(status_codes))
@@ -7674,7 +8028,9 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     attrs = [handler_source[item.start_byte:item.end_byte].decode(errors="replace") for item in _aspnet_attributes(node)]
                     if class_node is not None:
                         attrs = [handler_source[item.start_byte:item.end_byte].decode(errors="replace") for item in _aspnet_attributes(class_node)] + attrs
-                    auth = [value for value in attrs if re.search(r"\bAuthorize(?:Attribute)?\b", value) and not re.search(r"AllowAnonymous", value)]
+                    # AllowAnonymous on the class or the method bypasses every Authorize.
+                    auth = ([value for value in attrs if "AllowAnonymous" in value]
+                            or [value for value in attrs if re.search(r"\bAuthorize(?:Attribute)?\b", value)])
                     statuses = set()
                     for value in attrs:
                         value = re.sub(r"typeof\s*\([^)]*\)", "", value)
@@ -7770,6 +8126,8 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
             lines = route_source.decode(errors="replace").splitlines()
             line = max(1, int(endpoint.get("line") or 1))
             context = "\n".join(lines[max(0, line - 4):min(len(lines), line + 4)])
+            if framework in ("laravel", "aspnet_minimal"):
+                context = _statement_around(lines, line - 1)
             if framework == "laravel":
                 middleware = []
                 route_tree = roots.get(rel, (None, None))[1]
@@ -9692,6 +10050,19 @@ def map_api_endpoints(
         jaxrs_constants = _string_constants(texts)
     jaxrs_ambiguous_application_path = len(jaxrs_application_paths) > 1
 
+    # web.xml maps a servlet class declared in another file: read the mapped classes' handlers first.
+    web_xmls = [path for path in source_paths if path.name == "web.xml" and b"<servlet-mapping" in (read_bytes_or_none(path) or b"")]
+    servlets: dict[str, list[tuple[str, str]]] = {}
+    if web_xmls:
+        mapped = b"\n".join(read_bytes_or_none(path) or b"" for path in web_xmls)
+        for path in web_xmls:
+            cross_file_mount_defining_files.add(_rel(repo_path, path))
+        for path in source_paths:
+            if path.suffix == ".java" and path.stem.encode() in mapped:
+                data = read_bytes_or_none(path)
+                if data is not None:
+                    servlets.update(servlet_routes.declared_servlets(parsers["java"].parse(data).root_node, data))
+
     # Hono: `app.route('/api', sub)` mounts a sub-app that can live in another file, so every file that mentions Hono
     # is read afresh each scan, never reused from the cache.
     hono_facts: list[dict] = []
@@ -9945,6 +10316,8 @@ def map_api_endpoints(
                 ))
             if b"go-zero/rest" in source:
                 endpoints.extend(_extract_go_zero_routes(tree.root_node, source, rel_path))
+            if b"danielgtaylor/huma" in source:
+                endpoints.extend(_extract_huma_routes(tree.root_node, source, rel_path))
         elif suffix == ".rs":
             source = read_bytes_or_none(path)
             if source is None:
@@ -9970,6 +10343,19 @@ def map_api_endpoints(
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
             if b"QueryMapping" in source or b"MutationMapping" in source or b"SubscriptionMapping" in source:
                 endpoints.extend(_extract_spring_graphql_routes(tree.root_node, source, rel_path))
+            if b"WebServlet" in source:
+                # Preserve the legacy extractor's unresolved-path fallback,
+                # while preferring the shared parser's qualified handler names.
+                servlet_candidates = _extract_servlet_routes(tree.root_node, source, rel_path)
+                servlet_candidates.extend(servlet_routes.annotation_routes(tree.root_node, source, rel_path))
+                merged_servlet_routes: dict[tuple, dict] = {}
+                for route in servlet_candidates:
+                    key = (route.get("method"), route.get("path"), route.get("file"), route.get("line"))
+                    previous = merged_servlet_routes.get(key)
+                    if previous is None or ("." in str(route.get("handler", "")) and
+                                             "." not in str(previous.get("handler", ""))):
+                        merged_servlet_routes[key] = route
+                endpoints.extend(merged_servlet_routes.values())
             if b"ws.rs" in source:
                 endpoints.extend(
                     _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants)
@@ -9982,6 +10368,10 @@ def map_api_endpoints(
                 endpoints.extend(extract_nutz_routes(source.decode(errors="replace"), rel_path))
             if b"org.rapidoid" in source:
                 endpoints.extend(extract_rapidoid_routes(source.decode(errors="replace"), rel_path))
+        elif path.name == "web.xml":
+            source = read_bytes_or_none(path)
+            if source is not None:
+                endpoints.extend(servlet_routes.web_xml_routes(source.decode(errors="replace"), rel_path, servlets))
         elif suffix == ".swift":
             source = read_bytes_or_none(path)
             if source is None:

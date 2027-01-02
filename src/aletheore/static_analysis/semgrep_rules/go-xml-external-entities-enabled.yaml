@@ -1,0 +1,28 @@
+rules:
+  - id: go-xml-external-entities-enabled
+    languages: [go]
+    severity: INFO
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+        - https://github.com/lestrrat-go/helium#security
+      fix: "Keep Helium's XXE block enabled and external DTD loading disabled when parsing untrusted XML."
+    message: >
+      Helium XML parsing explicitly relaxes an XXE protection. This configuration
+      may permit external entity or DTD processing; keep BlockXXE enabled and
+      external DTD loading disabled for untrusted XML.
+    patterns:
+      - pattern-either:
+          - pattern: $P.BlockXXE(false)
+          - pattern: $P.LoadExternalDTD(true)
+          - pattern: $P.New(..., $P.XMLParseNoEnt, ...)
+          - pattern: $P.New(..., $P.XMLParseDTDLoad, ...)
+          - pattern: $P.New(..., $P.XMLParseDTDAttr, ...)
+          - pattern: $P.New(..., $P.XMLParseDTDValid, ...)
+          - pattern: $LIBXML.ParseString(..., $P.XMLParseNoEnt, ...)
+          - pattern: $LIBXML.ParseString(..., $P.XMLParseDTDLoad, ...)
+          - pattern: $LIBXML.ParseString(..., $P.XMLParseDTDAttr, ...)
+          - pattern: $LIBXML.ParseString(..., $P.XMLParseDTDValid, ...)

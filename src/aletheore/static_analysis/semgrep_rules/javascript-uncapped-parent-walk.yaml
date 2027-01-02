@@ -1,0 +1,27 @@
+rules:
+  - id: javascript-uncapped-parent-walk
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      cwe: "CWE-835"
+      category: performance
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/835.html
+      fix: "This loop follows parent pointers without a hop bound. Add a maximum depth or cycle guard when the parent chain can be malformed or hostile."
+    message: >
+      This loop follows parent pointers without a hop bound. Add a maximum
+      depth or cycle guard when the parent chain can be malformed or hostile.
+    pattern-either:
+      - pattern: |
+          while ($NODE !== null) {
+            ...
+            $NODE = $NODE.parent;
+            ...
+          }
+      - pattern: |
+          while ($NODE != null) {
+            ...
+            $NODE = $NODE.parent;
+            ...
+          }

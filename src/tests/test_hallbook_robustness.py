@@ -1,14 +1,12 @@
-"""Hallbook custom-skill robustness: errors without tracebacks, names, backups, offline sync, info, small CLI gaps."""
+"""Hallbook custom-skill robustness: errors without tracebacks, names, backups, info, small CLI gaps."""
 
-import json
 import logging
 import os
 
-import httpx
 import pytest
 from typer.testing import CliRunner
 
-from aletheore import skill_hub, skill_hub_sync
+from aletheore import skill_hub
 from aletheore.cli import app
 from aletheore.mcp_server import build_server
 
@@ -24,7 +22,6 @@ GH_TOKEN = "ghp_aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hJ3lO6"
 def skills_dir(tmp_path, monkeypatch):
     directory = tmp_path / "home" / "custom_skills"
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: directory)
-    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: None)
     return directory
 
 
@@ -130,87 +127,6 @@ def test_a_preexisting_long_named_skill_can_still_be_removed(skills_dir):
 def test_backup_names_never_exceed_200_bytes_for_any_name(skills_dir):
     for kind in ("bak", "deleted", "server", "synced"):
         assert len(skill_hub.unique_backup_path("z" * 251, kind).name.encode()) <= 200
-
-
-# --- 3. offline sync: one line, no traceback, no token -----------------------------------------------------------
-
-
-@pytest.fixture
-def logged_in(skills_dir, monkeypatch):
-    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: "super-secret-token-123")
-
-
-def _offline(monkeypatch):
-    def fail(url, **kwargs):
-        raise httpx.ConnectError("connection refused", request=httpx.Request("PUT", url))
-
-    for verb in ("put", "delete"):
-        monkeypatch.setattr(skill_hub_sync.httpx, verb, fail)
-
-
-def test_offline_add_prints_one_line_and_no_traceback(logged_in, monkeypatch, tmp_path, caplog):
-    _offline(monkeypatch)
-    source = tmp_path / "s.md"
-    source.write_text("steps", encoding="utf-8")
-    with caplog.at_level(logging.WARNING):
-        result = _add("offline-skill", source)
-    assert result.exit_code == 0
-    lines = result.output.strip().splitlines()
-    assert lines[0].startswith("Added custom skill")
-    assert lines[1] == (
-        "Saved locally. Could not reach your Aletheore account (offline?); "
-        "it will sync the next time you run aletheore login."
-    )
-    assert len(lines) == 2
-    assert "super-secret-token-123" not in result.output
-    assert not [r for r in caplog.records if r.exc_info]
-
-
-def test_offline_remove_says_the_account_copy_still_exists_and_leaves_a_tombstone(logged_in, monkeypatch, tmp_path):
-    source = tmp_path / "s.md"
-    source.write_text("steps", encoding="utf-8")
-    assert _add("gone", source).exit_code == 0
-    _offline(monkeypatch)
-    result = runner.invoke(app, ["hallbook", "remove", "gone"])
-    assert "still exists" in result.output and "aletheore login" in result.output
-    assert NO_TRACEBACK not in result.output and "super-secret-token-123" not in result.output
-    assert "gone" in skill_hub_sync._load_pending_deletes()
-
-
-def test_401_push_and_delete_say_to_log_in_again(logged_in, monkeypatch):
-    def unauthorized(url, **kwargs):
-        return httpx.Response(401, request=httpx.Request("PUT", url), json={"detail": "revoked"})
-
-    monkeypatch.setattr(skill_hub_sync.httpx, "put", unauthorized)
-    monkeypatch.setattr(skill_hub_sync.httpx, "delete", unauthorized)
-    assert "aletheore login" in skill_hub_sync.push_note(skill_hub_sync.push_custom_skill_best_effort("a-skill", "x"))
-    skill_hub.write_custom_skill_file("a-skill", "x")
-    outcome = skill_hub_sync.delete_custom_skill_best_effort("a-skill")
-    note = skill_hub_sync.delete_note(outcome)
-    assert "still exists" in note and "aletheore login" in note
-    assert "a-skill" in skill_hub_sync._load_pending_deletes()
-
-
-def test_connect_timeout_is_short(logged_in, monkeypatch):
-    seen = {}
-
-    def capture(url, **kwargs):
-        seen["timeout"] = kwargs["timeout"]
-        return httpx.Response(204, request=httpx.Request("DELETE", url))
-
-    monkeypatch.setattr(skill_hub_sync.httpx, "delete", capture)
-    skill_hub_sync.delete_custom_skill_best_effort("a-skill")
-    assert seen["timeout"].connect == 2.0 and seen["timeout"].read == 5.0
-
-
-def test_a_network_error_logs_its_traceback_only_at_debug_level(logged_in, monkeypatch, caplog):
-    _offline(monkeypatch)
-    with caplog.at_level(logging.WARNING):
-        skill_hub_sync.push_custom_skill_best_effort("a-skill", "x")
-    assert caplog.records == []
-    with caplog.at_level(logging.DEBUG):
-        skill_hub_sync.push_custom_skill_best_effort("a-skill", "x")
-    assert any(r.exc_info for r in caplog.records)
 
 
 # --- 4. confidence ------------------------------------------------------------------------------------------------
@@ -407,7 +323,6 @@ def test_plain_content_has_no_warning(skills_dir, tmp_path):
 @pytest.mark.asyncio
 async def test_mcp_add_applies_the_same_checks(tmp_path, monkeypatch):
     monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path / "custom_skills")
-    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: None)
     server = build_server(tmp_path)
     empty = await server.call_tool("aletheore_add_custom_skill", {"name": "x", "content": "  "})
     assert "empty" in empty.content[0].text
@@ -432,6 +347,20 @@ def test_unknown_category_is_an_error_with_the_valid_ones(monkeypatch):
     wrong_case = runner.invoke(app, ["hallbook", "list", "--category", "Debugging"])
     assert wrong_case.exit_code == 1 and "Did you mean 'debugging'" in wrong_case.output
     assert runner.invoke(app, ["hallbook", "list", "--category", "custom"]).exit_code == 0
+
+
+def test_hallbook_errors_are_printed_to_stderr():
+    result = runner.invoke(app, ["hallbook", "list", "--category", "nope"])
+    assert result.exit_code == 1
+    assert "unknown category 'nope'" in result.stderr
+    assert "unknown category" not in result.stdout
+
+
+def test_hallbook_hook_with_a_bad_mode_prints_the_error_to_stderr():
+    result = runner.invoke(app, ["hallbook", "hook", "--mode", "nope"])
+    assert result.exit_code == 2
+    assert "error: unknown mode 'nope'; use one of:" in result.stderr
+    assert result.stdout == ""
 
 
 def test_add_help_documents_both_arguments():
@@ -525,40 +454,6 @@ def test_a_backup_that_cannot_be_deleted_is_skipped_not_fatal(skills_dir, monkey
 
 
 # --- review follow-ups --------------------------------------------------------------------------------------------
-
-
-def _listing(*names):
-    return {"account_id": "acct", "skills": [{"name": n, "updated_at": "2026-01-01T00:00:00+00:00"} for n in names]}
-
-
-def test_server_supplied_names_get_the_strict_rules(skills_dir, monkeypatch):
-    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: "tok")
-    fetched = []
-
-    def get(url, **kwargs):
-        if url.endswith("/v1/custom-skills"):
-            return httpx.Response(200, request=httpx.Request("GET", url), json=_listing("con", "nul", "a" * 80, "fine"))
-        fetched.append(url)
-        return httpx.Response(200, request=httpx.Request("GET", url), json={"content": "text"})
-
-    monkeypatch.setattr(skill_hub_sync.httpx, "get", get)
-    skill_hub_sync.pull_merge_custom_skills()
-    assert skill_hub.list_custom_skill_names() == ["fine"]
-    assert not any(url.endswith(("/con", "/nul")) for url in fetched)
-
-
-def test_a_long_name_this_machine_already_holds_is_still_synced(skills_dir, monkeypatch):
-    skills_dir.mkdir(parents=True)
-    legacy = "q" * 90
-    (skills_dir / f"{legacy}.md").write_text("old", encoding="utf-8")
-    skill_hub_sync._check_server_name(legacy)
-    with pytest.raises(ValueError):
-        skill_hub_sync._check_server_name("r" * 90)
-
-
-def test_deleting_a_never_synced_skill_while_logged_out_is_nothing_to_do(skills_dir):
-    assert skill_hub_sync.delete_custom_skill_best_effort("never-synced") == skill_hub_sync.NOTHING_TO_DO
-    assert skill_hub_sync.delete_note(skill_hub_sync.NOTHING_TO_DO) is None
 
 
 def test_info_ambiguity_message_survives_padded_input(monkeypatch):

@@ -1,0 +1,22 @@
+rules:
+  - id: rust-panic-unwrap
+    languages: [rust]
+    severity: WARNING
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html
+      fix: "Avoid unwrap, expect, or panic in production paths. Propagate the error or handle the failure explicitly unless this is a proven invariant."
+    message: >
+      Avoid unwrap, expect, or panic in production paths. Propagate the error
+      or handle the failure explicitly unless this is a proven invariant.
+    pattern-either:
+      - pattern: $VALUE.unwrap()
+      - pattern: $VALUE.expect(...)
+      - pattern: panic!(...)
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/*_test.rs"
+        - "**/benches/**"

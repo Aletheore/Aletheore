@@ -1,0 +1,28 @@
+rules:
+  - id: python-http-no-timeout
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: MEDIUM
+      references:
+        - https://requests.readthedocs.io/en/latest/user/quickstart/#timeouts
+      fix: "This direct HTTP request has no call-site timeout and can wait forever on a stalled peer. Pass a finite timeout, or use a client with a documented finite default."
+    message: >
+      This direct HTTP request has no call-site timeout and can wait forever
+      on a stalled peer. Pass a finite timeout, or use a client with a
+      documented finite default.
+    patterns:
+      - pattern-either:
+          - pattern: requests.get(...)
+          - pattern: requests.post(...)
+          - pattern: requests.put(...)
+          - pattern: requests.patch(...)
+          - pattern: requests.delete(...)
+          - pattern: urllib.request.urlopen(...)
+      - pattern-not: requests.get(..., timeout=..., ...)
+      - pattern-not: requests.post(..., timeout=..., ...)
+      - pattern-not: requests.put(..., timeout=..., ...)
+      - pattern-not: requests.patch(..., timeout=..., ...)
+      - pattern-not: requests.delete(..., timeout=..., ...)
+      - pattern-not: urllib.request.urlopen(..., timeout=..., ...)

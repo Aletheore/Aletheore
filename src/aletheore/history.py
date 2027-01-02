@@ -2,6 +2,7 @@ import codecs
 import json
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
 from aletheore.repo_config import load_repo_config
 from aletheore.vulnerabilities import filter_by_severity
@@ -59,6 +60,13 @@ def _scanned_at_from_header(path: Path) -> str | None:
     return None
 
 
+def _mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # Primary key is the snapshot's own real scanned_at (read from its
     # content, not guessed from the filename) - callers are free to save
@@ -83,7 +91,7 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # evidence while keeping an older one.
     scanned_at = _scanned_at_from_header(path)
     if scanned_at is not None:
-        return (scanned_at, path.stat().st_mtime_ns)
+        return (scanned_at, _mtime_ns(path))
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         scanned_at = data.get("scanned_at", "") if isinstance(data, dict) else ""
@@ -97,7 +105,7 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
         scanned_at = ""
     if not isinstance(scanned_at, str):
         scanned_at = ""
-    return (scanned_at, path.stat().st_mtime_ns)
+    return (scanned_at, _mtime_ns(path))
 
 
 def _sorted_snapshots(history_dir: Path) -> list[Path]:
@@ -110,7 +118,7 @@ def _rotate(history_dir: Path, keep: int) -> None:
     if excess <= 0:
         return
     for path in snapshots[:excess]:
-        path.unlink()
+        path.unlink(missing_ok=True)
 
 
 def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: int) -> Path:
@@ -522,6 +530,19 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
         "unexpected_tool_skips": _unexpected_tool_skips(new_static_analysis_tool_skips),
     }
 
+    # .aletheore.json is read from the scanned tree, so a pull request can add suppressions (ignored paths,
+    # disabled checks). Warnings present in the new scan but not the old one are surfaced, never dropped.
+    old_config_warnings = {w for w in old.get("config_warnings") or [] if isinstance(w, str)}
+    added_config_warnings = [
+        w for w in new.get("config_warnings") or [] if isinstance(w, str) and w not in old_config_warnings
+    ]
+    added_config_warnings = _order_config_warnings(added_config_warnings, _newly_accepted_warnings(
+        old["security"]["secrets"]["findings"] + old["security"]["secrets"].get("history_findings", []),
+        new["security"]["secrets"]["findings"] + new["security"]["secrets"].get("history_findings", []),
+    ))
+    if added_config_warnings:
+        result["config_changes"] = {"new": added_config_warnings}
+
     new_violations, resolved_violations = _new_and_resolved(
         old["architecture"]["layer_violations"]["violations"],
         new["architecture"]["layer_violations"]["violations"],
@@ -536,6 +557,25 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     )
     result["endpoints"] = {"new": new_endpoints, "resolved": resolved_endpoints}
 
+    # A removed (or method-changed) endpoint can still have literal callers
+    # in a different service in the PR head. Keep this evidence separate
+    # from endpoint identity so older AIR snapshots remain readable and
+    # callers can distinguish "no impact found" from "mapping unavailable".
+    if resolved_endpoints and old_endpoints_checked and new_endpoints_checked:
+        from aletheore.endpoint_clients import find_removed_route_clients
+
+        repo_path = new.get("repo_path")
+        if isinstance(repo_path, str) and Path(repo_path).is_dir():
+            result["removed_route_callers"] = find_removed_route_clients(
+                Path(repo_path), resolved_endpoints
+            )
+        else:
+            result["removed_route_callers"] = {
+                "checked": False,
+                "findings": [],
+                "tools_skipped": ["head repository path is unavailable for cross-service caller matching"],
+            }
+
     result["aggregate_deltas"] = {
         "module_count": len(new["repository"]["modules"]) - len(old["repository"]["modules"]),
         "dependency_graph_edge_count": (
@@ -548,23 +588,62 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     return result
 
 
-def _flatten(obj, prefix: str = "") -> dict:
+_MAX_DIFF_FLATTEN_DEPTH = 512
+_MAX_DIFF_FLATTEN_NODES = 500_000
+
+
+def _flatten(obj, prefix: str = "") -> tuple[dict, str | None]:
+    """Flatten nested evidence without Python recursion or unbounded work.
+
+    Repository and snapshot data can be hand-edited or hostile. A full diff
+    must not let an unusually deep or wide object crash the scan process. The
+    returned reason lets the caller disclose when the result is partial.
+    """
     flat: dict = {}
-    if isinstance(obj, dict):
-        for key, val in obj.items():
-            new_prefix = f"{prefix}.{key}" if prefix else key
-            flat.update(_flatten(val, new_prefix))
-    elif isinstance(obj, list):
-        for idx, val in enumerate(obj):
-            flat.update(_flatten(val, f"{prefix}[{idx}]"))
-    else:
-        flat[prefix] = obj
-    return flat
+    stack = [("value", obj, prefix, 0)]
+    visited = 0
+    truncated_reason = None
+    while stack:
+        kind, value, current_prefix, depth = stack.pop()
+        if kind == "dict-items":
+            try:
+                key, child = next(value)
+            except StopIteration:
+                continue
+            stack.append((kind, value, current_prefix, depth))
+            child_prefix = f"{current_prefix}.{key}" if current_prefix else str(key)
+            stack.append(("value", child, child_prefix, depth + 1))
+            continue
+        if kind == "list-items":
+            try:
+                index, child = next(value)
+            except StopIteration:
+                continue
+            stack.append((kind, value, current_prefix, depth))
+            stack.append(("value", child, f"{current_prefix}[{index}]", depth + 1))
+            continue
+        visited += 1
+        if visited > _MAX_DIFF_FLATTEN_NODES:
+            truncated_reason = "maximum node count exceeded"
+            break
+        if isinstance(value, dict):
+            if depth >= _MAX_DIFF_FLATTEN_DEPTH:
+                truncated_reason = "maximum nesting depth exceeded"
+                continue
+            stack.append(("dict-items", iter(value.items()), current_prefix, depth))
+        elif isinstance(value, list):
+            if depth >= _MAX_DIFF_FLATTEN_DEPTH:
+                truncated_reason = "maximum nesting depth exceeded"
+                continue
+            stack.append(("list-items", iter(enumerate(value)), current_prefix, depth))
+        else:
+            flat[current_prefix] = value
+    return flat, truncated_reason
 
 
 def _compute_full_diff(old: dict, new: dict) -> dict:
-    old_flat = _flatten(old)
-    new_flat = _flatten(new)
+    old_flat, old_truncated = _flatten(old)
+    new_flat, new_truncated = _flatten(new)
 
     added = [
         {"path": path, "value": value}
@@ -582,7 +661,12 @@ def _compute_full_diff(old: dict, new: dict) -> dict:
         if old_flat[path] != new_flat[path]
     ]
 
-    return {"added": added, "removed": removed, "changed": changed}
+    result = {"added": added, "removed": removed, "changed": changed}
+    truncation_reasons = sorted({reason for reason in (old_truncated, new_truncated) if reason})
+    if truncation_reasons:
+        result["truncated"] = True
+        result["truncation_reasons"] = truncation_reasons
+    return result
 
 
 _HASHED_PREVIEW_PREFIX = "sha256:"
@@ -593,6 +677,26 @@ def _has_legacy_previews(findings: list[dict]) -> bool:
         not str(finding.get("match_preview", "")).startswith(_HASHED_PREVIEW_PREFIX)
         for finding in findings
     )
+
+
+def _order_config_warnings(validation: list[str], accepted: list[str]) -> list[str]:
+    """Newly accepted secrets go first: the PR comment shows only the first 20 warnings."""
+    return [*accepted, *validation]
+
+
+def _newly_accepted_warnings(old_findings: list[dict], new_findings: list[dict]) -> list[str]:
+    """One warning per secret that is accepted now and was not before, even if the accepted count is unchanged."""
+    fields = _secret_identity_fields(old_findings, new_findings)
+
+    def identity(finding: dict) -> tuple:
+        return tuple(finding.get(field) for field in fields)
+
+    before = {identity(f) for f in old_findings if f.get("accepted")}
+    added = {identity(f): f for f in new_findings if f.get("accepted") and identity(f) not in before}
+    return sorted({
+        f".aletheore.json now accepts a secret finding: {f.get('path', '?')} ({f.get('pattern', '?')})"
+        for f in added.values()
+    })
 
 
 def _secret_identity_fields(old_findings: list[dict], new_findings: list[dict]) -> tuple[str, ...]:
@@ -634,12 +738,16 @@ def _has_legacy_static_analysis_identity(findings: list[dict]) -> bool:
 
 def _static_analysis_identity(finding: dict, coarse: bool) -> tuple:
     if coarse:
-        return (finding.get("tool"), finding.get("rule_id"), finding.get("path"))
+        return (
+            finding.get("tool"), finding.get("rule_id"), finding.get("path"),
+            finding.get("hint") is True,
+        )
     return (
         finding.get("tool"),
         finding.get("rule_id"),
         finding.get("path"),
         finding.get("content_fingerprint") or ("line", finding.get("line")),
+        finding.get("hint") is True,
     )
 
 
@@ -701,7 +809,8 @@ def _sarif_result(
 ) -> dict:
     result: dict = {"ruleId": rule_id, "level": level, "message": {"text": message}}
     if file_path is not None:
-        location: dict = {"physicalLocation": {"artifactLocation": {"uri": file_path}}}
+        # SARIF wants a URI reference here, which a path with a space, "#" or "%" is not.
+        location: dict = {"physicalLocation": {"artifactLocation": {"uri": quote(file_path)}}}
         if line is not None and line >= 1:
             location["physicalLocation"]["region"] = {"startLine": line}
         result["locations"] = [location]

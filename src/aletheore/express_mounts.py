@@ -359,8 +359,8 @@ def collect_file_facts(root: Node, source: bytes, rel_path: str, resolve_module:
         args = arguments.named_children if arguments is not None else []
         if not args:
             continue
-        target_index, target = next(((i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None), (None, None))
-        if target is None:
+        targets = [(i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None]
+        if not targets:
             if receiver_name in routers and args and _string(source, args[0]) is None:
                 for argument in args:
                     params = argument.child_by_field_name("parameters") if argument.type in ("arrow_function", "function_expression", "function") else None
@@ -368,14 +368,20 @@ def collect_file_facts(root: Node, source: bytes, rel_path: str, resolve_module:
                         continue  # Express error middleware only runs after next(err).
                     router_uses.setdefault(receiver_name, []).append((n.start_byte, _text(source, argument)))
             continue
+        first_index = targets[0][0]
         prefix: str | None = ""
-        if target_index and target_index >= 1:
+        if first_index >= 1:
             literal = _string(source, args[0])
-            prefix = literal if literal is not None else UNKNOWN
-        prefix_index = 0 if target_index > 0 and _string(source, args[0]) is not None else None
-        middleware_nodes = [a for i, a in enumerate(args) if i != target_index and i != prefix_index]
-        mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte),
-                       "middleware": [_text(source, a) for a in middleware_nodes]})
+            if literal is not None:
+                prefix = literal
+            elif args[0].type not in ("arrow_function", "function_expression", "function"):  # middleware first: no prefix
+                prefix = UNKNOWN
+        prefix_index = 0 if first_index > 0 and _string(source, args[0]) is not None else None
+        target_indexes = {index for index, _target in targets}
+        middleware = [_text(source, a) for i, a in enumerate(args) if i not in target_indexes and i != prefix_index]
+        for _target_index, target in targets:
+            mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte),
+                           "middleware": middleware})
     return {
         "file": rel_path, "routers": routers, "functions": functions, "exports": exports, "imports": imports, "mounts": mounts,
         "reexports": reexports, "star_reexports": star_reexports, "router_uses": router_uses,
@@ -432,11 +438,13 @@ def resolve(all_facts: list[dict]):
 
     edges: list[tuple[tuple[str, str], tuple[str, str], str | None, list[str], int]] = []
     resolved_sites: set[tuple[str, int]] = set()
+    partly_resolved: set[tuple[str, int]] = set()  # a call with a target that could not be followed keeps its marker
     for facts in all_facts:
         for m in facts["mounts"]:
             target = node_of(facts["file"], m["target"])
             recv = receiver_node(facts["file"], m["recv"])
             if target is None or recv is None:
+                partly_resolved.add(m["site"])
                 continue
             edges.append((recv, target, m["prefix"], m["middleware"], m["site"]))
             resolved_sites.add(m["site"])
@@ -492,16 +500,18 @@ def resolve(all_facts: list[dict]):
             return []
         values = [name for file, offset, name in own_middleware.get(node, [])
                   if before is None or file != before[0] or offset < before[1]]
-        for recv, mount_site, middleware in incoming_middleware.get(node, []):
-            values.extend(inherited_for(recv, mount_site, (*seen, node)))
-            values.extend(middleware)
+        # A router mounted twice keeps only what every mount applies; one mount's auth is not the other's.
+        per_mount = [inherited_for(recv, mount_site, (*seen, node)) + list(middleware)
+                     for recv, mount_site, middleware in incoming_middleware.get(node, [])]
+        if per_mount:
+            values.extend(name for name in per_mount[0] if all(name in other for other in per_mount[1:]))
         return list(dict.fromkeys(values))
 
     receiver_node.middleware_for = inherited_for
     receiver_node.middleware = {
         key: inherited_for(key) for key in (set(incoming_middleware) | set(own_middleware))
     }
-    return final, unresolved, resolved_sites, receiver_node
+    return final, unresolved, resolved_sites - partly_resolved, receiver_node
 
 
 _NON_HANDLER_TYPES = frozenset({"object", "string", "template_string", "number", "true", "false", "null", "undefined"})
@@ -1084,7 +1094,8 @@ def extract_routes(
             if not looks_like_path(path):
                 continue
             # `router.post('/p', requireAuth, rateLimit, handler)`: everything between the path and the last argument is middleware
-            handler_node = named[-1] if len(named) > 1 else None
+            arguments_only = [a for a in named if a.type != "comment"]
+            handler_node = arguments_only[-1] if len(arguments_only) > 1 else None
             if method_name in _VERBS:
                 client_receiver = receiver_name or (
                     _text(source, obj) if obj is not None and obj.type == "identifier" else None
@@ -1092,7 +1103,7 @@ def extract_routes(
                 is_known_router = client_receiver is not None and (receiver_node(rel_path, client_receiver) is not None or client_receiver in adonis)
                 if not is_known_router and (not _is_handler(handler_node) or _is_http_client_receiver(obj, source, http_clients)):
                     continue
-                middleware_nodes = named[1:-1] if len(named) > 2 else []
+                middleware_nodes = arguments_only[1:-1] if len(arguments_only) > 2 else []
                 emit(_verb(method_name), path, handler_node, line, receiver_name, n, middleware_nodes)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:

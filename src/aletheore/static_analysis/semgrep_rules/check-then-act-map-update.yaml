@@ -1,0 +1,51 @@
+rules:
+  - id: python-check-then-act-map-update
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-362"
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This map update follows a separate membership check. Concurrent callers can both pass the check; protect the sequence with a lock or use an atomic operation appropriate for the map."
+      references:
+        - "https://cwe.mitre.org/data/definitions/362.html"
+    message: >
+      This map update follows a separate membership check. Concurrent callers
+      can both pass the check; protect the sequence with a lock or use an
+      atomic operation appropriate for the map.
+    patterns:
+      - pattern: |
+          if $KEY not in $MAP:
+            $MAP[$KEY] = $VALUE
+      - pattern-not-inside: |
+          with $LOCK:
+            ...
+  - id: java-check-then-act-map-update
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-362"
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This map update follows a separate membership check. Concurrent callers can both pass the check; use a lock or an atomic operation such as ConcurrentMap.putIfAbsent."
+      references:
+        - "https://cwe.mitre.org/data/definitions/362.html"
+    message: >
+      This map update follows a separate membership check. Concurrent callers
+      can both pass the check; use a lock or an atomic operation such as
+      ConcurrentMap.putIfAbsent.
+    # A map created inside this method is confined to the current invocation;
+    # separate callers cannot race on that local instance.
+    patterns:
+      - pattern: |
+          if (!$MAP.containsKey($KEY)) {
+            $MAP.put($KEY, $VALUE);
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(...) {
+            ...
+            Map<$KEY_TYPE, $VALUE_TYPE> $MAP = new $MAP_IMPL<>(...);
+            ...
+          }

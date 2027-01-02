@@ -1,0 +1,38 @@
+rules:
+  - id: python-optional-value-format
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-476"
+      category: correctness
+      confidence: LOW
+      hint: true
+      fix: "A value annotated as optional is formatted as a number. Confirm it is narrowed to a non-None value before formatting."
+      references:
+        - "https://cwe.mitre.org/data/definitions/476.html"
+    message: >
+      A value annotated as optional is formatted as a number. Confirm it is
+      narrowed to a non-None value before formatting.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: f"...{$VALUE:.3f}..."
+                  - pattern: f'...{$VALUE:.3f}...'
+                  - pattern: f"...{$VALUE:.2f}..."
+                  - pattern: f'...{$VALUE:.2f}...'
+              - pattern-inside: |
+                  def $FUNC(..., $VALUE: Optional[float], ...):
+                    ...
+          - patterns:
+              - pattern-either:
+                  - pattern: f"...{$VALUE:.3f}..."
+                  - pattern: f'...{$VALUE:.3f}...'
+                  - pattern: f"...{$VALUE:.2f}..."
+                  - pattern: f'...{$VALUE:.2f}...'
+              - pattern-inside: |
+                  def $FUNC(..., $VALUE: float | None, ...):
+                    ...
+      - pattern-not-inside: |
+          if $VALUE is not None:
+            ...

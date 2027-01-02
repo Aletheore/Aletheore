@@ -1,0 +1,17 @@
+rules:
+  - id: kotlin-tls-verification-disabled
+    languages: [kotlin]
+    severity: INFO
+    metadata:
+      cwe: "CWE-295"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "This hostname verifier accepts every host. Validate the peer hostname and certificate chain instead of returning true unconditionally."
+    message: >
+      This hostname verifier accepts every host. Validate the peer hostname
+      and certificate chain instead of returning true unconditionally.
+    pattern-either:
+      - pattern: HostnameVerifier { _, _ -> true }
+      - pattern: hostnameVerifier { _, _ -> true }
