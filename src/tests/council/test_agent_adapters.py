@@ -276,3 +276,11 @@ def test_adapter_runner_handles_non_dict_mcp_council_and_env(tmp_path, monkeypat
         cfg.write_text(payload, encoding="utf-8")
         res = runner.run("hi", tmp_path, cfg, {"A": "1"}, 5)
         assert not res.ok and "missing" in res.final_text
+
+
+def test_fill_does_not_expand_placeholders_inside_instruction(tmp_path):
+    from aletheore.council import agent_adapters as aa
+
+    spec = aa.Spec("tool", "explain {worktree} and {mcp_config} and {session}", tmp_path / "wt", tmp_path / "mcp.json", "sess-1", (), False, None)
+    argv = aa._fill(["ignored", "--prompt", "{instruction}"], spec)
+    assert argv == ["tool", "--prompt", "explain {worktree} and {mcp_config} and {session}"]
