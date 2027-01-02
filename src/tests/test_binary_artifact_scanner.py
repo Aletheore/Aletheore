@@ -1196,3 +1196,12 @@ def test_python_source_exists_strips_only_the_last_cache_tag(tmp_path, cached, s
     assert _python_source_exists(pyc) is False
     (tmp_path / source).write_text("x = 1\n", encoding="utf-8")
     assert _python_source_exists(pyc) is True
+
+
+def test_renamed_pyc_is_reported_as_missing_source(tmp_path):
+    from aletheore.static_analysis.binary_artifact_scanner import _python_source_exists
+
+    (tmp_path / "logo.py").write_text("x = 1\n", encoding="utf-8")
+    renamed = tmp_path / "logo.png"
+    renamed.write_bytes(b"\x00" * 16)
+    assert _python_source_exists(renamed) is False
