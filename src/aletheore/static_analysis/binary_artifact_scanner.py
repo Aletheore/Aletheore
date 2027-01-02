@@ -171,10 +171,11 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
     signatures = sorted({s for fact in facts for s in (fact.get("text") or {}).get("signatures", [])})
     secrets = [(fact.get("member") or "", s) for fact in facts for s in (fact.get("text") or {}).get("secrets", [])]
     reduced = any(flag.get("reduced") for flag in flags_all)
+    incomplete = reduced or any(flag.get("unparsed") for flag in flags_all)
     if caps:
-        summary = ", ".join(sorted(caps)) + (" (incomplete)" if reduced else "")
+        summary = ", ".join(sorted(caps)) + (" (incomplete)" if incomplete else "")
     else:
-        summary = "unknown" if reduced else "no notable imports"
+        summary = "unknown" if incomplete else "no notable imports"
 
     primary_kind = top.get("kind", "binary")
     if executable or top.get("kind") in _CONTAINER_KINDS and any(f.get("kind") in _EXECUTABLE_KINDS for f in facts):

@@ -582,6 +582,7 @@ def analyze_native(path: str, kind: str, data: bytes) -> dict:
     if binary is None:
         if not fact["notes"]:
             fact["notes"].append("native parser could not read the file")
+            fact["flags"]["unparsed"] = True
     else:
         symbols: list[str] = []
         try:
