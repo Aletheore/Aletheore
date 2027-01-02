@@ -1141,3 +1141,20 @@ def test_a_file_that_vanishes_during_discovery_is_not_reported_unreadable(tmp_pa
     monkeypatch.setattr(Path, "lstat", vanish)
     output = check_binary_artifacts(tmp_path)
     assert not output.get("tools_skipped")
+
+
+@pytest.mark.parametrize("cached", [
+    "has.dots.cpython-311.opt-1.pyc",
+    "has.dots.cpython-311-pytest-9.2.0.pyc",
+    "has.dots.pypy39.pyc",
+])
+def test_python_source_exists_strips_the_whole_cache_tag(tmp_path, cached):
+    from aletheore.static_analysis.binary_artifact_scanner import _python_source_exists
+
+    cache = tmp_path / "__pycache__"
+    cache.mkdir()
+    pyc = cache / cached
+    pyc.write_bytes(b"\x00" * 16)
+    assert _python_source_exists(pyc) is False
+    (tmp_path / "has.dots.py").write_text("x = 1\n", encoding="utf-8")
+    assert _python_source_exists(pyc) is True

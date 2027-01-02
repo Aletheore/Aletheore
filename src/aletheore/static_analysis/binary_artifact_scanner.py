@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -365,11 +366,15 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     return output
 
 
+_CACHE_TAG = re.compile(r"\.(?:cpython|pypy)-?\d.*$")
+
+
 def _python_source_exists(pyc: Path) -> bool:
     """Source for foo.pyc is foo.py beside it, or, for __pycache__/foo.cpython-312.pyc, foo.py one level up."""
     if pyc.suffix.lower() != ".pyc":
         return True
     if pyc.parent.name == "__pycache__":
-        stem = pyc.stem.rsplit(".", 1)[0]
+        # The tag itself can hold dots (cpython-311.opt-1, cpython-311-pytest-9.2.0).
+        stem = _CACHE_TAG.sub("", pyc.stem)
         return (pyc.parent.parent / (stem + ".py")).is_file()
     return pyc.with_name(pyc.stem + ".py").is_file()
