@@ -695,24 +695,6 @@ def fuego(text: str, rel: str) -> list[dict]:
     return out
 
 
-def huma(text: str, rel: str) -> list[dict]:
-    if "danielgtaylor/huma" not in text:
-        return []
-    out = []
-    for m in re.finditer(r"\bhuma\.(Get|Post|Put|Delete|Patch|Head|Options)\(\s*\w+\s*,\s*\"([^\"]*)\"", text):
-        out.append(_e("huma", m.group(1).upper(), m.group(2), rel, text, m.start()))
-    for m in re.finditer(r"huma\.Operation\{", text):
-        end = _block_end(text, m.end() - 1)
-        body = text[m.end(): end]
-        verb = re.search(r"Method\s*:\s*(?:http\.Method(\w+)|\"(\w+)\")", body)
-        path = re.search(r"Path\s*:\s*\"([^\"]*)\"", body)
-        if verb and path:
-            sec = re.search(r"Security\s*:\s*\[\]map\[string\]\[\]string\{([^}]*(?:\{[^}]*\}[^}]*)*)\}", body)
-            authz = _auth(bool(sec.group(1).strip()), "Operation.Security", "Huma operation security") if sec else None
-            out.append(_e("huma", (verb.group(1) or verb.group(2)).upper(), path.group(1), rel, text, m.start(), auth=authz))
-    return out
-
-
 def proto_http(text: str, rel: str) -> list[dict]:
     if "google.api.http" not in text:
         return []
@@ -1184,7 +1166,7 @@ _READERS = {
     ".py": (cherrypy, web2py),
     ".js": (totaljs, trpc, qwik, nitro, encore, sapper), ".mjs": (nitro, encore, sapper), ".ts": (totaljs, trpc, qwik, nitro, encore, sapper), ".tsx": (qwik,),
     ".java": (_vaadin, armeria, restlet, wicket, blade), ".kt": (armeria, blade), ".scala": (finatra, tapir, cask, zio_http), ".sc": (cask,),
-    ".groovy": (grails,), ".xml": (struts,), ".cs": (servicestack,), ".fs": (fsharp_web,), ".go": (goa, fuego, huma), ".proto": (proto_http,),
+    ".groovy": (grails,), ".xml": (struts,), ".cs": (servicestack,), ".fs": (fsharp_web,), ".go": (goa, fuego), ".proto": (proto_http,),
     ".rs": (rust_verbs, rouille), ".rb": (roda, padrino, cuba), ".php": (fuelphp, laminas_config, spiral, api_platform, yii_actions),
     ".dart": (dart_frog, serverpod), ".swift": (perfect,),
 }

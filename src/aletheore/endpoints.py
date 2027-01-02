@@ -3608,6 +3608,11 @@ def _extract_huma_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
                         "note": "; ".join(notes) or None,
                     }
                 )
+                security = fields.get("Security")
+                if security is not None:
+                    schemes = security.child_by_field_name("body")
+                    entries[-1]["auth"] = {"evidence": ["Operation.Security"], "source": "Huma operation security",
+                                           "required": bool(schemes is not None and schemes.named_children)}
     return entries
 
 
