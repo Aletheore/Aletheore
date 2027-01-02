@@ -786,7 +786,13 @@ def _is_likely_placeholder(rel_path: str, value: str, pattern_name: str | None =
     # variable/property reference (see _value_looks_like_an_identifier_reference)
     # are the same kind of unambiguous, path-independent signal: neither
     # shape is something a real credential's value would ever take.
-    if _value_looks_truncated(value) or _value_looks_like_an_identifier_reference(value):
+    # A vendor token with a fixed prefix (such as Vault's "hvs.") can look
+    # like "name.name", but it is a real token, not a variable reference.
+    looks_like_reference = (
+        pattern_name not in _VENDOR_PATTERN_NAMES
+        and _value_looks_like_an_identifier_reference(value)
+    )
+    if _value_looks_truncated(value) or looks_like_reference:
         return True
 
     # Low entropy alone is a much weaker signal (a short, low-entropy value
