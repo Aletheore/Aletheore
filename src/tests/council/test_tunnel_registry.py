@@ -235,3 +235,20 @@ def test_verify_answer_rejects_bool_and_nonfinite_expires(tmp_path):
         sig = crypto.sign(reg_sk, b"council-registry-answer-v1" + body).hex()
         with pytest.raises(ValueError, match="malformed"):
             verify_answer({"payload": payload, "signature": sig}, reg_vk, host.device_id, 150.0)
+
+
+def test_registry_server_rejects_nonfinite_timestamp(web):
+    from aletheore.council.registry_server import signing_message
+
+    host = web.client("a")
+    pub = host.identity.public()
+    for bad_stamp in ("nan", "inf", "-inf"):
+        nonce = "00" * 12
+        sig = host.identity.sign(signing_message("POST", "/v1/claim", bad_stamp, nonce, b"")).hex()
+        resp = web.http.post("/v1/claim", headers={
+            "x-council-key": f"{pub.sign_vk.hex()}.{pub.box_pk.hex()}",
+            "x-council-time": bad_stamp,
+            "x-council-nonce": nonce,
+            "x-council-sig": sig,
+        })
+        assert resp.status_code == 401
