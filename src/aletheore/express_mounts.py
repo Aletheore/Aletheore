@@ -1071,7 +1071,8 @@ def extract_routes(
             path = string_text(named[0], source)
             if not looks_like_path(path):
                 continue
-            handler_node = named[-1] if len(named) > 1 else None
+            arguments_only = [a for a in named if a.type != "comment"]
+            handler_node = arguments_only[-1] if len(arguments_only) > 1 else None
             if method_name in _VERBS:
                 client_receiver = receiver_name or (
                     _text(source, obj) if obj is not None and obj.type == "identifier" else None
@@ -1079,7 +1080,7 @@ def extract_routes(
                 is_known_router = client_receiver is not None and (receiver_node(rel_path, client_receiver) is not None or client_receiver in adonis)
                 if not is_known_router and (not _is_handler(handler_node) or _is_http_client_receiver(obj, source, http_clients)):
                     continue
-                middleware_nodes = named[1:-1] if len(named) > 2 else []
+                middleware_nodes = arguments_only[1:-1] if len(arguments_only) > 2 else []
                 emit(_verb(method_name), path, handler_node, line, receiver_name, n, middleware_nodes)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:

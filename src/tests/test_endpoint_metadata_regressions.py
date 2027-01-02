@@ -53,3 +53,39 @@ def test_a_path_query_still_finds_a_call_that_has_a_query_string():
     call = {"file": "a.js", "line": 1, "column": 0, "method": "GET", "path": "/removed?active={value}"}
     evidence = {"repository": {"http_clients": {"checked": True, "calls": [call], "matches": []}}}
     assert find_http_clients(evidence, "/removed")["unmatched_calls"] == [call]
+
+
+@pytest.mark.parametrize("path", [
+    "app/routers/tests.py", "src/TestResultController.java", "src/lab-tests/lab-tests.controller.ts",
+    "routes/speed-test.js", "src/ABTest.java", "app/api/test/route.ts",
+])
+def test_production_routes_with_test_like_names_are_kept(path):
+    from aletheore.endpoints import _looks_like_test_path
+
+    assert not _looks_like_test_path(path)
+
+
+def test_allow_anonymous_wins_over_the_controller_authorize(tmp_path):
+    got = _routes(tmp_path, {"A.cs": '[ApiController]\n[Route("a")]\n[Authorize]\npublic class AController : ControllerBase {\n  [HttpGet("open")]\n  [AllowAnonymous]\n  public string Open() => "x";\n}\n'})
+    assert got["/a/open"]["auth"]["required"] is False
+
+
+def test_auth_after_a_block_bodied_closure_is_read(tmp_path):
+    got = _routes(tmp_path, {"Program.cs": 'var app = WebApplication.Create();\napp.MapPost("/items", (Item item) => {\n    return Results.Created();\n}).RequireAuthorization();\napp.MapGet("/public", () => "ok");\n'})
+    assert got["/items"]["auth"]["evidence"] == ["RequireAuthorization"]
+    assert not got["/public"].get("auth")
+
+
+def test_a_trailing_comment_is_not_the_express_handler(tmp_path):
+    got = _routes(tmp_path, {"a.js": "const express = require('express');\nconst app = express();\nfunction list(req, res) { res.status(201).send(); }\napp.get('/a', list /* handler */);\n"})
+    assert got["/a"]["handler"] == "list"
+
+
+def test_a_query_free_target_keeps_the_match():
+    from aletheore.query import find_http_clients
+
+    call = {"file": "a.js", "line": 1, "column": 0, "method": "GET", "path": "/items/42?token={value}"}
+    match = {"call_file": "a.js", "call_line": 1, "call_column": 0, "method": "GET", "literal_path": call["path"],
+             "endpoint_file": "r.py", "endpoint_path": "/items/{id}", "endpoint_index": 0}
+    evidence = {"repository": {"http_clients": {"checked": True, "calls": [call], "matches": [match]}}}
+    assert find_http_clients(evidence, "/items/42")["matches"] == [match]

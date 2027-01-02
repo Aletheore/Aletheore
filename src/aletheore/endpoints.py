@@ -1610,8 +1610,11 @@ def _statement_around(lines: list[str], index: int) -> str:
     start = end = min(index, max(0, len(lines) - 1))
     while start > max(0, index - 8) and not lines[start - 1].rstrip().endswith(ends) and lines[start - 1].strip():
         start -= 1
-    while end < min(len(lines) - 1, index + 8) and not lines[end].rstrip().endswith(ends):
+    # A "{" inside the call's parentheses opens a closure body, and the policy can follow its closing "})".
+    depth = sum(line.count("(") - line.count(")") for line in lines[start:end + 1])
+    while end < min(len(lines) - 1, index + 40) and (depth > 0 or not lines[end].rstrip().endswith(ends)):
         end += 1
+        depth += lines[end].count("(") - lines[end].count(")")
     return "\n".join(lines[start:end + 1])
 
 
@@ -1706,6 +1709,13 @@ def _status_literal(text: str) -> list[int]:
     return [int(value)] if value.is_integer() else []
 
 
+_TEST_DIRS = frozenset({"test", "tests", "__tests__", "__test__", "e2e", "spec", "specs", "integration_tests", "integrationtests"})
+_ROUTE_DIRS = frozenset({"api", "app", "routes", "routers", "pages", "controllers"})
+_TEST_FILE = re.compile(
+    r"^(?:test_.*\.py|conftest\.py)$|_test\.(?:py|go|rb|exs|dart|c|cc|cpp)$|_spec\.rb$|\.(?:test|spec|e2e|e2e-spec|cy)\.[cm]?[jt]sx?$"
+)
+# "UserControllerTest.java" is a test; "ABTest.java" and "TestResultController.java" are not.
+_TEST_CLASS_FILE = re.compile(r"[a-z0-9](?:Test|Tests|IT)\.(?:java|kt|scala|cs|php|swift)$")
 _CONTRACT_SUFFIXES = frozenset({".yaml", ".yml", ".json", ".graphql", ".graphqls", ".gql", ".proto"})
 
 
@@ -1713,15 +1723,13 @@ def _looks_like_test_path(path: str) -> bool:
     if Path(path).suffix.lower() in _CONTRACT_SUFFIXES:
         # "spec" and "specs" mean an API specification for these, not an RSpec-style test.
         path = re.sub(r"(?i)(?<![A-Za-z])specs?(?![A-Za-z])", "contract", path)
-    parts = {part.lower() for part in Path(path).parts}
-    name = Path(path).name.lower()
-    return (
-        bool(parts & {"test", "tests", "__tests__", "__test__", "e2e", "spec", "specs", "integration_tests", "integrationtests"})
-        or bool(re.search(r"(?:^|[._-])(test|tests|spec|e2e)(?:[._-]|$)", name))
-        or bool(re.match(r"^(test|spec|e2e)[A-Z]", Path(path).name))
-        or bool(re.match(r"^(Test|Tests|Spec|E2E)[A-Z]", Path(path).name))
-        or bool(re.search(r"(?:Test|Tests|Spec|E2E)\.[^.]+$", Path(path).name))
-    )
+    # A flagged route leaves the evidence, so only conventions that cannot be production names count.
+    parts = [part.lower() for part in Path(path).parts]
+    name = Path(path).name
+    for index, part in enumerate(parts[:-1]):
+        if part in _TEST_DIRS and not (index and parts[index - 1] in _ROUTE_DIRS):
+            return True
+    return bool(_TEST_FILE.search(name) or _TEST_CLASS_FILE.search(name))
 
 
 def _deduplicate_fastapi_partial_mounts(endpoints: list[dict]) -> list[dict]:
@@ -7748,7 +7756,9 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     attrs = [handler_source[item.start_byte:item.end_byte].decode(errors="replace") for item in _aspnet_attributes(node)]
                     if class_node is not None:
                         attrs = [handler_source[item.start_byte:item.end_byte].decode(errors="replace") for item in _aspnet_attributes(class_node)] + attrs
-                    auth = [value for value in attrs if re.search(r"\bAuthorize(?:Attribute)?\b", value) and not re.search(r"AllowAnonymous", value)]
+                    # AllowAnonymous on the class or the method bypasses every Authorize.
+                    auth = ([value for value in attrs if "AllowAnonymous" in value]
+                            or [value for value in attrs if re.search(r"\bAuthorize(?:Attribute)?\b", value)])
                     statuses = set()
                     for value in attrs:
                         value = re.sub(r"typeof\s*\([^)]*\)", "", value)

@@ -1353,7 +1353,7 @@ class ArticleController {
 
 @pytest.mark.parametrize("path", [
     "tests/test_routes.py", "src/client.test.tsx", "spec/user.spec.js", "e2e/app.e2e.js",
-    "src/TestRoutes.java", "src/UserControllerTest.java", "src/testApi.py",
+    "src/UserControllerTest.java",
 ])
 def test_test_source_classifier_recognizes_common_framework_conventions(path):
     assert _looks_like_test_path(path)
