@@ -66,7 +66,7 @@ def _bwrap_args(bwrap: str, writable: list[Path], home: Path) -> list[str]:
         real = str(Path(os.path.realpath(path)))
         args += ["--bind", real, real]
     for rel in _SECRET_HOME_PATHS:
-        target = home / rel
+        target = Path(os.path.realpath(home / rel))
         if target.is_dir():
             args += ["--tmpfs", str(target)]
         elif target.is_file():

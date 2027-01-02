@@ -107,3 +107,18 @@ def test_a_sandboxed_scan_does_not_ask_about_builds(tmp_path, monkeypatch):
     assert plan.mode == "all" and not asked
     plan = consent.resolve(repo, None, "safe", interactive=False, sandboxed=True)
     assert plan.mode == "safe"  # a repository can still lower it
+
+
+def test_bwrap_args_masks_symlinked_secret_target(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    real_ssh = tmp_path / "real-ssh"
+    real_ssh.mkdir()
+    orig_realpath = sandbox.os.path.realpath
+    monkeypatch.setattr(
+        sandbox.os.path,
+        "realpath",
+        lambda p: str(real_ssh) if str(p) == str(home / ".ssh") else orig_realpath(p),
+    )
+    args = sandbox._bwrap_args("bwrap", [tmp_path], home)
+    assert str(real_ssh) in args
