@@ -1,0 +1,7 @@
+{"framework": "gin", "routes": [
+ {"method": "GET", "path": "/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/items", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/api/me", "auth": true, "auth_kind": "named", "middleware": ["AuthRequired()"], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/api/items", "auth": true, "auth_kind": "named", "middleware": ["AuthRequired()", "RateLimit()"], "status_codes": [201, 400], "request_type": "ItemRequest", "response_type": null},
+ {"method": "DELETE", "path": "/api/items/{}", "auth": true, "auth_kind": "named", "middleware": ["AuthRequired()"], "status_codes": [204], "request_type": null, "response_type": null}
+]}

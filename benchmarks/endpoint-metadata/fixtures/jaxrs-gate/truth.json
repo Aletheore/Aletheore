@@ -1,0 +1,4 @@
+{"framework": "jaxrs", "routes": [
+ {"method": "GET", "path": "/items", "auth": null, "middleware": [], "status_codes": [], "request_type": null, "response_type": "String"},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": "String"}
+]}

@@ -123,6 +123,17 @@ Each cell after “routes” is the number of records where that metadata field 
 |aiohttp|0|—|—|—|—|—|
 |Starlette|0|—|—|—|—|—|
 
+## Endpoint metadata accuracy
+
+`request_type`, `response_type`, `middleware`, `status_codes` and `auth` are scored against planted truth in 17 framework fixtures and,
+for auth, against the RealWorld spec. Definitions: `request_type` is the request payload type; `response_type` is the declared body
+type with transport wrappers removed and `none` for void, error and framework response classes; `middleware` excludes routing,
+documentation and access-control attributes (those are `auth`). `auth.required` is `true` or `false` only when a framework construct
+or the body of a repository-defined middleware states it; otherwise it is `null`. Results and limits are in
+[benchmarks/endpoint-metadata/README.md](../benchmarks/endpoint-metadata/README.md). Known gaps: auth set by global security
+configuration, route groups or controller constructors outside the route file (Spring family, most PHP frameworks, Axum, Actix, Rocket,
+Gin, Echo), and flag-selected dependency factories.
+
 ## Payload size
 
 Compact UTF-8 JSON projection over the same 1,276 route records. The baseline contains the original route identity fields (`method`, `path`, `framework`, `file`, `line`, `handler`, `note`, `confidence`); the upgraded view is the full compact record with empty values omitted. This is a per-record payload comparison, not a whole AIR file comparison.

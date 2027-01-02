@@ -1,0 +1,6 @@
+{"framework": "koa", "routes": [
+ {"method": "GET", "path": "/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/me", "auth": true, "auth_kind": "framework", "middleware": ["jwt"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": ["jwt", "logRequest"], "status_codes": [201], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/items/{}", "auth": null, "middleware": [], "status_codes": [404], "request_type": null, "response_type": null}
+]}

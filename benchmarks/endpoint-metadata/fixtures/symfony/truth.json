@@ -1,0 +1,5 @@
+{"framework": "symfony", "routes": [
+ {"method": "GET", "path": "/api/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/api/me", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/api/items", "auth": true, "auth_kind": "framework", "middleware": [], "status_codes": [201], "request_type": "CreateItemRequest", "response_type": null}
+]}

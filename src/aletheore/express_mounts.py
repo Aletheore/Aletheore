@@ -966,6 +966,27 @@ def _adonis_group_prefix(call: Node, source: bytes, receivers: set[str]) -> str:
     return result
 
 
+_ROUTE_OPTION_HOOKS = frozenset({"onRequest", "preParsing", "preValidation", "preHandler", "preSerialization", "beforeHandler"})
+
+
+def _expand_route_options(nodes, source: bytes) -> list:
+    """A Fastify route's options object `{ onRequest: [auth], preHandler: guard }` sits where middleware would: its hook entries are
+    the route's middleware, the object itself is not a name."""
+    out: list = []
+    for node in nodes or []:
+        if node is None or getattr(node, "type", None) != "object":
+            out.append(node)
+            continue
+        for pair in node.named_children:
+            if pair.type != "pair":
+                continue
+            key, value = pair.child_by_field_name("key"), pair.child_by_field_name("value")
+            if key is None or value is None or _text(source, key).strip("'\"") not in _ROUTE_OPTION_HOOKS:
+                continue
+            out.extend(value.named_children if value.type == "array" else [value])
+    return out
+
+
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
     receiver_node, helpers,
@@ -979,6 +1000,7 @@ def extract_routes(
     entries: list[dict] = []
 
     def emit(method, path, handler_node, line, receiver_name, at=None, middleware_nodes=None):
+        middleware_nodes = _expand_route_options(middleware_nodes, source)
         node = receiver_node(rel_path, receiver_name) if receiver_name else None
         inherited_for = getattr(receiver_node, "middleware_for", None)
         inherited = inherited_for(node, (rel_path, at.start_byte)) if node is not None and at is not None and inherited_for else (
@@ -1071,6 +1093,7 @@ def extract_routes(
             path = string_text(named[0], source)
             if not looks_like_path(path):
                 continue
+            # `router.post('/p', requireAuth, rateLimit, handler)`: everything between the path and the last argument is middleware
             arguments_only = [a for a in named if a.type != "comment"]
             handler_node = arguments_only[-1] if len(arguments_only) > 1 else None
             if method_name in _VERBS:

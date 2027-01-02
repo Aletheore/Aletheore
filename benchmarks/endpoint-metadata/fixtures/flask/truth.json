@@ -1,0 +1,8 @@
+{"framework": "flask", "routes": [
+ {"method": "GET", "path": "/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/me", "auth": true, "auth_kind": "framework", "middleware": ["login_required"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/token-protected", "auth": true, "auth_kind": "framework", "middleware": ["jwt_required"], "status_codes": [], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/items", "auth": true, "auth_kind": "framework", "middleware": ["login_required"], "status_codes": [201], "request_type": null, "response_type": null},
+ {"method": "DELETE", "path": "/items/{}", "auth": true, "auth_kind": "named", "middleware": ["admin_only"], "status_codes": [204], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/items/{}", "auth": null, "middleware": [], "status_codes": [404], "request_type": null, "response_type": null}
+]}

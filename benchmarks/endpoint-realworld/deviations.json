@@ -1,0 +1,140 @@
+{
+ "echo": [
+  {
+   "method": "GET",
+   "path": "/profiles/{}",
+   "implementation": "required",
+   "evidence": "handler/routes.go:20 puts every /profiles route in a group guarded by jwtMiddleware"
+  }
+ ],
+ "goluxingwen": [
+  {
+   "method": "GET",
+   "path": "/profiles/{}",
+   "implementation": "required",
+   "evidence": "main.go:51-53 registers /profiles after v1.Use(users.AuthMiddleware(true))"
+  }
+ ],
+ "ktor": [
+  {
+   "method": "GET",
+   "path": "/articles/{}",
+   "implementation": "required",
+   "evidence": "Router.kt:52 puts the {slug} routes, including get, inside authenticate { }"
+  }
+ ],
+ "masonite": [
+  {
+   "method": "GET",
+   "path": "/profiles/{}",
+   "implementation": "required",
+   "evidence": "routes/web.py: the profiles RouteGroup carries middleware=('auth',)"
+  }
+ ],
+ "micronaut": [
+  {
+   "method": "GET",
+   "path": "/articles",
+   "implementation": "required",
+   "evidence": "ArticlesController.java:14 @Secured(\"isAuthenticated()\") on the class"
+  }
+ ],
+ "openliberty": [
+  {
+   "method": "GET",
+   "path": "/articles/{}/comments",
+   "implementation": "required",
+   "evidence": "ArticlesAPI.java:221 @RolesAllowed(\"users\")"
+  }
+ ],
+ "drash": [
+  {
+   "method": "POST",
+   "path": "/articles",
+   "implementation": "unenforced",
+   "evidence": "articles_resource.ts has no credential check; the author comes from the request body or the article"
+  },
+  {
+   "method": "POST",
+   "path": "/articles/{}/favorite",
+   "implementation": "unenforced",
+   "evidence": "articles_resource.ts has no credential check; the author comes from the request body or the article"
+  },
+  {
+   "method": "PUT",
+   "path": "/articles/{}",
+   "implementation": "unenforced",
+   "evidence": "articles_resource.ts has no credential check; the author comes from the request body or the article"
+  },
+  {
+   "method": "DELETE",
+   "path": "/articles/{}",
+   "implementation": "unenforced",
+   "evidence": "articles_resource.ts has no credential check; the author comes from the request body or the article"
+  },
+  {
+   "method": "DELETE",
+   "path": "/articles/{}/favorite",
+   "implementation": "unenforced",
+   "evidence": "articles_resource.ts has no credential check; the author comes from the request body or the article"
+  }
+ ],
+ "gominchao": [
+  {
+   "method": "POST",
+   "path": "/articles",
+   "implementation": "unenforced",
+   "evidence": "article_transport.go and article_endpoint.go never read credentials; the endpoint passes a stub userDomain.User{}"
+  },
+  {
+   "method": "PUT",
+   "path": "/articles/{}",
+   "implementation": "unenforced",
+   "evidence": "article_transport.go and article_endpoint.go never read credentials; the endpoint passes a stub userDomain.User{}"
+  },
+  {
+   "method": "DELETE",
+   "path": "/articles/{}",
+   "implementation": "unenforced",
+   "evidence": "article_transport.go and article_endpoint.go never read credentials; the endpoint passes a stub userDomain.User{}"
+  }
+ ],
+ "phoenix": [
+  {
+   "method": "GET",
+   "path": "/articles/feed",
+   "implementation": "unenforced",
+   "evidence": "article_controller.ex:10 EnsureAuthenticated lists :create :update :delete :favorite, not :feed"
+  },
+  {
+   "method": "DELETE",
+   "path": "/articles/{}/favorite",
+   "implementation": "unenforced",
+   "evidence": "article_controller.ex:10 EnsureAuthenticated lists :favorite, not :unfavorite"
+  }
+ ],
+ "slim": [
+  {
+   "method": "GET",
+   "path": "/articles/feed",
+   "implementation": "optional",
+   "evidence": "src/routes.php:44 adds ->add($optionalAuth) to the feed route"
+  }
+ ],
+ "utilmeta": [
+  {
+   "method": "GET",
+   "path": "/articles/feed",
+   "implementation": "unenforced",
+   "evidence": "domain/article/api.py feed() takes no user parameter and its class adds no auth"
+  }
+ ],
+ "springjava": [
+  {
+   "method": "GET",
+   "path": "/articles/feed",
+   "implementation": "required",
+   "evidence": "ArticleRestController.java:56 dereferences @AuthenticationPrincipal jwtPayload although SecurityConfig permits /articles/**"
+  }
+ ]
+}

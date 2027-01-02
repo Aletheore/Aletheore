@@ -114,16 +114,21 @@ def extract_yii2_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
         if controller_items is None:
             single = _php_string(controller, source)
             names = [single] if single is not None else []
+            targets = [n.split("/")[-1] for n in names]
             pluralize = True
         else:
             pluralize = not (_php_get(items, "pluralize") is not None and _text(_php_get(items, "pluralize"), source).strip().lower() == "false")
             names = [k if k is not None else (_php_string(v, source) or "") for k, v in controller_items]
             if all(k is None for k, _v in controller_items):  # a list of controller ids: pluralised url names
                 names = [n.split("/")[-1] for n in names]
+                targets = list(names)
             else:
                 pluralize = False  # `['users' => 'auth']`: the key is the url name, used as written
+                # the controller each url name maps to: the last string of the target (`$this->id . '/auth'` -> auth)
+                targets = [(re.findall(r"['\"]([^'\"]+)['\"]", _text(v, source)) or [k or ""])[-1].split("/")[-1] for k, v in controller_items]
         if pluralize:
             names = [_pluralize(n) for n in names]
+        controller_for = dict(zip(names, targets))
         prefix_node = _php_get(items, "prefix")
         prefix = _php_string(prefix_node, source)
         prefix_unresolved = prefix_node is not None and prefix is None
@@ -152,8 +157,9 @@ def extract_yii2_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
                     note = "the rule's prefix is the module id (not a literal); it is not in this path" if prefix_unresolved else None
                     if unknown_filter:
                         note = note or "the rule's only/except is not all literals; this action may be filtered out"
-                    entries.append(_entry("yii2", method, "/" + "/".join(parts), rel_path, node, action, note,
-                                          prefix_unresolved or unknown_filter))
+                    entries.append({**_entry("yii2", method, "/" + "/".join(parts), rel_path, node, action, note,
+                                          prefix_unresolved or unknown_filter),
+                                    "controller": controller_for.get(name)})
     return entries
 
 

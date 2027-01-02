@@ -1,0 +1,5 @@
+{"framework": "gin", "routes": [
+ {"method": "GET", "path": "/api/pub/items", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/api/priv/items", "auth": true, "auth_kind": "named", "middleware": ["AuthMiddleware(true)"], "status_codes": [201], "request_type": null, "response_type": null},
+ {"method": "DELETE", "path": "/api/priv/items/{}", "auth": true, "auth_kind": "named", "middleware": ["AuthMiddleware(true)"], "status_codes": [204], "request_type": null, "response_type": null}
+]}

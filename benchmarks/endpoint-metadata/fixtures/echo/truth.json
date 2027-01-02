@@ -1,0 +1,7 @@
+{"framework": "echo", "routes": [
+ {"method": "GET", "path": "/health", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/items", "auth": null, "middleware": [], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "GET", "path": "/api/me", "auth": true, "auth_kind": "framework", "middleware": ["middleware.JWT"], "status_codes": [200], "request_type": null, "response_type": null},
+ {"method": "POST", "path": "/api/items", "auth": true, "auth_kind": "framework", "middleware": ["middleware.JWT"], "status_codes": [201, 400], "request_type": "ItemRequest", "response_type": null},
+ {"method": "DELETE", "path": "/api/items/{}", "auth": true, "auth_kind": "framework", "middleware": ["middleware.JWT", "middleware.Logger"], "status_codes": [204], "request_type": null, "response_type": null}
+]}

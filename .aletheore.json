@@ -36,7 +36,8 @@
     "src/aletheore/skills",
     "docs/superpowers/plans",
     "benchmarks/security-scanner-benchmark/secrets/cases",
-    "benchmarks/security-scanner-benchmark/REPORT.md"
+    "benchmarks/security-scanner-benchmark/REPORT.md",
+    "benchmarks/endpoint-metadata/fixtures"
   ],
   "disabled_checks": [],
   "severity_threshold": null
