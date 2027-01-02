@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: the secrets scan recognizes 31 more vendor token shapes with a fixed prefix, taken from the MIT-licensed gitleaks catalog: Databricks, RubyGems, Pulumi, Sentry, PlanetScale, Brevo, Perplexity, Notion, Heroku, age, Alibaba Cloud, Dynatrace, Doppler, Clojars, Cloudflare Origin CA, Atlassian, Artifactory, Slack app tokens and webhook URLs, Vault, Terraform Cloud, eight more GitLab token types, Stripe restricted keys, New Relic, Scalingo, Fly.io, AWS Bedrock and DigitalOcean OAuth tokens. They run only on lines that contain a known prefix. On 85,824 files from third-party repos they produced no findings, and the secrets-scan benchmark is unchanged.
+
 - Added: a local dependency inventory (packages, versions, manifests) in the evidence, `aletheore query dependencies`, the dashboard and MCP, and Conan manifests are now read. Conan packages are reported as not checked for vulnerabilities.
 
 - Fixed: a repository can no longer silently hide findings from the scan. `.aletheore.json` suppression (broad `ignored_paths`, disabled security checks, `accepted_secrets` covering live secrets) is reported in `config_warnings` and, for a PR, in a "Scan configuration changed" section; a repo `.semgrepignore` or `.gitignore` no longer removes files from Semgrep directory scans.
