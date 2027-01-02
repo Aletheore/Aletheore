@@ -667,6 +667,10 @@
     "callees",
     "Junie",
     "rebar",
-    "noprefix"
+    "noprefix",
+    "Brevo",
+    "Clojars",
+    "Pulumi",
+    "Scalingo"
   ]
 }

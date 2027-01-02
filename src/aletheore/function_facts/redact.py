@@ -79,6 +79,13 @@ _STARTS_WITH = {
     "google_api_key": ("AIza",), "gitlab_token": ("glpat-", "glft-", "glso-", "glrt-", "gldt-"), "huggingface_token": ("hf_",), "sendgrid_key": ("SG.",), "digitalocean_token": ("dop_v1_",),
     "shopify_token": ("shpat_", "shpss_", "shpca_", "shppa_"), "linear_api_key": ("lin_api_",), "postman_api_key": ("PMAK-",), "grafana_token": ("glsa_", "glc_"), "anthropic_api_key": ("sk-ant-",),
     "openai_api_key": ("sk-",), "npm_token": ("npm_",), "pypi_token": ("pypi-AgE",), "infisical_service_token": ("st.",),
+    "databricks_token": ("dapi",), "rubygems_token": ("rubygems_",), "pulumi_token": ("pul-",), "readme_token": ("rdme_",), "prefect_token": ("pnu_",),
+    "shippo_token": ("shippo_",), "scalingo_token": ("tk-us-",), "sentry_token": ("sntry",), "planetscale_token": ("pscale_",), "brevo_token": ("xkeysib-",),
+    "perplexity_key": ("pplx-",), "notion_token": ("ntn_",), "heroku_key_v2": ("HRKU-AA",), "age_secret_key": ("AGE-SECRET-KEY-1",), "alibaba_access_key_id": ("LTAI",),
+    "dynatrace_token": ("dt0c01.",), "doppler_token": ("dp.pt.",), "clojars_token": ("CLOJARS_",), "cloudflare_origin_ca_key": ("v1.0-",), "atlassian_token": ("ATATT3",),
+    "artifactory_key": ("AKCp",), "slack_webhook_url": ("hooks.slack.com",), "slack_app_token": ("xapp-",), "vault_token": ("hvs.", "hvb."), "terraform_cloud_token": (".atlasv1.",),
+    "gitlab_token_extra": ("glcbt-", "glffct-", "glimt-", "glagent-", "gloas-", "glptt-", "glsoat-", "GR1348941"), "stripe_restricted_key": ("rk_",),
+    "newrelic_key": ("NRAK-", "NRII-", "NRJS-"), "digitalocean_oauth_token": ("doo_v1_", "dor_v1_"), "flyio_token": ("fm1a_", "fm1r_", "fm2_"), "bedrock_api_key": ("ABSK",),
 }
 _SHAPE_NAMES = [name for name, _p, _g in SECRET_PATTERNS if name != "generic_credential_assignment"]
 _SHAPE_STARTS = tuple(start for name in _SHAPE_NAMES for start in _STARTS_WITH[name]) if all(name in _STARTS_WITH for name in _SHAPE_NAMES) else ("",)

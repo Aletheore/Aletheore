@@ -137,8 +137,19 @@ def test_the_cheap_prechecks_let_every_credential_through():
             continue                                     # replaced as a whole before this step
         samples = {"infisical_service_token": ["st.11111111-2222-3333-4444-555555555555." + "a1" * 16], "slack_token": ["xoxb-" + "a1" * 8], "stripe_key": ["sk_live_" + "a1" * 10], "pypi_token": ["pypi-AgE" + "a1" * 12], "openai_api_key": ["sk-proj-" + "a1" * 12, "sk-" + "a1" * 24],
                    "sendgrid_key": ["SG." + "a" * 22 + "." + "b" * 43], "postman_api_key": ["PMAK-" + "a" * 24 + "-" + "b" * 34], "grafana_token": ["glsa_" + "a" * 32 + "_" + "b" * 8, "glc_" + "a" * 40]}
+        a, x = "a" * 400, "1" * 400
+        samples.update({
+            "rubygems_token": ["rubygems_" + a[:48]], "readme_token": ["rdme_" + a[:70]], "prefect_token": ["pnu_" + a[:36]], "shippo_token": ["shippo_live_" + a[:40]],
+            "scalingo_token": ["tk-us-" + a[:48]], "sentry_token": ["sntryu_" + a[:64]], "planetscale_token": ["pscale_tkn_" + a[:32]], "brevo_token": ["xkeysib-" + a[:64] + "-" + a[:16]],
+            "perplexity_key": ["pplx-" + a[:48]], "notion_token": ["ntn_" + x[:11] + a[:35]], "heroku_key_v2": ["HRKU-AA" + a[:58]], "age_secret_key": ["AGE-SECRET-KEY-1" + "Q" * 58],
+            "dynatrace_token": ["dt0c01." + a[:24] + "." + a[:64]], "doppler_token": ["dp.pt." + a[:43]], "clojars_token": ["CLOJARS_" + a[:60]],
+            "cloudflare_origin_ca_key": ["v1.0-" + a[:24] + "-" + a[:146]], "atlassian_token": ["ATATT3" + a[:186]], "artifactory_key": ["AKCp" + a[:69]],
+            "slack_webhook_url": ["https://hooks.slack.com/services/" + a[:44]], "slack_app_token": ["xapp-1-A012-1234567890-" + a[:32]], "vault_token": ["hvs." + a[:24], "hvb." + a[:140]],
+            "terraform_cloud_token": [a[:14] + ".atlasv1." + a[:60]], "gitlab_token_extra": ["glcbt-1_" + a[:20], "glptt-" + a[:40]], "newrelic_key": ["NRAK-" + a[:27]],
+            "digitalocean_oauth_token": ["doo_v1_" + a[:64]], "stripe_restricted_key": ["rk_live_" + a[:24]], "flyio_token": ["fm2_" + a[:100]], "bedrock_api_key": ["ABSK" + a[:110]],
+        })
         lengths = (10, 12, 16, 20, 32, 34, 35, 36, 40, 64)
-        made = [t for start in redact._STARTS_WITH[name] for n in lengths for t in (start + "a" * n, start + "A" * n, start + "-" + "a" * n)] + samples.get(name, [])
+        made = [t for start in redact._STARTS_WITH[name] for n in lengths for t in (start + "a" * n, start + "A" * n, start + "-" + "a" * n)] + samples.get(name, [])  # prefix alone, then a real shape
         found = [t for t in made if pattern.search(t)]
         assert found and all(redact._may_hold_token(t) for t in found), name
     for pattern, _group in redact._SHAPES:
