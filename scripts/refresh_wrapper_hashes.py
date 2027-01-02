@@ -41,12 +41,21 @@ def main() -> int:
     text = re.sub(r"<[^>]+>", " ", page)
     gradle = sorted(set(re.findall(r"Wrapper JAR\s+([a-f0-9]{64})", text)))
     maven: dict[str, str] = {}
+    failed_fetches = 0
     for group, artifact in (("org/apache/maven/wrapper", "maven-wrapper"), ("io/takari", "maven-wrapper")):
-        meta = _get(f"https://repo.maven.apache.org/maven2/{group}/{artifact}/maven-metadata.xml") or ""
+        meta = _get(f"https://repo.maven.apache.org/maven2/{group}/{artifact}/maven-metadata.xml")
+        if not meta:
+            failed_fetches += 1
+            continue
         for version in re.findall(r"<version>([^<]+)</version>", meta):
             digest = _get(f"https://repo.maven.apache.org/maven2/{group}/{artifact}/{version}/{artifact}-{version}.jar.sha1")
-            if digest and re.match(r"[a-f0-9]{40}", digest.strip()):
+            if digest is None:
+                failed_fetches += 1
+            elif re.match(r"[a-f0-9]{40}", digest.strip()):
                 maven[digest.strip()[:40]] = f"{group}:{version}"
+    if failed_fetches:
+        print(f"refusing to write: {failed_fetches} Maven fetch(es) failed", file=sys.stderr)
+        return 1
     if len(gradle) < 50 or len(maven) < 10:
         print(f"refusing to write: only {len(gradle)} Gradle and {len(maven)} Maven hashes found", file=sys.stderr)
         return 1

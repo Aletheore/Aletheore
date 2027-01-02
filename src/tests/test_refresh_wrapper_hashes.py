@@ -116,3 +116,18 @@ def test_same_day_workflow_runs_each_push_and_open_a_pr(tmp_path):
     branches = command("git", "for-each-ref", "--format=%(refname)", "refs/heads/chore", cwd=remote).splitlines()
     assert len(branches) == 3
     assert len((tmp_path / "gh.log").read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_failed_maven_fetch_refuses_to_overwrite_table(refresh, capsys):
+    script, responses = refresh
+    assert script.main() == 0
+    original = script.TARGET.read_text(encoding="utf-8")
+
+    responses[SHA1] = None
+    assert script.main() == 1
+    assert script.TARGET.read_text(encoding="utf-8") == original
+    assert "failed" in capsys.readouterr().err
+
+    responses[METADATA] = None
+    assert script.main() == 1
+    assert script.TARGET.read_text(encoding="utf-8") == original
