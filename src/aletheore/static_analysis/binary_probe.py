@@ -1520,7 +1520,10 @@ def analyze_bytes(name: str, data: bytes, depth: int, state: dict) -> list[dict]
             return [{"kind": f"{kind}-compressed", "capabilities": {}, "notes": ["could not be decompressed within bounds"],
                      "flags": {"bomb_or_corrupt": True}, "text": {"signatures": [], "secrets": [], "urls": []}}]
         if depth < MAX_DEPTH:
-            return analyze_bytes(name, inner, depth + 1, state)
+            strip = {"gzip": (".gz", ".gzip"), "bzip2": (".bz2", ".bzip2"), "xz": (".xz", ".lzma")}[kind]
+            lowered = name.lower()
+            inner_name = next((name[:-len(ext)] for ext in strip if lowered.endswith(ext)), name)
+            return analyze_bytes(inner_name, inner, depth + 1, state)
         return [{"kind": f"{kind}-compressed", "capabilities": {}, "notes": [], "flags": {"depth_limit": True}, "text": _empty_text()}]
     if kind == "7z":
         return analyze_7z(data, name, depth, state)
