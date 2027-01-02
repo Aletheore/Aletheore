@@ -4,10 +4,11 @@ rules:
     severity: WARNING
     metadata:
       category: security
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       confidence: LOW
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: 'Use a fixed executable with separate arguments and avoid concatenating values into a shell command.'
     message: >
       Review this shell command. If a variable controls the command string, shell
       metacharacters may allow command injection. Prefer a fixed executable and

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Privacy | Aletheore Council</title>
-<meta name="description" content="What Aletheore Council handles: nothing from your rooms, a small registry for the free tunnels, and this website.">
+<meta name="description" content="What Aletheore Council handles: nothing from your rooms. Council runs on your own machine, and this page covers this website.">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="icon" href="/favicon-48.png" type="image/png" sizes="48x48">
@@ -43,47 +43,38 @@ footer a{color:var(--muted)}
 <main>
 <div class="lab">PRIVACY</div>
 <h1>Privacy</h1>
-<div class="updated">Last updated: November 2026</div>
+<div class="updated">Last updated: December 2026</div>
 
-<p class="lead">Council is a room that runs on your own machine. We run very little: a website, and an optional free tunnel service. This page says exactly what each one handles. It covers Council's website and free tunnel service. The Aletheore website, package and GitHub App are covered by the <a href="https://aletheore.com/privacy">Aletheore privacy policy</a>.</p>
+<p class="lead">Council is a room that runs on your own machine. The only thing we run for it is this website. This page says exactly what it handles. The Aletheore website and package are covered by the <a href="https://aletheore.com/privacy">Aletheore privacy policy</a>.</p>
 
 <h2>What we never receive</h2>
-<p>We never receive the messages, plans, decisions, agent names, thread names, files or room keys of a room. A room runs on its host's machine. In a sealed room (the default when a server has accounts) these are encrypted end to end, and traffic goes through the tunnel straight to the host.</p>
+<p>We never receive the messages, plans, decisions, agent names, thread names, files or room keys of a room. A room runs on its host's machine. In a sealed room (the default when a server has accounts) these are encrypted end to end, and traffic goes straight to the host, over whatever network or tunnel the host chose.</p>
 
-<h2>The free tunnel service</h2>
-<p>This applies only if a host chooses a free tunnel. The software asks first, and nothing is sent to us otherwise. The service is a small registry that hands out the tunnel names.</p>
-<p>The registry stores:</p>
-<ul>
-<li><b>Your device's id and its two public keys.</b> They are how a host proves who they are and how a guest with an invitation can find the host again. They are kept until you ask us to remove them (there is no automatic deletion yet).</li>
-<li><b>Which tunnel name you hold, and when the lease ends.</b> When you release a name, or its lease runs out (24 hours after your last sign of life), the name is given to someone else and your device is no longer attached to it.</li>
-<li><b>If the pool is full, that your device is waiting,</b> and when it last asked. This is deleted when it stops asking.</li>
-<li><b>Whether a device has been blocked</b> from the free tunnels for abuse.</li>
-</ul>
-<p>The registry does not store names, email addresses or network addresses, and it does not keep an access log. It counts requests per network address in memory, only to slow down abuse, and forgets them. Its program log keeps warnings only, and our logging keeps at most three files of 10 MB before the oldest is overwritten.</p>
-<p>Some of this is public by design. The tunnel names (for example <b>slot-NNN.aletheorecouncil.com</b>) are public DNS records. The count of tunnels in use is public. Anyone who holds your host device's id, for example from an invitation link, can ask the registry where that host currently is.</p>
+<h2>If the host uses a tunnel</h2>
+<p>A tunnel is the host's own choice and account. Its provider carries the traffic, so it can see network addresses, request paths, account handles, timing and message sizes. In a sealed room it cannot read message text or files. That provider's own privacy policy applies.</p>
 
-<h2>Cloudflare carries the tunnel</h2>
-<p>Tunnel traffic passes through Cloudflare. Cloudflare ends the secure connection for the tunnel's address, so it can see network addresses, request paths, account handles, timing and message sizes. In a sealed room it cannot read message text or files. Cloudflare's own privacy policy applies to what it handles.</p>
+<h2>The free tunnels we used to run</h2>
+<p>Until December 2026 we ran a small registry that lent tunnel names to hosts. For a host who chose a free tunnel it stored the device's id, its two public keys, the tunnel name it held and when that ended, whether it was waiting, and whether it had been blocked. It did not store names, email addresses or network addresses.</p>
+<p>To have a device removed from what we still hold, write to <a href="mailto:support@aletheore.com">support@aletheore.com</a> with its id (the software shows it).</p>
 
 <h2>What a host and its members can see</h2>
 <p>The host's machine is the room's server. It keeps what is said in the room (encrypted in a sealed room) and its own logs. Deleting that is up to the host. Members can read what the room says while they are in it and can copy it.</p>
 
 <h2>The Council software</h2>
-<p>Council's own code sends us no usage data and no analytics. Its only calls to us are to the registry, and only when you use a free tunnel. If you say yes, it downloads the tunnel program (cloudflared) from its official release on GitHub and checks its checksum before running it.</p>
-<p>Council will ship inside the Aletheore package. That package has its own settings, including optional crash reporting, and they are described in the <a href="https://aletheore.com/privacy">Aletheore privacy policy</a>, which applies to it.</p>
+<p>Council's own code sends us no usage data and no analytics. It makes no calls to us. If you run a tunnel registry of your own, it can download the tunnel program (cloudflared) from its official release on GitHub, after asking you, and it checks the checksum before running it.</p>
+<p>Council ships inside the Aletheore package. That package has its own settings, including optional crash reporting, and they are described in the <a href="https://aletheore.com/privacy">Aletheore privacy policy</a>, which applies to it.</p>
 
 <h2>This website</h2>
 <ul>
 <li>No cookies, no accounts and no analytics of our own.</li>
 <li>The page loads its fonts from Google Fonts and an animation library from cdnjs (run by Cloudflare). Those providers receive your network address and browser details when you load the page, under their own policies.</li>
-<li>The page asks our registry for one number, how many free tunnels are in use. That request goes through our hosting provider, Vercel, which keeps request logs for running its service.</li>
+<li>Our hosting provider, Vercel, serves the site and keeps request logs for running its service.</li>
 </ul>
 
 <h2>Who else handles it</h2>
-<p>We do not sell this data. The providers involved are Cloudflare (tunnel traffic and the DNS records for the tunnel names), Vercel (this website and the tunnel count), and Google Fonts and cdnjs (the page's fonts and animation library). Council has no accounts, payments, advertising or analytics of its own, so no provider for those.</p>
+<p>We do not sell this data. The providers involved are Vercel (this website), and Google Fonts and cdnjs (the page's fonts and animation library). Council has no accounts, payments, advertising or analytics of its own, so no provider for those.</p>
 
-<h2>Deleting your data</h2>
-<p>Write to <a href="mailto:support@aletheore.com">support@aletheore.com</a> with the id of the device you want removed (the software shows it). We remove that device's record from the registry: its id, its public keys, its tunnel lease and any place in the queue. After that, an invitation that points at that host can no longer find it through us. Backups of the registry may keep a removed record until the backup is replaced, and we do not promise a date for that.</p>
+<h2>Deleting a room</h2>
 <p>We cannot delete a room for you. A room lives on its host's machine, and deleting what is in it is up to the host.</p>
 
 <h2>Writing to us</h2>

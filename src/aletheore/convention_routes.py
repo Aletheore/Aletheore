@@ -22,8 +22,9 @@ def _text(node: Node, source: bytes) -> str:
 def _php_string(node: Node | None, source: bytes) -> str | None:
     if node is None or node.type not in ("string", "encapsed_string"):
         return None
-    content = next((c for c in node.children if c.type == "string_content"), None)
-    return _text(content, source) if content is not None else ""
+    if any(c.type != "string_content" for c in node.named_children):
+        return None
+    return "".join(_text(c, source) for c in node.named_children)
 
 
 def _php_array(node: Node | None, source: bytes) -> list[tuple[str | None, Node]] | None:
@@ -51,6 +52,15 @@ def _php_string_list(node: Node | None, source: bytes) -> list[str] | None:
     if items is None:
         return None
     return [s for _k, v in items if (s := _php_string(v, source)) is not None]
+
+
+def _partly_unknown(node: Node | None, source: bytes) -> bool:
+    """Whether a filter or method option is given but not every value in it is a literal."""
+    if node is None:
+        return False
+    items = _php_array(node, source)
+    values = [node] if items is None else [v for _k, v in items]
+    return any(_php_string(v, source) is None for v in values)
 
 
 def _walk(root: Node):
@@ -125,6 +135,10 @@ def extract_yii2_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
         for key, action in base.items():
             merged.setdefault(key, action)
         only = _php_string_list(_php_get(items, "only"), source) or []
+        unknown_only = _partly_unknown(_php_get(items, "only"), source)
+        unknown_filter = unknown_only or _partly_unknown(_php_get(items, "except"), source)
+        if unknown_only:
+            only = []
         except_ = _php_string_list(_php_get(items, "except"), source) or []
         for name in names:
             for key, action in merged.items():
@@ -135,9 +149,11 @@ def extract_yii2_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
                 parts = [p.strip("/") for p in ((prefix or ""), name, tail) if p and p.strip("/")]
                 methods = verbs or (["OPTIONS"] if action == "options" else ["ANY"])
                 for method in methods:
-                    entries.append(_entry("yii2", method, "/" + "/".join(parts), rel_path, node, action,
-                                          "the rule's prefix is the module id (not a literal); it is not in this path" if prefix_unresolved else None,
-                                          prefix_unresolved))
+                    note = "the rule's prefix is the module id (not a literal); it is not in this path" if prefix_unresolved else None
+                    if unknown_filter:
+                        note = note or "the rule's only/except is not all literals; this action may be filtered out"
+                    entries.append(_entry("yii2", method, "/" + "/".join(parts), rel_path, node, action, note,
+                                          prefix_unresolved or unknown_filter))
     return entries
 
 
@@ -225,6 +241,9 @@ def extract_cakephp_routes(root: Node, source: bytes, rel_path: str) -> list[dic
             options = _php_array(args[1], source) if len(args) > 1 else None
             only = _php_string_list(_php_get(options, "only"), source) if options is not None else None
             path_override = _php_string(_php_get(options, "path"), source) if options is not None else None
+            unknown_only = options is not None and _partly_unknown(_php_get(options, "only"), source)
+            if unknown_only:
+                only = None
             prefixes, parents = resource_chain(node)
             base = [*prefixes, *parents, (path_override or resource).strip("/")]
             for action, (verbs, suffix) in _CAKE_RESOURCE_ACTIONS.items():
@@ -232,7 +251,9 @@ def extract_cakephp_routes(root: Node, source: bytes, rel_path: str) -> list[dic
                     continue
                 for verb in verbs:
                     entries.append(_entry("cakephp", verb, "/" + "/".join(p.strip("/") for p in base if p) + suffix, rel_path, node, action,
-                                          "the resource name is the service class name, not a literal in the file" if dynamic else None, dynamic))
+                                          "the resource name is the service class name, not a literal in the file" if dynamic
+                                          else "'only' is not all literals; this action may be filtered out" if unknown_only else None,
+                                          dynamic or unknown_only))
         elif name == "mapAction" and len(args) >= 3:
             # CakeDC Api: `$this->mapAction('login', LoginAction::class, ['method' => ['POST'], 'path' => 'login'])` in a service class:
             # a custom action under the service's resource path (the service's file name gives the resource)
@@ -259,7 +280,9 @@ def extract_cakephp_routes(root: Node, source: bytes, rel_path: str) -> list[dic
             full = "/" + "/".join(p.strip("/") for p in (*prefixes, path) if p and p.strip("/"))
             full = re.sub(r"/:(\w+)", r"/{\1}", full)
             for method in (methods or ["ANY"]):
-                entries.append(_entry("cakephp", method.upper(), full, rel_path, node, "connect", None))
+                unknown = _partly_unknown(method_node, source)
+                entries.append(_entry("cakephp", method.upper(), full, rel_path, node, "connect",
+                                      "the method is not all literals" if unknown else None, unknown))
     return entries
 
 

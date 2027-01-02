@@ -22,7 +22,7 @@ export const head = {
   eyebrow: "Benchmarked, not just claimed",
   title: "We publish the rows we lose, too.",
   intro:
-    "A separate, public repository measures Aletheore head-to-head against RepoWise, Graphify and the real PR reviewers: locating code, generated docs, PR review quality, and what a bare LLM gets wrong that a deterministic scanner gets right. Every retrieval number recomputes from raw results with no API key and no network; every PR-review number comes from real API runs with the actual production model.",
+    "A separate, public repository measures Aletheore head-to-head against RepoWise, Graphify and the real PR reviewers: locating code, generated docs, PR review quality, and what a bare LLM gets wrong that a deterministic scanner gets right. Every retrieval number recomputes from raw results with no API key and no network; every PR-review number comes from real API runs with the model our hosted reviewer used at the time. That hosted reviewer has ended; its results stay here as a record.",
   reproduce: "git clone https://github.com/Aletheore/aletheore-benchmarks\ncd aletheore-benchmarks\npython scripts/score_fallback_judge.py",
   repoHref: "https://github.com/Aletheore/aletheore-benchmarks",
 };
@@ -55,7 +55,7 @@ export const prReview = {
   },
   production: {
     title: "The same 13 pull requests through the full production call",
-    body: "The comparison above scores the diff-only generation path. We then ran the same 13 pull requests through the full call the hosted product makes (file contents, referenced symbols, deterministic checks, ranking and the grounding gate), on the code deployed on 2026-10-14, four times. Recall was 55.1% and precision 89.2%, with 3.5 confirmed false positives per run. Against the earlier run that is about 2 points higher on recall (95% interval -2.6 to +6.4) and about 3 points lower on precision (-8.5 to +3.1), neither distinguishable from zero. The two runs used different code and different numbers of trials, so read it as the same range, not a change. If you want one precision figure for the hosted product today, it is the 89%.",
+    body: "The comparison above scores the diff-only generation path. We then ran the same 13 pull requests through the full call the hosted product made (file contents, referenced symbols, deterministic checks, ranking and the grounding gate), on the code deployed on 2026-10-14, four times. Recall was 55.1% and precision 89.2%, with 3.5 confirmed false positives per run. Against the earlier run that is about 2 points higher on recall (95% interval -2.6 to +6.4) and about 3 points lower on precision (-8.5 to +3.1), neither distinguishable from zero. The two runs used different code and different numbers of trials, so read it as the same range, not a change. If you want one precision figure for the hosted product, it is the 89%.",
     columns: ["Configuration", "Recall", "Precision", "Confirmed false positives per run"],
     rows: [
       ["Production call, 4 runs, 2026-10-14", "55.1% [43-67]", "89.2% [83-94]", "3.5"],
@@ -94,13 +94,13 @@ export const swe = {
   ],
   read: [
     "Bare-mode Aletheore (one call per diff) scored 0.149 to 0.169 depending only on which API route the judge used, statistically tied with Claude Sonnet 4.6, Claude Haiku 4.5, DeepSeek V3 and Mistral Large 3.",
-    "Turning on per-file completeness, the production paid-tier setting, moved the score to 0.174: recall from 16.8% to 22.3% for about two points of precision. A repeat judge pass on the identical output scored 0.170, a 0.4-point gap.",
+    "Turning on per-file completeness, the hosted product's paid-tier setting, moved the score to 0.174: recall from 16.8% to 22.3% for about two points of precision. A repeat judge pass on the identical output scored 0.170, a 0.4-point gap.",
     "The model doing the work is GLM-5.3-Flash. Generation for all 100 tasks cost $0.055 in bare mode and $0.162 with per-file completeness (more calls). The other costs in the table are what the same 100 tasks would cost on those models at the bare-mode token volume.",
   ],
   caveats: [
     "The 0.174 sits about two points above the cluster, while our own regeneration-to-regeneration spread on this set was roughly 0.015 to 0.017 (standard deviation, measured in bare mode with a proxy judge). Read it as at or above the cluster, not as a ranking.",
     "Absolute scores are low for every model here (recall 22.3% and precision 20.5% for ours): SWE-PRBench is a hard benchmark.",
-    "This is not the full hosted product. There were no file contents or symbol context for these unscanned external repos, and the second-model verification pass was off.",
+    "This was not the full hosted product. There were no file contents or symbol context for these unscanned external repos, and the second-model verification pass was off.",
   ],
   href: "https://github.com/Aletheore/aletheore-benchmarks/tree/master/swe_prbench",
 };
@@ -160,7 +160,7 @@ export const graphQuestions = {
     "The router used 40 to 50% of grep's input tokens and cost a fifth to a third as much per correct answer: $0.0017 against $0.0083 on Python, $0.0027 against $0.0079 on the 12 repositories.",
     "Graphify, run in code-only mode, was level with grep (0.74 against 0.74) and below it on Python (0.55 against 0.64). Its LLM mode, which cost roughly Rs 300 to run over 12 repositories, did not beat Aletheore's deterministic graph, which makes no LLM calls to build: on the two question sets where we ran it, 0.90 and 0.82 against 0.93 and 0.82 for Aletheore's full tool set.",
     "Where grep finds the answer in one or two searches (where a uniquely named symbol is defined, callers by name, short import cycles), nothing beats it, and Aletheore does not either: grep 0.84 to 0.90, Aletheore 0.82 to 0.93.",
-    "Two earlier results on this page, setup time and cost on flat symbol queries, showed Graphify ahead. The hosted-index and concurrency improvements are now shipped, but those comparisons have not been rerun; we make no claim that the results changed.",
+    "Two earlier results on this page, setup time and cost on flat symbol queries, showed Graphify ahead. Concurrency improvements have since shipped, but those comparisons have not been rerun; we make no claim that the results changed.",
   ],
   note: "Ownership scores for grep and Graphify are understated by tool refusals in the test harness (31 of 144 grep runs and 21 of 144 Graphify runs were refused): on runs that produced an answer grep scored 0.85 to 0.97. Do not read that row as a tool difference. The questions are graph-shaped and we chose them, one cheap model answers them, and Ruby, C, C++, Rust and C# have one repository each.",
   href: "https://github.com/Aletheore/aletheore-benchmarks/tree/master/graph_questions",
@@ -220,13 +220,13 @@ export const scanners = {
 };
 
 export const embeddings = {
-  eyebrow: "Hosted embeddings",
-  title: "What the hosted endpoint runs, and how we chose it.",
+  eyebrow: "Embedding models",
+  title: "What our hosted endpoint ran, and how we chose it.",
   intro:
-    "Aletheore's hosted embedding endpoint serves Qwen3-Embedding-8B at 1024 dimensions (since 2026-10-13); it used to serve jina-embeddings-v2-base-code. This section has two measurements. The first, behind the switch, recomputes offline from committed rankings. The second, older one measured the Jina model and needs the hosted service (aletheore login and a paid plan) to re-run, so it does not carry the \"no API key, no network\" guarantee of the rest of the page.",
+    "Aletheore used to run a hosted embedding endpoint. It served jina-embeddings-v2-base-code, then Qwen3-Embedding-8B at 1024 dimensions from 2026-10-13. It has ended: aletheore index now embeds on your machine through Ollama, or through OpenAI with your own key. This section has two measurements. The first, behind the switch, recomputes offline from committed rankings. The second, older one measured the Jina model and needed the hosted service, so it can no longer be re-run and does not carry the \"no API key, no network\" guarantee of the rest of the page.",
   current: {
     title: "Why Qwen3-Embedding-8B: level on quality, much faster",
-    body: "We tested nine configurations (eight hosted models and one query-instruction variant) against the production Jina model on the same code-search questions as the retrieval matrix: 257 questions used to choose, 90 held out. Qwen3-Embedding-8B is level with Jina on retrieval quality, not better: +0.008 MRR with a 95% interval of -0.019 to +0.035 on 332 questions for the shipped setting, and the same on the held-out questions. Asking for a 1024-dimension vector scores the same as the native 4096. Three of the other models (bge-m3, bge-base, Nemotron 1B) were clearly worse than Jina. What changed is operational: on one production host, bulk indexing ran about 7 times faster with one request at a time and up to about 17 times faster with four in parallel, and the CPU-bound sidecar can be retired. Embedding code now means sending code chunks to the provider; the privacy policy names it and the CLI says so before it uploads.",
+    body: "We tested nine configurations (eight hosted models and one query-instruction variant) against the production Jina model on the same code-search questions as the retrieval matrix: 257 questions used to choose, 90 held out. Qwen3-Embedding-8B is level with Jina on retrieval quality, not better: +0.008 MRR with a 95% interval of -0.019 to +0.035 on 332 questions for the shipped setting, and the same on the held-out questions. Asking for a 1024-dimension vector scores the same as the native 4096. Three of the other models (bge-m3, bge-base, Nemotron 1B) were clearly worse than Jina. What changed is operational: on one production host, bulk indexing ran about 7 times faster with one request at a time and up to about 17 times faster with four in parallel, and the CPU-bound sidecar could be retired.",
     columns: ["Configuration", "MRR", "MRR against Jina (95% interval)", "Questions"],
     rows: [
       ["Qwen3-8B at 1024 dimensions (shipped)", "0.695", "+0.008 [-0.019, +0.035]", "332"],
@@ -262,12 +262,12 @@ export const lose = {
   title: "Stated here rather than in a footnote.",
   items: [
     "Five of eight corpora score below 35% top-1 under vocabulary-avoiding phrasing, though most of that gap is our question authoring, not the product. Every one recovers 20 to 47 points when asked in the project's own terms.",
-    "AIRview writes a page for only 21 of 100 changed files on Flask's last 30 commits; the rest are served by a deterministic fallback, not the generated wiki this project is named for.",
+    "AIRview, the hosted wiki that has since ended, wrote a page for only 21 of 100 changed files on Flask's last 30 commits; the rest were served by a deterministic fallback, not the generated wiki this project is named for.",
     "\"How does X work?\" comprehension is close, not a clean win: 2.00 against 1.77 averaged across five languages, but most per-corpus gaps sit inside the judge's own noise.",
     "On SWE-PRBench our absolute recall (22.3%) and precision (20.5%) are low, as they are for every model; the score is above the published cluster by a margin close to our own run-to-run variance.",
     "The Graphify comparison rests on 15 questions on one corpus, of which only 2 discriminate between conditions.",
     "On graph questions grep can already answer (where a uniquely named symbol is defined, callers by name, short import cycles) Aletheore does not beat it. C is barely helped (0.51 against 0.59 to 0.62) and Ruby is weak for every tool. The graph-question benchmark uses questions we chose, one cheap model, and a single repository for each of Ruby, C, C++, Rust and C#.",
-    "Our local setup was slower than Graphify's: scanning and indexing ERPNext took about 23 minutes against their about 1 minute. We found the real bottleneck (dead-code detection, 77% of scan time, not parsing) and fixed it in aletheore 0.9.5: 53.23 s against the old 236.02 s, verified against the installed release. Indexing (about 19 minutes, a separate I/O-bound step) is the remaining gap in that measurement. Hosted indexing and concurrency improvements have since shipped, but the setup-time comparison has not been rerun; the older measured result remains the only comparable figure.",
+    "Our local setup was slower than Graphify's: scanning and indexing ERPNext took about 23 minutes against their about 1 minute. We found the real bottleneck (dead-code detection, 77% of scan time, not parsing) and fixed it in aletheore 0.9.5: 53.23 s against the old 236.02 s, verified against the installed release. Indexing (about 19 minutes, a separate I/O-bound step) is the remaining gap in that measurement. Concurrency improvements have since shipped, but the setup-time comparison has not been rerun; the older measured result remains the only comparable figure.",
     "The PR-review comparison rests on 13 pull requests, so its intervals are wide and small differences between tools are noise. Our fix for cross-file false positives was developed while looking at these same pull requests and has not been checked on unseen ones. \"Precision\" counts any accurate, specific claim about the diff, so it measures accuracy of claims, not how important they are. The head-to-head runs the diff-only generation path; a separate four-run measurement of the production call scored 89.2% precision, and it too was developed while looking at these pull requests. The other tools' rows are single runs from before 2026-09-23.",
   ],
 };

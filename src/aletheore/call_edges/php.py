@@ -4,12 +4,15 @@ is a typed parameter or was assigned `new Foo`, plus `$this->prop->m()` through 
 through the class, its traits and its parents. Dynamic calls, untyped variables and union types stay unresolved."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from pathlib import PurePosixPath
 
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
+from ..safe_io import read_bytes_or_none
 from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.PHP_LANGUAGE)
@@ -151,7 +154,37 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
                 collect(src, rel, c, lex)
         return lex
 
-    for path in source_files(repo, {".php"}):
+    php_paths = list(source_files(repo, {".php"}))
+    composer_manifest = repo / "composer.json"
+    if not composer_manifest.is_symlink() and composer_manifest.is_file():
+        raw_manifest = read_bytes_or_none(composer_manifest)
+        if raw_manifest is not None:
+            try:
+                manifest = json.loads(raw_manifest.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+                manifest = None
+            declared_bins = manifest.get("bin") if isinstance(manifest, dict) else None
+            bin_paths = [declared_bins] if isinstance(declared_bins, str) else (
+                declared_bins if isinstance(declared_bins, list) else []
+            )
+            known_paths = {path.relative_to(repo).as_posix() for path in php_paths}
+            for bin_path in bin_paths:
+                if not isinstance(bin_path, str) or "\\" in bin_path:
+                    continue
+                relative = PurePosixPath(bin_path)
+                if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+                    continue
+                normalized = relative.as_posix()
+                if normalized in known_paths or relative.suffix.casefold() == ".php":
+                    continue
+                candidate = repo.joinpath(*relative.parts)
+                components = [repo.joinpath(*relative.parts[:index]) for index in range(1, len(relative.parts) + 1)]
+                if not candidate.is_file() or any(part.is_symlink() for part in components):
+                    continue
+                php_paths.append(candidate)
+                known_paths.add(normalized)
+
+    for path in sorted(php_paths):
         try:
             src = path.read_bytes()
         except OSError:
@@ -187,10 +220,16 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
     def var_name(src: bytes, v: Node) -> str:
         return _t(src, v).lstrip("$")
 
-    def walk(rel: str, src: bytes, meth: Node, cur: _Cls | None, lex: _Lex, cname: str) -> None:
+    _NESTED_SCOPES = (
+        "function_definition", "anonymous_function", "arrow_function", "method_declaration",
+        "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration",
+    )
+
+    def walk(rel: str, src: bytes, meth: Node, cur: _Cls | None, lex: _Lex, cname: str,
+             seed_env: dict[str, list[tuple[int, str | None]]] | None = None) -> None:
         # variable -> [(byte offset the binding takes effect, class fqn or None)]; a later assignment of anything else
         # (None) shadows an earlier `new`, and a binding made inside a nested function, closure or class is not seen here
-        env: dict[str, list[tuple[int, str | None]]] = {}
+        env: dict[str, list[tuple[int, str | None]]] = {k: list(v) for k, v in seed_env.items()} if seed_env else {}
         params = meth.child_by_field_name("parameters")
         if params is not None:
             for p in params.named_children:
@@ -203,7 +242,7 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
         stack = [body] if body is not None else []
         while stack:
             n = stack.pop()
-            if n.type in ("function_definition", "anonymous_function", "method_declaration", "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration"):
+            if n is not body and n.type in _NESTED_SCOPES:
                 continue
             stack.extend(n.children)
             if n.type == "assignment_expression":
@@ -244,6 +283,21 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
 
         while stack:
             n = stack.pop()
+            if n is not (meth.child_by_field_name("body") or meth) and n.type in _NESTED_SCOPES:
+                if n.type == "anonymous_function":
+                    use_clause = next((c for c in n.children if c.type == "anonymous_function_use_clause"), None)
+                    captured = {}
+                    if use_clause is not None:
+                        for c in use_clause.named_children:
+                            for v in ([c] if c.type == "variable_name" else c.children):
+                                if v.type == "variable_name":
+                                    nm = var_name(src, v)
+                                    captured[nm] = [(-1, env_type(nm, n.start_byte))]
+                    walk(rel, src, n, cur, lex, cname, captured)
+                elif n.type == "arrow_function":
+                    captured = {nm: [(-1, env_type(nm, n.start_byte))] for nm in env}
+                    walk(rel, src, n, cur, lex, cname, captured)
+                continue
             stack.extend(n.children)
             t = n.type
             if t not in ("function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression", "object_creation_expression"):
@@ -345,6 +399,64 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
             stack.extend((c, lex, cur) for c in n.children)
 
     _PhpRefs(graph, parsed, classes, functions, ns_lex, by_pos, resolve, lookup).run()
+
+    # Module-level calls are needed to trace executable PHP scripts (for
+    # example Composer bins) into repository-local functions. Restrict this
+    # pass to statically named functions with a unique indexed definition;
+    # dynamic callables and external functions remain unresolved.
+    def add_module_calls(rel: str, src: bytes, top: Node, lex: _Lex) -> None:
+        stack = [top]
+        nested = {
+            "function_definition", "method_declaration", "anonymous_function", "arrow_function",
+            "class_declaration", "interface_declaration", "trait_declaration", "enum_declaration",
+        }
+        while stack:
+            node = stack.pop()
+            if node.type in nested:
+                continue
+            if node.type == "function_call_expression":
+                function = node.child_by_field_name("function")
+                if function is not None and function.type in {"name", "qualified_name"}:
+                    raw_name = _t(src, function)
+                    folded = raw_name.lower()
+                    if folded.startswith("\\"):
+                        candidates = [folded[1:]]
+                    elif "\\" in folded:
+                        first, _, rest = folded.partition("\\")
+                        candidates = [
+                            lex.fuse[first] + "\\" + rest
+                            if first in lex.fuse else (lex.ns.lower() + "\\" if lex.ns else "") + folded
+                        ]
+                    else:
+                        candidates = [
+                            candidate for candidate in (
+                                lex.fuse.get(folded),
+                                (lex.ns.lower() + "\\" if lex.ns else "") + folded,
+                                folded,
+                            ) if candidate is not None
+                        ]
+                    targets = {functions[candidate] for candidate in candidates if candidate in functions}
+                    if len(targets) == 1:
+                        callee_file, callee_line, callee_name = next(iter(targets))
+                        ident = function.named_children[-1] if function.type == "qualified_name" else function
+                        graph.add(CallEdge(
+                            rel, "<module>", ident.start_point[0] + 1, callee_file, callee_name,
+                            "resolved", callee_line, ident.start_point[1],
+                        ))
+            stack.extend(reversed(node.named_children))
+
+    for rel, src, root in parsed:
+        current_lex = ns_lex[(rel, -1)]
+        for child in root.named_children:
+            if child.type == "namespace_definition":
+                namespace_lex = ns_lex.get((rel, child.start_byte), current_lex)
+                body = child.child_by_field_name("body")
+                if body is not None:
+                    add_module_calls(rel, src, body, namespace_lex)
+                else:
+                    current_lex = namespace_lex
+                continue
+            add_module_calls(rel, src, child, current_lex)
 
 
 # A class, interface, trait or enum named where PHP's grammar can only mean a class is a type_ref: parameter, return and

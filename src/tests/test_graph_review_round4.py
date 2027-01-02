@@ -73,6 +73,73 @@ def test_go_same_package_targets_with_a_relative_repo_path(tmp_path, monkeypatch
     assert go_resolve.same_package_targets(Path("."), tmp_path / "p" / "a.go") == ["p/b.go"]
 
 
+def test_go_member_lookup_indexes_large_peer_tables_without_losing_edges(tmp_path):
+    methods = [f"Lookup{i:02d}" for i in range(32)]
+    _write(
+        tmp_path,
+        "p/use.go",
+        "package p\n\ntype Widget struct{}\n\nfunc Use(w Widget) {\n"
+        + "".join(f"\tw.{name}()\n" for name in methods)
+        + "}\n",
+    )
+    _write(tmp_path, "p/widget.go", "package p\n\ntype Widget struct{}\n")
+    for index, name in enumerate(methods):
+        _write(tmp_path, f"p/method_{index:02d}.go", f"package p\n\nfunc (Widget) {name}() {{}}\n")
+
+    go_resolve.clear_cache()
+    modules, _graph, _usages = build_module_graph(tmp_path)
+
+    assert set(_edges(modules)["p/use.go"]) == {
+        f"p/method_{index:02d}.go" for index in range(len(methods))
+    }
+
+
+def test_go_package_table_is_parsed_once_for_many_call_site_lookups(tmp_path, monkeypatch):
+    """R18 regression: a call-site lookup must reuse the package-wide index.
+
+    The old path reparsed every sibling file for each call site. The fixture
+    makes each consumer use a package-level function, then asks for its
+    dependencies repeatedly. Counting the parser entry point proves that the
+    table is built once, rather than relying on a noisy wall-clock threshold.
+    """
+    file_count = 48
+    for index in range(file_count):
+        _write(
+            tmp_path,
+            f"p/use_{index:02d}.go",
+            f"package p\n\nfunc Use{index:02d}() {{ Helper{index:02d}() }}\n",
+        )
+        _write(
+            tmp_path,
+            f"p/helper_{index:02d}.go",
+            f"package p\n\nfunc Helper{index:02d}() {{}}\n",
+        )
+
+    calls = 0
+    original_analyse_file = go_resolve.analyse_file
+
+    def count_analyse_file(source):
+        nonlocal calls
+        calls += 1
+        return original_analyse_file(source)
+
+    go_resolve.clear_cache()
+    monkeypatch.setattr(go_resolve, "analyse_file", count_analyse_file)
+    try:
+        for index in range(file_count):
+            path = tmp_path / "p" / f"use_{index:02d}.go"
+            assert go_resolve.same_package_targets(tmp_path, path) == [
+                f"p/helper_{index:02d}.go"
+            ]
+            # Repeated call sites in one file must also hit the cached table.
+            assert go_resolve.same_package_targets(tmp_path, path) == [
+                f"p/helper_{index:02d}.go"
+            ]
+        assert calls == file_count * 2
+    finally:
+        go_resolve.clear_cache()
+
+
 def test_rust_include_in_a_block_comment_is_not_an_import(tmp_path):
     _write(tmp_path, "Cargo.toml", '[package]\nname = "c"\nversion = "0.1.0"\n')
     _write(tmp_path, "src/gen.rs", "pub fn g() {}\n")

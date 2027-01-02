@@ -239,3 +239,37 @@ def test_a_turn_requested_as_an_answer_is_posted_labelled_as_one(world):
     got = [e for e in world["store"].read_after(rid, 0, limit=500) if e.client_event_id == "turn:Q1"]
     assert len(got) == 1 and got[0].body["kind"] == "answer" and got[0].body["text"] == "my view"
     assert runner.read_only_calls == [True]
+
+
+def test_turn_handles_malformed_round_and_non_string_instruction(world):
+    rid = world["alice"].room_id
+    d, runner = daemon(world, "bob", ScriptedRunner(final_text="handled"))
+    world["store"].append(EventDraft(rid, "turn-req:Q2", "q-2", EventType.TASK, "alice", None, None,
+                                     {"op": "debate_turn", "turn_id": "Q2", "participant": "bob", "agent": "claude",
+                                      "round": "bad", "instruction": None}))
+    d.run_once()
+    got = [e for e in world["store"].read_after(rid, 0, limit=500) if e.client_event_id == "turn:Q2"]
+    assert len(got) == 1 and got[0].type is EventType.CLAIM and got[0].body["round"] == 1
+    assert runner.calls == [""]
+
+
+def test_turn_with_an_infinite_round_still_posts(world):
+    rid = world["alice"].room_id
+    d, _runner = daemon(world, "bob", ScriptedRunner(final_text="handled"))
+    world["store"].append(EventDraft(rid, "turn-req:Q3", "q-3", EventType.TASK, "alice", None, None,
+                                     {"op": "debate_turn", "turn_id": "Q3", "participant": "bob", "agent": "claude",
+                                      "round": float("inf"), "instruction": "go"}))
+    d.run_once()
+    got = [e for e in world["store"].read_after(rid, 0, limit=500) if e.client_event_id == "turn:Q3"]
+    assert len(got) == 1 and got[0].body["round"] == 1
+
+
+def test_worker_daemon_ts_and_age_handle_naive_and_non_string(world):
+    from types import SimpleNamespace
+
+    d, _ = daemon(world, "bob", ScriptedRunner(final_text="ok"))
+    naive = SimpleNamespace(created_at="2026-01-02T03:04:05")
+    aware = SimpleNamespace(created_at="2026-01-02T03:04:05Z")
+    assert d._ts(naive) == d._ts(aware)
+    assert d._ts(SimpleNamespace(created_at=None)) == 0.0
+    assert d._age_s(SimpleNamespace(created_at=None)) == float("inf")

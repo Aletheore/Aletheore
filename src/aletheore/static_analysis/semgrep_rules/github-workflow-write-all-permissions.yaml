@@ -1,0 +1,38 @@
+rules:
+  - id: github-workflow-write-all-permissions
+    languages: [yaml]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-250"
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/250.html
+        - https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication#permissions-for-the-github_token
+      fix: "Replace write-all with the smallest job-level GITHUB_TOKEN permissions this workflow needs. Broad write access increases the impact of a compromised action."
+    message: >
+      Replace write-all with the smallest job-level GITHUB_TOKEN permissions
+      this workflow needs. Broad write access increases the impact of a compromised action.
+    paths:
+      include:
+        - "**/workflows/**"
+    pattern: "permissions: write-all"
+  - id: github-workflow-missing-permissions
+    languages: [yaml]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-250"
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/250.html
+        - https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication#permissions-for-the-github_token
+      fix: "Declare explicit least-privilege GITHUB_TOKEN permissions at workflow or job level. Without a declaration, effective access depends on repository defaults and can be broader than this workflow requires."
+    message: >
+      Declare explicit least-privilege GITHUB_TOKEN permissions at workflow or
+      job level. Without a declaration, effective access depends on repository
+      defaults and can be broader than this workflow requires.
+    paths:
+      include:
+        - "**/workflows/**"
+    pattern-regex: '(?sm)\A(?!.*^\s*permissions\s*:).+'

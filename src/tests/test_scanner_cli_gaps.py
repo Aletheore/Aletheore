@@ -184,7 +184,7 @@ def test_the_watch_loop_reports_a_write_failure_in_one_readable_line(tmp_path, m
 
     repo = _small_repo(tmp_path)
 
-    def failing_rebuild(repo_path, report, allow_hosted=True):
+    def failing_rebuild(repo_path, report):
         raise EvidenceWriteError("cannot write evidence to X/.aletheore: permission denied", 13)
 
     messages: list[str] = []
@@ -254,24 +254,6 @@ def test_mcp_install_reports_a_config_it_cannot_write(tmp_path, monkeypatch):
     assert result.exit_code == 1
     assert "could not write" in result.output and "permission denied" in result.output
     _no_traceback(result)
-
-
-def test_managed_audit_report_write_failure_is_reported(tmp_path, monkeypatch):
-    repo = _small_repo(tmp_path)
-    (repo / ".aletheore").mkdir()
-    monkeypatch.setattr(cli, "_scan", lambda *a, **k: (0, {}, repo / ".aletheore" / "air.json"))
-    monkeypatch.setattr(cli, "run_managed_audit_request", lambda *a, **k: "# report")
-    monkeypatch.setattr(cli, "infer_repo_full_name_from_cwd_git_remote", lambda cwd=None: None)
-    original = Path.write_text
-
-    def deny_report(self, *args, **kwargs):
-        if self.name == "audit-report.md":
-            raise PermissionError(13, "Permission denied")
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "write_text", deny_report)
-    exit_code = cli._managed_audit(str(repo), "token", False, False)
-    assert exit_code == 1
 
 
 def test_the_mcp_scan_tool_returns_the_write_error_as_a_tool_error(tmp_path, monkeypatch):

@@ -194,6 +194,7 @@ def _first_scan(repo: Path) -> None:
             code, _evidence, _path = cli._scan(
                 str(repo), False, False, False, None, None, False, False, False,
                 edit_gitignore=False, progress=lambda _message: None,
+                check_infrastructure=False, check_language_tools=False,
             )
     except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001
         code, captured = 1, io.StringIO(type(exc).__name__)

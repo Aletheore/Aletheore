@@ -32,7 +32,7 @@ def _mermaid_safe_label(text: str) -> str:
 def _file_to_cluster_map(clusters: list[dict]) -> dict[str, int]:
     mapping: dict[str, int] = {}
     for cluster in clusters:
-        for file_path in cluster.get("modules", []):
+        for file_path in cluster.get("modules") or []:
             mapping[file_path] = cluster["id"]
     return mapping
 
@@ -77,9 +77,12 @@ def build_overview_diagram(evidence: dict, cluster_names: dict[int, str] | None 
     build_subsystem_diagram's own docstring for why.
     """
     cluster_names = cluster_names or {}
-    clusters = evidence.get("architecture", {}).get("clusters", [])
-    modules = evidence.get("repository", {}).get("modules", [])
-    edges = evidence.get("repository", {}).get("dependency_graph", {}).get("edges", [])
+    architecture = evidence.get("architecture")
+    repository = evidence.get("repository")
+    clusters = (architecture.get("clusters") if isinstance(architecture, dict) else None) or []
+    modules = (repository.get("modules") if isinstance(repository, dict) else None) or []
+    dep_graph = repository.get("dependency_graph") if isinstance(repository, dict) else None
+    edges = (dep_graph.get("edges") if isinstance(dep_graph, dict) else None) or []
     ambiguous = _ambiguous_edges(modules)
 
     file_to_cluster = _file_to_cluster_map(clusters)
@@ -145,7 +148,7 @@ def build_subsystem_diagram(evidence: dict, cluster: dict) -> str:
         if module is None:
             continue
         confidence = module.get("import_confidence") or {}
-        for imported in module.get("imports", []):
+        for imported in module.get("imports") or []:
             if imported not in member_set:
                 continue
             if confidence.get(imported) == "ambiguous":

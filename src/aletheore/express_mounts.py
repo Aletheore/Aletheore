@@ -358,14 +358,19 @@ def collect_file_facts(root: Node, source: bytes, rel_path: str, resolve_module:
         args = arguments.named_children if arguments is not None else []
         if not args:
             continue
-        target_index, target = next(((i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None), (None, None))
-        if target is None:
+        targets = [(i, r) for i, a in enumerate(args) for r in [ref(a)] if r is not None]
+        if not targets:
             continue
+        first_index = targets[0][0]
         prefix: str | None = ""
-        if target_index and target_index >= 1:
+        if first_index >= 1:
             literal = _string(source, args[0])
-            prefix = literal if literal is not None else UNKNOWN
-        mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte)})
+            if literal is not None:
+                prefix = literal
+            elif args[0].type not in ("arrow_function", "function_expression", "function"):  # middleware first: no prefix
+                prefix = UNKNOWN
+        for _target_index, target in targets:
+            mounts.append({"recv": receiver_name, "target": target, "prefix": prefix, "site": (rel_path, n.start_byte)})
     return {
         "file": rel_path, "routers": routers, "functions": functions, "exports": exports, "imports": imports, "mounts": mounts,
         "reexports": reexports, "star_reexports": star_reexports,
@@ -422,11 +427,13 @@ def resolve(all_facts: list[dict]):
 
     edges: list[tuple[tuple[str, str], tuple[str, str], str | None]] = []
     resolved_sites: set[tuple[str, int]] = set()
+    partly_resolved: set[tuple[str, int]] = set()  # a call with a target that could not be followed keeps its marker
     for facts in all_facts:
         for m in facts["mounts"]:
             target = node_of(facts["file"], m["target"])
             recv = receiver_node(facts["file"], m["recv"])
             if target is None or recv is None:
+                partly_resolved.add(m["site"])
                 continue
             edges.append((recv, target, m["prefix"]))
             resolved_sites.add(m["site"])
@@ -464,7 +471,7 @@ def resolve(all_facts: list[dict]):
     final: dict[tuple[str, str], list[str]] = {}
     for node in sorted({t for _r, t, _p in edges}):
         final[node] = memo[node] if node in memo else eff(node)
-    return final, unresolved, resolved_sites, receiver_node
+    return final, unresolved, resolved_sites - partly_resolved, receiver_node
 
 
 _NON_HANDLER_TYPES = frozenset({"object", "string", "template_string", "number", "true", "false", "null", "undefined"})

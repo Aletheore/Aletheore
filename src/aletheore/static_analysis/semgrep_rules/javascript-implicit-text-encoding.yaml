@@ -1,0 +1,16 @@
+rules:
+  - id: javascript-implicit-text-encoding
+    languages: [javascript, typescript]
+    severity: WARNING
+    metadata:
+      category: portability
+      confidence: HIGH
+      references:
+        - https://nodejs.org/api/fs.html#fsreadfilesyncpath-options
+      fix: "This file read does not state a text encoding. Pass \"utf8\" (or the protocol's required encoding) so decoding is explicit."
+    message: >
+      This file read does not state a text encoding. Pass "utf8" (or the
+      protocol's required encoding) so decoding is explicit.
+    pattern-either:
+      - pattern: fs.readFileSync($PATH)
+      - pattern: fs.readFile($PATH, $CALLBACK)

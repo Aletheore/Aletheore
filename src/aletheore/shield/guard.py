@@ -1,4 +1,4 @@
-"""Assemble the Shield guard: new-dependency checks, then evidence checks, and render a short report.
+"""Assemble the Shield guard: weakened-test, new-dependency and evidence checks, and render a short report.
 
 Facts only, with counts and names, no advice. Anything skipped is reported in `not_checked`; a report with
 neither findings nor skipped checks is the only "clean" one. `run_guard` never raises.
@@ -24,7 +24,7 @@ MIN_LOOKUP_S = 0.25  # below this much remaining budget a lookup is not started
 MAX_LOOKUPS = 10
 NEW_PACKAGE_DAYS = 30
 _REGISTRY_LABEL = {"PyPI": "PyPI", "npm": "npm"}
-_CHECK_ORDER = ("dependencies", "affected", "signatures", "risks")
+_CHECK_ORDER = ("dependencies", "weakened", "affected", "signatures", "risks")
 _SKIPPED_REASONS_SHOWN = 2
 _clock = time.monotonic
 LINE_CAP = 200
@@ -168,12 +168,14 @@ def run_guard(
     budget_s: float = 2.0,
     base_evidence: dict | None = None,
     opener: Callable | None = None,
+    settled: bool = True,
 ) -> GuardReport:
     """The guard over the working tree's change against `base`, within `budget_s` seconds.
 
     The budget bounds the whole run, not only registry lookups: the changed files are listed once (three git calls)
     and shared by every stage, every git call gets a timeout that ends by the deadline, and a stage that would start
-    with no time left is skipped and named in `not_checked` ("time budget reached; ... skipped")."""
+    with no time left is skipped and named in `not_checked` ("time budget reached; ... skipped"). `settled=False` means more edits are coming, so
+    removed tests and dropped assertions are left for a later run."""
     repo = Path(repo)
     budget = Budget.lasting(budget_s, _clock)
     findings: list[Finding] = []
@@ -191,7 +193,7 @@ def run_guard(
             not_checked.append(f"{reason}; changed files could not be listed, so every check was skipped")
         change = None
     if change is not None:
-        # Order of work: the local steps first (new dependency names, then the evidence checks), the registry
+        # Order of work: the local steps first (new dependency names, the evidence checks, then weakened tests), the registry
         # lookups last, so slow or unreachable registries use up only what is left of the budget and never cost
         # the dependents, signature and new-risk checks. The report keeps dependency lines first.
         refs: list[DepRef] | None = None
@@ -222,12 +224,28 @@ def run_guard(
                 )
         except Exception as exc:  # noqa: BLE001
             evidence_skipped = [f"evidence check failed ({type(exc).__name__})"]
+        # Last of the local checks: it must not cost the others their share of the time.
+        weakened_findings: list[Finding] = []
+        weakened_skipped: list[str] = []
+        try:
+            if budget.spent():
+                weakened_skipped = ["time budget reached; weakened-test check skipped"]
+            else:
+                from aletheore.shield import weakened
+
+                weaker, weakened_skipped = weakened.check_change(repo, change, settled=settled, budget=budget)
+                weakened_findings = [
+                    Finding("weakened", "info" if w.kind == "silenced" else "warn", w.message, w.where) for w in weaker
+                ]
+        except Exception as exc:  # noqa: BLE001 - the guard must never break a hook
+            weakened_skipped = [f"weakened-test check failed ({type(exc).__name__})"]
         if refs is not None:
             try:
                 dependency_findings = _dependency_findings(refs, enabled, budget.deadline, opener, dependency_skipped)
             except Exception as exc:  # noqa: BLE001
                 dependency_skipped.append(f"dependency check failed ({type(exc).__name__})")
-        findings.extend(dependency_findings + list(evidence_findings))
+        findings.extend(dependency_findings + weakened_findings + list(evidence_findings))
+        dependency_skipped.extend(weakened_skipped)
         not_checked.extend(dependency_skipped + list(evidence_skipped))
     findings = [
         Finding(f.check, f.severity, _clean(f.message), _clean(f.evidence)) for f in findings

@@ -26,6 +26,7 @@ from aletheore.council.agent_sessions import AgentSessions, detect_session
 from aletheore.council.approval import approve as do_approve, choose_winner, decide_plan, reject as do_reject, set_autonomy
 from aletheore.council.bundle_store import BundleStore, LocalBundleStore
 from aletheore.council.bundle_transport import TransportError
+from aletheore.council import crash_reports
 from aletheore.council.capabilities import inspect_agents as _inspect_builtin, inspect_user_agents
 
 from aletheore.council.conductor import MAX_ROUNDS, MAX_STEPS, Conductor, stop_room
@@ -210,6 +211,14 @@ def _room(room_id: str) -> Room:
     return Room.open(store, room_id, home())
 
 
+def _run_screen(screen) -> None:
+    """Run a full-screen app. Textual shows a crash itself and returns normally, so it is reported from here."""
+    screen.run()
+    error = getattr(screen, "_exception", None)
+    if error is not None:
+        crash_reports.report(error)
+
+
 def _welcome_actions():
     from aletheore.council.tui_welcome import Actions
 
@@ -254,7 +263,8 @@ def _default_entry(ctx: typer.Context) -> None:
     from aletheore.council.tui_welcome import WelcomeApp
 
     ident = device_identity().public()
-    WelcomeApp(ident.device_id, safety_words(ident.fingerprint), _welcome_actions(), home() / "sponsor-shown", os.environ.get("COUNCIL_SERVER", "")).run()
+    _run_screen(WelcomeApp(ident.device_id, safety_words(ident.fingerprint), _welcome_actions(), home() / "sponsor-shown",
+                           os.environ.get("COUNCIL_SERVER", "")))
 
 
 @app.callback(invoke_without_command=True)
@@ -322,13 +332,16 @@ def serve(
 
 
 DEFAULT_PUBLIC_FILE_CAP_MB = 5 * 1024
-# The free tunnel registry (deployed 2026-11-10) and the public half of its signing key, which clients pin. Override with COUNCIL_REGISTRY / COUNCIL_REGISTRY_KEY.
-DEFAULT_REGISTRY_URL = "https://registry.aletheorecouncil.com"
-DEFAULT_REGISTRY_KEY = "4f729840061e0897993922e7d6588268701fa8e842023f0d8453b3821dc1bb4e"
+def _registry_settings() -> tuple[str, str] | None:
+    """(URL, public signing key) of a tunnel registry someone runs themselves (council/docs/registry-runbook.md), or None.
+    Aletheore no longer runs one, so nothing is contacted unless both COUNCIL_REGISTRY and COUNCIL_REGISTRY_KEY are set."""
+    url = os.environ.get("COUNCIL_REGISTRY", "").strip()
+    key = os.environ.get("COUNCIL_REGISTRY_KEY", "").strip()
+    return (url, key) if url and key and url.lower() != "off" else None
 
 
 def _start_public_access(local: bool, host: str, port: int, no_wake_lock: bool):
-    """Consent, the free tunnel and the wake lock around the server. Returns a function that undoes it all and tells people we are leaving."""
+    """Consent, the tunnel and the wake lock around the server. Returns a function that undoes it all and tells people we are leaving."""
     from aletheore.council import host_runtime
     from aletheore.council.sponsor import SPONSOR
 
@@ -338,13 +351,24 @@ def _start_public_access(local: bool, host: str, port: int, no_wake_lock: bool):
         stops.append(lock.release)
         console.print("Keeping this machine awake while the room is live (--no-wake-lock to turn this off).", markup=False, highlight=False)
     consent = host_runtime.Consent(home())
-    wants = False if (local or host not in ("127.0.0.1", "localhost")) else consent.get()
-    if wants is None and not local:
+    offer = not local and host in ("127.0.0.1", "localhost")
+    registry = _registry_settings()
+    if offer and registry is None:
+        address = os.environ.get("COUNCIL_PUBLIC_ADDRESS", "").strip()
+        console.print(f"Invitations will carry {address} (COUNCIL_PUBLIC_ADDRESS)." if address else
+                      "This room is reachable on this machine only. To invite people elsewhere, run your own tunnel or Tailscale to this "
+                      "port and set COUNCIL_PUBLIC_ADDRESS to its address.", markup=False, highlight=False)
+        console.print(SPONSOR, markup=False, highlight=False)
+    wants = consent.get() if offer and registry else False
+    if wants is None:
         wants = _ask_consent()
         if wants is not None:
             consent.set(wants)
     public = False
     _public_address_file().unlink(missing_ok=True)  # an address from an earlier run must never be put into a new invitation
+    configured = os.environ.get("COUNCIL_PUBLIC_ADDRESS", "").strip()
+    if configured:  # `council invite-link` usually runs in another shell, without this variable
+        _public_address_file().write_text(configured, encoding="utf-8")
     if wants:
         address = _open_tunnel(port, stops)
         public = bool(address)
@@ -373,7 +397,7 @@ def _ask_consent() -> bool | None:
     """The first-run question, asked once. None when nobody is at the keyboard (then nothing is opened, and it is asked next time)."""
     if not sys.stdin.isatty():
         return None
-    return bool(typer.confirm("Make this room reachable from the internet so friends can join? (free tunnel)", default=True))
+    return bool(typer.confirm("Make this room reachable from the internet so friends can join? (your tunnel registry)", default=True))
 
 
 def _ask_download(question: str) -> bool | None:
@@ -399,7 +423,7 @@ def _public_address_file() -> Path:
 
 
 def _open_tunnel(port: int, stops: list) -> str:
-    """Claim a free slot from the registry and run its tunnel. Returns the public address, or "" (with the reason printed)."""
+    """Claim a slot from the configured registry and run its tunnel. Returns the public address, or "" (with the reason printed)."""
     import threading
 
     import httpx
@@ -407,12 +431,10 @@ def _open_tunnel(port: int, stops: list) -> str:
     from aletheore.council import host_runtime
     from aletheore.council.registry_client import RegistryClient
 
-    url = os.environ.get("COUNCIL_REGISTRY", DEFAULT_REGISTRY_URL)
-    key = os.environ.get("COUNCIL_REGISTRY_KEY", DEFAULT_REGISTRY_KEY if url == DEFAULT_REGISTRY_URL else "")
-    if not url or not key or url.lower() == "off":
-        console.print("The free tunnel service is not open yet, so this room is reachable on this machine only. "
-                      "Use your own tunnel or Tailscale, or run with --local to silence this.", markup=False, highlight=False)
+    registry = _registry_settings()
+    if registry is None:
         return ""
+    url, key = registry
     from aletheore.council.cloudflared_helper import ensure_cloudflared
 
     binary = ensure_cloudflared(home(), _ask_download, lambda m: console.print(m, markup=False, highlight=False))
@@ -422,13 +444,13 @@ def _open_tunnel(port: int, stops: list) -> str:
         client = RegistryClient(httpx.Client(base_url=url, timeout=15), device_identity(), bytes.fromhex(key))
         got = client.claim()
     except (ConnectionError, httpx.HTTPError, ValueError) as exc:
-        console.print(f"Could not get a free tunnel: {exc}. This room is reachable on this machine only.", markup=False, highlight=False)
+        console.print(f"Could not get a tunnel: {exc}. This room is reachable on this machine only.", markup=False, highlight=False)
         return ""
     counter = got.get("counter", {})
     if got["status"] != "leased":
         console.print(f"{got.get('message') or 'no free slot'}", markup=False, highlight=False)
         return ""
-    console.print(f"Free tunnel slots in use: {counter.get('in_use')} / {counter.get('total')}", markup=False, highlight=False)
+    console.print(f"Tunnel slots in use: {counter.get('in_use')} / {counter.get('total')}", markup=False, highlight=False)
     supervisor = host_runtime.TunnelSupervisor(got["token"], binary=str(binary), url=f"http://localhost:{port}")
     supervisor.start_in_background()
     stop_beat = threading.Event()
@@ -744,10 +766,10 @@ def _find_host(parsed) -> str:
         return parsed.server
     except (ValueError, ConnectionError, KeyError, OSError) as exc:
         first_error = exc
-    url = os.environ.get("COUNCIL_REGISTRY", DEFAULT_REGISTRY_URL)
-    key = os.environ.get("COUNCIL_REGISTRY_KEY", DEFAULT_REGISTRY_KEY if url == DEFAULT_REGISTRY_URL else "")
-    if not parsed.host_device_id or not url or not key or url.lower() == "off":
+    registry = _registry_settings()
+    if not parsed.host_device_id or registry is None:
         raise first_error
+    url, key = registry
     import httpx
 
     from aletheore.council.registry_client import RegistryClient
@@ -1322,7 +1344,8 @@ def view(
         from aletheore.council.outbox import OutboxStore
 
         outbox_store = OutboxStore(r.store, home() / f"outbox-{me}.json")  # messages written while the host is away wait here
-        CouncilApp(outbox_store, room, me, on_approved=make_apply(room), blobs=bundle_store(r.store), apply_factory=make_apply, resume=resume).run()
+        _run_screen(CouncilApp(outbox_store, room, me, on_approved=make_apply(room), blobs=bundle_store(r.store),
+                               apply_factory=make_apply, resume=resume))
         return
 
     def on_approved(verdict_id: str) -> None:
@@ -1408,5 +1431,21 @@ def message(room: str = typer.Option(..., "--room"), me: str = typer.Option(...,
     console.print(text, highlight=False, markup=False, soft_wrap=True)
 
 
+def run() -> None:
+    """The `council` command. `aletheore council` goes through aletheore.cli.main, which does the same."""
+    from aletheore.sentry_reporting import start_council_reporting
+
+    reporting = start_council_reporting()
+    try:
+        app()
+    except OSError:  # the person's disk, network or a closed pipe, not a bug here; the aletheore command does not report these either
+        raise
+    except Exception as exc:
+        if reporting and crash_reports.report(exc):
+            print("\nThis crash was reported to help fix it: the error type and where in the code, with no messages or room details. "
+                  "Turn this off with `aletheore config crash-reporting off`.", file=sys.stderr)
+        raise
+
+
 if __name__ == "__main__":
-    app()
+    run()

@@ -1,16 +1,16 @@
 import puppeteer from "puppeteer-core";
-import { existsSync } from "node:fs";
+import { findChromeExecutable } from "./chrome-lookup.mjs";
 
 // Set CHROME to a Chrome/Chromium executable when it is not installed at a standard path.
 
 const base = process.env.BASE ?? "http://localhost:3100";
-const candidates = process.platform === "darwin"
-  ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
-  : process.platform === "win32"
-    ? [`${process.env.PROGRAMFILES ?? "C:/Program Files"}/Google/Chrome/Application/chrome.exe`]
-    : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
-const chrome = process.env.CHROME ?? candidates.find(existsSync);
-if (!chrome || !existsSync(chrome)) throw new Error("Set CHROME to an installed Chrome or Chromium executable.");
+let chrome;
+try {
+  chrome = findChromeExecutable();
+} catch {
+  throw new Error("Set CHROME to an installed Chrome or Chromium executable.");
+}
+
 const browser = await puppeteer.launch({ executablePath: chrome, headless: "new", args: ["--no-sandbox"] });
 try {
   for (const reduced of [false, true]) {

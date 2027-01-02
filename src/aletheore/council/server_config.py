@@ -70,12 +70,18 @@ def _coerce(name: str, raw, current):
     if isinstance(current, bool):
         return str(raw).strip().lower() in ("1", "true", "yes", "on")
     if isinstance(current, int):
+        if isinstance(raw, bool):
+            raise ValueError(f"{name} must be a whole number")
         try:
             return int(raw)
         except (TypeError, ValueError):
             raise ValueError(f"{name} must be a whole number") from None
     if isinstance(current, list):
-        return [p.strip() for p in raw.split(",") if p.strip()] if isinstance(raw, str) else list(raw)
+        if isinstance(raw, str):
+            return [p.strip() for p in raw.split(",") if p.strip()]
+        if isinstance(raw, list):
+            return list(raw)
+        raise ValueError(f"{name} must be a list")
     return str(raw)
 
 
@@ -85,6 +91,8 @@ def load_settings(config_file: str | Path | None = None, environ: Mapping[str, s
     known = {f.name for f in fields(ServerSettings)}
     if config_file:
         raw = json.loads(Path(config_file).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("the config file must be a JSON object")
         for key, value in raw.items():
             if key != "admin_token_hash" and any(w in key.lower() for w in _FORBIDDEN_IN_FILE):
                 raise ValueError(f"the config file may not hold secrets ({key}); use the environment or a secrets file")
@@ -189,6 +197,17 @@ class TransferBudget:
 
     def allows(self, n: int) -> bool:
         return self.cap == 0 or self.used() + n <= self.cap
+
+    def try_add(self, n: int) -> bool:
+        """Atomically verify that `n` fits under the rolling 24h cap and record it."""
+        with self._lock:
+            now = self.clock()
+            self._prune(now)
+            if self.cap != 0 and sum(self._buckets.values()) + int(n) > self.cap:
+                return False
+            hour = int(now // self.HOUR)
+            self._buckets[hour] = self._buckets.get(hour, 0) + int(n)
+            return True
 
     def add(self, n: int) -> None:
         with self._lock:

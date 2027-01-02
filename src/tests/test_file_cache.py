@@ -192,6 +192,46 @@ def test_hash_memo_holds_one_entry_per_file(repo):
     assert list(file_cache._hash_memo) == [str(target)]
 
 
+def test_hash_memo_rehashes_same_size_edit_when_mtime_is_restored(repo):
+    import os
+
+    target = repo / "same-size.py"
+    original = b"value = 111\n"
+    changed = b"value = 222\n"
+    assert len(original) == len(changed)
+    target.write_bytes(original)
+    original_stat = target.stat()
+    old_digest = file_cache.content_hashes([target])[target]
+
+    target.write_bytes(changed)
+    os.utime(target, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+    digest = file_cache.content_hashes([target])[target]
+    assert digest == file_cache._hash_one(target)
+    assert digest != old_digest
+
+
+def test_large_file_hash_is_cached_without_a_size_cap(repo):
+    target = repo / "large.py"
+    target.write_bytes(b"x" * (3 * 1024 * 1024 + 17))
+    calls = []
+
+    def compute(jobs):
+        calls.append([relative for _path, relative in jobs])
+        return ["large-file-result" for _path, _relative in jobs]
+
+    first = file_cache.cached_per_file(
+        repo, "large-file-test", "v1", [(target, "large.py")], compute
+    )
+    second = file_cache.cached_per_file(
+        repo, "large-file-test", "v1", [(target, "large.py")], compute
+    )
+
+    assert file_cache._hash_one(target) is not None
+    assert first == second == ["large-file-result"]
+    assert calls == [["large.py"]]
+
+
 def test_hash_memo_is_bounded_and_evicts_oldest_first(repo, monkeypatch):
     # Real bug found via audit of PR #985 (#1004): _hash_memo was a plain,
     # never-cleared dict. The hosted scan-worker checks out every job into a
@@ -246,4 +286,45 @@ def test_hash_memo_survives_a_concurrent_eviction_between_lookup_and_recency_bum
     monkeypatch.setattr(file_cache, "_hash_memo", memo)
 
     assert file_cache.content_hashes([path])[path] == expected
+
+
+def test_content_hashes_is_thread_safe_under_concurrent_eviction(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(file_cache, "_HASH_MEMO_MAX_ENTRIES", 2)
+    file_cache._hash_memo.clear()
+    files = []
+    for i in range(6):
+        p = tmp_path / f"f{i}.py"
+        p.write_text(f"val = {i}\n", encoding="utf-8")
+        files.append(p)
+    expected = {p: file_cache._hash_one(p) for p in files}
+
+    def worker(_idx: int):
+        for _ in range(15):
+            got = file_cache.content_hashes(files)
+            assert got == expected
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(worker, range(6)))
+
+    assert len(file_cache._hash_memo) <= 2
+
+
+def test_file_cache_closes_connection_when_schema_setup_fails(tmp_path, monkeypatch):
+    import sqlite3
+
+    closed = {"called": False}
+
+    class _FakeConn:
+        def execute(self, *_a, **_k):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        def close(self):
+            closed["called"] = True
+
+    monkeypatch.setattr(file_cache.sqlite3, "connect", lambda *_a, **_k: _FakeConn())
+    with pytest.raises(sqlite3.OperationalError):
+        file_cache.FileCache(tmp_path / "broken.db")
+    assert closed["called"] is True
 

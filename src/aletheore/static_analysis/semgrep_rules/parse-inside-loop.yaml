@@ -1,0 +1,44 @@
+rules:
+  - id: python-parse-inside-loop
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "This value is parsed inside a loop. If the input is unchanged between iterations, parse it once before the loop and reuse the parsed value."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This value is parsed inside a loop. If the input is unchanged between
+      iterations, parse it once before the loop and reuse the parsed value.
+    patterns:
+      - pattern-either:
+          - pattern: json.loads($DATA)
+          - pattern: yaml.safe_load($DATA)
+          - pattern: tomllib.loads($DATA)
+          - pattern: toml.loads($DATA)
+      - pattern-inside: |
+          for $ITEM in $ITEMS:
+            ...
+  - id: javascript-parse-inside-loop
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "JSON.parse runs inside a loop. If the input is unchanged between iterations, parse it once before the loop and reuse the parsed value."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      JSON.parse runs inside a loop. If the input is unchanged between
+      iterations, parse it once before the loop and reuse the parsed value.
+    patterns:
+      - pattern: JSON.parse($DATA)
+      - pattern-inside: |
+          for (const $ITEM of $ITEMS) {
+            ...
+          }

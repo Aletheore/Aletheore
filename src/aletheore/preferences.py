@@ -80,8 +80,8 @@ def set_crash_reporting_enabled(
 def has_shown_crash_reporting_notice(
     preferences_path: Path | None = DEFAULT_PREFERENCES_PATH,
 ) -> bool:
-    data = _load_preferences(preferences_path)
-    return bool(data.get(_NOTICE_SHOWN_KEY, False))
+    value = _load_preferences(preferences_path).get(_NOTICE_SHOWN_KEY)
+    return value if isinstance(value, bool) else False
 
 
 def mark_crash_reporting_notice_shown(

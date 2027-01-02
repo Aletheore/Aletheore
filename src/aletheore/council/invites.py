@@ -152,9 +152,13 @@ def check_server_proves_host(base_url: str, pinned_device_id: str, http=None) ->
     nonce = crypto.random_bytes(16)
     client = http or httpx.Client(base_url=base_url, timeout=15)
     try:
-        resp = client.get("/v1/host-proof", params={"nonce": nonce.hex()})
-    except httpx.HTTPError:
-        raise ValueError("could not reach the server to check it is the host's; try again") from None
+        try:
+            resp = client.get("/v1/host-proof", params={"nonce": nonce.hex()})
+        except httpx.HTTPError:
+            raise ValueError("could not reach the server to check it is the host's; try again") from None
+    finally:
+        if http is None:
+            client.close()
     if resp.status_code == 404:
         return False
     if resp.status_code != 200:

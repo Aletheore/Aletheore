@@ -191,3 +191,27 @@ def test_the_cli_admin_commands_work_end_to_end_and_refuse_a_wrong_token(tmp_pat
     assert gone.exit_code == 0 and "deleted r1" in gone.output and SqliteRoomStore(db).all_rooms() == []
     audit = (tmp_path / "admin-audit.log").read_text()
     assert token not in audit and "delete-room" in audit
+
+
+def test_admin_usage_tolerates_file_disappearing_before_stat(tmp_path, monkeypatch):
+    from pathlib import Path
+    from aletheore.council.admin import AdminTool
+    from aletheore.council.sqlite_store import SqliteRoomStore
+
+    store = SqliteRoomStore(tmp_path / "rooms.db")
+    bundle_dir = tmp_path / "bundles"
+    bundle_dir.mkdir()
+    gone = bundle_dir / "gone.bin"
+    gone.write_bytes(b"12345")
+    kept = bundle_dir / "kept.bin"
+    kept.write_bytes(b"123")
+    orig_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        if self == gone:
+            raise OSError("gone")
+        return orig_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    tool = AdminTool(store, None, bundle_dir, tmp_path / "audit.log")
+    assert tool.usage()["file_bytes"] == 3

@@ -1,4 +1,5 @@
 import hashlib
+import mmap
 import math
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from aletheore import tree_walk
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored, load_repo_config
+from aletheore.safe_io import mapped_or_read, record_unreadable
 from aletheore.scanner.detect import IGNORED_DIRS
 
 BINARY_EXTENSIONS = {
@@ -37,15 +39,6 @@ BINARY_EXTENSIONS = {
     ".dylib",
     ".dll",
 }
-
-# iter_all_files feeds full-file reads (find_secrets, mcp_server's
-# aletheore_search) on the shared scan-worker, where every installation's
-# scans compete for the same container's memory - a single unusually large
-# committed file (a data dump, a generated fixture, a vendored bundle) read
-# in full would risk OOMing that container for everyone. Skipped the same
-# way BINARY_EXTENSIONS files are: silently excluded from the walk, not
-# truncated (a truncated secrets scan could misreport line numbers).
-MAX_SCANNED_FILE_BYTES = 10 * 1024 * 1024
 
 PLACEHOLDER_PATH_MARKERS = ("example", "test", "fixture", "mock")
 
@@ -291,6 +284,7 @@ _VENDOR_PREFIXES = (
 )
 _VENDOR_PREFIX_RE = re.compile("|".join(re.escape(p) for p in _VENDOR_PREFIXES))
 _VENDOR_PATTERN_NAMES = frozenset(name for name, _, _ in _VENDOR_TOKEN_PATTERNS)
+_BYTE_VENDOR_PREFIX_RE = re.compile(_VENDOR_PREFIX_RE.pattern.encode("utf-8"))
 
 # Each entry's third element is the regex group index holding the actual secret value to
 # redact. Most patterns match the credential directly, so group 0 (the whole match) IS the
@@ -302,7 +296,11 @@ SECRET_PATTERNS = [
     ("aws_access_key_id", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"), 0),
     ("github_token", re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})"), 0),
     ("stripe_key", re.compile(r"(sk|pk)_(live|test)_[A-Za-z0-9]{16,}"), 0),
-    ("private_key_header", re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), 0),
+    (
+        "private_key_header",
+        re.compile(r"-----BEGIN (?:(?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----"),
+        0,
+    ),
     ("slack_token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), 0),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), 0),
     ("gitlab_token", re.compile(r"(?<![A-Za-z0-9_-])gl(?:pat|ft|so|rt|dt)-[A-Za-z0-9_-]{20}(?![A-Za-z0-9_-])"), 0),
@@ -337,6 +335,20 @@ SECRET_PATTERNS = [
     (
         "postman_api_key",
         re.compile(r"(?<![A-Za-z0-9_-])PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34}(?![A-Za-z0-9_-])"),
+        0,
+    ),
+    # Infisical service tokens use `st.<id>.<secret>`; the server creates
+    # the secret as 16 random bytes encoded in hex. Keep the ID in canonical
+    # UUID form and require all 32 secret hex digits to avoid flagging prose
+    # or abbreviated examples. Source: Infisical/infisical service-token-service.
+    (
+        "infisical_service_token",
+        re.compile(
+            r"(?<![A-Za-z0-9_.-])st\."
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+            r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}"
+            r"(?![A-Za-z0-9_.-])"
+        ),
         0,
     ),
     # Grafana service account (`glsa_` + 32 alphanumerics + `_` + 8 hex chars)
@@ -461,7 +473,12 @@ SECRET_PATTERNS = [
         2,
     ),
 ]
-_PATTERNS_BY_NAME = {name: (pattern, value_group) for name, pattern, value_group in SECRET_PATTERNS}
+_BYTE_SECRET_PATTERNS = [
+    (name, re.compile(pattern.pattern.encode("utf-8"), pattern.flags & ~re.UNICODE | re.MULTILINE), value_group)
+    for name, pattern, value_group in SECRET_PATTERNS
+]
+_BYTE_PATTERNS_BY_NAME = {name: (pattern, group) for name, pattern, group in _BYTE_SECRET_PATTERNS}
+_MAX_INLINE_SECRET_VALUE_BYTES = 1024 * 1024
 
 
 def _overlaps_a_specific_pattern_match(
@@ -486,9 +503,9 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
     # a symlinked file sitting directly in a real directory still needs its
     # own explicit symlink check below.
     #
-    # One lstat per file answers "regular file, not a symlink" and the size
-    # check together (lstat == stat once symlinks are excluded), and rel paths
-    # come from the walk rather than Path.relative_to. Same files, same order.
+    # One lstat per file answers "regular file, not a symlink" (lstat == stat
+    # once symlinks are excluded), and rel paths come from the walk rather than
+    # Path.relative_to. Same files, same order.
     from aletheore.scanner.detect import _rel_dir
 
     patterns = ignored_paths or []
@@ -511,8 +528,6 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
                 continue
             path = Path(full)
             if path.suffix in BINARY_EXTENSIONS:
-                continue
-            if st.st_size > MAX_SCANNED_FILE_BYTES:
                 continue
             rel_path = f"{rel_dir}/{filename}" if rel_dir != "." else filename
             if is_ignored(rel_path, patterns):
@@ -657,28 +672,94 @@ def _value_looks_like_an_identifier_reference(value: str) -> bool:
 # breaks at "(" after 17) and well below a real base64 PEM line's length.
 _KEY_BODY_MIN_RUN_LENGTH = 32
 _KEY_BODY_RUN_RE = re.compile(rf"[A-Za-z0-9+/]{{{_KEY_BODY_MIN_RUN_LENGTH},}}")
+_BYTE_KEY_BODY_RUN_RE = re.compile(_KEY_BODY_RUN_RE.pattern.encode("ascii"))
 
 # How many non-blank lines after a header match to look at before
 # concluding no body follows - bounded so a huge file with a stray header
 # line can't turn this into an unbounded scan.
 _KEY_BODY_LOOKAHEAD_LINES = 3
+# How far to look on the header's own line. Room for a few armor headers before the body, but bounded: minified code
+# that only builds a PEM header has unrelated text further along the same line.
+_KEY_BODY_SAME_LINE_CHARS = 200
+# ASCII-armored PGP blocks (`Version:`, `Comment:`, `Charset:`, `Hash:`) and
+# legacy encrypted PEM keys (`Proc-Type:`, `DEK-Info:`) can precede the base64
+# body with key-value header lines; skip a bounded number so they do not exhaust
+# the body lookahead.
+_KEY_ARMOR_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:\s")
+_KEY_ARMOR_MAX_HEADERS = 10
 
 
-def _private_key_header_has_no_body(lines: list[str], header_line_no: int) -> bool:
-    """header_line_no is the 1-indexed line the header itself matched on;
+def _private_key_header_has_no_body(lines: list[str], header_line_no: int, header_end: int) -> bool:
+    """header_line_no is the 1-indexed line the header itself matched on,
+    and header_end the column where the match ends;
     lines is the full file, 0-indexed - so lines[header_line_no:] is
     everything after it."""
+    # JSON and .env files hold the whole key on one line, with its line breaks written as "\\n".
+    # Sliced, not split: this runs once per header, and one generated line can hold thousands.
+    header_line = lines[header_line_no - 1]
+    # Nothing after the END line or the next header belongs to this key.
+    window = header_line[header_end : header_end + _KEY_BODY_SAME_LINE_CHARS].split("-----END ")[0].split("-----BEGIN ")[0]
+    if _KEY_BODY_RUN_RE.search(window):
+        return False
     checked = 0
+    armor_headers = 0
     for candidate in lines[header_line_no:]:
         stripped = candidate.strip()
         if not stripped:
             continue
         if _KEY_BODY_RUN_RE.search(stripped):
             return False
+        if _KEY_ARMOR_HEADER_RE.match(stripped) and armor_headers < _KEY_ARMOR_MAX_HEADERS:
+            armor_headers += 1
+            continue
         checked += 1
         if checked >= _KEY_BODY_LOOKAHEAD_LINES:
             break
     return True
+
+
+def _mapped_key_body_on_header_line(data: mmap.mmap, header_end: int, line_end: int) -> bool:
+    """JSON and .env files hold a whole key on one line, with its line breaks written as "\\n"."""
+    stop = min(line_end, header_end + _KEY_BODY_SAME_LINE_CHARS)
+    window = data[header_end:stop].decode("utf-8", errors="ignore")
+    # Nothing after the END line or the next header belongs to this key.
+    return bool(_KEY_BODY_RUN_RE.search(window.split("-----END ")[0].split("-----BEGIN ")[0]))
+
+
+def _mapped_private_key_header_has_no_body(data: mmap.mmap, start: int, size: int) -> bool:
+    """Check the next bounded number of nonblank lines without copying them."""
+    checked = 0
+    armor_headers = 0
+    while start < size and checked < _KEY_BODY_LOOKAHEAD_LINES:
+        end, next_start = _mapped_line_bounds(data, start, size)
+        first = start
+        while first < end and data[first] in b" \t\r\f\v":
+            first += 1
+        if first < end:
+            if _BYTE_KEY_BODY_RUN_RE.search(data, first, end):
+                return False
+            # "Version: ..." and the like sit between an armored header and its body; they do not use up the lookahead.
+            line = data[first:min(end, first + _KEY_BODY_SAME_LINE_CHARS)].decode("utf-8", errors="ignore")
+            if _KEY_ARMOR_HEADER_RE.match(line) and armor_headers < _KEY_ARMOR_MAX_HEADERS:
+                armor_headers += 1
+            else:
+                checked += 1
+        start = next_start
+    return True
+
+
+def _mapped_line_bounds(data: mmap.mmap, start: int, size: int) -> tuple[int, int]:
+    """Return line end and next start with text-mode universal newline rules."""
+    lf = data.find(b"\n", start)
+    cr = data.find(b"\r", start)
+    if cr >= 0 and (lf < 0 or cr < lf):
+        next_start = cr + 1
+        if next_start < size and data[next_start] == 10:
+            next_start += 1
+        return cr, next_start
+    if lf >= 0:
+        return lf, lf + 1
+    return size, size + 1
 
 
 def _is_likely_placeholder(rel_path: str, value: str, pattern_name: str | None = None) -> bool:
@@ -755,6 +836,19 @@ def _redact(value: str, salt: str) -> str:
     return f"sha256:{digest}"
 
 
+def _redact_mapped(data: mmap.mmap, start: int, end: int, salt: str) -> str:
+    """Hash a mapped credential span without copying a potentially huge value."""
+    digest = hashlib.sha256()
+    digest.update(salt.encode("utf-8"))
+    digest.update(b":")
+    cursor = start
+    while cursor < end:
+        next_cursor = min(cursor + _MAX_INLINE_SECRET_VALUE_BYTES, end)
+        digest.update(data[cursor:next_cursor])
+        cursor = next_cursor
+    return f"sha256:{digest.hexdigest()[:12]}"
+
+
 def _legacy_redact(value: str) -> str:
     # The pre-hash preview format (first 4 + last 4 raw characters) - kept
     # only so an accepted_secrets baseline entry written before this fix
@@ -769,6 +863,15 @@ def _legacy_redact(value: str) -> str:
     if len(value) <= 8:
         return "*" * len(value)
     return f"{value[:4]}{'*' * 4}...{value[-4:]}"
+
+
+def _legacy_redact_mapped(data: mmap.mmap, start: int, end: int) -> str:
+    length = end - start
+    if length <= 8:
+        return "*" * length
+    first = data[start:start + 4].decode("utf-8", errors="ignore")
+    last = data[end - 4:end].decode("utf-8", errors="ignore")
+    return f"{first}{'*' * 4}...{last}"
 
 
 def load_secrets_baseline(repo_path: Path) -> list[dict]:
@@ -795,23 +898,34 @@ def _legacy_previews_at(repo_path: Path, finding: dict) -> set[str]:
     finding, re-read from its line in the file. Only called when the baseline
     holds a legacy-format entry for the finding's (path, pattern), so nothing
     derived from the raw value is ever stored in the per-file cache."""
-    pattern_and_group = _PATTERNS_BY_NAME.get(finding["pattern"])
+    pattern_and_group = _BYTE_PATTERNS_BY_NAME.get(finding["pattern"])
     if pattern_and_group is None:
         return set()
     pattern, value_group = pattern_and_group
     try:
-        text = (repo_path / finding["path"]).read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+        with (repo_path / finding["path"]).open("rb") as source_file:
+            size = os.fstat(source_file.fileno()).st_size
+            if size == 0:
+                return set()
+            with mapped_or_read(source_file) as data:
+                start = 0
+                for _ in range(max(0, finding["line"] - 1)):
+                    if start >= size:
+                        return set()
+                    _end, start = _mapped_line_bounds(data, start, size)
+                if start >= size:
+                    return set()
+                end, _next_start = _mapped_line_bounds(data, start, size)
+                pattern_start = start - 1 if start > 0 and data[start - 1] == 13 else start
+                salt = f"{finding['path']}:{finding['pattern']}"
+                return {
+                    _legacy_redact_mapped(data, *match.span(value_group))
+                    for match in pattern.finditer(data, pattern_start, end)
+                    if _redact_mapped(data, *match.span(value_group), salt)
+                    == finding["match_preview"]
+                }
+    except (OSError, ValueError):
         return set()
-    lines = text.split("\n")  # same line numbering as _scan_file_for_secrets
-    if not 1 <= finding["line"] <= len(lines):
-        return set()
-    salt = f"{finding['path']}:{finding['pattern']}"
-    return {
-        _legacy_redact(match.group(value_group))
-        for match in pattern.finditer(lines[finding["line"] - 1])
-        if _redact(match.group(value_group), salt) == finding["match_preview"]
-    }
 
 
 def _apply_baseline(findings: list[dict], baseline: list[dict] | None, repo_path: Path) -> list[dict]:
@@ -865,22 +979,90 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     path, rel_path = job
     findings: list[dict] = []
     try:
-        text = path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+        with path.open("rb") as source_file:
+            size = os.fstat(source_file.fileno()).st_size
+            if size == 0:
+                return findings
+            with mapped_or_read(source_file) as data:
+                line_no = 1
+                line_start = 0
+                # One search over the whole file settles the usual case (no vendor prefix
+                # anywhere), so the per-line check runs only in files that have one.
+                file_has_vendor_prefix = _BYTE_VENDOR_PREFIX_RE.search(data) is not None
+                while line_start < size:
+                    line_end, next_line_start = _mapped_line_bounds(data, line_start, size)
+                    # `Path.read_text()` used universal newline translation before
+                    # the old per-line regex scan. Include the preceding CR as
+                    # context for CR-only files so a line-start `^` or `\s` still
+                    # sees the same boundary after replacing that reader with mmap.
+                    pattern_start = (
+                        line_start - 1
+                        if line_start > 0 and data[line_start - 1] == 13
+                        else line_start
+                    )
+                    claimed_spans: list[tuple[int, int]] = []
+                    has_vendor_prefix = (
+                        file_has_vendor_prefix
+                        and _BYTE_VENDOR_PREFIX_RE.search(data, line_start, line_end) is not None
+                    )
+                    for pattern_name, pattern, value_group in _BYTE_SECRET_PATTERNS:
+                        if not has_vendor_prefix and pattern_name in _VENDOR_PATTERN_NAMES:
+                            continue
+                        for match in pattern.finditer(data, pattern_start, line_end):
+                            value_span = match.span(value_group)
+                            if pattern_name == "generic_credential_assignment" and _overlaps_a_specific_pattern_match(
+                                value_span, claimed_spans
+                            ):
+                                continue
+                            claimed_spans.append(value_span)
+                            value_start, value_end = value_span
+                            value_size = value_end - value_start
+                            salt = f"{rel_path}:{pattern_name}"
+                            if value_size <= _MAX_INLINE_SECRET_VALUE_BYTES:
+                                value = data[value_start:value_end].decode("utf-8", errors="ignore")
+                                match_preview = _redact(value, salt)
+                                likely_placeholder = _is_likely_placeholder(rel_path, value, pattern_name)
+                            else:
+                                # The whole file is still scanned and the complete value is
+                                # hashed in chunks. Avoid materializing an unbounded capture
+                                # or compressing it in memory; keep it visible as a finding.
+                                match_preview = _redact_mapped(data, value_start, value_end, salt)
+                                likely_placeholder = False
+                            if (
+                                not likely_placeholder
+                                and pattern_name == "private_key_header"
+                                and not _mapped_key_body_on_header_line(data, match.end(), line_end)
+                                and _mapped_private_key_header_has_no_body(data, next_line_start, size)
+                            ):
+                                likely_placeholder = True
+                            findings.append(
+                                {
+                                    "path": rel_path,
+                                    "line": line_no,
+                                    "pattern": pattern_name,
+                                    "match_preview": match_preview,
+                                    "likely_placeholder": likely_placeholder,
+                                    "accepted": False,
+                                }
+                            )
+                    line_start = next_line_start
+                    line_no += 1
+    except (OSError, ValueError) as exc:
+        record_unreadable(path, f"could not read file: {exc.strerror or exc.__class__.__name__}")
         return findings
 
-    # split("\n"), never splitlines() - same bug class already fixed elsewhere in
-    # this codebase (see query.py's find_symbol_source): splitlines() also breaks
-    # on \v, \f, \x1c-\x1e, NEL, LS, and PS, none of which count as a line boundary
-    # here, so a file containing one earlier would shift every subsequent match's
-    # reported "line" off from its real \n-based line number.
-    lines = text.split("\n")
-    # One search over the whole file settles the usual case (no vendor prefix
-    # anywhere), so the per-line check below runs only in files that have one.
-    file_has_vendor_prefix = _VENDOR_PREFIX_RE.search(text) is not None
-    for line_no, line in enumerate(lines, start=1):
+    return findings
+
+
+def _scan_lines_for_secrets(
+    lines: list[str], rel_path: str, first_line: int = 1, emit_until: int | None = None,
+) -> list[dict]:
+    """Findings for lines[:emit_until]; later lines are only lookahead context."""
+    findings: list[dict] = []
+    for index, line in enumerate(lines[:emit_until]):
+        line_no = first_line + index
         claimed_spans: list[tuple[int, int]] = []
-        has_vendor_prefix = file_has_vendor_prefix and _VENDOR_PREFIX_RE.search(line) is not None
+        has_vendor_prefix = _VENDOR_PREFIX_RE.search(line) is not None
         for pattern_name, pattern, value_group in SECRET_PATTERNS:
             if not has_vendor_prefix and pattern_name in _VENDOR_PATTERN_NAMES:
                 continue
@@ -911,7 +1093,7 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                 if (
                     not likely_placeholder
                     and pattern_name == "private_key_header"
-                    and _private_key_header_has_no_body(lines, line_no)
+                    and _private_key_header_has_no_body(lines, index + 1, match.end())
                 ):
                     likely_placeholder = True
                 findings.append(
@@ -926,8 +1108,59 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
                         "accepted": False,
                     }
                 )
-
     return findings
+
+
+_TRACKED_EXTRA_FILE_LIMIT = 50_000
+
+
+def _tracked_files_in_skipped_dirs(repo_path: Path, ignored_paths: list[str], already: set[str]) -> list[tuple[Path, str]]:
+    """Committed files under directories the walk skips (dist/, build/, node_modules/, .next/, coverage/ ...).
+
+    A skipped directory is only build output when it is untracked. Committed, it is repository content, and a hostile or
+    careless commit can park a live credential there (a bundle that inlines an API key is the usual case) where the
+    walk never looks. Uses `git ls-files` with the config that can run code switched off.
+    """
+    if not (repo_path / ".git").exists():
+        return []
+    try:
+        completed = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
+            [git_executable(absolute_path_only=True), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(repo_path), "ls-files", "-z", "--cached"],
+            capture_output=True, timeout=60, check=False,
+            # An inherited GIT_DIR or GIT_INDEX_FILE would override -C and list some other repository.
+            env={k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if completed.returncode != 0:
+        return []
+    root = repo_path.resolve()
+    seen: set[str] = set()
+    extras: list[tuple[Path, str]] = []
+    for raw in completed.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", "surrogateescape").replace(os.sep, "/")
+        if rel in already or rel in seen or not (set(rel.split("/")[:-1]) & IGNORED_DIRS) or rel.startswith(".git/"):
+            continue
+        if Path(rel).suffix in BINARY_EXTENSIONS or is_ignored(rel, ignored_paths):
+            continue
+        full = repo_path / rel
+        try:
+            # A parent directory replaced by a symlink must not lead the scan elsewhere.
+            if full.parent.resolve() != root / Path(rel).parent:
+                continue
+            if not stat.S_ISREG(os.lstat(full).st_mode):
+                continue
+        except (OSError, RuntimeError):
+            continue
+        seen.add(rel)
+        # The reported path must be valid text even when the file name is not.
+        extras.append((full, rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")))
+        if len(extras) >= _TRACKED_EXTRA_FILE_LIMIT:
+            record_unreadable(repo_path, f"secrets scan stopped adding committed files from skipped directories after {_TRACKED_EXTRA_FILE_LIMIT}")
+            break
+    return extras
 
 
 def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
@@ -941,6 +1174,7 @@ def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
     repo_path = Path(os.path.abspath(repo_path))
     root_len = len(str(repo_path)) + 1
     jobs = [(path, str(path)[root_len:].replace(os.sep, "/")) for path in iter_all_files(repo_path, ignored_paths)]
+    jobs += _tracked_files_in_skipped_dirs(repo_path, ignored_paths, {rel for _, rel in jobs})
     # Unchanged files reuse their findings from the last scan (file_cache.py).
     per_file = cached_per_file(repo_path, "secrets", code_version(__file__), jobs, _scan_many_for_secrets)
     findings = _apply_baseline([finding for file_findings in per_file for finding in file_findings], baseline, repo_path)
@@ -948,6 +1182,25 @@ def find_secrets(repo_path: Path, baseline: list[dict] | None = None) -> dict:
 
 
 DEFAULT_SECRETS_HISTORY_TIMEOUT_SECONDS = 300.0
+
+_GIT_QUOTED_ESCAPE_RE = re.compile(r'\\([0-7]{3}|["\\abfnrtv])')
+_GIT_QUOTED_ESCAPES = {
+    '"': '"', "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v",
+}
+
+
+def _diff_new_path(line: str) -> str | None:
+    """The file named by a `+++ b/...` diff line, or None for any other line."""
+    line = line.removesuffix("\t")  # git ends the line with a tab when the name holds a space
+    if line.startswith("+++ b/"):
+        return line[len("+++ b/"):]
+    if line.startswith('+++ "b/') and line.endswith('"'):
+        # A name with a quote, a backslash or a control character is written as a C string. The other characters
+        # stay as they are, because find_secrets_in_history turns core.quotePath off.
+        return _GIT_QUOTED_ESCAPE_RE.sub(
+            lambda match: _GIT_QUOTED_ESCAPES.get(match[1]) or chr(int(match[1], 8)), line[len('+++ "b/'):-1]
+        )
+    return None
 
 
 def find_secrets_in_history(
@@ -977,7 +1230,11 @@ def find_secrets_in_history(
     # and returns whatever was gathered before the stall, flagged as
     # incomplete rather than presented as a full scan.
     accepted_keys = _baseline_keys(baseline)
-    args = [git_executable(), "log", "-p", "--format=COMMIT_START\x1f%H\x1f%ad", "--date=iso-strict"]
+    # The user's git config can color the diff or change its path prefixes, and the lines below are read literally.
+    args = [
+        git_executable(), "-c", "core.quotePath=false", "log", "-p", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+        "--format=COMMIT_START\x1f%H\x1f%ad", "--date=iso-strict",
+    ]
     if max_commits is not None:
         args += ["-n", str(max_commits)]
     process = subprocess.Popen(
@@ -1018,8 +1275,9 @@ def find_secrets_in_history(
                 if current_commit:
                     scanned_commits.add(current_commit)
                 continue
-            if line.startswith("+++ b/"):
-                current_file = line[len("+++ b/"):]
+            new_path = _diff_new_path(line)
+            if new_path is not None:
+                current_file = new_path
                 continue
             if line.startswith("+++"):
                 continue

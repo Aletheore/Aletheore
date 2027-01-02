@@ -1,0 +1,34 @@
+rules:
+  - id: kubernetes-seccomp-unconfined
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-693"
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Use RuntimeDefault or an approved Localhost seccomp profile instead of Unconfined, and confirm the workload runs on Linux."
+      references:
+        - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+        - https://kubernetes.io/docs/reference/node/seccomp/
+    message: >
+      This Kubernetes manifest explicitly disables seccomp filtering for a
+      pod or container. Prefer RuntimeDefault or an approved Localhost profile.
+    paths:
+      include:
+        - "**/k8s/*.yml"
+        - "**/k8s/*.yaml"
+        - "**/k8s/**/*.yml"
+        - "**/k8s/**/*.yaml"
+        - "**/kubernetes/*.yml"
+        - "**/kubernetes/*.yaml"
+        - "**/kubernetes/**/*.yml"
+        - "**/kubernetes/**/*.yaml"
+        - "**/manifests/*.yml"
+        - "**/manifests/*.yaml"
+        - "**/manifests/**/*.yml"
+        - "**/manifests/**/*.yaml"
+        - "**/charts/**/templates/**/*.yml"
+        - "**/charts/**/templates/**/*.yaml"
+    pattern-regex: >-
+      (?im)^[ \t]*seccompProfile[ \t]*:[ \t]*(?:#.*)?\r?\n[ \t]+type[ \t]*:[ \t]*Unconfined\b[ \t]*(?:#.*)?$

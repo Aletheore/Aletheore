@@ -16,3 +16,10 @@ export const HALLBOOK_LAUNCHED = process.env.NEXT_PUBLIC_HALLBOOK_LAUNCHED !== "
  * The sitemap follows this flag. The llms.txt file is static; remove the /council entry from it if you switch it off.
  */
 export const COUNCIL_LAUNCHED = process.env.NEXT_PUBLIC_COUNCIL_LAUNCHED !== "0";
+
+/**
+ * Penteli release switch. Off until the model files are public: the Penteli page then says it is in testing, and shows no download
+ * command and no links to the model's repository or Hugging Face page. Set NEXT_PUBLIC_PENTELI_RELEASED=1 and redeploy on release
+ * day, after adding the LiveCodeBench score in content/labs.ts.
+ */
+export const PENTELI_RELEASED = process.env.NEXT_PUBLIC_PENTELI_RELEASED === "1";

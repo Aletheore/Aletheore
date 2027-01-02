@@ -1,0 +1,6 @@
+# role repository commit
+dev python-gitlab/python-gitlab de32563396e2389c05b274588c216b47cce6a6b8
+dev PrefectHQ/prefect 07bc6a2475faab33cf21a4a7b02629baba45b300
+dev Rapptz/discord.py f21785ac6ba3df7131be4a8ba4d279bf5f72bd61
+held langchain-ai/langsmith-sdk 290f06a628dffb2ca690e389dc48b629f5623312
+held openai/openai-python f2d096fe978a1fe67f58351ddbfa0d38f3d723b9

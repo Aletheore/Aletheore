@@ -209,13 +209,17 @@ def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> d
     while i < len(parts):
         code = parts[i][0]
         if code in "RC":
+            if i + 2 >= len(parts):
+                break
             files[parts[i + 2]] = "renamed" if code == "R" else "added"
             i += 3
         else:
+            if i + 1 >= len(parts):
+                break
             files[parts[i + 1]] = {"A": "added", "D": "deleted", "M": "modified"}.get(code, "modified")
             i += 2
     ranges = _changed_ranges(_git(repo_path, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff",
-                                  "--relative", f"{base}...{head}"))
+                                  "--src-prefix=a/", "--dst-prefix=b/", "--relative", f"{base}...{head}"))
 
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     functions: dict[str, list[str]] = {}

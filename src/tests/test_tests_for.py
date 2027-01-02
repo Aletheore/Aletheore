@@ -295,6 +295,28 @@ def test_since_selects_the_tests_for_every_changed_file(tmp_path: Path):
     assert "direct-import" in data["tests"][0]["signals"]
 
 
+def test_since_selects_the_test_covering_a_production_kotlin_spec(tmp_path: Path):
+    from aletheore.tests_for import tests_for_since_data
+
+    (tmp_path / "src/main/kotlin").mkdir(parents=True)
+    (tmp_path / "src/test/kotlin").mkdir(parents=True)
+    (tmp_path / "src/main/kotlin/ChainSpec.kt").write_text("class ChainSpec\n")
+    (tmp_path / "src/test/kotlin/FooSpec.kt").write_text("class FooSpec\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    (tmp_path / "src/main/kotlin/ChainSpec.kt").write_text("class ChainSpec {\n}\n")
+
+    graph = {
+        "src/main/kotlin/ChainSpec.kt": ["src/test/kotlin/FooSpec.kt"],
+        "src/test/kotlin/FooSpec.kt": [],
+    }
+    data = tests_for_since_data(_ev(graph), tmp_path, "HEAD")
+    assert data["files"] == ["src/main/kotlin/ChainSpec.kt"]
+    assert [t["path"] for t in data["tests"]] == ["src/test/kotlin/FooSpec.kt"]
+    assert data["tests"][0]["signals"] == ["direct-import"]
+
+
 def test_since_reports_a_source_file_the_scan_does_not_know(tmp_path: Path):
     from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
@@ -562,6 +584,14 @@ def test_a_go_test_file_in_an_ignored_directory_is_not_listed_as_a_test(tmp_path
     "Tests/FooTests.swift",
     "src/main/java/FooTest.java",
     "src/main/java/TestParser.java",
+    "src/test/java/FooIT.java",
+    "src/test/java/Foo1IT.java",
+    "src/test/java/MünchenIT.java",
+    "src/test/java/CaféIT.java",
+    "src/test/java/FooTestCase.java",
+    "src/test/java/CaféTestCase.java",
+    "src/test/kotlin/FooSpec.kt",
+    "src/test/kotlin/CaféSpec.kt",
     "spec/a_spec.rb",
     "test/a_test.exs",
     "tests/a_test.dart",
@@ -569,6 +599,23 @@ def test_a_go_test_file_in_an_ignored_directory_is_not_listed_as_a_test(tmp_path
     "src/AutoMapper.UnitTests/Mappers.cs",
     "src/IntegrationTests/Setup.cs",
     "src/Foo/BarTests/Helper.cs",
+    # Cypress E2E tests
+    "cypress/e2e/login.cy.js",
+    "cypress/e2e/login.cy.jsx",
+    "cypress/e2e/login.cy.ts",
+    "cypress/e2e/login.cy.tsx",
+
+    # Generic E2E tests
+    "e2e/login.e2e.js",
+    "e2e/login.e2e.jsx",
+    "e2e/login.e2e.ts",
+    "e2e/login.e2e.tsx",
+
+    # NestJS E2E tests
+    "test/app.e2e-spec.js",
+    "test/app.e2e-spec.jsx",
+    "test/app.e2e-spec.ts",
+    "test/app.e2e-spec.tsx",
 ])
 def test_a_test_file_the_runner_collects_is_recognised(path: str):
     from aletheore.tests_for import _is_test_path
@@ -588,10 +635,16 @@ def test_a_test_file_the_runner_collects_is_recognised(path: str):
     "src/greatest.py",
     "src/Contests/Entry.cs",
     "src/Foo/Bar.cs",
+    "src/main/java/Audit.java",
+    "src/main/java/EXIT.java",
+    "src/test/java/CAFÉIT.java",
+    "src/main/kotlin/ChainSpec.kt",
+    "src/main/kotlin/CaféSpec.kt",
     "docs/openapi_spec.json",  # a _spec/_test suffix on data, not code, is not a test
     "fixtures/foo_test.json",
     "fixtures/foo_tests.yaml",
     "testdata/golden_spec.txt",
+    "src/e2e.ts",
 ])
 def test_a_file_the_runner_does_not_collect_is_not_a_test(path: str):
     from aletheore.tests_for import _is_test_path
@@ -773,3 +826,119 @@ def test_affected_tests_counts_a_mocha_test_as_a_test(tmp_path: Path):
     evidence = _ev({"lib/app.js": ["test/app.js"], "test/app.js": []})
     result = affected_tests(evidence, tmp_path, [Seed("lib/app.js", "start", "start", "symbol", None)], {"callers": []})
     assert [c["file"] for c in result["candidates"]] == ["test/app.js"]
+
+
+@pytest.mark.parametrize(("source", "test"), [
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTest.java"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTests.java"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/TestUserService.java"),
+    ("src/main/java/a/UserService.java", "src/test/kotlin/a/UserServiceTest.kt"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceIT.java"),
+    ("src/main/java/a/UserService.java", "src/test/java/a/UserServiceTestCase.java"),
+    ("src/main/kotlin/a/UserService.kt", "src/test/kotlin/a/UserServiceSpec.kt"),
+    ("Shop/Cart.cs", "Shop.Tests/CartTests.cs"),
+    ("src/Cart.php", "tests/CartTest.php"),
+    ("Sources/Cart.swift", "Tests/CartTests.swift"),
+    ("app/models/user.rb", "spec/models/user_spec.rb"),
+    ("pkg/util.py", "tests/util_tests.py"),
+    ("src/foo.ts", "src/__tests__/foo.ts"),
+])
+def test_each_languages_naming_convention_finds_the_test(tmp_path, source, test):
+    from aletheore.tests_for import tests_for_data
+
+    modules = [{"path": p, "imports": [], "imported_by": []} for p in (source, test, "x/Unrelated" + Path(test).suffix)]
+    data = tests_for_data({"repository": {"modules": modules}, "scanned_at": "2026-01-01T00:00:00+00:00"}, tmp_path, source)
+    assert data["likely"] == [test]
+
+
+@pytest.mark.parametrize(("source", "test"), [
+    ("src/Cart.php", "Shop.Tests/CartTests.cs"),  # another language's class of the same name
+    ("Shop/Cart.cs", "Shop.Tests/ShoppingCartTests.cs"),
+    ("Shop/Cart.cs", "Shop.Tests/CartTestsBase.cs"),
+])
+def test_a_similar_name_is_not_a_naming_match(tmp_path, source, test):
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention(source, test) is False
+
+
+@pytest.mark.parametrize(("source", "test", "expected"), [
+    ("src/main/java/Foo.java", "src/test/java/FooIT.java", True),
+    ("src/main/java/Foo1.java", "src/test/java/Foo1IT.java", True),
+    ("src/main/java/Café.java", "src/test/java/CaféIT.java", True),
+    ("src/main/kotlin/Foo.kt", "src/test/java/FooIT.java", True),
+    ("src/main/java/Foo.java", "src/test/kotlin/FooSpec.kt", True),
+    ("src/main/java/CAFÉ.java", "src/test/java/CAFÉIT.java", False),
+    ("src/main/java/EX.java", "src/test/java/EXIT.java", False),
+    ("src/main/java/Foo.java", "src/test/java/FooTestCase.java", True),
+    ("src/main/kotlin/Foo.kt", "src/test/kotlin/FooSpec.kt", True),
+    ("src/main/kotlin/Foo.kt", "src/main/kotlin/FooSpec.kt", False),
+    ("src/main/Cart.cs", "Tests/CartSpec.cs", False),
+    ("src/main/java/Foo.java", "Tests/FooSpec.java", False),
+    ("src/main/kotlin/Foo.kt", "Tests/FooIT.kt", False),
+    ("src/main/java/CAFÉ.java", "Tests/CAFÉIT.java", False),
+    ("src/main/java/EX.java", "Tests/EXIT.java", False),
+])
+def test_new_jvm_naming_conventions_respect_suffix_constraints(source, test, expected):
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention(source, test) is expected
+
+
+@pytest.mark.parametrize("path", [
+    "src/foo_test.cc",  # GoogleTest's usual name
+    "src/foo_unittest.cc",  # Chromium's
+    "src/test_foo.cpp",
+    "src/foo_tests.cpp",
+    "src/foo_test.c",
+    "src/foo_test.cxx",
+])
+def test_c_and_cpp_test_files_are_recognised(path):
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path(path) is True
+
+
+@pytest.mark.parametrize("path", [
+    "src/contest.cc",  # ends in "test" without the separator
+    "src/testing.h",  # a header, and "testing" is not "test_"
+    "src/foo_test.h",  # a header is never collected
+    "src/latest.cpp",
+])
+def test_c_and_cpp_names_that_only_contain_test_are_not(path):
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path(path) is False
+
+
+def test_a_unittest_file_is_a_naming_match_for_its_source():
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention("src/foo.cc", "src/foo_unittest.cc") is True
+
+
+@pytest.mark.parametrize("source, test, expected", [
+    ("src/foo.cc", "src/foo_unittests.cc", True),
+    ("src/foo.h", "src/foo_test.cc", True),
+    ("src/foo.c", "src/test_foo.cpp", True),
+    ("src/foo.py", "src/foo_test.cc", False),
+    ("src/foo.py", "src/test_foo.cpp", False),
+    ("src/foo.cc", "src/foo_test.py", False),
+])
+def test_c_and_cpp_naming_matches_stay_inside_the_language(source, test, expected):
+    from aletheore.tests_for import _matches_naming_convention
+
+    assert _matches_naming_convention(source, test) is expected
+
+
+def test_files_changed_since_scan_treats_naive_scanned_at_as_utc(tmp_path):
+    import os
+    from datetime import datetime, timezone
+    from aletheore.tests_for import _files_changed_since_scan
+
+    f = tmp_path / "a.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    ts = datetime(2026, 1, 2, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    os.utime(f, (ts, ts))
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T12:00:00") == []
+    assert _files_changed_since_scan(tmp_path, ["a.py"], "2026-01-02T11:59:59") == ["a.py"]

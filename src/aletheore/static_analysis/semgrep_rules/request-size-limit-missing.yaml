@@ -1,0 +1,25 @@
+rules:
+  - id: request-size-limit-not-obvious
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-400"
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "This file configures or creates a web server, but no request-body or upload-size limit is visible in the same file. Confirm a size limit is enforced in middleware or server configuration."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This file configures or creates a web server, but no request-body or
+      upload-size limit is visible in the same file. Confirm a size limit is
+      enforced in middleware or server configuration.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.ts"
+        - "**/*.go"
+        - "**/*.java"
+    pattern-regex: >-
+      (?s)^(?=[\s\S]*(?:express\.json\s*\(|bodyParser\.(?:json|urlencoded)\s*\(|(?=[\s\S]*(?:Flask\s*\(|FastAPI\s*\())(?=[\s\S]*@(?:\w+\.)?(?:get|post|put|patch|delete)\s*\()|@SpringBootApplication|MultipartConfig|(?=[\s\S]*http\.Server\s*\{)(?=[\s\S]*func\s+main\s*\()))(?=[\s\S]*(?:express\.json\s*\(|bodyParser\.(?:json|urlencoded)\s*\(|request\.(?:body|json|form|files|get_data|get_json|stream)|UploadFile|File\s*\(|req\.(?:body|file|files)|multer\s*\(|ParseMultipartForm|FormFile\s*\(|r\.Body|MultipartFile|getInputStream\s*\(|getPart\s*\())(?![\s\S]*(?:MAX_CONTENT_LENGTH|MaxBytesReader|bodyLimit|max_body_size|bodyParser\.json\s*\([^)]*limit|express\.json\s*\([^)]*limit|max-file-size|max-request-size|maxRequestSize|RequestSizeLimit))[\s\S]*

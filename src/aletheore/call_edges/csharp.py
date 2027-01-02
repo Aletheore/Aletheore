@@ -461,6 +461,7 @@ class _Walker:
         self.tp_stack: list[set] = []
         self.ns = ""
         self.skip_hier = False
+        self._resolving: dict | None = None      # answers found so far for the call being resolved, see resolve_call
 
     # ---------- type names ----------
     def tparams_in_scope(self) -> set:
@@ -957,6 +958,23 @@ class _Walker:
         return None
 
     def resolve_call(self, inv: Node, env: "_Scope", depth: int = 0):
+        """The method a call names, as (method, confidence, name node), or None.
+
+        A receiver of unknown type is asked for its type twice, and in `a.B().C().D()` each receiver is itself a call, so the work
+        doubled with every link. Nothing changes scope while one call is resolved, so each question is answered once until it is."""
+        outermost = self._resolving is None
+        if outermost:
+            self._resolving = {}
+        try:
+            key = (inv.id, id(env), depth)
+            if key not in self._resolving:
+                self._resolving[key] = self._resolve_call(inv, env, depth)
+            return self._resolving[key]
+        finally:
+            if outermost:
+                self._resolving = None
+
+    def _resolve_call(self, inv: Node, env: "_Scope", depth: int):
         parts = self.call_parts(inv)
         if parts is None or parts[1] is None:
             return None

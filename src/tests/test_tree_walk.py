@@ -1,5 +1,6 @@
 import os
 import stat
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -76,6 +77,30 @@ def test_outside_a_scope_nothing_is_cached(tmp_path):
     assert first != _collect(tree_walk.walk, root)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="deep directory setup uses dirfd syscalls")
+def test_walk_outside_a_scope_handles_trees_deeper_than_python_recursion_limit(tmp_path):
+    root = tmp_path / "deep"
+    root.mkdir()
+    depth = 256  # short enough for macOS's smaller path limit, deep under the lowered test recursion limit
+    directory_fd = os.open(root, os.O_RDONLY)
+    try:
+        for _ in range(depth):
+            os.mkdir("d", dir_fd=directory_fd)
+            child_fd = os.open("d", os.O_RDONLY, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = child_fd
+    finally:
+        os.close(directory_fd)
+
+    previous_limit = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(128)
+        visited = sum(1 for _ in tree_walk.walk(root, followlinks=False))
+    finally:
+        sys.setrecursionlimit(previous_limit)
+    assert visited == depth + 1
+
+
 def test_a_new_scope_starts_with_an_empty_cache(tmp_path):
     root = _tree(tmp_path / "repo")
     with tree_walk.scan_scope():
@@ -140,3 +165,23 @@ def test_a_listing_left_by_a_generator_resumed_after_its_scope_is_not_used_by_th
     with tree_walk.scan_scope():
         top = next(tree_walk.walk(str(tmp_path)))
     assert sorted(top[1]) == ["a", "b"]
+
+
+def test_concurrent_walkers_and_scope_teardown_never_raise_keyerror(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = _small_repo(tmp_path / "repo")
+    for i in range(4):
+        d = root / f"sub_{i}" / "nested"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "mod.py").write_text(f"x = {i}\n", encoding="utf-8")
+
+    def run_scoped(_idx: int):
+        for _ in range(10):
+            with tree_walk.scan_scope():
+                assert _collect(tree_walk.walk, root) == _collect(os.walk, root)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(run_scoped, range(6)))
+
+    assert tree_walk._listings == {}

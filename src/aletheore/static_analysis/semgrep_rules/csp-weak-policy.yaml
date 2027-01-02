@@ -1,0 +1,17 @@
+rules:
+  - id: csp-weak-policy
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-693"
+      references:
+        - https://cwe.mitre.org/data/definitions/693.html
+        - https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy
+      fix: "Replace wildcard or unsafe script sources with a nonce/hash-based policy, restrict base-uri to 'self' or 'none', and review frame-ancestors separately."
+    message: Content Security Policy contains a broad or unsafe script or base URL source; restrict it to trusted values.
+    paths:
+      include: ["**/*.html", "**/*.htm", "**/*.js", "**/*.jsx", "**/*.ts", "**/*.tsx", "**/*.py", "**/*.java", "**/*.yaml", "**/*.yml", "**/*.json", "**/*.conf"]
+    pattern-regex: '(?i)\b(?:script-src|default-src)\b[^;\n]*(?:\*|unsafe-inline|unsafe-eval|https?:\s*(?:[;\x27"\s]|$))|\bbase-uri\b[^;\n]*(?:\*|https?:\s*(?:[;\x27"\s]|$))'

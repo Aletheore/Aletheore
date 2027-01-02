@@ -10,7 +10,10 @@ from __future__ import annotations
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-_TEST_DIRS = {"test", "tests", "__tests__", "testdata", "spec", "specs", "e2e", "fixtures", "__mocks__"}
+_TEST_DIRS = {
+    "test", "tests", "__tests__", "testdata", "spec", "specs", "e2e", "fixtures", "__mocks__",
+    "fuzz", "fuzzing", "fuzzers",
+}
 _TEST_NAME = re.compile(
     r"(^test_.*\.py$|_test\.(py|go)$|^conftest\.py$|\.(test|spec)\.[cm]?[jt]sx?$|(Test|Tests|IT)\.(java|kt)$|_spec\.rb$)"
 )
@@ -125,7 +128,7 @@ def in_scope(path: str, exclude: list[str], under: list[str], no_tests: bool) ->
 
 # kind -> {list key in the result: key holding that entry's path, or None when the entry is the path string itself}
 SCOPABLE: dict[str, dict[str, str | None]] = {
-    "dead-code": {"unreachable_modules": "path", "entry_points_detected": None},
+    "dead-code": {"unreachable_modules": "path", "entry_points_detected": None, "reachable_by_call": "path"},
     "error-handling": {"error_types": "file", "raise_sites": "file", "handlers": "file"},
 }
 
@@ -138,6 +141,8 @@ def scope_result(kind: str, result: dict, exclude: list[str], under: list[str], 
     left_out: dict[str, int] = {}
     no_path: dict[str, int] = {}
     for key, path_key in SCOPABLE[kind].items():
+        if kind == "dead-code" and key not in result:
+            continue  # evidence from an earlier scan may lack a list
         items = result.get(key) or []
         kept = []
         for item in items:
@@ -194,3 +199,4 @@ def _recount_error_types(scoped: dict) -> list[dict]:
                 entry(_last(caught))["caught"] += 1
     ranked = sorted(summary.values(), key=lambda e: (-(e["raised"] + e["caught"]), e["name"]))
     return [e for e in ranked if e["raised"] or e["caught"] or e["defined_in"]]
+

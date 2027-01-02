@@ -153,6 +153,25 @@ def test_each_language_adapter_finds_plain_routes_and_refuses_built_paths(langua
     assert [(e["method"], e["path"]) for e in out] == [("GET", "/x")], language
 
 
+def test_php_interpolated_encapsed_strings_are_rejected_not_truncated():
+    from aletheore.convention_routes import _php_string as conv_php_string
+    from aletheore.route_rules import _php_string as rule_php_string
+
+    php = Parser()
+    php.language = _graph.PHP_LANGUAGE
+    code = b'<?php\n$a = "/api/users";\n$b = "/api/$version/users";\n$c = "$prefix/v1";\n'
+    root = php.parse(code).root_node
+    strings = []
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type in ("string", "encapsed_string"):
+            strings.append(n)
+        stack.extend(reversed(n.children))
+    assert [rule_php_string(n, code) for n in strings] == ["/api/users", None, None]
+    assert [conv_php_string(n, code) for n in strings] == ["/api/users", None, None]
+
+
 def test_kotlin_and_swift_trailing_lambdas_count_as_the_handler_and_groups_nest():
     kotlin = Parser()
     kotlin.language = _graph.KOTLIN_LANGUAGE
@@ -161,3 +180,45 @@ def test_kotlin_and_swift_trailing_lambdas_count_as_the_handler_and_groups_nest(
             "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": True, "handler": 1}
     out = extract_with_rules(kotlin.parse(code).root_node, code, "f", "kotlin", [rule])
     assert sorted((e["method"], e["path"]) for e in out) == [("GET", "/api/users"), ("POST", "/api/users")]
+
+
+def _php_eps(tmp_path, framework: str, code: str, name: str = "routes.php"):
+    from aletheore.endpoints import map_api_endpoints
+
+    (tmp_path / name).parent.mkdir(exist_ok=True)
+    (tmp_path / name).write_text(code)
+    return [(e["method"], e["path"], e["unresolved"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == framework]
+
+
+def test_php_interpolated_group_prefix_is_unresolved_not_dropped(tmp_path):
+    got = _php_eps(tmp_path, "laravel", """<?php
+$router->group(['prefix' => "api/$version"], function () use ($router) {
+    $router->get('/users', 'UserController@index');
+});
+""", "routes/web.php")
+    assert got == [("GET", "/users", True)]
+
+
+def test_yii_interpolated_verb_is_unresolved(tmp_path):
+    got = _php_eps(tmp_path, "yii_url_rules", """<?php
+return ['components' => ['urlManager' => ['rules' => [
+    ['pattern' => 'users', 'route' => 'user/index', 'verb' => "GET$verb"],
+]]]];
+""", "web.php")
+    assert got == [("ANY", "/users", True)]
+
+
+def test_yii_and_cake_unknown_action_filters_are_unresolved(tmp_path):
+    yii = _php_eps(tmp_path, "yii2", """<?php
+return ['rules' => [['class' => 'yii\\rest\\UrlRule', 'controller' => 'user', 'only' => ["index$suffix"]]]];
+""", "web.php")
+    assert yii and all(u for _, _, u in yii)
+
+
+def test_cake_unknown_only_and_method_are_unresolved(tmp_path):
+    got = _php_eps(tmp_path, "cakephp", """<?php
+use Cake\\Routing\\RouteBuilder;
+$routes->resources('Articles', ['only' => ["index$x"]]);
+$routes->connect('/x', ['controller' => 'A', '_method' => ["GET$v"]]);
+""")
+    assert got and all(u for _, _, u in got)

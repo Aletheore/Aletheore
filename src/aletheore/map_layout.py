@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import threading
 from pathlib import Path
 
 _NAME = "map-layout.json"
+_IO_LOCK = threading.RLock()
 
 
 def load_layout(repo_path: Path) -> dict | None:
     try:
-        data = json.loads((Path(repo_path) / ".aletheore" / _NAME).read_text(encoding="utf-8"))
+        with _IO_LOCK:
+            data = json.loads((Path(repo_path) / ".aletheore" / _NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     nodes = data.get("nodes") if isinstance(data, dict) else None
@@ -46,7 +50,15 @@ def save_layout(evidence: dict, repo_path: Path) -> None:
     model = build_map(evidence)
     nodes = {n["id"]: [n["col"], n["row"]] for n in model["nodes"]}
     target = repo_path / ".aletheore" / _NAME
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"nodes": nodes}, indent=1), encoding="utf-8")
-    os.replace(tmp, target)
+    payload = json.dumps({"nodes": nodes}, indent=1)
+    with _IO_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{_NAME}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise

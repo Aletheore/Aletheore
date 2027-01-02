@@ -167,6 +167,20 @@ def test_invoke_raises_clean_error_on_non_utf8_evidence_bytes(tmp_path):
             adapter.invoke("audit this repo", cwd=str(repo))
 
 
+def test_invoke_rejects_oversized_evidence_before_model_call(monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    (repo / ".aletheore" / "air.toon").write_bytes(b"x" * 9)
+    monkeypatch.setattr("aletheore.evidence_view.MAX_AIR_TOON_BYTES", 8)
+    adapter = _adapter(tmp_path)
+
+    with patch("aletheore.adapters.anthropic_native.get_api_key", return_value="sk-ant-test"):
+        with patch("anthropic.Anthropic") as mock_anthropic:
+            with pytest.raises(AdapterInvocationError, match="over the size limit"):
+                adapter.invoke("audit this repo", cwd=str(repo))
+            mock_anthropic.return_value.messages.create.assert_not_called()
+
+
 @patch("anthropic.Anthropic")
 def test_read_evidence_section_reports_encoding_failure_instead_of_crashing(
     mock_anthropic_class, tmp_path
@@ -533,3 +547,22 @@ def test_invoke_releases_reservation_when_a_round_has_no_usage(mock_anthropic_cl
         adapter.invoke("audit this repo", cwd=str(repo))
 
     assert len(released) == len(responses)
+
+
+@patch("anthropic.Anthropic")
+def test_invoke_calls_on_usage_once_per_round_with_real_totals(mock_anthropic_class, tmp_path):
+    repo = _make_repo_with_evidence(tmp_path, {"repository": {"modules": []}})
+    mock_client = MagicMock()
+    mock_anthropic_class.return_value = mock_client
+    responses = _write_all_sections_then_finish_responses()
+    for response in responses:
+        response.usage.input_tokens = 120
+        response.usage.output_tokens = 30
+    mock_client.messages.create.side_effect = responses
+
+    usage_calls = []
+    adapter = _adapter(tmp_path, on_usage=lambda inp, out: usage_calls.append((inp, out)))
+    with patch("aletheore.adapters.anthropic_native.get_api_key", return_value="sk-ant-test"):
+        adapter.invoke("audit this repo", cwd=str(repo))
+
+    assert usage_calls == [(120, 30)] * len(responses)
