@@ -310,7 +310,7 @@ def build_endpoints_reference(evidence: dict) -> str:
     api_endpoints = evidence.get("repository", {}).get("api_endpoints", {})
     if not api_endpoints.get("checked"):
         return ""
-    endpoints = [e for e in api_endpoints.get("endpoints", []) if not e.get("unresolved")]
+    endpoints = [e for e in api_endpoints.get("endpoints", []) if not e.get("unresolved") and not e.get("is_test")]
     if not endpoints:
         return ""
 

@@ -306,7 +306,8 @@ def find_coverage_for_file(evidence: dict, target: str | None) -> dict:
 
 
 def find_endpoints(evidence: dict, target: str | None) -> dict:
-    return evidence["repository"]["api_endpoints"]
+    block = evidence["repository"]["api_endpoints"]
+    return {**block, "endpoints": [route for route in block.get("endpoints", []) if not route.get("is_test")]}
 
 
 def find_code_evidence_for_endpoint(
@@ -332,7 +333,7 @@ def find_code_evidence_for_endpoint(
 
 
 def _endpoint_list(evidence: dict) -> list[dict]:
-    return evidence.get("repository", {}).get("api_endpoints", {}).get("endpoints", [])
+    return [e for e in evidence.get("repository", {}).get("api_endpoints", {}).get("endpoints", []) if not e.get("is_test")]
 
 
 def _endpoint_path(endpoint: dict) -> str:
@@ -1123,13 +1124,13 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
         _http_route_drift_candidates(unmatched, routes.get('endpoints') or [])
         if routes.get('checked') else ([], False))
     if target:
-        matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
+        matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['literal_path'].split('?')[0], m['endpoint_file'], m['endpoint_path']}]
         selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
-        calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
-        unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
+        calls = [c for c in calls if target in {c['file'], c['path'], c['path'].split('?')[0]} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
+        unmatched = [c for c in unmatched if target in {c['file'], c['path'], c['path'].split('?')[0]}]
         unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
         drift_candidates = [candidate for candidate in drift_candidates
-                            if target in {candidate.get('call_file'), candidate.get('call_path'),
+                            if target in {candidate.get('call_file'), candidate.get('call_path'), str(candidate.get('call_path')).split('?')[0],
                                           candidate.get('route_file'), candidate.get('route_path')}]
         websocket_matches = [m for m in websocket_matches
                              if target in {m.get('call_file'), m.get('path'), m.get('endpoint_file'), m.get('endpoint_path')}]

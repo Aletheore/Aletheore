@@ -130,6 +130,8 @@ def node_detail(
     findings = _findings_by_path(evidence)
     endpoints_by_file: dict[str, list[dict]] = defaultdict(list)
     for ep in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []:
+        if ep.get("is_test"):
+            continue
         if ep.get("file"):
             # A route whose handler the scan could not name is unresolved: it exists, but what runs is a guess.
             endpoints_by_file[ep["file"]].append({

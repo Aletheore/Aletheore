@@ -31,6 +31,34 @@ def test_symfony_route_without_a_class_prefix(tmp_path):
     assert _routes(tmp_path, code, "symfony") == [("GET", "/health")]
 
 
+def test_symfony_invokable_controller_metadata_is_linked(tmp_path):
+    (tmp_path / "composer.json").write_text('{"require": {"symfony/routing": "^6.0"}}')
+    (tmp_path / "Ctl.php").write_text(
+        "<?php\nuse Symfony\\Component\\Routing\\Attribute\\Route;\n"
+        "class Ctl { #[Route('/private', methods: ['GET'])] #[IsGranted('ROLE_USER')] "
+        "public function __invoke(Request $request): Response { return $response->withStatus(403); } }\n"
+    )
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "symfony")
+    assert endpoint["auth"]["evidence"] == ["#[IsGranted('ROLE_USER')]" ]
+    assert endpoint["request_type"] == "Request"
+    assert endpoint["response_type"] == "Response"
+    assert endpoint["status_codes"] == [403]
+
+
+def test_slim_controller_handler_metadata_is_linked(tmp_path):
+    (tmp_path / "index.php").write_text(
+        "<?php\nuse Slim\\Factory\\AppFactory;\n$app = AppFactory::create();\n"
+        "$app->get('/items', ArticleController::class . ':index');\n"
+    )
+    (tmp_path / "ArticleController.php").write_text(
+        "<?php\nclass ArticleController { public function index(Request $request): Response { return $response->withStatus(200); } }\n"
+    )
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "slim")
+    assert endpoint["request_type"] == "Request"
+    assert endpoint["response_type"] == "Response"
+    assert endpoint["status_codes"] == [200]
+
+
 def test_slim_routes_and_nested_groups(tmp_path):
     code = """<?php
 use Slim\\Factory\\AppFactory;

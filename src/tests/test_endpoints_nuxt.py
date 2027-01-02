@@ -80,18 +80,15 @@ def test_comments_non_handlers_and_middleware_are_ignored(tmp_path):
     }
     assert _routes(tmp_path, files) == [("PUT", "/api/active")]
     nuxt_entries = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "nuxt"]
-    assert nuxt_entries == [
-        {
-            "method": "PUT",
-            "path": "/api/active",
-            "framework": "nuxt",
-            "file": "server/api/active.put.ts",
-            "line": 3,
-            "handler": "default",
-            "unresolved": False,
-            "note": None,
-        }
-    ]
+    assert len(nuxt_entries) == 1
+    assert {key: nuxt_entries[0][key] for key in ("method", "path", "framework", "file", "line", "handler")} == {
+        "method": "PUT",
+        "path": "/api/active",
+        "framework": "nuxt",
+        "file": "server/api/active.put.ts",
+        "line": 3,
+        "handler": "default",
+    }
 
 
 def test_requires_nuxt_dependency(tmp_path):

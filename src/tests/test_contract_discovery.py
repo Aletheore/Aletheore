@@ -46,8 +46,10 @@ def test_graphql_directive_arguments_are_not_root_fields():
   plain: Int
 }
 '''
-    paths = sorted(o["path"] for o in extract_graphql_operations(schema, "schema.graphql"))
-    assert paths == ["/Query/old", "/Query/plain", "/Query/user"]
+    operations = extract_graphql_operations(schema, "schema.graphql")
+    assert sorted((o["operation"], o["field"]) for o in operations) == [
+        ("query", "old"), ("query", "plain"), ("query", "user")]
+    assert all(o["protocol"] == "graphql" and o["method"] is None and o["path"] == "" for o in operations)
 
 
 def test_compare_contract_routes_ignores_non_http_contracts_and_expands_any():

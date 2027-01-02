@@ -22,4 +22,4 @@ def test_graphql_field_named_schema_does_not_clear_default_roots():
     }
     """
     ops = extract_graphql_operations(gql, "schema.graphql")
-    assert [op["path"] for op in ops] == ["/Query/schema", "/Query/health"]
+    assert [op["field"] for op in ops] == ["schema", "health"]

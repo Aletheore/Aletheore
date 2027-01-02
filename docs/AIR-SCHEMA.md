@@ -143,6 +143,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.32.0` | Enriched endpoint evidence with handler spans, docstrings, inferred auth and middleware, request/response types, status codes and test-source markers. GraphQL operations now use separate protocol/operation/field fields and can link SDL fields to uniquely matching Spring resolvers. Older endpoint records remain valid. Added optional `field_provenance` for populated endpoint metadata. Each field records its source, evidence and whether it is directly declared or inferred; empty endpoint metadata is omitted from new scans. |
 | `0.31.0` | Adds optional `security.dependency_inventory`, a local-only list of the packages, versions and manifests found, available in AIR, `aletheore query dependencies`, the dashboard and MCP. Does not remove or retype existing evidence fields. |
 | `0.30.0` | Added optional `tools_skipped` to `repository.error_handling`, listing files whose source changed or could not be mapped during analysis; those files contribute no partial findings. Evidence through `0.26.x` remains readable. |
 | `0.29.0` | Added optional `security.static_analysis.guarded_flows` to retain graph findings whose path-sensitive guard proof establishes safety, while excluding them from actionable findings. The CLI summary reports the proven-safe flow count. Evidence through `0.25.x` remains readable. |

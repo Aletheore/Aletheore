@@ -16,7 +16,11 @@ def bloat(repo, n=300):
     evidence = json.loads(path.read_text())
     evidence["repository"]["api_endpoints"]["endpoints"] = [
         {"method": "GET", "path": f"/r/{i}", "framework": "fastapi", "file": "a.py", "line": i + 1,
-         "handler": f"h{i}", "unresolved": False}
+         "handler": f"h{i}", "unresolved": False, "auth": {"evidence": ["require_login"], "source": "dependency"},
+         "middleware": ["require_login", "tenant_scope"], "status_codes": [200, 401],
+         "request_type": "Request", "response_type": "User", "handler_end_line": i + 4,
+         "field_provenance": {"auth": {"source": "dependency_name_heuristic", "confidence": "inferred",
+                                        "evidence": ["require_login"]}}}
         for i in range(n)
     ]
     path.write_text(json.dumps(evidence))

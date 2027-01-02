@@ -55,7 +55,7 @@ class Endpoint:
 
 
 def index_endpoints(evidence: dict) -> list[Endpoint]:
-    raw = ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+    raw = [e for e in (((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []) if not e.get("is_test")]
     return [Endpoint(i, e, parse_template(e.get("path") or "")) for i, e in enumerate(raw)]
 
 

@@ -55,6 +55,16 @@ def test_endpoints_list_has_location_handler_node_and_confidence():
     assert first["confidence"] == "exact" and second["confidence"] == "unresolved"
 
 
+def test_endpoints_list_hides_test_routes_by_default():
+    ev = evidence()
+    ev["repository"]["api_endpoints"]["endpoints"].append({
+        "method": "GET", "path": "/fixture", "file": "tests/routes.py", "line": 1,
+        "handler": "fixture", "is_test": True,
+    })
+    result = endpoints_list(ev)
+    assert all(row["path"] != "/fixture" for row in result["endpoints"])
+
+
 def test_endpoints_not_checked_is_reported():
     ev = evidence()
     ev["repository"]["api_endpoints"] = {"checked": False, "endpoints": []}

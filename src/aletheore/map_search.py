@@ -50,6 +50,8 @@ def search_map(evidence: dict, query: str, *, include_tests: bool = False, limit
             add("function", fn["name"], fn["name"],
                 {"path": path, "line": fn.get("start_line"), "subsystem": node, "detail": path})
     for endpoint in (repository.get("api_endpoints") or {}).get("endpoints") or []:
+        if endpoint.get("is_test"):
+            continue
         node = assignment.get(endpoint.get("file"))
         if node is None:
             continue

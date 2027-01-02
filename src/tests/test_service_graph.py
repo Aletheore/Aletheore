@@ -118,9 +118,14 @@ def test_service_graph_links_graphql_and_websocket_calls_to_remote_contracts(tmp
     client['repository']['api_protocol_clients'] = {'checked': True, 'graphql_calls': [
         {'file': 'client.ts', 'line': 5, 'operation': 'QUERY', 'field': 'user'},
         {'file': 'client.ts', 'line': 6, 'operation': 'QUERY', 'field': 'missing'},
+        {'file': 'client.ts', 'line': 7, 'operation': 'MUTATION', 'field': 'update'},
     ], 'graphql_matches': []}
-    graphql_provider = evidence(routes=[{'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
-                                        'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1}])
+    graphql_provider = evidence(routes=[
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': None, 'path': '',
+         'operation': 'mutation', 'field': 'update', 'handler': 'update', 'file': 'schema.graphql', 'line': 2},
+    ])
     websocket_provider = evidence(routes=[{'method': 'WEBSOCKET', 'path': '/ws/users', 'framework': 'starlette',
                                            'file': 'server.py', 'line': 4}])
 
@@ -128,11 +133,34 @@ def test_service_graph_links_graphql_and_websocket_calls_to_remote_contracts(tmp
                                   (tmp_path / 'websocket', websocket_provider)])
 
     graphql = next(candidate for candidate in result['candidates'] if candidate['evidence_type'] == 'cross-service-graphql-candidate')
+    graphql_mutation = next(candidate for candidate in result['candidates']
+                            if candidate['evidence_type'] == 'cross-service-graphql-candidate' and candidate['operation'] == 'MUTATION')
     websocket = next(candidate for candidate in result['candidates'] if candidate['evidence_type'] == 'cross-service-websocket-candidate')
     assert graphql['field'] == 'user' and graphql['contract_handler'] == 'Query.user'
+    assert graphql_mutation['field'] == 'update' and graphql_mutation['contract_handler'] == 'update'
     assert websocket['endpoint_path'] == '/ws/users' and websocket['endpoint_method'] == 'WEBSOCKET'
     assert [call['field'] for call in result['unmatched_graphql_calls']] == ['missing']
     assert [call['path'] for call in result['unmatched_websocket_calls']] == ['/ws/missing']
+
+
+def test_map_http_clients_cli_accepts_multiple_roots_and_emits_json(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+    import aletheore.http_client_calls as http_client_calls
+
+    frontend, backend = tmp_path / 'frontend', tmp_path / 'backend'
+    frontend.mkdir()
+    backend.mkdir()
+    monkeypatch.setattr(http_client_calls, 'map_http_clients_multi_repo', lambda roots: {
+        'checked': True, 'repositories': [{'name': 'frontend'}, {'name': 'backend'}],
+        'calls': [], 'matches': [], 'coverage': [],
+    })
+
+    result = CliRunner().invoke(app, ['map-http-clients', str(frontend), str(backend), '--json'])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)['repositories'] == [{'name': 'frontend'}, {'name': 'backend'}]
 
 
 def test_service_graph_reports_unmatched_calls_and_incomplete_targets(tmp_path):

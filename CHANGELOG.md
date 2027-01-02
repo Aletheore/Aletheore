@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: endpoint records now omit empty metadata and carry per-field provenance; auth booleans require explicit policy/configuration, while name-only hints leave the requirement unknown. FastAPI router dependencies, Express app/router mounts, Rails callback filters and base-controller callbacks, Laravel route-group middleware, and Spring exception-advice statuses now flow to applicable routes. Default evidence, map, query, dashboard, CLI and MCP route lists exclude test routes. Coverage and evaluation limits are documented in [Endpoint scanner coverage](docs/ENDPOINT-SCANNER-COVERAGE.md).
+
 - Added: the secrets scan recognizes 31 more vendor token shapes with a fixed prefix, taken from the MIT-licensed gitleaks catalog: Databricks, RubyGems, Pulumi, Sentry, PlanetScale, Brevo, Perplexity, Notion, Heroku, age, Alibaba Cloud, Dynatrace, Doppler, Clojars, Cloudflare Origin CA, Atlassian, Artifactory, Slack app tokens and webhook URLs, Vault, Terraform Cloud, eight more GitLab token types, Stripe restricted keys, New Relic, Scalingo, Fly.io, AWS Bedrock and DigitalOcean OAuth tokens. They run only on lines that contain a known prefix. On 85,824 files from third-party repos they produced no findings, and the secrets-scan benchmark is unchanged.
 
 - Added: a local dependency inventory (packages, versions, manifests) in the evidence, `aletheore query dependencies`, the dashboard and MCP, and Conan manifests are now read. Conan packages are reported as not checked for vulnerabilities.
@@ -288,6 +290,10 @@ values remain checked.
 - Fixed: `aletheore intent`
   - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
   - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
+  - uses `class` as the label for classes;
+  - labels classes `class` (correcting the earlier label);
+  - no longer reads a color like `#000000` in a commit message as issue 0;
+
   - uses `class` as the label for class symbols;
   - no longer reads a CSS color such as `#000000` in a commit message as issue 0;
   - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)

@@ -363,17 +363,62 @@
             "endpoints": {
               "items": {
                 "properties": {
+                  "auth": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
                   "consumer": {
                     "type": "string"
                   },
+                  "docstring": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "field": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "field_provenance": {
+                    "type": "object"
+                  },
                   "file": {
                     "type": "string"
+                  },
+                  "handler": {
+                    "type": "string"
+                  },
+                  "handler_end_line": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "is_test": {
+                    "type": "boolean"
                   },
                   "line": {
                     "type": "integer"
                   },
                   "method": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "middleware": {
+                    "type": "array"
+                  },
+                  "operation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "operationId": {
                     "type": [
@@ -390,11 +435,32 @@
                   "request_schema_refs": {
                     "type": "array"
                   },
+                  "request_type": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "resolver": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
                   "response_schema_refs": {
                     "type": "array"
                   },
+                  "response_type": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "service": {
                     "type": "string"
+                  },
+                  "status_codes": {
+                    "type": "array"
                   }
                 },
                 "required": [

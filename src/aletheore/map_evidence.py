@@ -38,6 +38,8 @@ def endpoints_list(evidence: dict) -> dict:
     owner = assign_nodes(evidence, include_tests=True)
     rows = []
     for e in block.get("endpoints") or []:
+        if e.get("is_test"):
+            continue
         if not e.get("file"):
             continue
         rows.append({"method": e.get("method") or "", "path": e.get("path") or "", "handler": e.get("handler") or "",

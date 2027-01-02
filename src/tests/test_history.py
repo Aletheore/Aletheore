@@ -1197,6 +1197,22 @@ def test_a_saved_snapshot_is_compact_json(tmp_path):
     assert "\n" not in path.read_text(encoding="utf-8")
 
 
+def test_compute_diff_tells_graphql_fields_apart():
+    old = base_evidence()
+    new = base_evidence()
+    old["repository"]["api_endpoints"]["endpoints"].append(
+        {"method": None, "path": "", "protocol": "graphql", "operation": "query", "field": "user", "file": "s.graphqls", "line": 1})
+    new["repository"]["api_endpoints"]["endpoints"].extend([
+        {"method": None, "path": "", "protocol": "graphql", "operation": "query", "field": "user", "file": "s.graphqls", "line": 1},
+        {"method": None, "path": "", "protocol": "graphql", "operation": "mutation", "field": "createUser", "file": "s.graphqls", "line": 2},
+    ])
+
+    diff = compute_diff(old, new)
+
+    assert [e["field"] for e in diff["endpoints"]["new"]] == ["createUser"]
+    assert diff["endpoints"]["resolved"] == []
+
+
 def test_snapshot_sort_key_and_rotate_survive_concurrent_unlink(tmp_path):
     from pathlib import Path
     from aletheore.history import _rotate, _snapshot_sort_key
