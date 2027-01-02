@@ -1196,3 +1196,20 @@ def test_python_source_exists_strips_only_the_last_cache_tag(tmp_path, cached, s
     assert _python_source_exists(pyc) is False
     (tmp_path / source).write_text("x = 1\n", encoding="utf-8")
     assert _python_source_exists(pyc) is True
+
+
+def test_nested_wrapper_jar_does_not_suppress_archive_capabilities():
+    from aletheore.static_analysis.binary_artifact_scanner import _findings_for
+
+    facts = [
+        {"kind": "zip-archive", "capabilities": {}, "notes": [], "flags": {}, "text": {"signatures": [], "secrets": [], "urls": []}},
+        {"kind": "zip-archive", "member": "gradle-wrapper.jar", "capabilities": {}, "notes": [],
+         "flags": {"wrapper_shape": True, "wrapper_official": True}, "text": {"signatures": [], "secrets": [], "urls": []}},
+        {"kind": "elf", "member": "payload", "capabilities": {"process-exec": ["system"], "network": ["socket"], "injection": ["ptrace"]},
+         "notes": [], "flags": {}, "text": {"signatures": [], "secrets": [], "urls": []}},
+    ]
+    findings = _findings_for("bundle.zip", ".zip", facts, source_missing=False)
+    rules = {f["rule_id"] for f in findings}
+    assert "committed-binary-capabilities" in rules
+    assert "committed-binary-wrapper-jar" not in rules
+    assert "committed-binary-wrapper-jar-unverified" not in rules
