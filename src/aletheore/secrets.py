@@ -217,11 +217,11 @@ _VENDOR_TOKEN_PATTERNS = [
         re.compile(r"https?://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,100}(?![A-Za-z0-9+/])"),
         0,
     ),
-    ("slack_app_token", re.compile(rf"{_EDGE_LEFT}xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+{_EDGE_RIGHT}"), 0),
+    ("slack_app_token", re.compile(rf"{_EDGE_LEFT}xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]{{8,}}{_EDGE_RIGHT}"), 0),
     # vault-service-token, vault-batch-token, hashicorp-tf-api-token
     (
         "vault_token",
-        re.compile(rf"{_EDGE_LEFT}(?:hvs\.[A-Za-z0-9_-]{{90,120}}|hvb\.[A-Za-z0-9_-]{{138,300}}){_EDGE_RIGHT}"),
+        re.compile(rf"{_EDGE_LEFT}(?:hvs\.[A-Za-z0-9_-]{{90,120}}|hvb\.[A-Za-z0-9_-]{{138,300}}|hvs\.[A-Za-z0-9]{{24}}){_EDGE_RIGHT}"),
         0,
     ),
     (

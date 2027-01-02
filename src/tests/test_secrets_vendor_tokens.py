@@ -179,3 +179,11 @@ def test_slack_webhook_in_url_context_is_found_and_not_a_placeholder(tmp_path):
     findings = find_secrets(repo)["findings"]
 
     assert [(f["pattern"], f["likely_placeholder"]) for f in findings] == [("slack_webhook_url", False)]
+
+
+def test_a_short_vault_root_token_is_found(tmp_path):
+    from aletheore.secrets import find_secrets
+
+    token = "hvs." + "Qm7xK2pLw9VbN4tRz8YcH3sD"
+    (tmp_path / "login.sh").write_text(f"vault login {token}\n", encoding="utf-8")
+    assert [f["pattern"] for f in find_secrets(tmp_path)["findings"]] == ["vault_token"]
