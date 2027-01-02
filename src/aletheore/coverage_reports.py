@@ -1105,9 +1105,14 @@ def parse_jacoco(
                 raise CoverageReportError(f"{path}: JaCoCo BRANCH counter must be integers") from exc
 
     sourcefiles = root.find("sourcefiles")
-    if sourcefiles is None:
+    sourcefile_elements = (
+        sourcefiles.findall("sourcefile")
+        if sourcefiles is not None
+        else [sf for pkg in root.findall("package") for sf in pkg.findall("sourcefile")]
+    )
+    if sourcefiles is None and not sourcefile_elements:
         raise CoverageReportError(f"{path} is a JaCoCo report without sourcefiles")
-    for sourcefile in sourcefiles.findall("sourcefile"):
+    for sourcefile in sourcefile_elements:
         source_path = sourcefile.get("name")
         if not source_path:
             raise CoverageReportError(f"{path}: JaCoCo sourcefile is missing name")
@@ -1304,6 +1309,8 @@ def parse_clover(
             root = ET.fromstring(raw)
         except UnicodeDecodeError as exc:
             raise CoverageReportError(f"{path} is not valid UTF-8") from exc
+        except DefusedXmlException as exc:
+            raise CoverageReportError(f"{path} contains unsafe Clover XML: {exc}") from exc
         except ET.ParseError as exc:
             raise CoverageReportError(f"{path} is malformed or truncated") from exc
     except OSError as exc:

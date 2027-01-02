@@ -910,3 +910,31 @@ def test_parse_jacoco_rejects_non_integer_ci_mi(tmp_path):
     )
     with pytest.raises(CoverageReportError, match="line counts must be integers"):
         parse_jacoco(report, repo)
+
+
+def test_parse_jacoco_supports_standard_package_sourcefiles(tmp_path):
+    from aletheore.coverage_reports import parse_jacoco
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report = tmp_path / "jacoco.xml"
+    report.write_text(
+        '<report name="app"><package name="com/example"><sourcefile name="App.java">'
+        '<line nr="1" mi="0" ci="1"/>'
+        '</sourcefile></package></report>',
+        encoding="utf-8",
+    )
+    parsed = parse_jacoco(report, repo)
+    assert len(parsed.files) == 1
+    assert parsed.covered_lines == 1
+
+
+def test_parse_clover_wraps_defusedxml_exception(tmp_path):
+    from aletheore.coverage_reports import parse_clover
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report = tmp_path / "clover.xml"
+    report.write_text('<!DOCTYPE foo [<!ENTITY xxe "boom">]><coverage/>', encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="unsafe Clover XML"):
+        parse_clover(report, repo)
