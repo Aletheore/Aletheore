@@ -1127,6 +1127,26 @@ def test_python_source_exists_preserves_dots_in_filename(tmp_path):
     assert _python_source_exists(missing_cached) is False
 
 
+def test_unparsed_native_binary_reports_incomplete_not_no_notable_imports(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from aletheore.static_analysis import binary_artifact_scanner as scanner
+    from aletheore.static_analysis import binary_probe
+
+    fake_lief = SimpleNamespace(logging=SimpleNamespace(disable=lambda: None), parse=lambda p: None)
+    monkeypatch.setitem(sys.modules, "lief", fake_lief)
+    fact = binary_probe.analyze_native("bad.elf", "elf", b"\x7fELF" + b"\x00" * 16)
+    assert fact["flags"].get("unparsed") is True
+    assert not fact["flags"].get("reduced")
+
+    findings = scanner._findings_for("bad.elf", ".elf", [fact], source_missing=False)
+    artifact = next(f for f in findings if f["rule_id"] == "committed-binary-artifact")
+    assert "it can do: unknown." in artifact["message"]
+    assert "no notable imports" not in artifact["message"]
+    assert "pip install" not in artifact["message"]
+
+
 def test_a_file_that_vanishes_during_discovery_is_not_reported_unreadable(tmp_path, monkeypatch):
     # SQLite journals under .aletheore/ come and go while the scan walks the tree.
     (tmp_path / ".aletheore").mkdir()
@@ -1157,4 +1177,22 @@ def test_python_source_exists_strips_the_whole_cache_tag(tmp_path, cached):
     pyc.write_bytes(b"\x00" * 16)
     assert _python_source_exists(pyc) is False
     (tmp_path / "has.dots.py").write_text("x = 1\n", encoding="utf-8")
+    assert _python_source_exists(pyc) is True
+
+
+@pytest.mark.parametrize("cached, source", [
+    ("has.dots.pypy3.cpython-311.pyc", "has.dots.pypy3.py"),
+    ("foo.custom-311.pyc", "foo.py"),
+    ("foo.custom-311.opt-2.pyc", "foo.py"),
+])
+def test_python_source_exists_strips_only_the_last_cache_tag(tmp_path, cached, source):
+    from aletheore.static_analysis.binary_artifact_scanner import _python_source_exists
+
+    cache = tmp_path / "__pycache__"
+    cache.mkdir()
+    pyc = cache / cached
+    pyc.write_bytes(b"\x00" * 16)
+    (tmp_path / "has.dots.py").write_text("x = 1\n", encoding="utf-8")
+    assert _python_source_exists(pyc) is False
+    (tmp_path / source).write_text("x = 1\n", encoding="utf-8")
     assert _python_source_exists(pyc) is True

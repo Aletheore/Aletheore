@@ -172,10 +172,11 @@ def _findings_for(path: str, extension: str, facts: list[dict], source_missing: 
     signatures = sorted({s for fact in facts for s in (fact.get("text") or {}).get("signatures", [])})
     secrets = [(fact.get("member") or "", s) for fact in facts for s in (fact.get("text") or {}).get("secrets", [])]
     reduced = any(flag.get("reduced") for flag in flags_all)
+    incomplete = reduced or any(flag.get("unparsed") for flag in flags_all)
     if caps:
-        summary = ", ".join(sorted(caps)) + (" (incomplete)" if reduced else "")
+        summary = ", ".join(sorted(caps)) + (" (incomplete)" if incomplete else "")
     else:
-        summary = "unknown" if reduced else "no notable imports"
+        summary = "unknown" if incomplete else "no notable imports"
 
     primary_kind = top.get("kind", "binary")
     if executable or top.get("kind") in _CONTAINER_KINDS and any(f.get("kind") in _EXECUTABLE_KINDS for f in facts):
@@ -366,7 +367,9 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     return output
 
 
-_CACHE_TAG = re.compile(r"\.(?:cpython|pypy)-?\d.*$")
+# The last tag only, since a module name can hold something like ".pypy3". An unknown
+# implementation's tag is the last dotted part.
+_CACHE_TAG = re.compile(r"(?:\.(?:cpython|pypy)-?\d+\w*(?:-pytest-[\w.]+)?|\.[^.]+)(?:\.opt-\w+)?$")
 
 
 def _python_source_exists(pyc: Path) -> bool:
@@ -374,7 +377,7 @@ def _python_source_exists(pyc: Path) -> bool:
     if pyc.suffix.lower() != ".pyc":
         return True
     if pyc.parent.name == "__pycache__":
-        # The tag itself can hold dots (cpython-311.opt-1, cpython-311-pytest-9.2.0).
+        # The tag can hold dots (cpython-311.opt-1, cpython-311-pytest-9.2.0).
         stem = _CACHE_TAG.sub("", pyc.stem)
         return (pyc.parent.parent / (stem + ".py")).is_file()
     return pyc.with_name(pyc.stem + ".py").is_file()

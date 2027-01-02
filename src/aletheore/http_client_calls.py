@@ -1951,12 +1951,15 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 for child in node.named_children:
                     collect_cpp_namespaces(child, scopes)
 
+            literal_matches = _URL_CONSTANT_LITERAL.finditer(text)
             try:
                 collect_cpp_namespaces(tree.root_node)
             except RecursionError:
                 record_unreadable(path, 'URL constant collection stopped at the nesting limit')
+                # Partial namespace ranges would assign constants to the wrong scope.
+                literal_matches = iter(())
             scoped_values = {}
-            for match in _URL_CONSTANT_LITERAL.finditer(text):
+            for match in literal_matches:
                 constant_name, value = match.group(1), match.group(3)
                 if not (value.startswith('/') or re.match(r'^https?://', value, re.I) or '/' in value):
                     continue
@@ -2058,15 +2061,19 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                         for child in node.named_children:
                             add_cpp_namespaces(child, scopes)
 
-                    add_cpp_namespaces(tree.root_node)
-                    declaration = next((match for match in _URL_CONSTANT_ASSIGN.finditer(contents[rel])
-                                        if match.group(1) == name), None)
-                    if declaration is not None:
-                        offset = len(contents[rel][:declaration.start()].encode('utf-8'))
-                        scopes = [scope for start, end, scope in namespace_ranges if start <= offset < end]
-                        if scopes:
-                            namespace = max(scopes, key=len)
-                            cpp_declarations.setdefault(rel, {})['::'.join((*namespace, name))] = value
+                    try:
+                        add_cpp_namespaces(tree.root_node)
+                    except RecursionError:
+                        record_unreadable(repo / rel, 'URL constant collection stopped at the nesting limit')
+                    else:
+                        declaration = next((match for match in _URL_CONSTANT_ASSIGN.finditer(contents[rel])
+                                            if match.group(1) == name), None)
+                        if declaration is not None:
+                            offset = len(contents[rel][:declaration.start()].encode('utf-8'))
+                            scopes = [scope for start, end, scope in namespace_ranges if start <= offset < end]
+                            if scopes:
+                                namespace = max(scopes, key=len)
+                                cpp_declarations.setdefault(rel, {})['::'.join((*namespace, name))] = value
                 changed = True
         if not changed:
             break
@@ -7241,6 +7248,7 @@ def _cpp_cross_file_wrappers(repo, source_files, external_constants):
             collect_namespaces(tree.root_node)
         except RecursionError:
             record_unreadable(path, 'C++ namespace collection stopped at the nesting limit')
+            continue
         for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_definition'):
             declarator = function.child_by_field_name('declarator')
             body = function.child_by_field_name('body')
