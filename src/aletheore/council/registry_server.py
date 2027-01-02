@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import math
 import time
 from typing import Callable
 
@@ -47,6 +48,8 @@ def create_registry_app(registry: Registry, clock: Callable[[], float] = time.ti
             public = PublicIdentity(bytes.fromhex(sign_hex), bytes.fromhex(box_hex))
             stamp, nonce, signature = request.headers["x-council-time"], request.headers["x-council-nonce"], request.headers["x-council-sig"]
             when = float(stamp)
+            if not math.isfinite(when):
+                raise ValueError("non-finite timestamp")
             sig_bytes = bytes.fromhex(signature)
         except (KeyError, ValueError):
             raise HTTPException(status_code=401, detail="sign the request with this device's key")
