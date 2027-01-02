@@ -89,3 +89,12 @@ if (mg_http_match_uri(hm, "/api/items/#")) handle_items(hm);
     assert len(result["matches"]) == 1
     assert result["matches"][0]["endpoint_framework"] == "mongoose"
     assert result["matches"][0]["confidence"] == "inferred"
+
+
+def test_quoted_spans_finds_cpp_raw_string_without_slicing():
+    from aletheore.text_routes import _quoted_spans
+
+    src = 'const char* s = R"delim(hello /api)delim";'
+    spans = _quoted_spans(src)
+    assert len(spans) == 1
+    assert src[spans[0][0]:spans[0][1]] == 'R"delim(hello /api)delim"'
