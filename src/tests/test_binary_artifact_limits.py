@@ -256,3 +256,38 @@ def test_zip_manifest_is_read_with_a_bound_not_decompressed_whole():
 
     assert 20000 in read_sizes
     assert facts[0]["flags"]["manifest"]["Premain-Class"] == "com.example.Agent"
+
+
+def test_analyze_tar_stops_reading_headers_at_entry_cap(monkeypatch):
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for i in range(10):
+            info = tarfile.TarInfo(f"f{i}.txt")
+            info.size = 0
+            tf.addfile(info, io.BytesIO(b""))
+    data = buf.getvalue()
+    monkeypatch.setattr(binary_probe, "MAX_ARCHIVE_ENTRIES", 3)
+
+    orig_open = tarfile.open
+    next_calls = 0
+
+    def tracked_open(*args, **kwargs):
+        tf = orig_open(*args, **kwargs)
+        orig_next = tf.next
+        def fail_getmembers():
+            raise AssertionError("analyze_tar must not call getmembers()")
+        def counted_next():
+            nonlocal next_calls
+            next_calls += 1
+            return orig_next()
+        tf.getmembers = fail_getmembers
+        tf.next = counted_next
+        return tf
+
+    monkeypatch.setattr(tarfile, "open", tracked_open)
+    facts = binary_probe.analyze_tar(data, "many.tar", 0, {"bytes": 0})
+    assert next_calls == 4
+    assert facts[0]["flags"]["too_many_entries"] == 4
