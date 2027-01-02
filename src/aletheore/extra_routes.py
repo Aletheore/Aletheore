@@ -443,7 +443,7 @@ def finatra(text: str, rel: str) -> list[dict]:
     if "com.twitter.finatra" not in text and "com.twitter.finagle" not in text:
         return []
     out = []
-    for m in re.finditer(r"^[ \t]+((?:(?:filter\[\w+\]|filter\(\s*(?:new\s+)?\w+[^)]*\))\s*\.\s*)*)(get|post|put|delete|patch|head|options)\(\s*\"(/[^\"]*)\"", text, re.M):
+    for m in re.finditer(r"^[ \t]+((?:(?:filter\[\w+\]|filter\(\s*(?:new\s+)?\w[^)]*\))\s*\.\s*)*)(get|post|put|delete|patch|head|options)\(\s*\"(/[^\"]*)\"", text, re.M):
         names = [a or b for a, b in re.findall(r"filter\[(\w+)\]|filter\(\s*(?:new\s+)?(\w+)", m.group(1))]
         out.append(_e("finatra", m.group(2).upper(), m.group(3), rel, text, m.start(), middleware=names or None))
     return out
@@ -457,7 +457,11 @@ def tapir(text: str, rel: str) -> list[dict]:
         return []
     out = []
     secured_bases = {m.group(1) or m.group(2) for m in re.finditer(r"\b(?:val|def|lazy val)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*\.\s*)*endpoint\b[^\n]*?\.(?:securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))|auth\b)|\b(?:val|def)\s+(\w+)\s*=\s*endpoint[\s\S]{0,200}?\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
-    secured_bases |= {m.group(1) for m in re.finditer(r"\b(?:val|def)\s+(\w+)\s*=\s*endpoint(?:\s*\.[^\n]*)*\n?(?:\s*\.[^\n]*\n?)*?\s*\.securityIn\((?=\s*(?:auth\.|[^)]{0,80}?(?i:bearer|basic|apikey|oauth2|authorization|x-api-key)))", text)}
+    for m in re.finditer(r"\b(?:val|def)\s+(\w+)\s*=\s*endpoint\b", text):
+        # the dotted lines that continue the declaration; matched apart so a long chain cannot backtrack
+        chain = re.compile(r"[^\n]*(?:\n\s*\.[^\n]*)*").match(text, m.end()).group()
+        if re.search(r"\.securityIn\(" + _TAPIR_AUTH_ARG, chain):
+            secured_bases.add(m.group(1))
     for m in re.finditer(r"\b(endpoint|\w+)((?:\s*\.\s*\w+(?:\[[^\]]*\])?(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)+)", text):
         base, chain = m.group(1), m.group(2)
         if base != "endpoint" and base not in secured_bases and not re.search(r"\.(get|post|put|delete|patch)\b", chain) or not re.search(r"\.(get|post|put|delete|patch|head|options)\b(?!\()", chain):

@@ -89,3 +89,17 @@ def test_a_query_free_target_keeps_the_match():
              "endpoint_file": "r.py", "endpoint_path": "/items/{id}", "endpoint_index": 0}
     evidence = {"repository": {"http_clients": {"checked": True, "calls": [call], "matches": [match]}}}
     assert find_http_clients(evidence, "/items/42")["matches"] == [match]
+
+
+@pytest.mark.parametrize("name, text", [
+    ("tapir", "import sttp.tapir._\nval a = endpoint" + "\n .x" * 40 + "\n"),
+    ("finatra", "import com.twitter.finatra\n  " + "filter(a" + "a" * 20000 + " "),
+])
+def test_route_patterns_stay_linear_on_unfinished_chains(name, text):
+    import time
+
+    from aletheore import extra_routes
+
+    started = time.monotonic()
+    getattr(extra_routes, name)(text, "A.scala")
+    assert time.monotonic() - started < 2
