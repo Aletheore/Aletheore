@@ -235,3 +235,12 @@ def test_verify_answer_rejects_bool_and_nonfinite_expires(tmp_path):
         sig = crypto.sign(reg_sk, b"council-registry-answer-v1" + body).hex()
         with pytest.raises(ValueError, match="malformed"):
             verify_answer({"payload": payload, "signature": sig}, reg_vk, host.device_id, 150.0)
+
+
+def test_free_with_expiry_guard_preserves_renewed_lease(env):
+    a = env.reg.claim(env.ident("a"))
+    # Lease is still active past an earlier cutoff: guarded _free must not evict it.
+    assert env.reg._free(a.slot, if_expired_before=env.clock() + 10) is False
+    assert env.reg.counter()["in_use"] == 1
+    assert env.reg._free(a.slot, if_expired_before=a.lease_expires + 1) is True
+    assert env.reg.counter()["in_use"] == 0

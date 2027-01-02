@@ -133,16 +133,23 @@ class Registry:
             expired = [r[0] for r in c.execute("SELECT name FROM slots WHERE holder IS NOT NULL AND lease_expires < ?", (now,))]
             c.execute("DELETE FROM queue WHERE last_seen < ?", (now - QUEUE_WAIT_S,))
         for name in expired:
-            self._free(name)
-            freed += 1
+            if self._free(name, if_expired_before=now):
+                freed += 1
         return freed
 
-    def _free(self, name: str) -> None:
+    def _free(self, name: str, if_expired_before: float | None = None) -> bool:
         with closing(self._db()) as c:
             row = c.execute("SELECT tunnel_id FROM slots WHERE name=?", (name,)).fetchone()
-            c.execute("UPDATE slots SET holder=NULL, lease_expires=0 WHERE name=?", (name,))
-        if row:
+            if if_expired_before is not None:
+                released = c.execute(
+                    "UPDATE slots SET holder=NULL, lease_expires=0 WHERE name=? AND lease_expires < ?",
+                    (name, if_expired_before),
+                ).rowcount > 0
+            else:
+                released = c.execute("UPDATE slots SET holder=NULL, lease_expires=0 WHERE name=?", (name,)).rowcount > 0
+        if row and released:
             self.provider.rotate(row[0])  # the old holder's token dies now; the new token is made at the next claim
+        return released
 
     def claim(self, public: PublicIdentity) -> Claim:
         """Give this host a slot, or put it in the queue. A host that already holds one gets the same slot (and a fresh token)."""
@@ -150,20 +157,31 @@ class Registry:
         self.sweep()
         host, now = public.device_id, self.clock()
         with closing(self._db()) as c:
-            if self._banned(c, host):
-                return Claim("banned", message="this host has been blocked from this tunnel registry")
-            mine = c.execute("SELECT name, tunnel_id FROM slots WHERE holder=?", (host,)).fetchone()
-            if mine is None:
-                head = c.execute("SELECT host FROM queue ORDER BY queued_at, rowid LIMIT 1").fetchone()
-                if head and head[0] != host:
-                    return self._enqueue(c, host, now)  # someone has been waiting longer
-                free = c.execute("SELECT name, tunnel_id FROM slots WHERE holder IS NULL ORDER BY name LIMIT 1").fetchone()
-                if free is None:
-                    return self._enqueue(c, host, now)
-                c.execute("DELETE FROM queue WHERE host=?", (host,))
-                mine = free
-            expires = now + GRACE_S
-            c.execute("UPDATE slots SET holder=?, lease_expires=? WHERE name=?", (host, expires, mine[0]))
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                if self._banned(c, host):
+                    c.execute("COMMIT")
+                    return Claim("banned", message="this host has been blocked from this tunnel registry")
+                mine = c.execute("SELECT name, tunnel_id FROM slots WHERE holder=?", (host,)).fetchone()
+                if mine is None:
+                    head = c.execute("SELECT host FROM queue ORDER BY queued_at, rowid LIMIT 1").fetchone()
+                    if head and head[0] != host:
+                        claimed = self._enqueue(c, host, now)
+                        c.execute("COMMIT")
+                        return claimed
+                    free = c.execute("SELECT name, tunnel_id FROM slots WHERE holder IS NULL ORDER BY name LIMIT 1").fetchone()
+                    if free is None:
+                        claimed = self._enqueue(c, host, now)
+                        c.execute("COMMIT")
+                        return claimed
+                    c.execute("DELETE FROM queue WHERE host=?", (host,))
+                    mine = free
+                expires = now + GRACE_S
+                c.execute("UPDATE slots SET holder=?, lease_expires=? WHERE name=?", (host, expires, mine[0]))
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
         token = self.provider.rotate(mine[1])
         return Claim("leased", mine[0], f"{mine[0]}.{self.domain}", mine[1], token, expires)
 
