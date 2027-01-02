@@ -49,16 +49,19 @@ def _blank_comments(text: str) -> str:
     return "".join(out)
 
 
+_CPP_RAW_STRING = re.compile(r'(?:u8|u|U|L)?R"([^ ()\\\t\r\n]{0,16})\(')
+
+
 def _quoted_spans(text: str) -> list[tuple[int, int]]:
     """Offsets occupied by C/C++ ordinary and raw string or char literals."""
     spans = []
     i = 0
     while i < len(text):
-        raw = re.match(r'(?:u8|u|U|L)?R"([^ ()\\\t\r\n]{0,16})\(', text[i:])
+        raw = _CPP_RAW_STRING.match(text, i)
         if raw:
             start = i
             terminator = ")" + raw.group(1) + '"'
-            end = text.find(terminator, i + raw.end())
+            end = text.find(terminator, raw.end())
             i = len(text) if end < 0 else end + len(terminator)
             spans.append((start, i))
             continue
