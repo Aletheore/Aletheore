@@ -59,10 +59,12 @@ def _paths(project: Path) -> tuple[Path, Path]:
 
 
 def _load(path: Path) -> dict:
-    if not path.exists():
-        return {}
     try:
+        if not path.exists():
+            return {}
         data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError as e:
+        raise ProfileError(f"could not read {path}: {e}; nothing was changed") from e
     except (json.JSONDecodeError, UnicodeError) as e:
         raise ProfileError(f"{path} is not valid JSON ({e}); fix it first, nothing was changed") from e
     if not isinstance(data, dict):
