@@ -667,23 +667,27 @@
   }
   function drawHistoryChart(id, history, key) {
     const svg = document.getElementById(id); if (!svg) return;
-    const values = history.map((h) => h[key]).filter((v) => Number.isFinite(v));
-    if (!values.length) { svg.innerHTML = '<text x="20" y="190" font-size="36" fill="#6b7280">No data available</text>'; return; }
-    const max = Math.max(1, ...values), step = values.length > 1 ? 680 / (values.length - 1) : 0;
-    const points = values.map((v, i) => `${20 + i * step},${320 - (v / max) * 260}`).join(" ");
-    svg.innerHTML = `<polyline points="${points}" fill="none" stroke="#2f5cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` + values.map((v, i) => `<circle cx="${20 + i * step}" cy="${320 - (v / max) * 260}" r="4" fill="#2f5cff"><title>${esc(v)}</title></circle>`).join("");
+    // Positions come from the whole history, so a skipped check leaves a gap instead of moving later scans left.
+    const values = history.map((h) => h[key]);
+    const known = values.filter((v) => Number.isFinite(v));
+    if (!known.length) { svg.innerHTML = '<text x="20" y="190" font-size="36" fill="#6b7280">No data available</text>'; return; }
+    const max = Math.max(1, ...known), step = values.length > 1 ? 680 / (values.length - 1) : 0;
+    const x = (i) => 20 + i * step, y = (v) => 320 - (v / max) * 260;
+    const runs = [[]];
+    values.forEach((v, i) => { if (Number.isFinite(v)) runs[runs.length - 1].push(`${x(i)},${y(v)}`); else runs.push([]); });
+    svg.innerHTML = runs.filter((r) => r.length > 1).map((r) => `<polyline points="${r.join(" ")}" fill="none" stroke="#2f5cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`).join("") + values.map((v, i) => Number.isFinite(v) ? `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="#2f5cff"><title>${esc(v)}</title></circle>` : "").join("");
   }
   // Checks are counted, never named: `tools_skipped` and `reason` in the evidence name the tools behind them.
   function securityPage(evidence, result) {
     const s = evidence.security || {}, vuln = s.vulnerabilities || {}, sa = s.static_analysis || {}, findings = result.findings || [], secret = s.secrets || {};
     const cards = [panelCard("Secrets", [pageRow("Current findings", `${secret.total_findings} total · ${secret.real_findings} actionable`), pageRow("History scan", `${secret.history_findings} findings${secret.history_scan_timed_out ? " · timed out" : ""}`), pageRow("Commits scanned", secret.history_scanned_commits ?? "Not reported")].join("")),
-      panelCard("Dependency vulnerabilities", [pageRow("Status", vuln.checked ? "Checked" : "Not checked"), pageRow("Findings", vuln.checked ? vuln.finding_count : vuln.reason || "Skipped")].join("")),
+      panelCard("Dependency vulnerabilities", [pageRow("Status", !vuln.checked ? "Not checked" : vuln.note || (vuln.unreadable_manifest_dirs || []).length ? "Limited coverage" : "Checked"), pageRow("Findings", vuln.checked ? vuln.finding_count : vuln.reason || "Skipped"), vuln.note ? pageRow("Coverage note", vuln.note) : "", (vuln.unreadable_manifest_dirs || []).length ? pageRow("Unreadable manifest directories", vuln.unreadable_manifest_dirs.join(", ")) : ""].join("")),
       panelCard("Static analysis", [pageRow("Status", sa.checked ? "Checked" : "Not checked"), pageRow("Findings", sa.checked ? sa.finding_count : "Skipped"), pageRow("Checks run", String(sa.tools_run_count ?? (sa.tools_run || []).length)), pageRow("Checks skipped", String((sa.tools_skipped || []).length || "None"))].join(""))];
     return `<div class="lp"><h2>Security</h2><div class="sub">Security evidence and findings from the latest scan.</div><div class="page-grid">${cards.join("")}</div>${panelCard(`Findings (${result.total || findings.length})`, pageRows(findings.map(pageFindingRow), "No security findings."))}</div>`;
   }
   function licensesPage(evidence) {
     const licenses = (evidence.security || {}).licenses || {}, repo = licenses.repo_license || {};
-    const rows = (licenses.findings || []).map((f) => `<div class="page-row finding-row"><span class="tag">${esc(f.category || f.status || "review")}</span><span class="finding-title">${esc(f.package || f.name || "Dependency")}${f.version ? "@" + esc(f.version) : ""}</span><span class="page-mono">${esc(f.license || f.declared_license || f.reason || "Unknown license")}</span></div>`);
+    const rows = (licenses.findings || []).map((f) => `<div class="page-row finding-row"><span class="tag">${esc(f.category || f.status || "review")}</span><span class="finding-title">${esc(f.package || f.name || "Dependency")}${f.installed_version ? "@" + esc(f.installed_version) : ""}</span><span class="page-mono">${esc(f.license || f.declared_license || f.reason || "Unknown license")}</span></div>`);
     return `<div class="lp"><h2>Licenses</h2><div class="sub">Repository license and dependency license review from the latest scan.</div><div class="page-grid">${panelCard("Repository license", [pageRow("Status", repo.category || repo.status || "Unknown"), pageRow("Detected from", repo.detected_from || "Not detected")].join(""))}${panelCard("Dependency check", [pageRow("Status", licenses.checked ? "Checked" : "Not checked"), pageRow("Packages to review", licenses.checked ? licenses.finding_count : licenses.reason || "Skipped"), pageRow("Scan note", licenses.note || "—"), pageRow("Unreadable manifest directories", (licenses.unreadable_manifest_dirs || []).join(", ") || "None")].join(""))}</div>${panelCard(`Dependencies to review (${licenses.finding_count || 0})`, pageRows(rows, licenses.checked ? "No license concerns were reported." : "License check was skipped."))}</div>`;
   }
   function gitPage(evidence) {

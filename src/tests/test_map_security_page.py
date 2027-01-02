@@ -46,3 +46,16 @@ def test_unchecked_reason_does_not_name_the_tool():
     page = _security_page({"checked": False, "reason": "semgrep not found on PATH", "tools_run": [], "tools_skipped": []})
     assert "[Findings=Skipped]" in page and "[Checks skipped=None]" in page
     assert "semgrep" not in page.lower()
+
+
+def test_partial_advisory_coverage_is_not_shown_as_fully_checked():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to execute the map JavaScript")
+    match = re.search(r"  function securityPage\(.*?\n  \}", MAP_JS, re.DOTALL)
+    script = ("const esc = String; const panelCard = (t, b) => t + b; const pageRow = (n, v) => `[${n}=${v}]`;"
+              "const pageRows = (r, e) => e; const pageFindingRow = () => '';\n" + match[0])
+    evidence = {"security": {"vulnerabilities": {"checked": True, "finding_count": 0, "note": "Conan packages were not checked."}}}
+    script += f"\nconsole.log(securityPage({json.dumps(evidence)}, {{}}));"
+    page = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True).stdout
+    assert "[Status=Limited coverage]" in page and "[Coverage note=Conan packages were not checked.]" in page
