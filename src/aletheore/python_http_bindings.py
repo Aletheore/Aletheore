@@ -242,13 +242,40 @@ def _names(node):
         yield from _names(child)
 
 
+def _case_names(clause):
+    """Yield the names captured by the patterns of a case clause, none when they do not parse."""
+    stack = [child for child in clause.children if child.type == 'case_pattern']
+    if any(child.is_error or child.is_missing for child in clause.children) or any(p.has_error for p in stack):
+        return
+    while stack:
+        node = stack.pop()
+        children = [child for child in node.named_children if not child.is_extra]
+        target = None
+        if node.type in {'dotted_name', 'splat_pattern'}:
+            if len(children) == 1 and children[0].type == 'identifier':
+                target = children[0]
+        else:
+            if node.type in {'class_pattern', 'keyword_pattern'}:
+                children = children[1:]
+            elif node.type == 'dict_pattern':  # a bare name is not a valid key
+                children = [child for child in children if child.type in {'case_pattern', 'splat_pattern'}]
+            elif node.type == 'as_pattern' and children and children[-1].type == 'identifier':
+                target = children.pop()
+            stack.extend(children)
+        if target is not None and target.text != b'_':
+            yield target.text.decode('utf-8', 'replace')
+
+
 def _scope_key(node):
     """Cache key distinguishing scopes that share a start byte (e.g. module and first def)."""
     return (node.type, node.start_byte, node.end_byte)
 
 
-def _scope_decls(scope):
-    """Collect (raw_names, globals_set, nonlocals_set) directly bound in `scope`."""
+def _scope_decls(scope, captures=False):
+    """Collect (raw_names, globals_set, nonlocals_set) directly bound in `scope`.
+
+    Names captured by `case` patterns are included only with `captures`.
+    """
     names, globals_set, nonlocals_set = set(), set(), set()
     stack = [scope] if scope.type == 'module' else [
         scope.child_by_field_name('parameters'),
@@ -265,6 +292,8 @@ def _scope_decls(scope):
                     target = param.named_children[0] if param.type == 'typed_parameter' else param
                 names.update(_names(target))
             continue
+        if captures and node.type == 'case_clause':
+            names.update(_case_names(node))
         if node.type == 'global_statement':
             globals_set.update(n.text.decode('utf-8', 'replace') for n in node.named_children)
         elif node.type == 'nonlocal_statement':
@@ -278,8 +307,8 @@ def _scope_decls(scope):
     return names, globals_set, nonlocals_set
 
 
-def _local_names(function):
-    names, globals_set, nonlocals_set = _scope_decls(function)
+def _local_names(function, captures=False):
+    names, globals_set, nonlocals_set = _scope_decls(function, captures)
     return names - (globals_set | nonlocals_set)
 
 
@@ -339,7 +368,7 @@ def _module_global_writes(module):
     while stack:
         node = stack.pop()
         if node.type in _FUNCTIONS | {'class_definition'}:
-            raw_names, globals_set, _ = _scope_decls(node)
+            raw_names, globals_set, _ = _scope_decls(node, captures=True)
             if globals_set:
                 imports, _ = _scope_imports(node)
                 written.update(globals_set & (raw_names | imports.keys()))
@@ -357,9 +386,10 @@ def fallback_constructor(node, name, cache, import_cache):
         is_func = node.type in _FUNCTIONS and child == node.child_by_field_name('body')
         is_module = node.type == 'module'
         if is_class or is_func or is_module:
-            if key not in cache:
-                cache[key] = _local_names(node)
-            if name in cache[key]:
+            names_key = ('names', key)
+            if names_key not in import_cache:
+                import_cache[names_key] = _local_names(node, captures=True)
+            if name in import_cache[names_key]:
                 return None
             if not is_module:
                 glob_key = ('globals', key)
