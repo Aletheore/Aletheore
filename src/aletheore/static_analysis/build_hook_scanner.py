@@ -692,15 +692,60 @@ def _pbxproj(path: str, text: str) -> list[Hit]:
 _MAKE_EXEC = re.compile(r"\$\((?:shell|eval)\b|\$\{(?:shell|eval)\b|!=|\bexport\s+\w+\s*!=", re.M)
 
 
+def _make_comment_expansions(line: str) -> str:
+    """Keep Make expansions, which run before the shell ignores a recipe comment."""
+    kept = [" "] * len(line)
+    i = 0
+    while True:
+        start = line.find("$", i)
+        if start < 0 or start + 1 >= len(line):
+            break
+        i = start + 1
+        char = line[i]
+        if char == "$":
+            i += 1
+            continue
+        depth = 1 if char in "({" else 0
+        closing = ")" if char == "(" else "}"
+        i += 1
+        while i < len(line) and depth:
+            if line[i] == char:
+                depth += 1
+            elif line[i] == closing:
+                depth -= 1
+            i += 1
+        kept[start:i] = line[start:i]
+    return "".join(kept)
+
+
+def _without_make_recipe_comments(path: str, text: str) -> str:
+    name = path.rsplit("/", 1)[-1].lower()
+    if name not in ("makefile", "gnumakefile") and not name.endswith(".mk"):
+        return text
+    # A # can be data inside a heredoc or a multiline quoted string.
+    if ".ONESHELL" in text or "<<" in text:
+        return text
+    lines = []
+    continued = False
+    for line in text.split("\n"):
+        if not continued and line.startswith("\t") and line.lstrip("\t ").startswith("#"):
+            lines.append(_make_comment_expansions(line))
+        else:
+            lines.append(line)
+        continued = line.rstrip("\r").endswith('\\')
+    return "\n".join(lines)
+
+
 def _make(path: str, text: str) -> list[Hit]:
     # Only make's own comments go. A tab-indented recipe line is expanded by make before the shell sees its `#`.
     text = "\n".join("" if line.lstrip(" ").startswith("#") and not line.startswith("#!") else line for line in text.split("\n"))
     hits = []
+    scored = _without_make_recipe_comments(path, text)
     for match in _hits_for_all(_MAKE_EXEC, text):
-        hits.append((_line_of(text, match.start()), "make-parse-exec", "Makefile runs a shell command while it is parsed, before any target", _context(text, match, 4)))
+        hits.append((_line_of(text, match.start()), "make-parse-exec", "Makefile runs a shell command while it is parsed, before any target", _context(scored, match, 4)))
     # Recipes run on `make`; only report them when the payload analysis finds something.
-    if payload_signatures(text):
-        hits.append((1, "make-recipe", "Makefile recipe matches a payload signature", text))
+    if payload_signatures(scored):
+        hits.append((1, "make-recipe", "Makefile recipe matches a payload signature", scored))
     return hits
 
 
