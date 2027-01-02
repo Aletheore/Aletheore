@@ -218,3 +218,16 @@ def test_change_impact_keeps_observed_trace_edges_separate_from_static_callers(p
     assert len(result["observed_calls"]) == 1
     assert result["observed_calls"][0]["evidence_type"] == "observed"
     assert result["callers"]["callers"]  # Static call graph remains a separate section.
+
+
+def test_signature_changes_rejects_escaping_path(tmp_path, monkeypatch):
+    from aletheore import change_impact as ci
+    from aletheore.diff_symbols import FileChange
+
+    victim = tmp_path / "victim.py"
+    victim.write_text("original", encoding="utf-8")
+    monkeypatch.setattr(ci, "_git_output", lambda repo, *args: "def f(a): pass\n")
+    bad = FileChange("../victim.py", None, "modified", [])
+    with pytest.raises(ci.ImpactError, match="escapes"):
+        ci.signature_changes(tmp_path, [bad], "HEAD")
+    assert victim.read_text(encoding="utf-8") == "original"

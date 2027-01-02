@@ -603,7 +603,10 @@ def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str |
                 skipped += 1
                 continue
             for directory, text in ((old_dir, old_text), (new_dir, new_text)):
-                target = Path(directory) / change.path
+                base = Path(directory).resolve()
+                target = (base / change.path).resolve()
+                if not target.is_relative_to(base):
+                    raise ImpactError(f"{change.path!r}: path escapes temporary comparison directory")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
             compared.append(change.path)
