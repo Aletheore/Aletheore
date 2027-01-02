@@ -17,7 +17,8 @@ from aletheore.council.protocol import Event, EventDraft, EventType, clip_text
 from aletheore.council.state import RoomState, load_state
 from aletheore.council.store import RoomStore
 from aletheore.council.worktrees import (
-    MergeResult, branch_changed_files, files_outside_area, merge_branch, worker_branch,
+    MergeResult, branch_changed_files, escaping_symlinks, files_outside_area, integration_branch, merge_branch,
+    worker_branch,
 )
 
 
@@ -116,8 +117,10 @@ def apply_verdict(
     acknowledged = {f for t in state.tasks.values() if t.branch == winning_branch and t.acknowledged for f in t.blocked_files}
     owner_area = next((a for a in state.areas.values() if worker_branch(room_id, a.agent_id) == winning_branch), None)
     if owner_area is not None:
-        outside = files_outside_area(branch_changed_files(repo, room_id, merge_ref or winning_branch), owner_area.globs)
+        ref = merge_ref or winning_branch
+        outside = files_outside_area(branch_changed_files(repo, room_id, ref), owner_area.globs)
         blocked_set |= {f for f in outside if f not in acknowledged}
+        blocked_set |= set(escaping_symlinks(repo, f"{integration_branch(room_id)}...{ref}"))
     blocked = sorted(blocked_set)
     if blocked:
         msg = f"blocked: files outside the declared area need acknowledgement: {', '.join(blocked)}"

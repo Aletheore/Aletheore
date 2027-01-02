@@ -242,3 +242,14 @@ def test_rework_is_a_real_request_for_the_loser_with_the_decision_and_an_integra
     assert req.body["op"] == "request" and req.body["area"] == "redis" and req.body["sync_integration"] is True
     assert "schema wins" in req.body["instruction"] and "schema" in req.body["instruction"] and "inside your area" in req.body["instruction"]
     assert req.sender_participant == "alice"  # host-issued, so the owner's worker will run it
+
+
+def test_apply_verdict_blocks_escaping_symlink_inside_allowed_area(env, monkeypatch):
+    from aletheore.council import approval
+
+    store, repo, branch, tmp = env
+    approve(store, "r1", "v1", "bob")
+    monkeypatch.setattr(approval, "escaping_symlinks", lambda r, rev: ["schema/escape"])
+    result = apply_verdict(store, "r1", repo, "v1", branch, "redis")
+    assert result.ok is False
+    assert "schema/escape" in result.message
