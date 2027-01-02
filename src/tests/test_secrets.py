@@ -7,7 +7,7 @@ import string
 import pytest
 
 import aletheore.secrets as secrets_module
-from aletheore.secrets import find_secrets, load_secrets_baseline
+from aletheore.secrets import _is_likely_placeholder, find_secrets, load_secrets_baseline
 from tests.symlinks import symlink_or_skip
 
 _ALNUM_ALPHABET = string.ascii_letters + string.digits
@@ -1527,3 +1527,14 @@ def test_text_after_an_empty_key_on_one_line_is_not_its_body():
     header = "-----BEGIN PRIVATE KEY-----"
     line = '{"key": "' + header + '\\n-----END PRIVATE KEY-----", "checksum": "0123456789abcdef0123456789abcdef"}'
     assert _private_key_header_has_no_body([line], 1, line.index(header) + len(header))
+
+
+
+def test_letters_only_vault_token_is_not_a_placeholder():
+    # Built at runtime so no token-shaped literal is committed.
+    token = "".join(("hv", "s.")) + string.ascii_letters[:24]
+    assert not _is_likely_placeholder("app/settings.py", token, "vault_token")
+
+
+def test_dotted_identifier_is_still_a_placeholder_for_other_patterns():
+    assert _is_likely_placeholder("app/settings.py", "settings.api_secret", "generic_credential_assignment")
