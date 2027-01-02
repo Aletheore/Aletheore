@@ -443,7 +443,7 @@ def finatra(text: str, rel: str) -> list[dict]:
     if "com.twitter.finatra" not in text and "com.twitter.finagle" not in text:
         return []
     out = []
-    for m in re.finditer(r"^[ \t]+((?:(?:filter\[\w+\]|filter\(\s*(?:new\s+)?\w[^)]*\))\s*\.\s*)*)(get|post|put|delete|patch|head|options)\(\s*\"(/[^\"]*)\"", text, re.M):
+    for m in re.finditer(r"^[ \t]+((?:(?:filter\[\w+\]|filter\([^)]*\))\s*\.\s*)*)(get|post|put|delete|patch|head|options)\(\s*\"(/[^\"]*)\"", text, re.M):
         names = [a or b for a, b in re.findall(r"filter\[(\w+)\]|filter\(\s*(?:new\s+)?(\w+)", m.group(1))]
         out.append(_e("finatra", m.group(2).upper(), m.group(3), rel, text, m.start(), middleware=names or None))
     return out

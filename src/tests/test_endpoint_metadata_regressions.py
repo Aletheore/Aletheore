@@ -94,6 +94,7 @@ def test_a_query_free_target_keeps_the_match():
 @pytest.mark.parametrize("name, text", [
     ("tapir", "import sttp.tapir._\nval a = endpoint" + "\n .x" * 40 + "\n"),
     ("finatra", "import com.twitter.finatra\n  " + "filter(a" + "a" * 20000 + " "),
+    ("finatra", "import com.twitter.finatra\n  " + "filter(new a)." * 24 + "x"),
 ])
 def test_route_patterns_stay_linear_on_unfinished_chains(name, text):
     import time
