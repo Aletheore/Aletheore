@@ -388,6 +388,53 @@ def unfinished(
     ]
 
 
+@pytest.mark.parametrize(('pattern', 'alias', 'shadows'), [
+    ('C', 'C', True),
+    ('[head, *C]', 'C', True),
+    ('{"key": value, **C}', 'C', True),
+    ('Foo(C)', 'C', True),
+    ('Foo(value=C)', 'C', True),
+    ('_ as C', 'C', True),
+    ('(1 | 2) as C', 'C', True),
+    ('[C] | (C,)', 'C', True),
+    ('C()', 'C', False),
+    ('Foo(C=1)', 'C', False),
+    ('C.value', 'C', False),
+    ('_', '_', False),
+    ('Foo(C=)', 'C', False),
+    ('{C.: value}', 'C', False),
+    ('{C: value}', 'C', False),
+    ('C.', 'C', False),
+    ('C(', 'C', False),
+])
+def test_python_fallback_match_pattern_import_alias(tmp_path, pattern, alias, shadows):
+    result = scan(tmp_path, f'''from httpx import Client as {alias}
+def f(subject):
+    c = {alias}(base_url='https://example.test/api/')
+    match subject:
+        case {pattern}:
+            pass
+    return c.get('/match', None)
+def unfinished(
+''')
+    assert paths(result) == ([] if shadows else [(7, '/api/match')])
+
+
+def test_python_fallback_global_match_capture_rebinds_the_import(tmp_path):
+    result = scan(tmp_path, '''from httpx import Client as C
+def rebind(subject):
+    global C
+    match subject:
+        case C:
+            pass
+def f():
+    c = C(base_url='https://example.test/api/')
+    return c.get('/match', None)
+def unfinished(
+''')
+    assert paths(result) == []
+
+
 def test_python_fallback_wildcard_import_is_ambiguous(tmp_path):
     result = scan(tmp_path, '''from httpx import Client as C
 from other import *
