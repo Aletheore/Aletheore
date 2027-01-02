@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -366,12 +367,17 @@ def check_binary_artifacts(repo_path: Path) -> dict:
     return output
 
 
+# The last tag only, since a module name can hold something like ".pypy3". An unknown
+# implementation's tag is the last dotted part.
+_CACHE_TAG = re.compile(r"(?:\.(?:cpython|pypy)-?\d+\w*(?:-pytest-[\w.]+)?|\.[^.]+)(?:\.opt-\w+)?$")
+
+
 def _python_source_exists(pyc: Path) -> bool:
     """Source for foo.pyc is foo.py beside it, or, for __pycache__/foo.cpython-312.pyc, foo.py one level up."""
     if pyc.suffix.lower() != ".pyc":
         return True
-    stem = pyc.stem.split(".", 1)[0]
-    candidates = [pyc.with_name(stem + ".py")]
     if pyc.parent.name == "__pycache__":
-        candidates.append(pyc.parent.parent / (stem + ".py"))
-    return any(candidate.is_file() for candidate in candidates)
+        # The tag can hold dots (cpython-311.opt-1, cpython-311-pytest-9.2.0).
+        stem = _CACHE_TAG.sub("", pyc.stem)
+        return (pyc.parent.parent / (stem + ".py")).is_file()
+    return pyc.with_name(pyc.stem + ".py").is_file()
