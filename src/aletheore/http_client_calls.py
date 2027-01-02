@@ -30,7 +30,7 @@ import tree_sitter_javascript as javascript
 import tree_sitter_python as python
 import tree_sitter_typescript as typescript
 
-from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, binding_scope, direct_http_imports
+from aletheore.python_http_bindings import CONSTRUCTORS, VERBS, binding_scope, direct_http_imports, fallback_constructor
 from aletheore.safe_io import read_bytes_or_none, record_unreadable
 from aletheore.scanner.detect import _iter_source_files
 from aletheore.trace_evidence.routes import matches, parse_template, path_segments
@@ -2816,6 +2816,7 @@ def _python_clients(root, source, external_constants=None):
                 if target:
                     pending.append((_text(target, source), call))
     direct_imports = direct_http_imports(source) if has_direct_import else {}
+    import_scopes = {}
     if root.has_error:
         httpx_client_types |= annotated_httpx_types
     for name, call in pending:
@@ -2829,8 +2830,10 @@ def _python_clients(root, source, external_constants=None):
             receiver, constructor = func, func
         function_node = call.child_by_field_name('function')
         imported = direct_imports.get(tuple(function_node.start_point)) if function_node and function_node.type == 'identifier' else None
-        if imported is None and root.has_error:
-            imported = imported_constructors.get(func)  # the file did not parse: go by the import line
+        if (imported is None and root.has_error
+                and function_node and function_node.type == 'identifier'
+                and func in imported_constructors):
+            imported = fallback_constructor(function_node, func, scopes, import_scopes)  # the file did not parse: resolve nearest scope
         direct_constructor = imported is not None and imported[1] in CONSTRUCTORS[imported[0]]
         if direct_constructor:
             constructor = imported[1]

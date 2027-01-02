@@ -1,9 +1,11 @@
+import json
 import os
 import stat
 import subprocess
 
 from aletheore import secrets
 from aletheore.config_suppression import describe_suppressions
+from aletheore.evidence import scan_repository
 from aletheore.static_analysis import language_tools
 
 
@@ -185,11 +187,26 @@ def test_cargo_build_output_alone_does_not_stop_rust_checks(tmp_path):
     assert inventory["rust"] == [root]
 
 
+def test_a_deep_ignore_pattern_does_not_abort_the_scan(tmp_path):
+    _write(tmp_path / "app.py", "x = 1\n")
+    _write(tmp_path / ".aletheore.json", json.dumps({"ignored_paths": ["**/" * 600 + "missing"]}))
+
+    evidence = scan_repository(
+        tmp_path, check_vulnerabilities=False, scan_git_history=False,
+        check_licenses=False, check_static_analysis=False, edit_gitignore=False,
+    )
+
+    assert evidence["repository"]["languages"] == [{"name": "python", "file_count": 1, "loc": 1}]
+
+
 def test_a_pathological_ignore_pattern_does_not_abort_the_measurement(tmp_path):
     _write(tmp_path / "app.py", "x = 1\n")
-    result = describe_suppressions(tmp_path, {"ignored_paths": ["*", "**/" * 600 + "missing"]})
-    assert any("could not be measured" in warning for warning in result["warnings"])
-    assert any("ignored_paths hides" in warning for warning in result["warnings"])
+    pattern = "**/" * 600 + "missing"
+    result = describe_suppressions(tmp_path, {"ignored_paths": [pattern]})
+    assert result["source_files"] == 1
+    assert result["ignored_paths"] == [{"pattern": pattern, "source_files": 0}]
+    assert result["ignored_source_files"] == 0
+    assert result["warnings"] == []
 
 
 def test_a_self_linking_rust_file_is_a_finding_not_a_crash(tmp_path):
@@ -197,4 +214,8 @@ def test_a_self_linking_rust_file_is_a_finding_not_a_crash(tmp_path):
     root = _write(repo / "lib.rs", "fn f() {}\n")
     (repo / "unused.rs").symlink_to(repo / "unused.rs")
     inventory = {"rust": [root]}
-    language_tools._drop_hazardous_sources(inventory, repo)
+    findings = language_tools._drop_hazardous_sources(inventory, repo)
+    assert [(f["rule_id"], f["path"]) for f in findings] == [
+        ("source-reads-outside-repository", "unused.rs"),
+    ]
+    assert inventory["rust"] == []

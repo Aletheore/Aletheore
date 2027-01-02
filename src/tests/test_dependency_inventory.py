@@ -188,6 +188,46 @@ def test_conanfile_attributes_are_read_and_comments_are_not(tmp_path):
     assert names == {"zlib", "cmake", "ninja", "fmt"}
 
 
+def test_conanfile_ignores_function_local_requires_assignments(tmp_path):
+    _write(tmp_path, "conanfile.py", (
+        "from conan import ConanFile\n"
+        'requires = "module-local/1.0.0"\n'
+        "class Package(ConanFile):\n"
+        '    requires = "zlib/1.3.1"\n'
+        "    def helper(self):\n"
+        '        requires = "func-local/1.0.0"\n'
+        '        tool_requires = ("local-tool/1.0.0",)\n'
+        '        self.requires("fmt/10.0.0")\n'
+        "        return requires, tool_requires\n"
+    ))
+    names = {c["name"] for c in check_dependency_inventory(tmp_path)["components"]}
+    assert names == {"zlib", "fmt"}
+
+
+def test_inventory_keeps_dependency_tree_truncation_reasons():
+    from aletheore.dependency_inventory import inventory_from_collected_pins
+
+    info = {
+        "manifest_dirs": ["."],
+        "manifest_dirs_truncated": False,
+        "unreadable_manifest_dirs": [],
+        "dependency_tree_truncation_reasons": [".: lockfile nesting limit reached"],
+    }
+    result = inventory_from_collected_pins([], {}, info)
+    assert "lockfile nesting limit reached" in result["note"]
+
+    info_both = {
+        "manifest_dirs": ["."],
+        "manifest_dirs_truncated": True,
+        "manifest_dirs_total": 50,
+        "unreadable_manifest_dirs": [],
+        "dependency_tree_truncation_reasons": ["app: package-count limit reached"],
+    }
+    both = inventory_from_collected_pins([], {}, info_both)
+    assert "only the 1 shallowest were checked" in both["note"]
+    assert "package-count limit reached" in both["note"]
+
+
 def test_ignored_conan_files_are_not_read(tmp_path):
     _write(tmp_path, "conanfile.txt", "[requires]\nzlib/1.3.1\n")
     _write(tmp_path, ".aletheore.json", json.dumps({"ignored_paths": ["conanfile.txt"]}))
@@ -228,3 +268,21 @@ def test_dashboard_keeps_inventory_coverage_warnings():
     }
     summary = build_evidence_summary(evidence)["security"]["dependencies"]
     assert summary["note"] and summary["unreadable_manifest_dirs"] == ["app"]
+
+
+def test_conanfile_class_attributes_inside_control_flow_are_read(tmp_path):
+    _write(tmp_path, "conanfile.py", (
+        "import os\n"
+        "from conan import ConanFile\n"
+        "class Package(ConanFile):\n"
+        "    if os.name == 'nt':\n"
+        '        requires = "zlib/1.3.1"\n'
+        "    else:\n"
+        '        requires = "bzip2/1.0.8"\n'
+        "    try:\n"
+        '        tool_requires = "cmake/3.23.5"\n'
+        "    except ImportError:\n"
+        '        tool_requires = "ninja/1.11.1"\n'
+    ))
+    names = {c["name"] for c in check_dependency_inventory(tmp_path)["components"]}
+    assert names == {"zlib", "bzip2", "cmake", "ninja"}

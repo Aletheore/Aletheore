@@ -200,3 +200,47 @@ def test_a_memory_constrained_worker_probes_one_small_artifact_at_a_time(tmp_pat
     result = scanner.check_binary_artifacts(tmp_path)
     assert seen == [1]
     assert [f["rule_id"] for f in result["findings"]] == ["committed-binary-unanalyzable"]
+
+
+def test_zip_manifest_is_read_with_a_bound_not_decompressed_whole():
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # Compress > 200 KB of manifest text; reading via stream.read(20000) stops early.
+        zf.writestr("META-INF/MANIFEST.MF", "Premain-Class: com.example.Agent\n" + ("X-Pad: " + "A" * 100 + "\n") * 2500)
+    data = buf.getvalue()
+
+    read_sizes = []
+    orig_open = zipfile.ZipFile.open
+
+    def tracking_open(self, name, *args, **kwargs):
+        stream = orig_open(self, name, *args, **kwargs)
+        if name == "META-INF/MANIFEST.MF" or getattr(name, "filename", None) == "META-INF/MANIFEST.MF":
+            orig_read = stream.read
+
+            def bounded_read(n=-1):
+                read_sizes.append(n)
+                return orig_read(n)
+
+            stream.read = bounded_read
+        return stream
+
+    orig_zf_read = zipfile.ZipFile.read
+
+    def fail_read(self, name, *args, **kwargs):
+        if name == "META-INF/MANIFEST.MF":
+            raise AssertionError("analyze_zip must not call ZipFile.read() on META-INF/MANIFEST.MF")
+        return orig_zf_read(self, name, *args, **kwargs)
+
+    zipfile.ZipFile.open = tracking_open
+    zipfile.ZipFile.read = fail_read
+    try:
+        facts = binary_probe.analyze_zip(data, "agent.jar", 0, {"bytes": 0})
+    finally:
+        zipfile.ZipFile.open = orig_open
+        zipfile.ZipFile.read = orig_zf_read
+
+    assert 20000 in read_sizes
+    assert facts[0]["flags"]["manifest"]["Premain-Class"] == "com.example.Agent"

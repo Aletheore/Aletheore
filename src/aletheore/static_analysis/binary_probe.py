@@ -1020,7 +1020,8 @@ def analyze_zip(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
         flags["wrapper_shape"] = True  # a build-tool bootstrap jar; its hash must be checked against the vendor's published checksum
     manifest = ""
     try:
-        manifest = archive.read("META-INF/MANIFEST.MF")[:20000].decode("utf-8", "replace")
+        with archive.open("META-INF/MANIFEST.MF") as stream:
+            manifest = stream.read(20000).decode("utf-8", "replace")
     except KeyError:
         pass
     except Exception:
