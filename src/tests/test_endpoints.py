@@ -2991,3 +2991,10 @@ def test_bare_spring_and_jaxrs_security_annotation_names_state_a_requirement():
     hinted = {"auth": {"evidence": ["checkUser"], "source": "controller callback heuristic"}}
     _endpoint_field_provenance(hinted)
     assert hinted["auth"]["required"] is None
+
+
+def test_the_word_secured_in_prose_is_not_an_auth_requirement():
+    from aletheore.endpoints import _auth_requirement
+
+    assert _auth_requirement(["// secured connection handler"]) is None
+    assert _auth_requirement(['@Secured("ROLE_ADMIN")']) is True
