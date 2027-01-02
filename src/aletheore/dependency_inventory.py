@@ -29,6 +29,13 @@ def inventory_from_collected_pins(pins: list, manifests_by_pin: dict, info: dict
             f"{info['manifest_dirs_total']} manifest directories found; only the "
             f"{len(info['manifest_dirs'])} shallowest were checked"
         )
+    if info.get("dependency_tree_truncation_reasons"):
+        notes = [result["note"]] if result.get("note") else []
+        notes.append(
+            "Some dependency data was truncated: "
+            + "; ".join(info["dependency_tree_truncation_reasons"])
+        )
+        result["note"] = "; ".join(notes)
     if info["unreadable_manifest_dirs"]:
         result["unreadable_manifest_dirs"] = info["unreadable_manifest_dirs"]
     return result

@@ -56,15 +56,7 @@ def describe_suppressions(repo_path: Path, config: dict) -> dict:
         result["source_files"] = len(sources)
         ignored_any: set[str] = set()
         for pattern in patterns:
-            try:
-                matched = {path for path in sources if is_ignored(path, [pattern])}
-            except RecursionError:
-                # A hostile pattern must cost its measurement, never the scan.
-                warnings.append(
-                    f".aletheore.json ignored_paths has a pattern too deeply nested to apply; "
-                    f"what it hides could not be measured ({_pattern_label([pattern])})"
-                )
-                continue
+            matched = {path for path in sources if is_ignored(path, [pattern])}
             ignored_any |= matched
             result["ignored_paths"].append({"pattern": pattern, "source_files": len(matched)})
         result["ignored_source_files"] = len(ignored_any)

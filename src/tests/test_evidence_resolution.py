@@ -248,6 +248,22 @@ def test_resolve_owner_glob_star_does_not_cross_a_path_separator(tmp_path):
     assert nested["owner"] is None
 
 
+def test_resolve_owner_skips_a_deep_nonmatching_pattern(tmp_path):
+    pattern = "**/" * 600 + "missing"
+    (tmp_path / "CODEOWNERS").write_text(f"{pattern} @x\napp/routes.py @api-team\n")
+
+    assert resolve_owner(tmp_path, "app/other.py")["owner"] is None
+    assert resolve_owner(tmp_path, "app/routes.py")["owner"] == ["@api-team"]
+
+
+def test_resolve_owner_matches_a_deep_pattern_against_the_whole_path(tmp_path):
+    pattern = "**/" * 600 + "routes.py"
+    (tmp_path / "CODEOWNERS").write_text(f"{pattern} @api-team\n")
+
+    assert resolve_owner(tmp_path, "app/routes.py")["owner"] == ["@api-team"]
+    assert resolve_owner(tmp_path, "app/routes.py/other.py")["owner"] is None
+
+
 def test_resolve_owner_bracket_syntax_is_treated_as_a_literal_filename(tmp_path):
     # GitHub's own CODEOWNERS docs list this as an explicit deviation from
     # gitignore syntax: "[ ]" character-range/class syntax is not
