@@ -472,8 +472,9 @@ def _destinations(broker, role, method, args, receiver, source, constants: dict[
             return [_literal_topic(first, source, constants)]
     if broker == "kafka" and role == "consumer" and method.lower() in {"subscribe", "subscribetopics"}:
         arg_text = b" ".join(arg.text for arg in args)
-        if re.search(rb"topics?\s*=", arg_text):
-            quoted = re.findall(rb"(['\"])([^'\"]+)\1", arg_text)
+        topic_arg = re.search(rb"\btopics?\s*=\s*(\[[^\]]*\]|\([^)]*\)|['\"][^'\"]+['\"])", arg_text)
+        if topic_arg:
+            quoted = re.findall(rb"(['\"])([^'\"]+)\1", topic_arg.group(1))
             return [value.decode("utf-8", "replace") for _, value in quoted]
         if first.type in {"array", "list", "list_literal", "tuple_expression"}:
             return [value for item in _walk_nodes(first) if (value := _literal_topic(item, source, constants))]

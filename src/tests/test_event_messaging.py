@@ -1495,3 +1495,13 @@ def test_comment_like_text_inside_a_kotlin_raw_string_is_kept(tmp_path):
 }
 ''')
     assert sorted(cons) == [('a"//b', "RabbitListener"), ("c", "RabbitListener"), ('orders"/*archive*/', "JmsListener")]
+
+
+def test_kafka_subscribe_topic_kwarg_ignores_unrelated_string_args(tmp_path):
+    _, cons = scan(tmp_path, "consumer.py", '''
+from kafka import KafkaConsumer
+consumer = KafkaConsumer()
+consumer.subscribe(topics=["orders"], group_id="billing-worker", client_id="svc")
+''')
+    assert ("orders", "subscribe") in cons
+    assert all(name not in {"billing-worker", "svc"} for name, _ in cons)
