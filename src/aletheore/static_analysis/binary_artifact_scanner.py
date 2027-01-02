@@ -375,7 +375,7 @@ _CACHE_TAG = re.compile(r"(?:\.(?:cpython|pypy)-?\d+\w*(?:-pytest-[\w.]+)?|\.[^.
 def _python_source_exists(pyc: Path) -> bool:
     """Source for foo.pyc is foo.py beside it, or, for __pycache__/foo.cpython-312.pyc, foo.py one level up."""
     if pyc.suffix.lower() != ".pyc":
-        return True
+        return False
     if pyc.parent.name == "__pycache__":
         # The tag can hold dots (cpython-311.opt-1, cpython-311-pytest-9.2.0).
         stem = _CACHE_TAG.sub("", pyc.stem)
