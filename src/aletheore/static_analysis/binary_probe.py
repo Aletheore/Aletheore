@@ -1091,6 +1091,8 @@ def analyze_ar(data: bytes, name: str, depth: int, state: dict) -> list[dict]:
             size = int(header[48:58].decode("latin-1").strip() or "0")
         except ValueError:
             break
+        if size < 0:
+            break
         start = position + 60
         body = data[start:start + size]
         if raw_name == "//":

@@ -256,3 +256,12 @@ def test_zip_manifest_is_read_with_a_bound_not_decompressed_whole():
 
     assert 20000 in read_sizes
     assert facts[0]["flags"]["manifest"]["Premain-Class"] == "com.example.Agent"
+
+
+def test_analyze_ar_stops_on_negative_member_size():
+    # 8-byte magic + 60-byte header with name "//" and size "-60" would loop forever.
+    header = b"//              0           0     0     0       -60       `\n"
+    assert len(header) == 60
+    facts = binary_probe.analyze_ar(b"!<arch>\n" + header, "evil.a", 0, {"bytes": 0})
+    assert facts[0]["kind"] == "static-library"
+    assert facts[0]["entries"] == 0
