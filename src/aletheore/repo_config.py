@@ -282,42 +282,23 @@ def _segments_match(pattern_segments: list[str], candidate_segments: list[str]) 
     "docs/*" match "docs/sub/x.md" too, when gitignore's "*" doesn't cross
     directory boundaries).
 
-    Real bug found via Flash Review on this same change: a naive recursive
-    "**" branch with no memoization forks into len(candidate_segments)+1
-    calls, and a pattern with several "**" segments multiplies that
-    branching at every level - exponential in the number of "**" segments.
-    ignored_paths comes from the scanned repo's own .aletheore.json,
-    untrusted input by design, so a crafted config is a real
-    denial-of-service vector - confirmed directly, a 10x"**" pattern
-    against a 25-segment path took ~60s before this fix. Memoizing by
-    (pattern index, candidate index) - scoped to this one call, not a
-    module-level cache, so it can't grow across unrelated calls - bounds
-    the whole match to O(len(pattern_segments) * len(candidate_segments))
-    states.
+    ignored_paths comes from the scanned repo's untrusted .aletheore.json.
+    Tracking reachable positions keeps repeated "**" segments from exploring
+    exponentially many branches or exhausting the Python call stack.
     """
-    memo: dict[tuple[int, int], bool] = {}
-
-    def match(pi: int, ci: int) -> bool:
-        key = (pi, ci)
-        cached = memo.get(key)
-        if cached is not None:
-            return cached
-        if pi == len(pattern_segments):
-            result = True
+    reachable = {0}
+    candidate_length = len(candidate_segments)
+    for segment in pattern_segments:
+        if segment == "**":
+            reachable = set(range(min(reachable), candidate_length + 1))
         else:
-            head = pattern_segments[pi]
-            if head == "**":
-                result = any(
-                    match(pi + 1, ci + skip) for skip in range(len(candidate_segments) - ci + 1)
-                )
-            elif ci == len(candidate_segments):
-                result = False
-            else:
-                result = fnmatch.fnmatch(candidate_segments[ci], head) and match(pi + 1, ci + 1)
-        memo[key] = result
-        return result
-
-    return match(0, 0)
+            reachable = {
+                position + 1 for position in reachable
+                if position < candidate_length and fnmatch.fnmatch(candidate_segments[position], segment)
+            }
+            if not reachable:
+                return False
+    return True
 
 
 _BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
