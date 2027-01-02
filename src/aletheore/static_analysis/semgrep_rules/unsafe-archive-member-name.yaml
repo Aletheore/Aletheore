@@ -1,0 +1,20 @@
+rules:
+  - id: unsafe-archive-member-name
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "This archive member name is absolute or traverses to a parent directory. Store a safe relative name such as a validated basename instead."
+    message: >
+      This archive member name is absolute or traverses to a parent directory.
+      Store a safe relative name such as a validated basename instead.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.java"
+    pattern-regex: >-
+      (?i)(?:\barcname\s*=\s*["'](?:/|[A-Z]:[/\\]|[^"']*\.\.[/\\])|\bnew\s+ZipEntry\s*\(\s*["'](?:/|[A-Z]:[/\\]|[^"']*\.\.[/\\]))

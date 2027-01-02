@@ -58,8 +58,11 @@ def _value(v: dict):
             return v[key]
     for key in ("intValue", "int_value"):
         if key in v:
+            raw = v[key]
+            if isinstance(raw, bool):
+                return None
             try:
-                return int(v[key])
+                return int(raw)
             except (TypeError, ValueError):
                 return None
     for key in ("doubleValue", "double_value"):
@@ -70,7 +73,8 @@ def _value(v: dict):
             return v[key]
     arr = v.get("arrayValue") or v.get("array_value")
     if isinstance(arr, dict):
-        return [_value(x) for x in arr.get("values") or []]
+        values = arr.get("values")
+        return [_value(x) for x in values] if isinstance(values, list) else []
     return None
 
 
@@ -83,6 +87,8 @@ def flatten_attributes(attrs) -> dict:
 
 
 def _int(v) -> int | None:
+    if isinstance(v, bool) or v is None:
+        return None
     try:
         return int(v)
     except (TypeError, ValueError):
@@ -138,7 +144,7 @@ def _span(raw: dict, resource: dict, scope: str) -> Span:
     # `code.function` (older) and `code.function.name` (stable) may hold a qualified name.
     function = attrs.get("code.function.name") or attrs.get("code.function") or ""
     namespace = attrs.get("code.namespace") or ""
-    if "." in function and not namespace and attrs.get("code.function.name"):
+    if isinstance(function, str) and "." in function and not namespace and attrs.get("code.function.name"):
         namespace, _, function = function.rpartition(".")
     return Span(
         name=raw.get("name") or "",
@@ -163,11 +169,26 @@ def _span(raw: dict, resource: dict, scope: str) -> Span:
 
 
 def _spans_of_export(doc: dict) -> Iterator[Span]:
-    for rs in doc.get("resourceSpans") or doc.get("resource_spans") or []:
-        resource = flatten_attributes((rs.get("resource") or {}).get("attributes"))
-        for ss in rs.get("scopeSpans") or rs.get("scope_spans") or rs.get("instrumentationLibrarySpans") or []:
-            scope = (ss.get("scope") or ss.get("instrumentationLibrary") or {}).get("name") or ""
-            for raw in ss.get("spans") or []:
+    resource_spans = doc.get("resourceSpans") or doc.get("resource_spans") or []
+    if not isinstance(resource_spans, list):
+        return
+    for rs in resource_spans:
+        if not isinstance(rs, dict):
+            continue
+        raw_resource = rs.get("resource")
+        resource = flatten_attributes(raw_resource.get("attributes") if isinstance(raw_resource, dict) else None)
+        scope_spans = rs.get("scopeSpans") or rs.get("scope_spans") or rs.get("instrumentationLibrarySpans") or []
+        if not isinstance(scope_spans, list):
+            continue
+        for ss in scope_spans:
+            if not isinstance(ss, dict):
+                continue
+            raw_scope = ss.get("scope") or ss.get("instrumentationLibrary")
+            scope = raw_scope.get("name") or "" if isinstance(raw_scope, dict) else ""
+            raw_spans = ss.get("spans") or []
+            if not isinstance(raw_spans, list):
+                continue
+            for raw in raw_spans:
                 if isinstance(raw, dict):
                     yield _span(raw, resource, scope)
 
@@ -206,7 +227,7 @@ def _documents(path: Path, report: ReadReport) -> Iterator[dict]:
             return
     # A pretty-printed single document (or a file that is not JSON at all).
     try:
-        whole = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        whole = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
     except ValueError:
         report.unreadable_files.append(str(path))
         return

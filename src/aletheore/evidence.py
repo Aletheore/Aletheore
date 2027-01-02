@@ -8,6 +8,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable
+from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from aletheore.architecture import (
     load_architecture_config,
 )
 from aletheore.dead_code import find_dead_code
+from aletheore.dependency_inventory import check_dependency_inventory
 from aletheore.endpoints import map_api_endpoints
 from aletheore.error_handling import map_error_handling
 from aletheore.evidence_resolution import find_symbol_at_location
@@ -35,6 +37,7 @@ from aletheore.git_intel.analyzer import (
 from aletheore.licenses import check_dependency_licenses
 from aletheore.model_associations import rails_model_association_edges
 from aletheore.manifests import clear_manifest_cache
+from aletheore.config_suppression import describe_suppressions
 from aletheore.repo_config import config_scip_paths, load_repo_config, load_repo_config_warnings
 from aletheore.safe_io import collect_unreadable, reset_unreadable
 from aletheore.schema_map import extract_schema, skipped_schema
@@ -58,11 +61,24 @@ from aletheore.secrets import (
     find_secrets_in_history,
     load_secrets_baseline,
 )
-from aletheore.static_analysis import check_static_analysis as run_static_analysis
+from aletheore.static_analysis import (
+    annotate_route_reachable_findings,
+    check_static_analysis as run_static_analysis,
+    downrank_findings_in_unreachable_modules,
+    refresh_finding_summary,
+)
+from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
+from aletheore.static_analysis.idor_scanner import check_idor_hints
+from aletheore.static_analysis.upload_scanner import check_upload_handling
+from aletheore.static_analysis.webhook_signature_scanner import (
+    check_route_auth_siblings,
+    check_webhook_signatures,
+)
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
+from aletheore.network_audit import with_network_audit
 
-EVIDENCE_VERSION = "0.25.0"
+EVIDENCE_VERSION = "0.32.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -89,6 +105,13 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 23): frozenset({(0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 24): frozenset({(0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 25): frozenset({(0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 26): frozenset({(0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 27): frozenset({(0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 28): frozenset({(0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 29): frozenset({(0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 30): frozenset({(0, 29), (0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 31): frozenset({(0, 30), (0, 29), (0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 32): frozenset({(0, 31), (0, 30), (0, 29), (0, 28), (0, 27), (0, 26), (0, 25), (0, 24), (0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -498,10 +521,6 @@ def _license_progress_reporter(
     return on_progress
 
 
-MAX_RAILS_MODEL_FILE_BYTES = 1_000_000
-MAX_RAILS_MODEL_TOTAL_BYTES = 50_000_000
-
-
 def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> list[tuple[str, str]]:
     """Supplementary clustering edges for Rails model files - see
     architecture.build_clusters' own docstring for why these are needed.
@@ -513,18 +532,9 @@ def _rails_model_association_edges(repo_path: Path, dependency_graph: dict) -> l
     if not rb_paths:
         return []
     sources: dict[str, bytes] = {}
-    total_bytes = 0
     for rel_path in rb_paths:
         try:
-            size = (repo_path / rel_path).stat().st_size
-            # Bounded like every other expensive step here: the association
-            # pass needs all candidate bytes up front, and a monorepo of
-            # large generated .rb files must not exhaust a shared container.
-            # Real model files are far below the per-file cap.
-            if size > MAX_RAILS_MODEL_FILE_BYTES or total_bytes + size > MAX_RAILS_MODEL_TOTAL_BYTES:
-                continue
             sources[rel_path] = (repo_path / rel_path).read_bytes()
-            total_bytes += size
         except OSError:
             continue
     return rails_model_association_edges(sources)
@@ -558,7 +568,13 @@ class _Overlap:
             except BaseException as exc:  # noqa: BLE001 - re-raised in result()
                 box["error"] = exc
 
-        thread = threading.Thread(target=run, name=f"aletheore-scan-{name}", daemon=True)
+        context = copy_context()
+        thread = threading.Thread(
+            target=context.run,
+            args=(run,),
+            name=f"aletheore-scan-{name}",
+            daemon=True,
+        )
         thread.start()
         self._jobs[name] = (thread, box)
 
@@ -585,6 +601,7 @@ def _in_scan_scope(function):
     return scoped
 
 
+@with_network_audit
 @_in_scan_scope
 def scan_repository(
     repo_path: Path,
@@ -597,6 +614,7 @@ def scan_repository(
     run_bearer: bool = False,
     run_joern: bool = False,
     sonarqube_host_url: str | None = None,
+    run_language_tools: bool = False,
     # Named to avoid shadowing the build_clusters/compute_hotspots imports
     # this function calls - a same-named bool parameter would silently
     # replace the function reference inside this function's own body.
@@ -636,8 +654,6 @@ def scan_repository(
     # warned on stderr and recorded in the evidence (`config_warnings`); the
     # scan itself carries on with the defaults for whatever was invalid.
     config_warnings = load_repo_config_warnings(repo_path)
-    for problem in config_warnings:
-        warnings.warn(problem, UserWarning, stacklevel=2)
     reset_unreadable()
     clear_manifest_cache()
 
@@ -663,6 +679,13 @@ def scan_repository(
     # so counts are stable and reproducible from the first call onward.
     if edit_gitignore:
         _ensure_aletheore_dir_gitignored(repo_path)
+
+    # The config is read from the scanned tree, so a pull request author controls it: say so when it hides a lot.
+    # Suppression warnings go first: the PR comment shows only the first 20.
+    config_warnings = [*describe_suppressions(repo_path, repo_config)["warnings"], *config_warnings]
+    for problem in config_warnings:
+        warnings.warn(problem, UserWarning, stacklevel=2)
+
     # Created up front (it's gitignored by now) so the per-file cache in
     # file_cache.py can fill on the very first scan rather than the second.
     try:
@@ -775,6 +798,7 @@ def scan_repository(
             run_bearer=run_bearer,
             run_joern=run_joern,
             run_infrastructure=run_infrastructure,
+            run_language_tools=run_language_tools,
             sonarqube_host_url=sonarqube_host_url,
         )
 
@@ -787,6 +811,11 @@ def scan_repository(
 
     report("Scanning working tree for secrets")
     secrets_data = find_secrets(repo_path, baseline=secrets_baseline)
+    accepted_live = sum(1 for finding in secrets_data.get("findings", []) if finding.get("accepted"))
+    if accepted_live:
+        # accepted_secrets is repository-controlled, so a hostile change can accept a real credential and have it
+        # vanish from the report; make the number visible (and diffable) instead of silent.
+        config_warnings = [*config_warnings, f".aletheore.json accepted_secrets marks {accepted_live} live secret finding(s) as accepted; review each entry"]
     # Symbol attribution only applies to the working-tree findings above, not
     # the history_findings merged in below: those have no line number (a
     # historical diff hunk, not a location in the current tree) and, even if
@@ -886,6 +915,7 @@ def scan_repository(
         architecture_config,
         ignored_paths,
         api_endpoints=api_endpoints_data["endpoints"],
+        call_graph=call_graph_data,
     )
 
     if check_hotspots and git_data.get("available"):
@@ -909,7 +939,7 @@ def scan_repository(
                                      "symbols": [], "coverage": {"symbols_total": 0, "symbols_with_links": 0}}
 
     if check_vulnerabilities:
-        report("Checking dependencies for known vulnerabilities (OSV.dev)")
+        report("Checking dependencies for known vulnerabilities")
         if overlap.started("vulnerabilities"):
             vulnerabilities_data = overlap.result("vulnerabilities")
         else:
@@ -920,6 +950,26 @@ def scan_repository(
             "reason": "skipped (--no-check-vulnerabilities)",
             "findings": [],
         }
+
+    if vulnerabilities_data.get("checked") and vulnerabilities_data.get("findings"):
+        try:
+            from .sca_reachability import annotate_sca_reachability
+
+            annotate_sca_reachability(
+                vulnerabilities_data,
+                repo_path,
+                uncapped_graph,
+                api_endpoints_data.get("endpoints", []),
+            )
+        except Exception as exc:  # noqa: BLE001 - reachability enriches but never blocks package advisories
+            for finding in vulnerabilities_data.get("findings", []):
+                if isinstance(finding, dict):
+                    finding.setdefault("reachability", {
+                        "status": "unknown",
+                        "basis": f"SCA symbol reachability failed: {type(exc).__name__}",
+                    })
+
+    dependency_inventory_data = check_dependency_inventory(repo_path)
 
     if check_licenses:
         report("Checking dependency licenses (one registry lookup per pinned dependency)")
@@ -951,9 +1001,112 @@ def scan_repository(
             static_analysis_data = overlap.result("static_analysis")
         else:
             static_analysis_data = run_static_analysis(
-                repo_path, run_bearer=run_bearer, run_joern=run_joern,
-                run_infrastructure=run_infrastructure, sonarqube_host_url=sonarqube_host_url
+                repo_path,
+                run_bearer=run_bearer,
+                run_joern=run_joern,
+                run_infrastructure=run_infrastructure,
+                run_language_tools=run_language_tools,
+                sonarqube_host_url=sonarqube_host_url,
             )
+        if map_endpoints and static_analysis_data.get("checked"):
+            try:
+                contract_result = check_openapi_contracts(repo_path, api_endpoints_data["endpoints"])
+                static_analysis_data.setdefault("tools_run", []).append("openapi_contracts")
+                static_analysis_data.setdefault("tools_skipped", []).extend(
+                    {"tool": "openapi_contracts", "reason": reason}
+                    for reason in contract_result.get("tools_skipped", [])
+                )
+                from aletheore.static_analysis import _add_content_fingerprints
+
+                static_analysis_data.setdefault("findings", []).extend(
+                    _add_content_fingerprints(contract_result.get("findings", []), repo_path)
+                )
+                try:
+                    webhook_result = check_webhook_signatures(
+                        repo_path, api_endpoints_data["endpoints"]
+                    )
+                    static_analysis_data.setdefault("tools_run", []).append("webhook_signature_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "webhook_signature_hints", "reason": reason}
+                        for reason in webhook_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(webhook_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "webhook_signature_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    auth_result = check_route_auth_siblings(
+                        repo_path, api_endpoints_data["endpoints"]
+                    )
+                    static_analysis_data.setdefault("tools_run", []).append("route_authorization_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "route_authorization_hints", "reason": reason}
+                        for reason in auth_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(auth_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "route_authorization_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    idor_result = check_idor_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("idor_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "idor_hints", "reason": reason}
+                        for reason in idor_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(idor_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "idor_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    from aletheore.static_analysis.security_race_scanner import check_security_race_hints
+
+                    race_result = check_security_race_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("security_race_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "security_race_hints", "reason": reason}
+                        for reason in race_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(race_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "security_race_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    upload_result = check_upload_handling(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("upload_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "upload_hints", "reason": reason}
+                        for reason in upload_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(upload_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "upload_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+            except Exception as exc:  # noqa: BLE001 - optional evidence must not abort scans
+                static_analysis_data.setdefault("tools_skipped", []).append({
+                    "tool": "openapi_contracts",
+                    "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                })
     else:
         static_analysis_data = {
             "checked": False,
@@ -963,6 +1116,18 @@ def scan_repository(
             "findings": [],
             "dataflow_paths": [],
         }
+
+    if check_static_analysis and static_analysis_data.get("checked"):
+        if map_endpoints:
+            annotate_route_reachable_findings(
+                static_analysis_data,
+                modules,
+                api_endpoints_data.get("endpoints", []),
+                repo_path,
+                call_graph=uncapped_graph,
+            )
+        downrank_findings_in_unreachable_modules(static_analysis_data, dead_code_data)
+        refresh_finding_summary(static_analysis_data)
 
     if map_schema:
         report("Mapping database schema from migrations")
@@ -991,7 +1156,8 @@ def scan_repository(
 
         # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
         refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"), call_graph_data, {
-            "repository.api_endpoints": api_endpoints_data, "repository.error_handling": error_handling_data,
+            "repository.api_endpoints": api_endpoints_data, "repository.http_clients": http_clients_data,
+            "repository.error_handling": error_handling_data,
             "repository.dead_code": dead_code_data, "security.secrets": secrets_data, "security.static_analysis": static_analysis_data,
             "repository.database": {**database, "schema": schema_data}, "repository.infrastructure": infrastructure,
             "repository.environment_variables": environment_variables, "security.dependency_vulnerabilities": vulnerabilities_data,
@@ -999,6 +1165,9 @@ def scan_repository(
             **{f"git.{k}": git_data[k] for k in ("hotspots", "high_risk_files", "file_ownership") if isinstance(git_data, dict) and k in git_data},
         }, architecture={"inputs": architecture_in, "fingerprint": architecture_fingerprint(dependency_graph, architecture_in),
                          **architecture_out})
+        from aletheore.function_facts.scan import refresh as refresh_function_facts
+
+        refresh_function_facts(repo_path, uncapped_graph)  # never raises: the facts are an extra, like the index
 
     return {
         "aletheore_version": EVIDENCE_VERSION,
@@ -1040,6 +1209,7 @@ def scan_repository(
         "git": git_data,
         "security": {
             "secrets": secrets_data,
+            "dependency_inventory": dependency_inventory_data,
             "dependency_vulnerabilities": vulnerabilities_data,
             "dependency_licenses": licenses_data,
             "static_analysis": static_analysis_data,

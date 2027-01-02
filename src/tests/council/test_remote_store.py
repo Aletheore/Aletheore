@@ -205,3 +205,20 @@ def test_a_store_with_no_token_sends_no_authorization_header_so_a_real_server_ac
         assert fresh.login(ident) == "alice" and "Authorization" in fresh._headers  # signing in adds it
     finally:
         live.stop()
+
+
+def test_send_falls_back_on_negative_or_nonfinite_retry_after(monkeypatch):
+    import httpx
+    from aletheore.council import remote_store
+
+    sleeps = []
+    monkeypatch.setattr(remote_store.time, "sleep", sleeps.append)
+    for header in ("-5", "nan", "inf", "-inf"):
+        sleeps.clear()
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda request, h=header: httpx.Response(429, headers={"retry-after": h})
+        ), base_url="http://test.local")
+        store = RemoteRoomStore("http://test.local", "tok", client=client, backoff_s=0.25)
+        with pytest.raises(ConnectionError, match="rate limit"):
+            store.list_rooms("alice")
+        assert sleeps == [0.25, 0.25]

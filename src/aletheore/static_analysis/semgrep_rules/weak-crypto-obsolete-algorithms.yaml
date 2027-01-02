@@ -1,0 +1,38 @@
+rules:
+  - id: weak-crypto-obsolete-algorithms
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      cwe: "CWE-327"
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/327.html
+      fix: "Review this cryptographic primitive. DES, 3DES, and RC4 are obsolete; use a modern authenticated cipher such as AES-GCM or ChaCha20-Poly1305 where compatible."
+    message: >-
+      Review this cryptographic primitive. DES, 3DES, and RC4 are obsolete;
+      use a modern authenticated cipher such as AES-GCM or ChaCha20-Poly1305
+      where compatible.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?ix)(?:\b(?:Cipher|KeyGenerator)\.getInstance\s*\(\s*["'][^"']*(?:DESede|DES|RC4|ARCFOUR)|\b(?:DES3?|ARC4)\.new\s*\(|\bcreateCipher(?:iv)?\s*\(\s*["'][^"']*(?:des(?:-ede3?)?|rc4)|\b(?:des\.NewCipher|des\.NewTripleDESCipher|rc4\.NewCipher)\s*\(|\b(?:DES|TripleDES)\.Create\s*\(|\bRC4CryptoServiceProvider\s*\(|\bEVP_(?:des(?:_ede3?)?(?:_[a-z0-9]+)?|rc4)\s*\(|\bopenssl_encrypt\s*\([^\n]{0,240}["'](?:des(?:-ede3?)?|rc4)[^"']*["']|\bOpenSSL::Cipher\.new\s*\(\s*["'](?:DES|DES-EDE3|RC4)[^"']*["']|\b(?:des::Des(?:3)?|rc4::Rc4)\b|\bkCCAlgorithm(?:DES|RC4)\b)

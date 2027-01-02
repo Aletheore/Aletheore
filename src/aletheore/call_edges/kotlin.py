@@ -32,6 +32,7 @@ _ELEMENT_LAMBDA = {"forEach", "map", "mapNotNull", "flatMap", "filter", "filterN
 _INDEXED = {"forEachIndexed", "mapIndexed"}          # the element is the second lambda parameter
 _RECEIVER_AS_IT = {"let", "also", "takeIf", "takeUnless"}
 _RECEIVER_AS_THIS = {"apply", "run"}
+_RETURNS_ELEMENT = {"first", "last", "single", "firstOrNull", "lastOrNull", "singleOrNull", "get", "elementAt", "random"}
 
 
 def _t(src: bytes, n: Node) -> str:
@@ -53,6 +54,11 @@ class _Fn:
     ptypes: list = field(default_factory=list)
     private: bool = False           # declared `private`: a top-level one is visible only inside its own file
     inferred: bool = False          # chosen by name alone (library-type receiver we cannot type)
+    is_override: bool = False       # declared `override`: a subclass declaration hides the base method it overrides
+    is_final: bool = False          # declared `final`: a final override cannot be overridden again
+    overridable: bool = False       # open/abstract/interface/override with no final: calls may dispatch to subclass overrides
+    sig: tuple | None = None        # resolved parameter identities, filled lazily for override/overload matching
+    mtparams: tuple = ()            # method type parameters, in declaration order
 
 
 @dataclass
@@ -74,6 +80,9 @@ class _Cls:
     ctor_line: int = 0              # the line a primary constructor starts on; the class line when the header is on one line
     secondary: list = field(default_factory=list)
     tparams: set = field(default_factory=set)
+    torder: list = field(default_factory=list)     # type parameters as declared, to match type arguments
+    tvariance: dict = field(default_factory=dict)  # type parameter -> "out" / "in" / "" (invariant)
+    tbounds: dict = field(default_factory=dict)    # type parameter -> the node of its declared bound
     ambiguous: bool = False
 
 
@@ -89,6 +98,107 @@ class _File:
 
 def _qname(src: bytes, n: Node | None) -> str:
     return _t(src, n).replace(" ", "").replace("\n", "") if n is not None else ""
+
+
+_TPARAM_RE = re.compile(r"@\{[^}]+\}")
+
+
+def _tparam_marker(owner: str, name: str) -> str:
+    return "@{" + owner + ":" + name + "}"
+
+
+def _subst_type(text: str, mapping: dict[str, str], depth: int = 0) -> str:
+    if not mapping or depth > 6:
+        return text
+
+    def repl(m: re.Match) -> str:
+        key = m.group(0)
+        val = mapping.get(key)
+        if val is None or val == key:
+            return key
+        return _subst_type(val, mapping, depth + 1)
+
+    return _TPARAM_RE.sub(repl, text)
+
+
+_MODIFIER_WORDS = {"private", "open", "abstract", "final", "override"}
+
+
+def _modifier_words(src: bytes, n: Node) -> set[str]:
+    """Modifier keywords on a declaration, not annotation text or its arguments."""
+    mods = next((x for x in n.children if x.type == "modifiers"), None)
+    words: set[str] = set()
+    stack = [mods] if mods is not None else []
+    while stack:
+        c = stack.pop()
+        if "annotation" in c.type:
+            continue
+        if not c.children:
+            txt = _t(src, c)
+            if txt in _MODIFIER_WORDS:
+                words.add(txt)
+        else:
+            stack.extend(c.children)
+    return words
+
+
+def _type_param_names(src: bytes, n: Node) -> tuple[str, ...]:
+    tps = next((x for x in n.children if x.type == "type_parameters"), None)
+    out = []
+    for p in (tps.named_children if tps is not None else []):
+        if p.type != "type_parameter":
+            continue
+        idn = next((x for x in p.children if x.type == "identifier"), None)
+        if idn is not None:
+            out.append(_t(src, idn))
+    return tuple(out)
+
+
+def _split_type_identity(text: str) -> tuple[str, list[str]]:
+    """Split a canonical `name<arg,arg>` identity into its base name and top-level arguments."""
+    if "<" not in text or not text.endswith(">"):
+        return text, []
+    base, rest = text.split("<", 1)
+    inner = rest[:-1]
+    args: list[str] = []
+    start = 0
+    angle = paren = 0
+    for i, ch in enumerate(inner):
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            if i > 0 and inner[i - 1] == "-":
+                continue  # function arrow `->`, not a generic closing delimiter
+            angle -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+        elif ch == "," and angle == 0 and paren == 0:
+            args.append(inner[start:i])
+            start = i + 1
+    args.append(inner[start:])
+    return base, args
+
+
+def _parse_projection(text: str) -> tuple[str, str]:
+    if text.startswith("out "):
+        return "out", text[4:]
+    if text.startswith("in "):
+        return "in", text[3:]
+    return "", text
+
+
+def _is_unknown_type(text: str) -> bool:
+    return not text or "@" in text or "*" in text or text in ("?", "_")
+
+
+def _arg_count(call: Node) -> int:
+    va = next((x for x in call.children if x.type == "value_arguments"), None)
+    nargs = len(va.named_children) if va is not None else 0
+    if any(x.type == "annotated_lambda" for x in call.children):
+        nargs += 1
+    return nargs
 
 
 def _params(src: bytes, pl: Node | None):
@@ -186,6 +296,9 @@ class _Ctx:
         self.top: dict[str, list[_Fn]] = {}          # pkg.name -> fns
         self.exts: dict[str, list[_Fn]] = {}         # name -> extension fns
         self.props_top: dict[str, tuple] = {}
+        self.aliases: dict[str, tuple] = {}
+        self.alias_tparams: dict[str, tuple] = {}
+        self.active_aliases: set[str] = set()
 
     def index_container(self, f: _File, container: Node, pkg: str, cls: _Cls | None) -> None:
         src = f.src
@@ -211,7 +324,15 @@ class _Ctx:
                 for p in (tp.named_children if tp is not None else []):
                     pn = next((x for x in p.children if x.type == "identifier"), None)
                     if pn is not None:
-                        c.tparams.add(_t(src, pn))
+                        name = _t(src, pn)
+                        c.tparams.add(name)
+                        c.torder.append(name)
+                        vmod = next((x for x in p.children if x.type == "type_parameter_modifiers"), None)
+                        vtext = _t(src, vmod).strip() if vmod is not None else ""
+                        c.tvariance[name] = vtext if vtext in ("out", "in") else ""
+                        bound = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
+                        if bound is not None:
+                            c.tbounds[name] = bound
                 pc = next((x for x in n.children if x.type == "primary_constructor"), None)
                 if pc is not None:
                     c.ctor_line = pc.start_point[0] + 1
@@ -230,11 +351,20 @@ class _Ctx:
                     ty = d.named_children[0] if d.named_children else None
                     if ty is not None and ty.type == "constructor_invocation":
                         ty = next((x for x in ty.children if x.type == "user_type"), None)
+                    elif ty is not None and ty.type == "explicit_delegation":    # `: I by x` still makes it an I
+                        ty = next((x for x in ty.children if x.type == "user_type"), None)
                     if ty is not None:
                         c.bases.append((ty, f))
                 body = next((x for x in n.children if x.type == "class_body"), None)
                 if body is not None:
                     self.index_body(f, body, pkg, c)
+            elif t == "type_alias":
+                name = next((x for x in n.children if x.type == "identifier"), None)
+                target = next((x for x in n.children if x.type == "user_type"), None)
+                if name is not None and target is not None and cls is None:
+                    key = (pkg + "." if pkg else "") + _t(src, name)
+                    self.aliases[key] = (target, f, pkg)
+                    self.alias_tparams[key] = _type_param_names(src, n)
             elif t == "function_declaration":
                 self.index_fn(f, n, pkg, cls, False)
             elif t == "property_declaration" and cls is None:
@@ -264,7 +394,7 @@ class _Ctx:
                 if vd is not None:
                     pn = next((x for x in vd.children if x.type == "identifier"), None)
                     ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
-                    init = next((x for x in m.children if x.type == "call_expression"), None)
+                    init = next((x for x in m.children if x.type in ("call_expression", "property_delegate")), None)
                     if pn is not None:
                         c.props[_t(src, pn)] = (ty, init)
             elif t == "secondary_constructor":
@@ -293,9 +423,19 @@ class _Ctx:
                 ret = ch
         if seen_dot:
             recv = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
-        mods = next((x for x in n.children if x.type == "modifiers"), None)
-        private = mods is not None and any(_t(src, x) == "private" for x in mods.children + [y for c in mods.children for y in c.children])
-        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes, private)
+        mods = _modifier_words(src, n)
+        private = "private" in mods
+        is_override = "override" in mods
+        is_final = "final" in mods
+        overridable = (
+            cls is not None and recv is None and not static and not private
+            and cls.kind in ("class", "interface")
+            and ("open" in mods or "abstract" in mods or (is_override and not is_final)
+                 or (cls.kind == "interface" and not is_final))
+        )
+        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes,
+                 private, is_override=is_override, is_final=is_final, overridable=overridable,
+                 mtparams=_type_param_names(src, n))
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -367,6 +507,7 @@ class _Walker:
         self.src = f.src
         self.chain: list[_Cls] = []
         self.pkg = f.pkg
+        self.fun_tparams: dict[str, str | None] = {}   # type parameter of the enclosing function(s) -> bound's name
 
     # ---------- types ----------
     def type_name(self, node: Node | None) -> str | None:
@@ -386,11 +527,113 @@ class _Walker:
             return None
         return self.resolve_name(name, f or self.f, self.chain if chain is None else chain, self.pkg if pkg is None else pkg)
 
-    def resolve_name(self, name: str, f: _File, chain, pkg: str) -> str | None:
+    def _type_identity_name(self, name: str, f: _File, chain: list["_Cls"],
+                           mtparams: dict[str, str] | None = None) -> str:
+        """Qualified identity of a written type name in the declaration's own package and imports; method type
+        parameters are positional markers that shadow class parameters, and class parameters become markers so
+        they can be substituted down an inheritance path."""
+        if mtparams and name in mtparams:
+            return mtparams[name]
+        for i in range(len(chain) - 1, -1, -1):
+            if name in chain[i].tparams:
+                return _tparam_marker(chain[i].fqn, name)
+        resolved = self.resolve_name(name, f, chain, f.pkg)
+        if resolved:
+            return resolved
+        first, rest = name.partition(".")[0], name.partition(".")[2]
+        if first in f.imports:
+            return f.imports[first] + ("." + rest if rest else "")
+        return name
+
+    def _alias_key(self, name: str, f: _File) -> str | None:
         first, _, rest = name.partition(".")
-        for c in reversed(chain):
-            if first in c.tparams:
-                return None
+        cands = []
+        if first in f.imports:
+            cands.append(f.imports[first] + ("." + rest if rest else ""))
+        cands.append((f.pkg + "." if f.pkg else "") + name)
+        for w in f.wildcards:
+            cands.append(f"{w}.{name}")
+        cands.append(name)
+        for c in cands:
+            if c in self.ctx.aliases:
+                return c
+        return None
+
+    def _expand_alias(self, key: str, args: list[str]) -> str | None:
+        if key in self.ctx.active_aliases:
+            return None
+        target, af, _apkg = self.ctx.aliases[key]
+        params = self.ctx.alias_tparams.get(key, ())
+        if len(params) != len(args):
+            return None
+        amap = {p: args[i] for i, p in enumerate(params)}
+        self.ctx.active_aliases.add(key)
+        try:
+            return _Walker(self.ctx, af).type_identity(target, af, [], amap)
+        finally:
+            self.ctx.active_aliases.discard(key)
+
+    def type_identity(self, node: Node | None, f: _File, chain: list["_Cls"],
+                      mtparams: dict[str, str] | None = None) -> str:
+        if node is None:
+            return ""
+        src = f.src
+        t = node.type
+        if t == "nullable_type":
+            inner = node.named_children[0] if node.named_children else None
+            return self.type_identity(inner, f, chain, mtparams) + "?"
+        if t == "parenthesized_type":
+            inner = node.named_children[0] if node.named_children else None
+            return "(" + self.type_identity(inner, f, chain, mtparams) + ")"
+        if t == "type_projection":
+            vmod = next((x for x in node.children if x.type == "variance_modifier"), None)
+            mark = _t(src, vmod).strip() if vmod is not None else ""
+            inner = next((x for x in node.named_children if x.type != "variance_modifier"), None)
+            val = self.type_identity(inner, f, chain, mtparams) if inner is not None else _qname(src, node)
+            return (mark + " " + val) if mark else val
+        if t == "user_type":
+            ids = [x for x in node.children if x.type == "identifier"]
+            name = ".".join(_t(src, x) for x in ids)
+            ta = next((x for x in node.children if x.type == "type_arguments"), None)
+            args = [self.type_identity(x, f, chain, mtparams) for x in ta.named_children] if ta is not None else []
+            if name:
+                is_tparam = bool((mtparams and name in mtparams) or any(name in c.tparams for c in chain))
+                if not is_tparam:
+                    alias_key = self._alias_key(name, f)
+                    if alias_key is not None:
+                        expanded = self._expand_alias(alias_key, args)
+                        return expanded if expanded is not None else _qname(src, node)
+            base = self._type_identity_name(name, f, chain, mtparams) if name else _qname(src, node)
+            return base + ("<" + ",".join(args) + ">" if ta is not None else "")
+        if t == "function_type":
+            fp = next((x for x in node.children if x.type == "function_type_parameters"), None)
+            params = [self.type_identity(x, f, chain, mtparams) for x in (fp.named_children if fp is not None else [])]
+            kids = [x for x in node.named_children if x is not fp]
+            ret = kids[-1] if kids else None
+            recv = kids[0] if len(kids) > 1 else None
+            val = "(" + ",".join(params) + ")->" + (self.type_identity(ret, f, chain, mtparams) if ret is not None else "")
+            return (self.type_identity(recv, f, chain, mtparams) + "." + val) if recv is not None else val
+        return _qname(src, node)
+
+    def resolve_name(self, name: str, f: _File, chain, pkg: str, alias_depth: int = 0) -> str | None:
+        seen: set = set()
+        while name in self.fun_tparams and name not in seen:   # a type parameter stands for its bound, or for nothing
+            seen.add(name)
+            name = self.fun_tparams[name] or ""
+        if not name or name in self.fun_tparams:
+            return None
+        first, _, rest = name.partition(".")
+        for i in range(len(chain) - 1, -1, -1):
+            c = chain[i]
+            if first in c.tparams:    # it stands for its bound, or for nothing
+                bound, seen = first, set()
+                while bound in c.tparams and bound not in seen:
+                    seen.add(bound)
+                    node = c.tbounds.get(bound)
+                    bound = _Walker(self.ctx, c.file).type_name(node) or ""
+                if rest or not bound or bound in c.tparams:
+                    return None
+                return _Walker(self.ctx, c.file).resolve_name(bound, c.file, chain[:i + 1], c.pkg)
             cur = c
             cand = c.nested.get(first)
             if cand is None and c.name == first:
@@ -411,6 +654,12 @@ class _Walker:
         for c in cands:
             if c in self.ctx.classes:
                 return None if self.ctx.classes[c].ambiguous else c
+        if alias_depth < 4:
+            for c in cands:
+                if c in self.ctx.aliases:
+                    target, af, apkg = self.ctx.aliases[c]
+                    w = _Walker(self.ctx, af)
+                    return w.resolve_name(w.type_name(target) or "", af, [], apkg, alias_depth + 1)
         return None
 
     def nested_in_bases(self, c: _Cls, name: str, depth: int):
@@ -493,6 +742,8 @@ class _Walker:
                 w.pkg = c.pkg
                 guard.add((cfqn, name))
                 try:
+                    if init.type == "property_delegate":
+                        return w.lazy_type(init)
                     return w.type_of(init, _Scope(None), 0)
                 finally:
                     guard.discard((cfqn, name))
@@ -502,6 +753,27 @@ class _Walker:
             if r:
                 return r
         return None
+
+    def lazy_type(self, delegate: Node) -> str | None:
+        """The type of a `by lazy` property: the written type argument, else what the lambda's last call returns."""
+        e = delegate.named_children[0] if delegate.named_children else None
+        if e is None or (self.pkg + "." if self.pkg else "") + "lazy" in self.ctx.top or "lazy" in self.f.imports:
+            return None
+        if e.type == "binary_expression":   # `lazy<T> { ... }` is read by the grammar as `lazy < T > { ... }`
+            left = e.child_by_field_name("left")
+            if left is None or left.type != "binary_expression":
+                return None
+            name, arg = left.child_by_field_name("left"), left.child_by_field_name("right")
+            if name is None or arg is None or arg.type != "identifier" or _t(self.src, name) != "lazy":
+                return None
+            return self.resolve_name(_t(self.src, arg), self.f, self.chain, self.pkg)
+        if e.type != "call_expression" or not e.children or _t(self.src, e.children[0]).split("(")[0] != "lazy":
+            return None
+        lam = next((x for x in e.children if x.type == "annotated_lambda"), None)
+        lit = next((x for x in lam.children if x.type == "lambda_literal"), None) if lam is not None else None
+        last = lit.named_children[-1] if lit is not None and lit.named_children else None
+        # only a call: a bare name could be a local of the lambda, which is not in scope here
+        return self.type_of(last, _Scope(None), 0) if last is not None and last.type == "call_expression" else None
 
     def chain_for(self, c: _Cls):
         out, cur = [], c
@@ -591,6 +863,8 @@ class _Walker:
         name = _t(src, nm)
         qual = f"{cls.name}.{name}" if cls is not None else name
         env = _Scope(None)
+        enclosing_tparams = self.fun_tparams
+        self.fun_tparams = self.type_parameters(n)
         pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
         for p in (pl.children if pl is not None else []):
             if p.type == "parameter":
@@ -598,6 +872,7 @@ class _Walker:
                 ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
                     env.vars[_t(src, pn)] = self.resolve_type(ty)
+                    env.vars["<>" + _t(src, pn)] = ty
                     el = self.elem_from_node(ty)
                     if el:
                         env.vars["[]" + _t(src, pn)] = el
@@ -610,6 +885,17 @@ class _Walker:
         body = next((x for x in n.children if x.type == "function_body"), None)
         if body is not None:
             self.visit(body, env, qual)
+        self.fun_tparams = enclosing_tparams
+
+    def type_parameters(self, fn: Node) -> dict:
+        out: dict[str, str | None] = {}
+        tps = next((x for x in fn.children if x.type == "type_parameters"), None)
+        for tp in (tps.named_children if tps is not None else []):
+            tn = next((x for x in tp.children if x.type == "identifier"), None)
+            bound = next((x for x in tp.children if x.type in ("user_type", "nullable_type")), None)
+            if tn is not None:
+                out[_t(self.src, tn)] = self.type_name(bound)
+        return out
 
     def visit(self, n: Node, env: _Scope, caller: str) -> None:
         t = n.type
@@ -620,6 +906,8 @@ class _Walker:
             nm = n.child_by_field_name("name")
             if nm is not None:
                 inner = env.child()
+                outer_tparams = self.fun_tparams
+                self.fun_tparams = {**outer_tparams, **self.type_parameters(n)}
                 pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
                 for p in (pl.children if pl is not None else []):
                     if p.type == "parameter":
@@ -632,6 +920,7 @@ class _Walker:
                 body = next((x for x in n.children if x.type == "function_body"), None)
                 if body is not None:
                     self.visit(body, inner, caller)
+                self.fun_tparams = outer_tparams
             return
         if t == "lambda_literal":
             pl = next((x for x in n.children if x.type == "lambda_parameters"), None)
@@ -641,7 +930,7 @@ class _Walker:
                     ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None) if p.type != "identifier" else None
                     env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else None
             env.vars["it"] = None
-            hint = self.ctx.__dict__.get("lambda_hints", {}).get(n.start_byte)
+            hint = self.ctx.__dict__.get("lambda_hints", {}).get((self.f.rel, n.start_byte))
             if hint is not None:
                 if hint[0]:
                     env.vars["this"] = ("this", hint[0])
@@ -678,6 +967,7 @@ class _Walker:
                 ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
                     env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else (self.type_of(init, env, 0) if init is not None else None)
+                    env.vars["<>" + _t(src, pn)] = ty
                     el = self.elem_from_node(ty) if ty is not None else (self.elem_of(init, env, 0) if init is not None else None)
                     if el:
                         env.vars["[]" + _t(src, pn)] = el
@@ -707,6 +997,8 @@ class _Walker:
             ty = next((x for x in n.children if x.type in ("user_type", "nullable_type")), None)
             if pn is not None:
                 env.vars[_t(src, pn)] = self.resolve_type(ty)
+        if t == "infix_expression":
+            self.infix_call(n, env, caller)
         if t == "when_expression":
             self.visit_when(n, env, caller)
             return
@@ -790,6 +1082,9 @@ class _Walker:
     def stdlib_hints(self, call: Node, env: _Scope) -> None:
         """Lambdas given to collection functions and scope functions: their element or receiver is known from the receiver."""
         c0 = call.children[0] if call.children else None
+        if c0 is not None and c0.type == "identifier" and _t(self.src, c0) == "with" and not env.lookup("with")[0] and self.callee(call, env) is None:
+            self.with_hint(call, env)
+            return
         if c0 is None or c0.type != "navigation_expression":
             return
         recv, name = self.split_nav(c0)
@@ -813,12 +1108,46 @@ class _Walker:
             el = self.elem_of(recv, env, 0)
             if el:
                 for lam in lams:
-                    hints[lam.start_byte] = (None, el, [None, el]) if name in _INDEXED else (None, el)
+                    hints[self.f.rel, lam.start_byte] = (None, el, [None, el]) if name in _INDEXED else (None, el)
         elif name in _RECEIVER_AS_IT or name in _RECEIVER_AS_THIS:
             rt = self.type_of(recv, env, 0)
             if rt in self.ctx.classes:
                 for lam in lams:
-                    hints[lam.start_byte] = (rt, None) if name in _RECEIVER_AS_THIS else (None, rt)
+                    hints[self.f.rel, lam.start_byte] = (rt, None) if name in _RECEIVER_AS_THIS else (None, rt)
+
+    def with_hint(self, call: Node, env: _Scope) -> None:
+        """`with(x) { ... }`: inside the lambda, `this` is x."""
+        va = next((x for x in call.children if x.type == "value_arguments"), None)
+        first = va.named_children[0] if va is not None and va.named_children else None
+        trailing = next((x for x in call.children if x.type == "annotated_lambda"), None)
+        lam = next((x for x in trailing.children if x.type == "lambda_literal"), None) if trailing is not None else None
+        if first is None or lam is None or not first.named_children:
+            return
+        rt = self.type_of(first.named_children[-1], env, 0)
+        if rt in self.ctx.classes:
+            self.ctx.__dict__.setdefault("lambda_hints", {})[self.f.rel, lam.start_byte] = (rt, None)
+
+    def infix_call(self, n: Node, env: _Scope, caller: str) -> None:
+        """`a join b` calls join on a, when a's class is known and declares it."""
+        kids = n.named_children
+        if len(kids) != 3 or kids[1].type != "identifier":
+            return
+        g = self.ctx.graph
+        g.call_sites += 1
+        rt = self.type_of(kids[0], env, 0)
+        name = _t(self.src, kids[1])
+        tgt = None
+        if rt in self.ctx.classes:
+            methods = self.find_methods(rt, name)
+            tgt = self.fit_methods(methods, 1) if methods else self.imported_ext(rt, name, 1)
+        if tgt is None:
+            g.unresolved += 1
+            return
+        owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+        g.add(CallEdge(self.f.rel, caller, kids[1].start_point[0] + 1, tgt.rel, f"{owner.name}.{tgt.name}" if owner else tgt.name,
+                       "inferred" if tgt.inferred else "resolved", tgt.line, kids[1].start_point[1]))
+        if tgt.overridable and tgt.owner and rt in self.ctx.classes:
+            self._add_override_edges(rt, kids[1], caller, tgt, self.receiver_type_args(kids[0], env, rt))
 
     def hint_lambdas(self, call: Node, env: _Scope) -> None:
         """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
@@ -852,7 +1181,7 @@ class _Walker:
             fp = next((x for x in kids if x.type == "function_type_parameters"), None)
             single = [x for x in (fp.named_children if fp is not None else []) if x.type in ("user_type", "nullable_type")]
             it_ty = w.resolve_type(single[0], tgt.file, chain, tgt.file.pkg) if len(single) == 1 and recv is None else None
-            hints[lam.start_byte] = (recv, it_ty)
+            hints[self.f.rel, lam.start_byte] = (recv, it_ty)
 
     # ---------- typing ----------
     def type_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
@@ -870,6 +1199,19 @@ class _Walker:
         if t == "unary_expression" and e.children and e.children[0].type == "!" :
             # the grammar reads `!a.f()` as `(!a).f()`: the receiver of f is still a
             return self.type_of(e.child_by_field_name("argument"), env, depth + 1)
+        if t == "unary_expression" and any(x.type == "!!" for x in e.children):
+            return self.type_of(e.named_children[0] if e.named_children else None, env, depth + 1)
+        if t == "index_expression":
+            receiver = e.named_children[0] if e.named_children else None
+            rt = self.type_of(receiver, env, depth + 1)
+            if rt in self.ctx.classes:   # a repository class: its own `get` says what indexing returns
+                get = self.fit_methods(self.find_methods(rt, "get") or [], len(e.named_children) - 1)
+                if get is None or get.ret is None:
+                    return None
+                owner = self.ctx.classes.get(get.owner) if get.owner else None
+                return _Walker(self.ctx, get.file).resolve_type(
+                    get.ret, get.file, self.chain_for(owner) if owner else [], get.file.pkg)
+            return self.elem_of(receiver, env, depth + 1)
         if t == "as_expression":
             ty = next((x for x in e.children if x.type in ("user_type", "nullable_type")), None)
             r = self.resolve_type(ty)
@@ -908,7 +1250,11 @@ class _Walker:
             if recv is None:
                 return None
             rt = self.type_of(recv, env, depth + 1)
-            return self.prop_type(rt, name) if rt in self.ctx.classes else None
+            if rt not in self.ctx.classes:
+                return None
+            c = self.ctx.classes[rt]
+            given = self.type_argument(recv, c, c.props[name][0], env) if name in c.props else None
+            return given or self.prop_type(rt, name)
         if t == "call_expression":
             callee = e.children[0] if e.children else None
             if callee is not None and callee.type == "identifier":
@@ -918,12 +1264,67 @@ class _Walker:
                     if cls is not None:
                         return cls
             tgt = self.callee(e, env, depth + 1)
+            if tgt is None and callee is not None and callee.type == "navigation_expression":
+                recv, name = self.split_nav(callee)
+                if recv is not None and name in _RETURNS_ELEMENT and name not in self.ctx.exts \
+                        and self.type_of(recv, env, depth + 1) not in self.ctx.classes:
+                    return self.elem_of(recv, env, depth + 1)
             if tgt is not None and tgt.ret is not None:
                 owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+                if callee is not None and callee.type == "navigation_expression":
+                    given = self.type_argument(self.split_nav(callee)[0], owner, tgt.ret, env)
+                    if given:
+                        return given
                 w = _Walker(self.ctx, tgt.file)
                 chain = self.chain_for(owner) if owner else []
                 return w.resolve_type(tgt.ret, tgt.file, chain, tgt.file.pkg)
         return None
+
+    def declared_type(self, e: Node, env: _Scope):
+        """(type node, its file) that a name, or a property of a typed value, is declared with."""
+        if e.type == "identifier":
+            name = _t(self.src, e)
+            scope = env
+            while scope is not None:
+                if name in scope.vars:   # the scope that binds the name: a shadowing one hides an outer type
+                    node = scope.vars.get("<>" + name)
+                    return (node, self.f) if node is not None else None
+                scope = scope.parent
+            for c in reversed(self.chain):
+                if name in c.props:
+                    return (c.props[name][0], c.file) if c.props[name][0] is not None else None
+        elif e.type == "navigation_expression":
+            recv, name = self.split_nav(e)
+            rt = self.type_of(recv, env, 1) if recv is not None else None
+            c = self.ctx.classes.get(rt) if rt else None
+            if c is not None and name in c.props and c.props[name][0] is not None:
+                return c.props[name][0], c.file
+        return None
+
+    def type_argument(self, recv: Node, owner: _Cls | None, member: Node | None, env: _Scope) -> str | None:
+        """When a member of generic `owner` is declared as one of its type parameters, the class that `recv`'s
+        declared type passes for it: `val b: Box<T>` gives `T` for `b.value` when `value: A` and `Box<A>`."""
+        while member is not None and member.type == "nullable_type":
+            member = member.named_children[0] if member.named_children else None
+        if owner is None or member is None:
+            return None
+        name = _Walker(self.ctx, owner.file).type_name(member)
+        declared = self.declared_type(recv, env) if name in owner.torder else None
+        if declared is None:
+            return None
+        node, f = declared
+        while node is not None and node.type == "nullable_type":
+            node = node.named_children[0] if node.named_children else None
+        args = next((x for x in node.children if x.type == "type_arguments"), None) if node is not None else None
+        if args is None or len(args.named_children) != len(owner.torder):
+            return None
+        arg = args.named_children[owner.torder.index(name)]
+        if arg.type == "type_projection":
+            arg = next((x for x in arg.named_children if x.type in ("user_type", "nullable_type")), None)
+        w = _Walker(self.ctx, f)
+        w.fun_tparams = self.fun_tparams
+        found = w.resolve_type(arg, f, self.chain, f.pkg) if arg is not None else None
+        return found if found in self.ctx.classes else None
 
     def elem_from_node(self, node: Node | None, f=None, chain=None, pkg=None) -> str | None:
         """`List<Option>` (also nullable) -> the resolved element class, when it is a class of this repository."""
@@ -992,7 +1393,7 @@ class _Walker:
             c0 = e.children[0] if e.children else None
             if c0 is not None and c0.type == "navigation_expression":
                 recv, name = self.split_nav(c0)
-                if name in _KEEP_ELEMENTS and recv is not None:
+                if name in _KEEP_ELEMENTS and recv is not None and not self.ctx.exts.get(name):
                     return self.elem_of(recv, env, depth + 1)
             tgt = self.callee(e, env, depth + 1)
             if tgt is not None and tgt.ret is not None:
@@ -1016,10 +1417,10 @@ class _Walker:
     def callee(self, call: Node, env: _Scope, depth: int = 0):
         src = self.src
         c0 = call.children[0] if call.children else None
-        va = next((x for x in call.children if x.type == "value_arguments"), None)
-        nargs = len(va.named_children) if va is not None else 0
-        if any(x.type == "annotated_lambda" for x in call.children):
-            nargs += 1
+        if c0 is not None and c0.type == "unary_expression" and _t(src, c0).lstrip().startswith("!") and c0.named_children \
+                and c0.named_children[-1].type == "identifier":
+            c0 = c0.named_children[-1]  # the grammar reads `!f(x)` as `(!f)(x)`: the callee is still `f`
+        nargs = _arg_count(call)
         if c0 is None:
             return None
         if c0.type == "identifier":
@@ -1033,7 +1434,7 @@ class _Walker:
             if found_this and tv and tv[1] in self.ctx.classes and (not self.chain or tv[1] != self.chain[-1].fqn):
                 m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
                 if m:
-                    return _fit(m, nargs)
+                    return self.fit_methods(m, nargs)
                 ext = self.implicit_ext(tv[1], name, nargs)
                 if ext is not None:
                     return ext
@@ -1042,7 +1443,7 @@ class _Walker:
             for c in reversed(self.chain):
                 m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
                 if m:
-                    return _fit(m, nargs)
+                    return self.fit_methods(m, nargs)
                 ext = self.implicit_ext(c.fqn, name, nargs)
                 if ext is not None:
                     return ext
@@ -1077,21 +1478,21 @@ class _Walker:
                         continue
                     m = self.find_methods(b, name)
                     if m:
-                        return _fit(m, nargs)
+                        return self.fit_methods(m, nargs)
                 return None
             # Class.member() / object.member()
             if recv.type == "identifier" and not env.lookup(_t(src, recv))[0] and not any(_t(src, recv) in c.props for c in self.chain):
                 cfq = self.resolve_name(_t(src, recv), self.f, self.chain, self.pkg)
                 if cfq is not None:
                     m = self.find_methods(cfq, name, True)
-                    return _fit(m, nargs) if m else None
+                    return self.fit_methods(m, nargs) if m else None
             rt = self.type_of(recv, env, depth + 1)
             if rt is None or rt not in self.ctx.classes:
                 return self.lib_ext_fallback(name, nargs) if rt is None else None
             m = self.find_methods(rt, name)
             if m:
-                return _fit(m, nargs)
-            ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
+                return self.fit_methods(m, nargs)
+            ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)])
             return _fit(ext, nargs) if ext else None
         return None
 
@@ -1120,7 +1521,14 @@ class _Walker:
 
     def implicit_ext(self, rt: str, name: str, nargs: int):
         """A bare call `name(...)` whose implicit receiver is of type `rt` and names an extension function on it."""
-        ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
+        ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)])
+        return _fit(ext, nargs) if ext else None
+
+    def imported_ext(self, rt: str, name: str, nargs: int):
+        """An extension this file can name: from its own package, an import or a wildcard import."""
+        ext = self._visible([e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)
+                             and (e.file.pkg == self.pkg or e.file.pkg in self.f.wildcards
+                                  or self.f.imports.get(name) == ".".join(filter(None, (e.file.pkg, name))))])
         return _fit(ext, nargs) if ext else None
 
     def ext_applies(self, e: _Fn, rt: str) -> bool:
@@ -1136,6 +1544,333 @@ class _Walker:
             out.add(b)
             out |= self.all_bases(b, depth + 1)
         return out
+
+    def fn_sig(self, fn: _Fn) -> tuple:
+        if fn.sig is not None:
+            return fn.sig
+        f = fn.file
+        if f is None:
+            fn.sig = ()
+            return fn.sig
+        owner = self.ctx.classes.get(fn.owner) if fn.owner else None
+        chain = self.chain_for(owner) if owner is not None else []
+        w = _Walker(self.ctx, f)
+        mtparams = {p: f"@m{i}" for i, p in enumerate(fn.mtparams)}
+        fn.sig = tuple(w.type_identity(ty, f, chain, mtparams) for ty in fn.ptypes)
+        return fn.sig
+
+    def base_types(self, c: _Cls) -> list[tuple[str, list[str]]]:
+        """Direct bases of c with their type arguments normalized in c's declaration context."""
+        cache = self.ctx.__dict__.setdefault("base_types_cache", {})
+        if c.fqn in cache:
+            return cache[c.fqn]
+        cache[c.fqn] = []
+        out: list[tuple[str, list[str]]] = []
+        chain = self.chain_for(c)
+        w = _Walker(self.ctx, c.file)
+        for node, f in c.bases:
+            b, args = _split_type_identity(w.type_identity(node, f, chain))
+            if not b or b not in self.ctx.classes or b == c.fqn:
+                continue
+            out.append((b, args))
+        cache[c.fqn] = out
+        return out
+
+    def supertype_subst(self, base: str, desc: str) -> dict[str, str] | None:
+        """Map base's class type parameters to their identities at desc, or None when base is not an ancestor."""
+        cache = self.ctx.__dict__.setdefault("supertype_subst_cache", {})
+        key = (base, desc)
+        if key in cache:
+            return cache[key]
+        result = None
+        if base == desc:
+            result = {}
+        elif base in self.ctx.classes and desc in self.ctx.classes:
+            dc = self.ctx.classes[desc]
+            ident = {_tparam_marker(dc.fqn, p): _tparam_marker(dc.fqn, p) for p in dc.torder}
+            stack = [(desc, ident, 0)]
+            seen: set[tuple] = set()
+            while stack:
+                cur, mapping, depth = stack.pop()
+                if cur == base:
+                    result = mapping
+                    break
+                if depth >= 6:
+                    continue
+                c = self.ctx.classes.get(cur)
+                if c is None:
+                    continue
+                for b, args in self.base_types(c):
+                    bc = self.ctx.classes.get(b)
+                    if bc is None:
+                        continue
+                    bmap = {}
+                    for i, p in enumerate(bc.torder):
+                        arg = args[i] if i < len(args) else _tparam_marker(b, p)
+                        bmap[_tparam_marker(b, p)] = _subst_type(arg, mapping)
+                    state = (b, tuple(sorted(bmap.items())))
+                    if state in seen:
+                        continue
+                    seen.add(state)
+                    stack.append((b, bmap, depth + 1))
+        cache[key] = result
+        return result
+
+    def overrides_match(self, base_fn: _Fn, override_fn: _Fn) -> bool:
+        if base_fn.name != override_fn.name or not base_fn.owner or not override_fn.owner:
+            return False
+        base_sig = self.fn_sig(base_fn)
+        if base_fn.owner == override_fn.owner:
+            return base_sig == self.fn_sig(override_fn)
+        subst = self.supertype_subst(base_fn.owner, override_fn.owner)
+        if subst is None:
+            return False
+        return tuple(_subst_type(t, subst) for t in base_sig) == self.fn_sig(override_fn)
+
+    def fit_methods(self, fns: list[_Fn], n: int):
+        """_fit, with an override inheriting its base's defaults and hiding only the same-signature declaration
+        it overrides. Different overload signatures stay ambiguous when the call cannot pick between them."""
+        bases_cache: dict[str, set] = {}
+
+        def ancestors(owner: str) -> set:
+            if owner not in bases_cache:
+                bases_cache[owner] = self.all_bases(owner)
+            return bases_cache[owner]
+
+        def overridden(m: _Fn) -> _Fn | None:
+            if not m.is_override or not m.owner:
+                return None
+            near = None
+            for b in fns:
+                if b is m or b.name != m.name or not b.owner or not b.overridable:
+                    continue
+                if b.owner == m.owner or b.owner not in ancestors(m.owner):
+                    continue
+                if not self.overrides_match(b, m):
+                    continue
+                if near is None or near.owner in ancestors(b.owner):
+                    near = b
+            return near
+
+        arity: dict[int, tuple[int, int, bool]] = {}
+
+        def effective(m: _Fn) -> tuple[int, int, bool]:
+            key = id(m)
+            if key not in arity:
+                arity[key] = (m.required, m.total, m.vararg)
+                b = overridden(m)
+                if b is not None:
+                    arity[key] = effective(b)
+            return arity[key]
+
+        def fits(m: _Fn) -> bool:
+            req, tot, var = effective(m)
+            return (req <= n <= tot) or (var and n >= req)
+
+        ok = [m for m in fns if fits(m)]
+        if len(ok) > 1:
+            overrides = [m for m in ok if m.is_override and m.owner]
+            if overrides:
+                kept = []
+                for m in ok:
+                    shadowed = any(
+                        o is not m and o.owner and m.owner and o.owner != m.owner and m.overridable
+                        and m.owner in ancestors(o.owner) and self.overrides_match(m, o)
+                        for o in overrides
+                    )
+                    if not shadowed:
+                        kept.append(m)
+                ok = kept
+        keys = {(m.owner, m.name, m.required, m.total, m.vararg, m.rel, m.line) for m in ok}
+        return ok[0] if len(keys) == 1 else None
+
+    def subclass_map(self) -> dict[str, list[str]]:
+        m = self.ctx.__dict__.get("subclass_map")
+        if m is None:
+            m = {}
+            for fqn, c in self.ctx.classes.items():
+                if fqn.endswith("#dup"):
+                    continue
+                for b in self.bases_of(c):
+                    if b in self.ctx.classes:
+                        m.setdefault(b, []).append(fqn)
+            self.ctx.__dict__["subclass_map"] = m
+        return m
+
+    def receiver_type_args(self, e: Node | None, env: "_Scope", expected: str | None = None) -> list[str] | None:
+        """Normalized type arguments of the receiver's declared type, when it has an explicit generic type."""
+        if e is None:
+            return None
+        while e.type in ("parenthesized_expression", "non_null_expression", "postfix_expression"):
+            e = e.named_children[0] if e.named_children else None
+            if e is None:
+                return None
+        node = f = chain = None
+        if e.type == "identifier":
+            name = _t(self.src, e)
+            scope = env
+            found = False
+            while scope is not None:
+                if name in scope.vars:
+                    found = True
+                    node = scope.vars.get("<>" + name)
+                    f, chain = self.f, self.chain
+                    break
+                scope = scope.parent
+            if not found:
+                for c in reversed(self.chain):
+                    if name in c.props:
+                        node = c.props[name][0]
+                        f, chain = c.file, self.chain_for(c)
+                        break
+        elif e.type == "navigation_expression":
+            recv, name = self.split_nav(e)
+            rt = self.type_of(recv, env, 1) if recv is not None else None
+            c = self.ctx.classes.get(rt) if rt else None
+            if c is not None and name in c.props:
+                node = c.props[name][0]
+                f, chain = c.file, self.chain_for(c)
+        if node is None or f is None:
+            return None
+        while node is not None and node.type == "nullable_type":
+            node = node.named_children[0] if node.named_children else None
+        if node is None or node.type != "user_type":
+            return None
+        ta = next((x for x in node.children if x.type == "type_arguments"), None)
+        if ta is None:
+            return None
+        w = _Walker(self.ctx, f)
+        mtparams = {p: f"@m{i}" for i, p in enumerate(self.fun_tparams)}
+        base, args = _split_type_identity(w.type_identity(node, f, chain or [], mtparams))
+        if expected is not None and base != expected:
+            return None
+        return args or None
+
+    def is_subtype(self, sub: str, sup: str) -> bool | None:
+        if sub == sup:
+            return True
+        sub_base, _ = _split_type_identity(sub)
+        sup_base, _ = _split_type_identity(sup)
+        if sub_base == sup_base:
+            return None   # same generic class with different arguments: relation not resolved here
+        if sub_base in self.ctx.classes and sup_base in self.ctx.classes:
+            return sup_base in self.all_bases(sub_base)
+        return None
+
+    def specialization_matches(self, base: str, desc: str, recv_args: list[str] | None) -> bool:
+        """False when a descendant specializes a receiver's generic base class with incompatible arguments."""
+        if not recv_args:
+            return True
+        bc = self.ctx.classes.get(base)
+        if bc is None or len(recv_args) != len(bc.torder):
+            return True
+        subst = self.supertype_subst(base, desc)
+        if subst is None:
+            return True
+        for i, p in enumerate(bc.torder):
+            recv_var, recv_type = _parse_projection(recv_args[i])
+            desc_var, desc_type = _parse_projection(subst.get(_tparam_marker(base, p), _tparam_marker(base, p)))
+            if desc_var or _is_unknown_type(recv_type) or _is_unknown_type(desc_type):
+                continue  # generic, projected or unknown type: cannot rule this specialization out
+            if recv_var == "out":
+                if self.is_subtype(desc_type, recv_type) is False:
+                    return False
+                continue
+            if recv_var == "in":
+                if self.is_subtype(recv_type, desc_type) is False:
+                    return False
+                continue
+            variance = bc.tvariance.get(p, "")
+            if variance == "out":
+                if self.is_subtype(desc_type, recv_type) is False:
+                    return False
+                continue
+            if variance == "in":
+                if self.is_subtype(recv_type, desc_type) is False:
+                    return False
+                continue
+            if recv_type != desc_type:
+                return False
+        return True
+
+    def overrides_of(self, base: str, tgt: _Fn, recv_args: list[str] | None = None) -> list[_Fn]:
+        c = self.ctx.classes.get(base)
+        if c is None or c.ambiguous:
+            return []
+        smap = self.subclass_map()
+        out: list[_Fn] = []
+        seen: set[str] = set()
+        stack = list(smap.get(base, ()))
+        while stack:
+            cfqn = stack.pop()
+            if cfqn in seen:
+                continue
+            seen.add(cfqn)
+            child = self.ctx.classes.get(cfqn)
+            if child is None or child.ambiguous:
+                continue
+            cands = [m for m in child.methods.get(tgt.name, []) if m.is_override and self.overrides_match(tgt, m)]
+            keys = {(m.owner, m.rel, m.line) for m in cands}
+            hit = cands[0] if len(keys) == 1 else None
+            if hit is not None:
+                if self.specialization_matches(base, cfqn, recv_args):
+                    out.append(hit)
+                if hit.is_final:
+                    continue
+            stack.extend(smap.get(cfqn, ()))
+        return out
+
+    def _dispatch_base(self, call: Node, env: "_Scope", tgt: _Fn, nargs: int) -> tuple[str, list[str] | None] | None:
+        """The static receiver class whose subclasses may override `tgt` at this call site (plus its explicit
+        generic arguments), or None for a call that cannot dispatch virtually (super, static/object member,
+        extension, final/private method)."""
+        if not tgt.overridable or not tgt.owner:
+            return None
+        src = self.src
+        c0 = call.children[0] if call.children else None
+        if c0 is None:
+            return None
+        if c0.type == "navigation_expression":
+            recv, name = self.split_nav(c0)
+            if recv is None or name != tgt.name:
+                return None
+            while recv.type == "unary_expression" and recv.children and recv.children[0].type == "!" and recv.child_by_field_name("argument") is not None:
+                recv = recv.child_by_field_name("argument")
+            if recv.type == "super_expression":
+                return None
+            if recv.type == "identifier" and not env.lookup(_t(src, recv))[0] and not any(_t(src, recv) in c.props for c in self.chain):
+                if self.resolve_name(_t(src, recv), self.f, self.chain, self.pkg) is not None:
+                    return None  # Class.member() / object.member() is static
+            rt = self.type_of(recv, env, 1)
+            if rt is not None and rt in self.ctx.classes and (rt == tgt.owner or tgt.owner in self.all_bases(rt)):
+                return rt, self.receiver_type_args(recv, env, rt)
+            return None
+        if c0.type == "identifier":
+            name = _t(src, c0)
+            if env.lookup(name)[0]:
+                return None
+            found_this, tv = env.lookup("this")
+            if found_this and tv and tv[1] in self.ctx.classes and (not self.chain or tv[1] != self.chain[-1].fqn):
+                m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
+                if m:
+                    return (tv[1], None) if self.fit_methods(m, nargs) is tgt else None
+            for c in reversed(self.chain):
+                m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
+                if m:
+                    return (c.fqn, None) if self.fit_methods(m, nargs) is tgt else None
+                if self.implicit_ext(c.fqn, name, nargs) is not None or self.unknown_base(c):
+                    return None
+        return None
+
+    def _add_override_edges(self, base: str, name_n: Node, caller: str, tgt: _Fn,
+                            recv_args: list[str] | None = None) -> None:
+        for ov in self.overrides_of(base, tgt, recv_args):
+            if ov is tgt:
+                continue
+            owner = self.ctx.classes.get(ov.owner) if ov.owner else None
+            qual = f"{owner.name}.{ov.name}" if owner else ov.name
+            self.ctx.graph.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, ov.rel, qual, "inferred",
+                                        ov.line, name_n.start_point[1]))
 
     def one_call(self, call: Node, env: _Scope, caller: str) -> None:
         g = self.ctx.graph
@@ -1206,6 +1941,11 @@ class _Walker:
         owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
         qual = f"{owner.name}.{tgt.name}" if owner else tgt.name
         g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))
+        nargs = _arg_count(call)
+        dispatch = self._dispatch_base(call, env, tgt, nargs)
+        if dispatch is not None:
+            base, recv_args = dispatch
+            self._add_override_edges(base, name_n, caller, tgt, recv_args)
 
 
 # A class, interface or object named in a type (parameter, return, property, type argument, bound, `is` / `as`, an

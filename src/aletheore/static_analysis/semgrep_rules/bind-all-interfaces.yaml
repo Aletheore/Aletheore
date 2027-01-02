@@ -1,0 +1,38 @@
+rules:
+  - id: bind-all-interfaces
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-668"
+      category: security
+      confidence: LOW
+      fix: "Review this wildcard network bind. Binding to every interface can expose a service beyond the local machine; use loopback when local access is intended."
+      references:
+        - "https://cwe.mitre.org/data/definitions/668.html"
+    message: >
+      Review this wildcard network bind. Binding to every interface can expose
+      a service beyond the local machine; use loopback when local access is intended.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    # Require an actual listener/bind operation on the same line. The former
+    # literal-only match reported CIDR policy checks and documentation as
+    # exposed listeners across cloud security repositories.
+    pattern-regex: '(?im)^(?!\s*(?://|/\*|\*|#))(?=.*(?:\b(?:bind|listen|serve|run)\s*\(|\bServerSocket\s*\(|\bIPEndPoint\s*\(|\bsin_addr\b)).*(?:\b0\.0\.0\.0(?::\d+)?\b|\bINADDR_ANY\b|\bIPAddress\.Any\b)'

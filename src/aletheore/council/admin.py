@@ -55,13 +55,25 @@ class AdminTool:
         return out
 
     def usage(self) -> dict:
+        import stat as _stat
+
         rooms = self.rooms()
-        files = [f for f in self.bundle_dir.rglob("*") if f.is_file()] if self.bundle_dir.exists() else []
+        file_count = 0
+        file_bytes = 0
+        if self.bundle_dir.exists():
+            for f in self.bundle_dir.rglob("*"):
+                try:
+                    st = f.stat()
+                except OSError:
+                    continue
+                if _stat.S_ISREG(st.st_mode):
+                    file_count += 1
+                    file_bytes += st.st_size
         per_host: dict[str, int] = {}
         for r in rooms:
             per_host[r["host"]] = per_host.get(r["host"], 0) + 1
         return {"rooms": len(rooms), "open_rooms": sum(1 for r in rooms if r["status"] == "open"), "events": sum(r["events"] for r in rooms),
-                "event_bytes": sum(r["event_bytes"] for r in rooms), "files": len(files), "file_bytes": sum(f.stat().st_size for f in files),
+                "event_bytes": sum(r["event_bytes"] for r in rooms), "files": file_count, "file_bytes": file_bytes,
                 "rooms_per_host": per_host}
 
     # -- changing ----------------------------------------------------------------------------------------------------------

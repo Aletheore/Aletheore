@@ -169,6 +169,17 @@ def test_resolve_owner_uses_last_matching_codeowners_rule(tmp_path):
     assert result["confidence"] == "inferred"
 
 
+def test_resolve_owner_reads_matching_rules_after_former_byte_limit(tmp_path):
+    repo = tmp_path
+    (repo / ".github").mkdir()
+    codeowners = repo / ".github" / "CODEOWNERS"
+    codeowners.write_text("# " + ("x" * (512 * 1024)) + "\nlate.py @late-owner\n")
+
+    result = resolve_owner(repo, "late.py")
+
+    assert result["owner"] == ["@late-owner"]
+
+
 def test_resolve_owner_returns_unavailable_without_codeowners(tmp_path):
     result = resolve_owner(tmp_path, "app/routes.py")
 
@@ -235,6 +246,22 @@ def test_resolve_owner_glob_star_does_not_cross_a_path_separator(tmp_path):
 
     assert direct_child["owner"] == ["@doctocat"]
     assert nested["owner"] is None
+
+
+def test_resolve_owner_skips_a_deep_nonmatching_pattern(tmp_path):
+    pattern = "**/" * 600 + "missing"
+    (tmp_path / "CODEOWNERS").write_text(f"{pattern} @x\napp/routes.py @api-team\n")
+
+    assert resolve_owner(tmp_path, "app/other.py")["owner"] is None
+    assert resolve_owner(tmp_path, "app/routes.py")["owner"] == ["@api-team"]
+
+
+def test_resolve_owner_matches_a_deep_pattern_against_the_whole_path(tmp_path):
+    pattern = "**/" * 600 + "routes.py"
+    (tmp_path / "CODEOWNERS").write_text(f"{pattern} @api-team\n")
+
+    assert resolve_owner(tmp_path, "app/routes.py")["owner"] == ["@api-team"]
+    assert resolve_owner(tmp_path, "app/routes.py/other.py")["owner"] is None
 
 
 def test_resolve_owner_bracket_syntax_is_treated_as_a_literal_filename(tmp_path):

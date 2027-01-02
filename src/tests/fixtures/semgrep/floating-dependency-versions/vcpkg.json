@@ -1,0 +1,15 @@
+{
+  "name": "fixture",
+  "version": "1.0.0",
+  "builtin-baseline": "0123456789abcdef0123456789abcdef01234567",
+  "dependencies": [
+    {
+      "name": "fmt",
+      "version>=": "10.1.0"
+    },
+    {
+      "name": "zlib",
+      "version-string": "1.3.1"
+    }
+  ]
+}

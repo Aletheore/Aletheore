@@ -61,8 +61,12 @@ def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] 
     for path, items in defs.items():
         classes = [d for d in items if d["kind"] == "class"]
         for d in items:
-            enclosing = [c for c in classes if c is not d and c["start"] <= d["start"] and d["end"] <= c["end"]]
-            parent = max(enclosing, key=lambda c: c["start"]) if enclosing else None
+            enclosing = [
+                c for c in classes
+                if c is not d and c["start"] <= d["start"] and d["end"] <= c["end"]
+                and (d["kind"] != "class" or (c["start"], c["end"]) != (d["start"], d["end"]))
+            ]
+            parent = max(enclosing, key=lambda c: (c["start"], -c["end"])) if enclosing else None
             d["qual"] = f"{parent.get('qual') or parent['name']}.{d['name']}" if parent else None
             d["idq"] = d["qual"]
     for e in edges:

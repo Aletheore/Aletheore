@@ -3,7 +3,8 @@ files instead of the whole suite. Combines three independent signals as one comp
 
 1. import graph - test files that import the file, directly or through other imports (same transitive walk as
    `dependents`, filtered to paths that look like tests).
-2. naming convention - test_<name>.py / <name>_test.py / <name>.test.* / <name>.spec.* for the file's own name,
+2. naming convention - test_<name>.py / <name>_test.py / <name>_spec.rb / <name>.test.* / <name>.spec.* / <Name>Test.java /
+   <Name>Tests.cs / __tests__/<name>.* for the file's own name,
    found even when nothing imports the file directly (pytest fixtures, monkeypatching, and parametrized
    decorators commonly exercise a module without a static import of it).
 3. resolved call path - test files whose functions call into a symbol defined in the file, directly or through a
@@ -15,12 +16,13 @@ files instead of the whole suite. Combines three independent signals as one comp
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from aletheore.fuzzy import close_matches
-from aletheore.call_edges.store import language_for, stored_edges
+from aletheore.call_edges.store import carried_note, language_for, stored_edges
 from aletheore.mocha_spec import DEFAULT_SPEC_PATH, mocha_default_extensions
 from aletheore.scope_filter import ignored_test_patterns, resolve_target
 
@@ -36,22 +38,46 @@ raises it when a caller chain is longer."""
 # repositories (#1625, benchmarks/tests-for/RESULTS.md).
 _TEST_PATH = re.compile(
     # The file's own name.
-    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest
-    r"|_tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift)$"  # foo_test.py, foo_test.go, foo_tests.py
+    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb|c|cc|cpp|cxx)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest; C/C++ test_foo.cpp
+    r"|_(?:unit)?tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift|c|cc|cpp|cxx)$"  # foo_test.py, foo_test.go, foo_tests.py; GoogleTest foo_test.cc, foo_unittest.cc
     r"|_spec\.(?:rb|exs?|dart|js|ts|py)$"  # rspec, Dart; a source extension, so openapi_spec.json is not a test
     r"|\.(?:test|spec)\.[A-Za-z0-9]+$"  # Jest, Vitest, Mocha: foo.test.ts, foo.spec.mjs
     r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
+    r"|(?:^|/)[\w.\-]*TestCase\.java$"  # JUnit's FooTestCase.java
+    r"|^(?!.*(?:^|/)src/main/)(?:.*/)?[\w.\-]*Spec\.kt$"  # Kotlin Kotest/Spek's FooSpec.kt, outside production src/main/
     r"|(?:^|/)Test[A-Z][^/]*\.(?:java|kt|kts)$"  # Maven Surefire's **/Test*.java
     # The directory that IS the test project, where the file name alone does not say it.
     r"|(?:^|/)[\w.\-]*Tests?/"  # .NET and Xcode test projects: AutoMapper.UnitTests/, IntegrationTests/
     r"|(?:^|/)__tests__/.*\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$"  # Jest's default testMatch: any depth under __tests__/
+    r"|(?:^|/)cypress/e2e/.*\.cy\.(?:js|jsx|ts|tsx)$"  # Cypress E2E tests
+    r"|(?:^|/)e2e/.*\.e2e\.(?:js|jsx|ts|tsx)$"  # Generic E2E tests
+    r"|(?:^|/)test/.*\.e2e-spec\.(?:js|jsx|ts|tsx)$"  # NestJS E2E tests
     r"|(?:^|/)tests/[^/]*\.rs$"  # Cargo compiles each file directly under tests/ as its own test crate
 )
+# Maven Failsafe's FooIT.java: the short IT suffix needs a lower-case letter or digit immediately before it.
+_JAVA_IT_TEST = re.compile(r"[\w.\-]*([\w.\-])IT\.java$")
+_JAVA_TESTCASE_TEST = re.compile(r"[\w.\-]*TestCase\.java$")
+_KOTLIN_SPEC_TEST = re.compile(r"[\w.\-]*Spec\.kt$")
+_PRODUCTION_SRC_MAIN = re.compile(r"(?:^|/)src/main/")
 # A pytest plugin file that supplies fixtures to the tests; the runner imports it, never collects it as a test.
 _PYTEST_PLUGIN_FILES = {"conftest.py"}
 # Fixture trees `go test` skips but other runners collect from; only the Go branch of _is_test_path uses this.
 _GO_FIXTURE_DIRS = {"testdata"}
 _EXT = re.compile(r"\.[A-Za-z0-9]+$")
+
+
+def _is_java_it_test(name: str) -> bool:
+    match = _JAVA_IT_TEST.fullmatch(name)
+    if match is None:
+        return False
+    boundary = match.group(1)
+    return unicodedata.category(boundary) == "Ll" or boundary in "0123456789"
+
+
+def _is_kotlin_spec_test(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    name = normalized.rsplit("/", 1)[-1]
+    return _PRODUCTION_SRC_MAIN.search(normalized) is None and _KOTLIN_SPEC_TEST.fullmatch(name) is not None
 
 
 class TestsForError(Exception):
@@ -76,6 +102,8 @@ def _is_test_path(path: str) -> bool:
         # `go test` skips testdata outright. pytest and Jest do not: they collect test_*.py and *.test.ts there,
         # so this exclusion stays scoped to Go paths.
         return False
+    if _is_java_it_test(name):
+        return True
     # The regex's separators are "/", so the normalized path is what it sees: a Windows scan path is spelled with "\".
     return bool(_TEST_PATH.search("/".join(parts)))
 
@@ -204,17 +232,52 @@ def _transitive_importers(by_path: dict, target: str) -> list[str]:
     return sorted(seen)
 
 
-def _matches_naming_convention(target_stem: str, path: str) -> bool:
-    name = PurePosixPath(path).name
-    without_ext = _EXT.sub("", name)
-    return without_ext in (f"test_{target_stem}", f"{target_stem}_test", f"{target_stem}.test", f"{target_stem}.spec")
+# Languages whose tests are classes named after the class they test. A Kotlin test of a Java class is ordinary.
+_CLASS_NAMED_TESTS = {".cs": "cs", ".php": "php", ".swift": "swift", ".scala": "jvm", ".java": "jvm", ".kt": "jvm", ".kts": "jvm"}
+
+
+_JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+
+
+_C_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
+
+
+def _matches_naming_convention(target: str, path: str) -> bool:
+    target_path, test_path = PurePosixPath(target), PurePosixPath(path)
+    stem = target_path.stem
+    without_ext = _EXT.sub("", test_path.name)
+    # C and C++ tests sit beside their sources; a shared stem across that line (foo.py, foo_test.cc) says nothing.
+    if (target_path.suffix in _C_SUFFIXES) != (test_path.suffix in _C_SUFFIXES):
+        return False
+    if without_ext in (f"test_{stem}", f"{stem}_test", f"{stem}_tests", f"{stem}_unittest", f"{stem}_unittests", f"{stem}_spec", f"{stem}.test", f"{stem}.spec"):
+        return True
+    if without_ext == stem and "__tests__" in test_path.parts and {target_path.suffix, test_path.suffix} <= _JS_SUFFIXES:  # Jest: src/__tests__/foo.ts tests src/foo.ts
+        return True
+    family = _CLASS_NAMED_TESTS.get(target_path.suffix)
+    if family is None or _CLASS_NAMED_TESTS.get(test_path.suffix) != family:
+        return False
+    if without_ext in (f"{stem}Test", f"{stem}Tests", f"Test{stem}"):
+        return True
+    if family != "jvm":
+        return False
+    if test_path.suffix == ".java":
+        if without_ext == f"{stem}TestCase":
+            return _JAVA_TESTCASE_TEST.fullmatch(test_path.name) is not None
+        if without_ext == f"{stem}IT":
+            return _is_java_it_test(test_path.name)
+    if test_path.suffix == ".kt" and without_ext == f"{stem}Spec":
+        return _is_kotlin_spec_test(path)
+    return False
 
 
 def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: object) -> list[str] | None:
     """Files whose mtime is later than the scan, so a stale answer can say so. None when the scan time is missing
     or unreadable: "nothing changed" and "could not check" must never look the same."""
     try:
-        scan_time = datetime.fromisoformat(str(scanned_at)).timestamp()
+        parsed = datetime.fromisoformat(str(scanned_at))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        scan_time = parsed.timestamp()
     except ValueError:
         return None
     changed = []
@@ -246,7 +309,6 @@ def _test_signals(
     """
     via_imports_direct = {p for p in _direct_importers(by_path, target) if is_test(p)}
     via_imports_transitive = {p for p in _transitive_importers(by_path, target) if is_test(p)}
-    stem = PurePosixPath(target).stem
     via_naming = {
         m["path"]
         for m in modules
@@ -254,7 +316,7 @@ def _test_signals(
         and m["path"] != target
         # A convention-shaped name in a directory the runner skips (pkg/_old/a_test.go for `go test`) is not a test.
         and is_test(m["path"])
-        and _matches_naming_convention(stem, m["path"])
+        and _matches_naming_convention(target, m["path"])
     }
     via_calls = graph.tests_reaching(target, depth, is_test) if graph is not None else {}
     return via_imports_direct, via_imports_transitive, via_naming, via_calls
@@ -348,6 +410,7 @@ def tests_for_data(
         "tests": [{"path": p, "signals": labels[p], "call_hops": calls.get(p)} for p in everything],
         "coverage": {
             "changed_since_scan": _files_changed_since_scan(repo_path, [target, *everything], evidence.get("scanned_at")),
+            "calls_from_scan": index.section.get("carried_from"),
         },
         "not_covered": ignored_test_patterns(repo_path),
         # test files that name something in the target without calling it (subclass it, annotate with it, hand it on)
@@ -412,6 +475,8 @@ def tests_for_report(
 
     if not data["all"]:
         none_found = f"No test file imports {target} (directly or transitively) or matches its naming convention."
+        if (carried := carried_note(evidence)) and data["signals"]["call_graph_state"] == "ok":
+            none_found += f" Note: {carried}."
         if blind:
             none_found += " That does not mean it is untested: " + blind_note
         if summary_only:
@@ -486,8 +551,9 @@ def tests_for_report(
     )
     lines.append(
         f"Coverage: {data['signals']['direct_imports']} found via direct import, {data['signals']['naming']} via filename convention "
-        f"(test_{stem}, {stem}_test, {stem}.test, {stem}.spec), {call_note}, {transitive_note}. Not tracked: tests that reach this file only through a "
+        f"(test_{stem}, {stem}_test, {stem}_spec, {stem}.test, {stem}.spec, {stem}Test, {stem}Tests), {call_note}, {transitive_note}. Not tracked: tests that reach this file only through a "
         f"fixture, a dynamic import, or a parametrize id that never names it or matches its filename. {fresh}."
+        + (f" Note: {carried}." if (carried := carried_note(evidence)) and call_state == "ok" else "")
         + (f" {blind_note}" if blind_note else "")
     )
     return "\n".join(lines)

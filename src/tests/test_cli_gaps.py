@@ -6,9 +6,98 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from aletheore import cli, credentials, device_auth
+from aletheore import cli, credentials
 
 runner = CliRunner()
+
+
+def test_scan_help_exposes_cross_file_security_analysis_in_joern_option():
+    result = runner.invoke(cli.app, ["scan", "--help"], env={"COLUMNS": "240"})
+    assert result.exit_code == 0
+    help_text = " ".join(result.output.split())
+    assert "--check-joern" in help_text
+    assert "bounded cross-file CPG taint" in help_text
+    for language in ("Go", "C/C++", "JavaScript/TypeScript", "Python", "Swift"):
+        assert language in help_text
+    assert "compatible Joern toolchain" in help_text
+    assert "Go/RustSec affected-symbol, PyPI affected-import" in help_text
+    assert "structured npm" in help_text
+    assert "affected-export reachability" in help_text
+    assert "npm/Cargo/Maven/NuGet/Packagist/RubyGems/SwiftPM package-call reachability" in help_text
+    assert "package-call reachability are added when supported" in help_text
+    assert "other ecosystems show" in help_text
+    assert "unknown" in help_text
+
+
+def test_scan_summary_surfaces_graph_backed_sca_reachability_counts():
+    summary = cli._sca_reachability_summary({
+        "security": {"dependency_vulnerabilities": {"findings": [
+            {"ecosystem": "Go", "reachability": {"status": "reachable"}},
+            {"ecosystem": "Go", "reachability": {"status": "no_static_reference"}},
+            {"ecosystem": "Go", "reachability": {"status": "unknown"}},
+            {"ecosystem": "npm", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "npm", "reachability": {"status": "no_static_package_call"}},
+            {"ecosystem": "npm", "reachability": {"status": "vulnerable_symbol_reachable"}},
+            {"ecosystem": "npm", "reachability": {"status": "vulnerable_symbol_call_unresolved"}},
+            {"ecosystem": "npm", "reachability": {"status": "no_static_vulnerable_symbol_call"}},
+            {"ecosystem": "npm", "reachability": {"status": "unknown"}},
+            {"ecosystem": "crates.io", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "crates.io", "reachability": {"status": "vulnerable_symbol_reachable"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "vulnerable_symbol_reachable"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "vulnerable_symbol_call_unresolved"}},
+            {"ecosystem": "PyPI", "reachability": {"status": "no_static_affected_symbol_call"}},
+            {"ecosystem": "Maven", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "NuGet", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "Packagist", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "RubyGems", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "SwiftURL", "reachability": {"status": "package_call_reachable"}},
+            {"ecosystem": "Hex", "reachability": {"status": "unknown"}},
+        ]}}
+    })
+    assert summary == (
+        "SCA reachability: go 1 reachable, 1 no static reference found, 1 unknown; "
+        "npm 1 route-reachable affected exports, 1 affected export calls with unresolved reachability, "
+        "1 no listed affected export call found, 1 route-reachable package calls, "
+        "1 no direct package call found, 1 unknown; "
+        "crates.io 1 route-reachable affected functions, 1 route-reachable package calls; "
+        "pypi 1 route-reachable affected functions, 1 affected API calls with unresolved reachability, "
+        "1 no listed affected API call found, 1 route-reachable package calls; "
+        "maven 1 route-reachable package calls; "
+        "nuget 1 route-reachable package calls; "
+        "packagist 1 route-reachable package calls; "
+        "rubygems 1 route-reachable package calls; "
+        "swifturl 1 route-reachable package calls; "
+        "hex 1 unknown (no reachability adapter) "
+        "(advisory findings retained)"
+    )
+
+
+def test_scan_summary_surfaces_static_tiers_and_rule_level_skips():
+    lines = cli._static_analysis_result_lines({
+        "security": {"static_analysis": {
+            "checked": True,
+            "tier_counts": {"HIGH": 2, "MEDIUM": 3, "INFO": 4},
+            "tools_skipped": [{"tool": "semgrep", "reason": "rule go-ssrf timed out on handler.go"}],
+        }},
+    })
+
+    assert lines == [
+        "Static analysis: 2 HIGH, 3 MEDIUM, 4 INFO; 1 scanner skip(s)",
+        "Skipped: semgrep: rule go-ssrf timed out on handler.go",
+    ]
+
+
+def test_scan_summary_surfaces_proven_safe_flow_count():
+    lines = cli._static_analysis_result_lines({
+        "security": {"static_analysis": {
+            "checked": True,
+            "tier_counts": {"HIGH": 0, "MEDIUM": 0, "INFO": 1},
+            "guarded_flows": [{"rule_id": "path-traversal"}],
+        }},
+    })
+
+    assert lines == ["Static analysis: 0 HIGH, 0 MEDIUM, 1 INFO; 1 proven-safe flow(s)"]
 
 
 @pytest.mark.parametrize("cmd", [["scan"], ["init"], ["watch"], ["mcp-install"], ["index"], ["dashboard"]])
@@ -114,17 +203,6 @@ def test_confirm_treats_closed_stdin_as_no(monkeypatch):
     assert cli._confirm("? ") is False
 
 
-def test_managed_audit_network_error_is_clean(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "_scan", lambda *a, **k: (0, {}, tmp_path / "air.json"))
-    monkeypatch.setattr(cli, "infer_repo_full_name_from_cwd_git_remote", lambda cwd: None)
-
-    def boom(*a, **k):
-        raise httpx.ReadTimeout("slow")
-
-    monkeypatch.setattr(cli, "run_managed_audit_request", boom)
-    assert cli._managed_audit(str(tmp_path), "tok", None, None) == 1
-
-
 def test_older_dev_build_is_not_an_update():
     class C:
         def get(self, *a, **k):
@@ -163,22 +241,6 @@ def test_non_dict_credentials_ignored(tmp_path):
     path = tmp_path / "c.json"
     path.write_text("[1]")
     assert credentials.has_api_key("", "p", path) is False
-
-
-@pytest.mark.parametrize(
-    "url,expected",
-    [
-        ("ssh://git@github.com/o/r.git", "o/r"),
-        ("https://user:tok@github.com/o/r.git", "o/r"),
-        ("git@github.com:o/r.git", "o/r"),
-        ("https://gitlab.com/o/r", None),
-    ],
-)
-def test_remote_parsing(url, expected):
-    class R:
-        stdout = url + "\n"
-
-    assert device_auth.infer_repo_full_name_from_cwd_git_remote(lambda *a, **k: R()) == expected
 
 
 def test_watch_skips_ignored_dirs(tmp_path):

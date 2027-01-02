@@ -14,7 +14,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pathlib import Path
 
@@ -49,16 +49,21 @@ def parse_plan(text: str, areas: set[str]) -> tuple[str, list[dict]]:
     if not isinstance(data, dict):
         return clip_text(text.strip()), []
     tasks = []
-    for t in data.get("tasks") or []:
+    raw_tasks = data.get("tasks")
+    for t in raw_tasks if isinstance(raw_tasks, list) else ():
         if not isinstance(t, dict):
             continue
         if t.get("kind") == "debate":
             a, b, subject = t.get("a"), t.get("b"), t.get("subject")
-            if a in areas and b in areas and a != b and isinstance(subject, str) and subject.strip():
+            if isinstance(a, str) and isinstance(b, str) and a in areas and b in areas and a != b and isinstance(subject, str) and subject.strip():
                 tasks.append({"kind": "debate", "a": a, "b": b, "subject": subject.strip()[:300]})
-        elif t.get("area") in areas and isinstance(t.get("instruction"), str) and t["instruction"].strip():
-            tasks.append({"kind": "task", "area": t["area"], "instruction": clip_text(t["instruction"].strip())})
-    return clip_text(str(data.get("reply", "")).strip()), tasks[:MAX_PLAN_TASKS]
+        else:
+            area = t.get("area")
+            instruction = t.get("instruction")
+            if isinstance(area, str) and area in areas and isinstance(instruction, str) and instruction.strip():
+                tasks.append({"kind": "task", "area": area, "instruction": clip_text(instruction.strip())})
+    reply = data.get("reply")
+    return clip_text(("" if reply is None else str(reply)).strip()), tasks[:MAX_PLAN_TASKS]
 
 
 class Dispatcher:
@@ -178,8 +183,11 @@ class Dispatcher:
     # -- questions to the room's agents (read-only) ---------------------------------------------------------------
     def _ts(self, iso: str) -> float:
         try:
-            return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+            parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except (ValueError, AttributeError, TypeError):
             return 0.0
 
     def _within_limit(self, ask, events) -> bool:
@@ -298,7 +306,7 @@ class Dispatcher:
             return False
         try:
             last = datetime.fromisoformat(mine[-1].created_at.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, AttributeError, TypeError):
             return False
         return self.clock() - last > DEBATE_QUIET_S
 
@@ -360,7 +368,7 @@ def asks_in_window(events, participant: str, now: float, window_s: float = ASK_W
         if e.type is EventType.QUESTION and e.body.get("kind") == "ask" and e.sender_participant == participant:
             try:
                 ts = datetime.fromisoformat(e.created_at.replace("Z", "+00:00")).timestamp()
-            except ValueError:
+            except (ValueError, AttributeError, TypeError):
                 continue
             if 0 <= now - ts < window_s:
                 count += 1

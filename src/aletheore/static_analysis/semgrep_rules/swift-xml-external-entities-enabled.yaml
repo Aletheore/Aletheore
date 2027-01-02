@@ -1,0 +1,16 @@
+rules:
+  - id: swift-xml-external-entities-enabled
+    languages: [swift]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+        - https://developer.apple.com/documentation/foundation/xmlparser/shouldresolveexternalentities
+      fix: "Keep shouldResolveExternalEntities false; enabling it can make the parser load external DTDs from disk or over the network."
+    message: >
+      XMLParser external entity resolution is enabled and may cause file or
+      network access while parsing untrusted XML.
+    pattern: $PARSER.shouldResolveExternalEntities = true

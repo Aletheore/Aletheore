@@ -33,6 +33,9 @@ and pinned commit are vendored from `aletheore-benchmarks` (MIT, same org).
   `score_retrieval_matrix.py`, so the numbers are directly comparable), and
   gates on a real drop versus `baseline.json`.
 - `baseline.json` - the real, measured score to gate against.
+- `baseline.ranks.jsonl` - the baseline's ranked files, one line per question.
+  The job summary names every question whose expected file moved; only the MRR
+  limit fails the job. Each run uploads its own `ranks.jsonl`.
 
 ## Running locally
 

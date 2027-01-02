@@ -93,6 +93,8 @@ def corrupt_cases(good: Event, state, host="alice"):
     raw = json.dumps(forged, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     yield "state that does not match its hash", {**body, "state_z": base64.b64encode(zlib.compress(raw)).decode()}
     yield "covers the future", {**body, "covers_seq": good.seq + 5}
+    yield "bool covers_seq", {**body, "covers_seq": True}
+    yield "trailing compressed bytes", {**body, "state_z": base64.b64encode(base64.b64decode(body["state_z"]) + b"extra").decode()}
     yield "missing field", {k: v for k, v in body.items() if k != "covers_seq"}
 
 

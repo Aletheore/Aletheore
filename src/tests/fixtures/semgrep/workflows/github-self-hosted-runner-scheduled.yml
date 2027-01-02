@@ -1,0 +1,7 @@
+name: Maintenance
+on: schedule # ok: github-self-hosted-runner-on-pr
+jobs:
+  cleanup:
+    runs-on: self-hosted
+    steps:
+      - run: ./cleanup.sh

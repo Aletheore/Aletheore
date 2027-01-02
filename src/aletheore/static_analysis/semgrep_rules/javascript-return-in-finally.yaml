@@ -1,0 +1,18 @@
+rules:
+  - id: javascript-return-in-finally
+    languages: [javascript, typescript]
+    severity: WARNING
+    metadata:
+      category: correctness
+      confidence: HIGH
+      references:
+        - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/try...catch
+      fix: "A return from a finally block can suppress a throw or replace an earlier return value. Move the return after the try/finally block."
+    message: >
+      A return from a finally block can suppress a throw or replace an earlier
+      return value. Move the return after the try/finally block.
+    pattern-either:
+      - pattern: |
+          try { ... } finally { return $VALUE; }
+      - pattern: |
+          try { ... } finally { ...; return $VALUE; ... }

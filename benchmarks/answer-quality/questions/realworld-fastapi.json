@@ -1,0 +1,1107 @@
+[
+ {
+  "id": "fastapi-01",
+  "kind": "route",
+  "difficulty": "easy",
+  "question": "Which function handles `POST /api/users/login`, what does it return on success, and what exactly does it raise when the credentials are bad (consider both an unknown email and a wrong password)?",
+  "gold_facts": [
+   {
+    "fact": "The handler is `login` in the authentication router, registered with `@router.post(\"/login\", response_model=UserInResponse, name=\"auth:login\")`.",
+    "evidence": "app/api/routes/authentication.py:22"
+   },
+   {
+    "fact": "Full path is /api/users/login: router mounted with prefix \"/users\" in api.py, and the whole api router is mounted with settings.api_prefix, default \"/api\".",
+    "evidence": "app/api/routes/api.py:7"
+   },
+   {
+    "fact": "The api prefix default is \"/api\" and main.py includes the api router with prefix=settings.api_prefix.",
+    "evidence": "app/core/settings/app.py:27"
+   },
+   {
+    "fact": "The prefix is applied in get_application via include_router(api_router, prefix=settings.api_prefix).",
+    "evidence": "app/main.py:40"
+   },
+   {
+    "fact": "Unknown email: users_repo.get_user_by_email raises EntityDoesNotExist, which is converted to the same HTTPException (400, detail 'incorrect email or password').",
+    "evidence": "app/api/routes/authentication.py:33-36"
+   },
+   {
+    "fact": "Wrong password: user.check_password(...) false raises the same wrong_login_error, HTTP 400 with strings.INCORRECT_LOGIN_INPUT.",
+    "evidence": "app/api/routes/authentication.py:38-39"
+   },
+   {
+    "fact": "The error text is 'incorrect email or password'.",
+    "evidence": "app/resources/strings.py:8"
+   },
+   {
+    "fact": "On success it creates a JWT with jwt.create_access_token_for_user and returns UserInResponse(user=UserWithToken(username,email,bio,image,token)).",
+    "evidence": "app/api/routes/authentication.py:41-53"
+   },
+   {
+    "fact": "HTTPException is rendered by http_error_handler as JSON {\"errors\": [detail]} with the exception's status code.",
+    "evidence": "app/api/errors/http_error.py:7"
+   }
+  ],
+  "answer_summary": "`login` in app/api/routes/authentication.py handles POST /api/users/login (/api from api_prefix, /users from api.py, /login from the route). On success it returns UserInResponse with a UserWithToken including a JWT. An unknown email or a wrong password both raise HTTPException 400 'incorrect email or password', rendered as {\"errors\": [\"incorrect email or password\"]}.",
+  "files_needed": [
+   "app/api/routes/authentication.py",
+   "app/api/routes/api.py",
+   "app/main.py",
+   "app/core/settings/app.py",
+   "app/resources/strings.py",
+   "app/api/errors/http_error.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-02",
+  "kind": "route",
+  "difficulty": "hard",
+  "question": "Which routes in this API REQUIRE authentication and which only accept it optionally (or not at all)? Give the full paths with methods, and explain the mechanism that distinguishes required from optional.",
+  "gold_facts": [
+   {
+    "fact": "Mechanism: get_current_user_authorizer(required=True) returns _get_current_user, while required=False returns _get_current_user_optional (which returns None when no token is given).",
+    "evidence": "app/api/dependencies/authentication.py:35-36"
+   },
+   {
+    "fact": "Optional variant returns None if token is empty.",
+    "evidence": "app/api/dependencies/authentication.py:103-111"
+   },
+   {
+    "fact": "A missing Authorization header on a required route raises HTTPException with the original status code and detail 'authentication required' (RWAPIKeyHeader wrapper).",
+    "evidence": "app/api/dependencies/authentication.py:21-32"
+   },
+   {
+    "fact": "Required: GET /api/user and PUT /api/user.",
+    "evidence": "app/api/routes/users.py:20"
+   },
+   {
+    "fact": "Required: PUT /api/user (update_current_user).",
+    "evidence": "app/api/routes/users.py:41"
+   },
+   {
+    "fact": "Required: POST and DELETE /api/profiles/{username}/follow.",
+    "evidence": "app/api/routes/profiles.py:34"
+   },
+   {
+    "fact": "Required: DELETE /api/profiles/{username}/follow.",
+    "evidence": "app/api/routes/profiles.py:64"
+   },
+   {
+    "fact": "Required: GET /api/articles/feed.",
+    "evidence": "app/api/routes/articles/articles_common.py:30"
+   },
+   {
+    "fact": "Required: POST /api/articles/{slug}/favorite.",
+    "evidence": "app/api/routes/articles/articles_common.py:54"
+   },
+   {
+    "fact": "Required: DELETE /api/articles/{slug}/favorite.",
+    "evidence": "app/api/routes/articles/articles_common.py:84"
+   },
+   {
+    "fact": "Required: POST /api/articles (create).",
+    "evidence": "app/api/routes/articles/articles_resource.py:61"
+   },
+   {
+    "fact": "Required indirectly: PUT and DELETE /api/articles/{slug} via dependencies=[Depends(check_article_modification_permissions)], which depends on the required authorizer.",
+    "evidence": "app/api/dependencies/articles.py:51-54"
+   },
+   {
+    "fact": "Required: POST /api/articles/{slug}/comments.",
+    "evidence": "app/api/routes/comments.py:49"
+   },
+   {
+    "fact": "Required indirectly: DELETE /api/articles/{slug}/comments/{comment_id} via check_comment_modification_permissions.",
+    "evidence": "app/api/dependencies/comments.py:39-41"
+   },
+   {
+    "fact": "Optional auth: GET /api/articles (list).",
+    "evidence": "app/api/routes/articles/articles_resource.py:33"
+   },
+   {
+    "fact": "Optional auth: GET /api/articles/{slug} (through get_article_by_slug_from_path).",
+    "evidence": "app/api/dependencies/articles.py:39"
+   },
+   {
+    "fact": "Optional auth: GET /api/profiles/{username} (through get_profile_by_username_from_path).",
+    "evidence": "app/api/dependencies/profiles.py:17"
+   },
+   {
+    "fact": "Optional auth: GET /api/articles/{slug}/comments.",
+    "evidence": "app/api/routes/comments.py:33"
+   },
+   {
+    "fact": "No auth: POST /api/users/login, POST /api/users (register) and GET /api/tags.",
+    "evidence": "app/api/routes/tags.py:10-13"
+   }
+  ],
+  "answer_summary": "Authentication is a dependency from get_current_user_authorizer(): required=True gives a user or an error, required=False gives Optional[User]. Required: GET/PUT /api/user, follow/unfollow, feed, favorite/unfavorite, create/update/delete article, create/delete comment. Optional: list/get articles, get profile, list comments. None: login, register, tags.",
+  "files_needed": [
+   "app/api/dependencies/authentication.py",
+   "app/api/routes/users.py",
+   "app/api/routes/profiles.py",
+   "app/api/routes/articles/articles_common.py",
+   "app/api/routes/articles/articles_resource.py",
+   "app/api/routes/comments.py",
+   "app/api/dependencies/articles.py",
+   "app/api/dependencies/comments.py",
+   "app/api/dependencies/profiles.py",
+   "app/api/routes/tags.py",
+   "app/api/routes/api.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-03",
+  "kind": "route",
+  "difficulty": "hard",
+  "question": "What is the full URL path and HTTP method of the route handled by `get_articles_for_user_feed`, and how do the router include order and prefixes make sure it is not captured by the `/{slug}` article route?",
+  "gold_facts": [
+   {
+    "fact": "get_articles_for_user_feed is registered as GET \"/feed\" in articles_common.",
+    "evidence": "app/api/routes/articles/articles_common.py:22-27"
+   },
+   {
+    "fact": "articles/api.py includes articles_common.router with prefix \"/articles\" first, and articles_resource.router with the same prefix second.",
+    "evidence": "app/api/routes/articles/api.py:7-8"
+   },
+   {
+    "fact": "articles_resource defines GET \"/{slug}\", which would match 'feed' if registered earlier; it is included after articles_common so /feed matches first.",
+    "evidence": "app/api/routes/articles/articles_resource.py:82"
+   },
+   {
+    "fact": "The articles router is included in the main api router with no extra prefix.",
+    "evidence": "app/api/routes/api.py:10"
+   },
+   {
+    "fact": "The api prefix '/api' is added in main.py, so the full path is GET /api/articles/feed.",
+    "evidence": "app/main.py:40"
+   },
+   {
+    "fact": "The route requires authentication and accepts limit (ge=1) and offset (ge=0) query params, returning ListOfArticlesInResponse with articles_count=len(articles).",
+    "evidence": "app/api/routes/articles/articles_common.py:28-44"
+   }
+  ],
+  "answer_summary": "It is GET /api/articles/feed. articles/api.py includes articles_common (with /feed) before articles_resource (with /{slug}), both under /articles, so /feed is matched first; api.py adds no prefix and main.py adds /api. It requires auth and takes limit and offset.",
+  "files_needed": [
+   "app/api/routes/articles/articles_common.py",
+   "app/api/routes/articles/api.py",
+   "app/api/routes/articles/articles_resource.py",
+   "app/api/routes/api.py",
+   "app/main.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-04",
+  "kind": "route",
+  "difficulty": "hard",
+  "question": "Describe the route that deletes a comment: its full method and path, success status, which dependencies run and in what chain, and every error it can produce (status plus message).",
+  "gold_facts": [
+   {
+    "fact": "Handler delete_comment_from_article is DELETE \"/{comment_id}\" with status 204 and response_class=Response.",
+    "evidence": "app/api/routes/comments.py:60-66"
+   },
+   {
+    "fact": "Comments router is mounted under prefix \"/articles/{slug}/comments\", so full path is DELETE /api/articles/{slug}/comments/{comment_id}.",
+    "evidence": "app/api/routes/api.py:11-15"
+   },
+   {
+    "fact": "The route declares dependencies=[Depends(check_comment_modification_permissions)] and also depends on get_comment_by_id_from_path.",
+    "evidence": "app/api/routes/comments.py:64"
+   },
+   {
+    "fact": "get_comment_by_id_from_path takes comment_id as Path ge=1 and depends on get_article_by_slug_from_path (which 404s with 'article does not exist' for an unknown slug).",
+    "evidence": "app/api/dependencies/comments.py:16-18"
+   },
+   {
+    "fact": "Article 404 message: 'article does not exist' raised in get_article_by_slug_from_path.",
+    "evidence": "app/api/dependencies/articles.py:44-48"
+   },
+   {
+    "fact": "Unknown comment raises 404 with strings.COMMENT_DOES_NOT_EXIST ('comment does not exist').",
+    "evidence": "app/api/dependencies/comments.py:32-36"
+   },
+   {
+    "fact": "check_comment_modification_permissions requires an authenticated user and raises 403 with USER_IS_NOT_AUTHOR_OF_ARTICLE ('you are not an author of this article') if comment.author.username != user.username; this reuses the article-author message.",
+    "evidence": "app/api/dependencies/comments.py:39-47"
+   },
+   {
+    "fact": "The author check is check_user_can_modify_comment comparing author usernames.",
+    "evidence": "app/services/comments.py:5-6"
+   },
+   {
+    "fact": "On success the repository deletes by comment id and author username.",
+    "evidence": "app/db/repositories/comments.py:80-85"
+   }
+  ],
+  "answer_summary": "DELETE /api/articles/{slug}/comments/{comment_id}, returns 204. Dependencies chain: article lookup by slug (404 article does not exist) -> comment lookup (404 comment does not exist) -> auth user -> author check (403 'you are not an author of this article'). Missing auth gives 'authentication required'; comment_id < 1 gives a 422.",
+  "files_needed": [
+   "app/api/routes/comments.py",
+   "app/api/routes/api.py",
+   "app/api/dependencies/comments.py",
+   "app/api/dependencies/articles.py",
+   "app/services/comments.py",
+   "app/db/repositories/comments.py",
+   "app/resources/strings.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-05",
+  "kind": "route",
+  "difficulty": "medium",
+  "question": "What does `POST /api/profiles/{username}/follow` do, which function handles it, and which errors can it raise (status and message)?",
+  "gold_facts": [
+   {
+    "fact": "Handler is follow_for_user, POST \"/{username}/follow\", name profiles:follow-user, under prefix /profiles.",
+    "evidence": "app/api/routes/profiles.py:27-32"
+   },
+   {
+    "fact": "The profiles router is mounted with prefix \"/profiles\".",
+    "evidence": "app/api/routes/api.py:9"
+   },
+   {
+    "fact": "Target profile is loaded by get_profile_by_username_from_path; unknown username -> 404 'user does not exist'.",
+    "evidence": "app/api/dependencies/profiles.py:15-29"
+   },
+   {
+    "fact": "Requires authentication: user comes from get_current_user_authorizer().",
+    "evidence": "app/api/routes/profiles.py:34"
+   },
+   {
+    "fact": "Following yourself raises 400 UNABLE_TO_FOLLOW_YOURSELF ('user can not follow him self').",
+    "evidence": "app/api/routes/profiles.py:37-41"
+   },
+   {
+    "fact": "Already following raises 400 USER_IS_ALREADY_FOLLOWED ('you follow this user already').",
+    "evidence": "app/api/routes/profiles.py:43-47"
+   },
+   {
+    "fact": "Otherwise it calls profiles_repo.add_user_into_followers and returns the profile copy with following=True.",
+    "evidence": "app/api/routes/profiles.py:49-54"
+   },
+   {
+    "fact": "The repository inserts into followers_to_followings inside a transaction via the subscribe_user_to_another query.",
+    "evidence": "app/db/repositories/profiles.py:50-61"
+   }
+  ],
+  "answer_summary": "follow_for_user in app/api/routes/profiles.py. It needs auth, 404s for a missing user, 400s for following yourself or an already-followed profile, then inserts a follower row and returns the profile with following=True.",
+  "files_needed": [
+   "app/api/routes/profiles.py",
+   "app/api/routes/api.py",
+   "app/api/dependencies/profiles.py",
+   "app/db/repositories/profiles.py",
+   "app/resources/strings.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-06",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where is `get_current_user_authorizer` defined, and which non-test source files reference/call it? List the files.",
+  "gold_facts": [
+   {
+    "fact": "Defined in app/api/dependencies/authentication.py.",
+    "evidence": "app/api/dependencies/authentication.py:35"
+   },
+   {
+    "fact": "Used in app/api/dependencies/articles.py.",
+    "evidence": "app/api/dependencies/articles.py:39"
+   },
+   {
+    "fact": "Used in app/api/dependencies/profiles.py.",
+    "evidence": "app/api/dependencies/profiles.py:17"
+   },
+   {
+    "fact": "Used in app/api/dependencies/comments.py (as authentication.get_current_user_authorizer).",
+    "evidence": "app/api/dependencies/comments.py:20"
+   },
+   {
+    "fact": "Used in app/api/routes/users.py.",
+    "evidence": "app/api/routes/users.py:20"
+   },
+   {
+    "fact": "Used in app/api/routes/profiles.py.",
+    "evidence": "app/api/routes/profiles.py:34"
+   },
+   {
+    "fact": "Used in app/api/routes/comments.py.",
+    "evidence": "app/api/routes/comments.py:33"
+   },
+   {
+    "fact": "Used in app/api/routes/articles/articles_resource.py.",
+    "evidence": "app/api/routes/articles/articles_resource.py:33"
+   },
+   {
+    "fact": "Used in app/api/routes/articles/articles_common.py.",
+    "evidence": "app/api/routes/articles/articles_common.py:30"
+   },
+   {
+    "fact": "No test file references it directly (grep across tests/ returns nothing).",
+    "evidence": "tests/conftest.py:1"
+   }
+  ],
+  "answer_summary": "Defined at app/api/dependencies/authentication.py:35. Eight other app files use it: dependencies/{articles,profiles,comments}.py and routes/{users,profiles,comments}.py plus routes/articles/{articles_resource,articles_common}.py. Tests never reference it directly.",
+  "files_needed": [
+   "app/api/dependencies/authentication.py",
+   "app/api/dependencies/articles.py",
+   "app/api/dependencies/profiles.py",
+   "app/api/dependencies/comments.py",
+   "app/api/routes/users.py",
+   "app/api/routes/profiles.py",
+   "app/api/routes/comments.py",
+   "app/api/routes/articles/articles_resource.py",
+   "app/api/routes/articles/articles_common.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-07",
+  "kind": "navigation",
+  "difficulty": "medium",
+  "question": "Where is password hashing and salt generation implemented, and which functions/classes call it? Where is a user's password verified at login?",
+  "gold_facts": [
+   {
+    "fact": "generate_salt, verify_password and get_password_hash are defined in app/services/security.py (bcrypt gensalt + passlib CryptContext with bcrypt).",
+    "evidence": "app/services/security.py:4-16"
+   },
+   {
+    "fact": "UserInDB.change_password sets self.salt = security.generate_salt() and hashed_password = security.get_password_hash(salt + password).",
+    "evidence": "app/models/domain/users.py:22-24"
+   },
+   {
+    "fact": "UserInDB.check_password calls security.verify_password(self.salt + password, self.hashed_password).",
+    "evidence": "app/models/domain/users.py:19-20"
+   },
+   {
+    "fact": "change_password is called from UsersRepository.create_user.",
+    "evidence": "app/db/repositories/users.py:37"
+   },
+   {
+    "fact": "change_password is also called from UsersRepository.update_user when a password is supplied.",
+    "evidence": "app/db/repositories/users.py:66-67"
+   },
+   {
+    "fact": "check_password is called at login in the login route.",
+    "evidence": "app/api/routes/authentication.py:38"
+   },
+   {
+    "fact": "security is imported only by app/models/domain/users.py.",
+    "evidence": "app/models/domain/users.py:5"
+   }
+  ],
+  "answer_summary": "app/services/security.py holds generate_salt/get_password_hash/verify_password. Only UserInDB (app/models/domain/users.py) uses them, via change_password (called by UsersRepository.create_user and update_user) and check_password (called in the login route).",
+  "files_needed": [
+   "app/services/security.py",
+   "app/models/domain/users.py",
+   "app/db/repositories/users.py",
+   "app/api/routes/authentication.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-08",
+  "kind": "navigation",
+  "difficulty": "hard",
+  "question": "Where is `EntityDoesNotExist` defined, which functions raise it, and which places catch it?",
+  "gold_facts": [
+   {
+    "fact": "Defined in app/db/errors.py as an Exception subclass.",
+    "evidence": "app/db/errors.py:1"
+   },
+   {
+    "fact": "Raised by UsersRepository.get_user_by_email.",
+    "evidence": "app/db/repositories/users.py:15"
+   },
+   {
+    "fact": "Raised by UsersRepository.get_user_by_username.",
+    "evidence": "app/db/repositories/users.py:25"
+   },
+   {
+    "fact": "Raised by ArticlesRepository.get_article_by_slug.",
+    "evidence": "app/db/repositories/articles.py:252"
+   },
+   {
+    "fact": "Raised by CommentsRepository.get_comment_by_id.",
+    "evidence": "app/db/repositories/comments.py:38"
+   },
+   {
+    "fact": "Caught in _get_current_user (converted to 403 'could not validate credentials').",
+    "evidence": "app/api/dependencies/authentication.py:94-100"
+   },
+   {
+    "fact": "Caught in get_article_by_slug_from_path (-> 404).",
+    "evidence": "app/api/dependencies/articles.py:44"
+   },
+   {
+    "fact": "Caught in get_profile_by_username_from_path (-> 404).",
+    "evidence": "app/api/dependencies/profiles.py:25"
+   },
+   {
+    "fact": "Caught in get_comment_by_id_from_path (-> 404).",
+    "evidence": "app/api/dependencies/comments.py:32"
+   },
+   {
+    "fact": "Caught in the login route (-> 400 incorrect email or password).",
+    "evidence": "app/api/routes/authentication.py:35"
+   },
+   {
+    "fact": "Caught in check_username_is_taken and check_email_is_taken (-> False).",
+    "evidence": "app/services/authentication.py:8"
+   },
+   {
+    "fact": "Second catch in services/authentication.py for email.",
+    "evidence": "app/services/authentication.py:17"
+   },
+   {
+    "fact": "Caught in check_article_exists (-> False).",
+    "evidence": "app/services/articles.py:12"
+   },
+   {
+    "fact": "A test expects it: pytest.raises(EntityDoesNotExist) in test_articles.py.",
+    "evidence": "tests/test_api/test_routes/test_articles.py:173"
+   }
+  ],
+  "answer_summary": "Defined in app/db/errors.py. Raised in 4 repository getters (users x2, articles, comments). Caught by 4 dependency functions, the login route, 3 service helper checks (username, email, article exists) and expected by one test in test_articles.py.",
+  "files_needed": [
+   "app/db/errors.py",
+   "app/db/repositories/users.py",
+   "app/db/repositories/articles.py",
+   "app/db/repositories/comments.py",
+   "app/api/dependencies/authentication.py",
+   "app/api/dependencies/articles.py",
+   "app/api/dependencies/profiles.py",
+   "app/api/dependencies/comments.py",
+   "app/api/routes/authentication.py",
+   "app/services/authentication.py",
+   "app/services/articles.py",
+   "tests/test_api/test_routes/test_articles.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-09",
+  "kind": "navigation",
+  "difficulty": "easy",
+  "question": "How does the data layer load its SQL, where does the `queries` object come from, and which repository modules use it?",
+  "gold_facts": [
+   {
+    "fact": "`queries` is created with aiosql.from_path(<queries dir>/sql, \"asyncpg\").",
+    "evidence": "app/db/queries/queries.py:5"
+   },
+   {
+    "fact": "SQL files live in app/db/queries/sql: articles.sql, comments.sql, profiles.sql, tags.sql, users.sql.",
+    "evidence": "app/db/queries/sql/users.sql:1"
+   },
+   {
+    "fact": "Used by UsersRepository.",
+    "evidence": "app/db/repositories/users.py:4"
+   },
+   {
+    "fact": "Used by ArticlesRepository.",
+    "evidence": "app/db/repositories/articles.py:7"
+   },
+   {
+    "fact": "Used by CommentsRepository.",
+    "evidence": "app/db/repositories/comments.py:6"
+   },
+   {
+    "fact": "Used by ProfilesRepository.",
+    "evidence": "app/db/repositories/profiles.py:5"
+   },
+   {
+    "fact": "Used by TagsRepository.",
+    "evidence": "app/db/repositories/tags.py:3"
+   }
+  ],
+  "answer_summary": "app/db/queries/queries.py builds `queries` via aiosql.from_path on the sql/ directory with the asyncpg driver; users, articles, comments, profiles and tags repositories import it and call queries.<name>(connection, ...). BaseRepository does not use it.",
+  "files_needed": [
+   "app/db/queries/queries.py",
+   "app/db/repositories/users.py",
+   "app/db/repositories/articles.py",
+   "app/db/repositories/comments.py",
+   "app/db/repositories/profiles.py",
+   "app/db/repositories/tags.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-10",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "Step by step, how does `_get_current_user` identify the caller from the request? Cover how the Authorization header is parsed and each failure it can produce (status and message).",
+  "gold_facts": [
+   {
+    "fact": "The header name is 'Authorization' (HEADER_KEY) read via RWAPIKeyHeader; if header is missing the wrapper re-raises with original status and detail 'authentication required'.",
+    "evidence": "app/api/dependencies/authentication.py:18-32"
+   },
+   {
+    "fact": "_get_authorization_header splits the header value on a single space into token_prefix and token; a ValueError (not exactly two parts) raises 403 'unsupported authorization type'.",
+    "evidence": "app/api/dependencies/authentication.py:50-56"
+   },
+   {
+    "fact": "If token_prefix differs from settings.jwt_token_prefix (default 'Token') it raises 403 WRONG_TOKEN_PREFIX.",
+    "evidence": "app/api/dependencies/authentication.py:57-61"
+   },
+   {
+    "fact": "The default prefix is 'Token'.",
+    "evidence": "app/core/settings/app.py:29"
+   },
+   {
+    "fact": "_get_current_user decodes the token with jwt.get_username_from_token using settings.secret_key; ValueError raises 403 MALFORMED_PAYLOAD ('could not validate credentials').",
+    "evidence": "app/api/dependencies/authentication.py:83-92"
+   },
+   {
+    "fact": "get_username_from_token converts both PyJWTError and pydantic ValidationError (payload without username) into ValueError.",
+    "evidence": "app/services/jwt.py:35-41"
+   },
+   {
+    "fact": "It then loads the user via users_repo.get_user_by_username; EntityDoesNotExist raises 403 with the same MALFORMED_PAYLOAD message.",
+    "evidence": "app/api/dependencies/authentication.py:94-100"
+   }
+  ],
+  "answer_summary": "Read Authorization header (missing -> 'authentication required'), split into '<prefix> <token>' (bad shape or prefix != 'Token' -> 403 'unsupported authorization type'), decode JWT with secret key to get username (failure -> 403 'could not validate credentials'), then fetch the user by username (not found -> same 403).",
+  "files_needed": [
+   "app/api/dependencies/authentication.py",
+   "app/services/jwt.py",
+   "app/core/settings/app.py",
+   "app/resources/strings.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-11",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "Explain how `ArticlesRepository.filter_articles` builds and runs its query and how it turns rows into Article objects. How do tag/author/favorited filters and limit/offset get applied, and what extra queries run per row?",
+  "gold_facts": [
+   {
+    "fact": "Builds a pypika query on articles selecting id, slug, title, description, body, created_at, updated_at plus a scalar subquery for the author's username aliased 'author_username'.",
+    "evidence": "app/db/repositories/articles.py:115-134"
+   },
+   {
+    "fact": "If tag is given, it appends the tag to query_params, bumps the parameter count and joins articles_to_tags on article id and tag matching a subquery on the tags table using Parameter($n).",
+    "evidence": "app/db/repositories/articles.py:137-154"
+   },
+   {
+    "fact": "If author is given it joins users where the user id equals a subquery looking up users.id by username parameter.",
+    "evidence": "app/db/repositories/articles.py:157-175"
+   },
+   {
+    "fact": "If favorited is given it joins favorites on article id and favorites.user_id equal to the id of the user with that username.",
+    "evidence": "app/db/repositories/articles.py:177-195"
+   },
+   {
+    "fact": "limit and offset are added last as the next two positional parameters (count+1, count+2) and appended to query_params.",
+    "evidence": "app/db/repositories/articles.py:197-200"
+   },
+   {
+    "fact": "The SQL is executed with self.connection.fetch(query.get_sql(), *query_params).",
+    "evidence": "app/db/repositories/articles.py:202"
+   },
+   {
+    "fact": "Each row is passed to _get_article_from_db_record, which fetches author profile, tags for the slug, favorites count, and favorited (only if requested_user is not None, else False).",
+    "evidence": "app/db/repositories/articles.py:294-324"
+   }
+  ],
+  "answer_summary": "filter_articles composes a pypika query with optional joins for tag/author/favorited (numbered $n parameters), then limit/offset parameters, runs it with connection.fetch, and for every row calls _get_article_from_db_record which issues extra queries for the author profile, tags, favorites count and (when a user is supplied) favorited status.",
+  "files_needed": [
+   "app/db/repositories/articles.py",
+   "app/db/queries/tables.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-12",
+  "kind": "behavior",
+  "difficulty": "hard",
+  "question": "Trace what happens on `PUT /api/articles/{slug}` from route to database: how the slug is recomputed, how missing fields are handled, who is allowed to call it, and what is (and is not) updated.",
+  "gold_facts": [
+   {
+    "fact": "Route has dependencies=[Depends(check_article_modification_permissions)] and name articles:update-article.",
+    "evidence": "app/api/routes/articles/articles_resource.py:89-94"
+   },
+   {
+    "fact": "check_article_modification_permissions raises 403 'you are not an author of this article' when check_user_can_modify_article is false.",
+    "evidence": "app/api/dependencies/articles.py:51-59"
+   },
+   {
+    "fact": "check_user_can_modify_article compares article.author.username with user.username.",
+    "evidence": "app/services/articles.py:22-23"
+   },
+   {
+    "fact": "The handler recomputes the slug with get_slug_for_article only if article_update.title is truthy, else slug=None.",
+    "evidence": "app/api/routes/articles/articles_resource.py:100"
+   },
+   {
+    "fact": "It calls articles_repo.update_article(article=current_article, slug=slug, **article_update.dict()), i.e. title, description, body (all optional).",
+    "evidence": "app/api/routes/articles/articles_resource.py:101-105"
+   },
+   {
+    "fact": "Repository deep-copies the article and uses `x or old` for slug, title, body and description, so None/empty values keep the old value.",
+    "evidence": "app/db/repositories/articles.py:74-78"
+   },
+   {
+    "fact": "Runs queries.update_article in a transaction identified by the old slug and author username, setting new slug/title/body/description; updated_at is taken from the query result. Tags are not touched.",
+    "evidence": "app/db/repositories/articles.py:80-89"
+   },
+   {
+    "fact": "Response is ArticleInResponse built from the updated article via ArticleForResponse.from_orm.",
+    "evidence": "app/api/routes/articles/articles_resource.py:106"
+   }
+  ],
+  "answer_summary": "Only the author passes check_article_modification_permissions (else 403). The handler slugifies a new title if provided, then update_article deep-copies the article and applies title/description/body/slug with `or` fallbacks, runs an UPDATE keyed by the old slug and author inside a transaction, sets updated_at from the DB and returns the article. Tags are never changed.",
+  "files_needed": [
+   "app/api/routes/articles/articles_resource.py",
+   "app/api/dependencies/articles.py",
+   "app/services/articles.py",
+   "app/db/repositories/articles.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-13",
+  "kind": "behavior",
+  "difficulty": "medium",
+  "question": "What does the user registration route do, in order? Include validation checks and their errors, how the password is stored, the status code and what is returned.",
+  "gold_facts": [
+   {
+    "fact": "Route is POST \"\" on the authentication router (full path POST /api/users) with status 201 and name auth:register.",
+    "evidence": "app/api/routes/authentication.py:56-61"
+   },
+   {
+    "fact": "First checks check_username_is_taken; if taken raises 400 USERNAME_TAKEN ('user with this username already exists').",
+    "evidence": "app/api/routes/authentication.py:67-71"
+   },
+   {
+    "fact": "Then checks check_email_is_taken; if taken raises 400 EMAIL_TAKEN ('user with this email already exists').",
+    "evidence": "app/api/routes/authentication.py:73-77"
+   },
+   {
+    "fact": "Creates the user via users_repo.create_user(**user_create.dict()) (username, email, password).",
+    "evidence": "app/api/routes/authentication.py:79"
+   },
+   {
+    "fact": "create_user builds a UserInDB, calls change_password, and inserts salt and hashed_password within a transaction.",
+    "evidence": "app/db/repositories/users.py:36-46"
+   },
+   {
+    "fact": "change_password makes a bcrypt salt and hashes salt+password.",
+    "evidence": "app/models/domain/users.py:22-24"
+   },
+   {
+    "fact": "Returns UserInResponse with a new JWT token (create_access_token_for_user with settings.secret_key).",
+    "evidence": "app/api/routes/authentication.py:81-92"
+   }
+  ],
+  "answer_summary": "POST /api/users: reject duplicate username (400), then duplicate email (400), create the user with a random salt plus hashed salt+password in a transaction, issue a JWT, return 201 with UserInResponse(user=UserWithToken).",
+  "files_needed": [
+   "app/api/routes/authentication.py",
+   "app/services/authentication.py",
+   "app/db/repositories/users.py",
+   "app/models/domain/users.py",
+   "app/resources/strings.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-14",
+  "kind": "impact",
+  "difficulty": "medium",
+  "question": "If the signature of `create_access_token_for_user(user, secret_key)` in app/services/jwt.py changes, which call sites (app code and tests) must be updated? Enumerate every caller.",
+  "gold_facts": [
+   {
+    "fact": "Defined in app/services/jwt.py.",
+    "evidence": "app/services/jwt.py:27"
+   },
+   {
+    "fact": "Called in retrieve_current_user (GET /api/user).",
+    "evidence": "app/api/routes/users.py:23"
+   },
+   {
+    "fact": "Called in update_current_user (PUT /api/user).",
+    "evidence": "app/api/routes/users.py:61"
+   },
+   {
+    "fact": "Called in login.",
+    "evidence": "app/api/routes/authentication.py:41"
+   },
+   {
+    "fact": "Called in register.",
+    "evidence": "app/api/routes/authentication.py:81"
+   },
+   {
+    "fact": "Test fixture `token` in conftest.py calls it (and thereby every test using token/authorized_client).",
+    "evidence": "tests/conftest.py:82"
+   },
+   {
+    "fact": "tests/test_services/test_jwt.py calls it twice, in test_creating_token_for_user and test_retrieving_token_from_user.",
+    "evidence": "tests/test_services/test_jwt.py:27"
+   },
+   {
+    "fact": "Second call in test_jwt.py.",
+    "evidence": "tests/test_services/test_jwt.py:34"
+   },
+   {
+    "fact": "tests/test_api/test_routes/test_authentication.py calls it directly.",
+    "evidence": "tests/test_api/test_routes/test_authentication.py:25"
+   },
+   {
+    "fact": "No other app caller: all other token creation goes through these or create_jwt_token inside the same module.",
+    "evidence": "app/services/jwt.py:28"
+   }
+  ],
+  "answer_summary": "Four app call sites: routes/users.py (2: lines 23 and 61) and routes/authentication.py (2: lines 41 and 81). Test callers: tests/conftest.py:82 (token fixture), tests/test_services/test_jwt.py (lines 27, 34) and tests/test_api/test_routes/test_authentication.py:25.",
+  "files_needed": [
+   "app/services/jwt.py",
+   "app/api/routes/users.py",
+   "app/api/routes/authentication.py",
+   "tests/conftest.py",
+   "tests/test_services/test_jwt.py",
+   "tests/test_api/test_routes/test_authentication.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-15",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "If `get_article_by_slug_from_path` (app/api/dependencies/articles.py) changes its return type or error behaviour, which functions/routes depend on it directly, which are affected indirectly, and do any tests reference it directly?",
+  "gold_facts": [
+   {
+    "fact": "Defined at app/api/dependencies/articles.py.",
+    "evidence": "app/api/dependencies/articles.py:37"
+   },
+   {
+    "fact": "Direct dependency in check_article_modification_permissions (same file) -> impacts PUT and DELETE /api/articles/{slug}.",
+    "evidence": "app/api/dependencies/articles.py:52"
+   },
+   {
+    "fact": "Direct dependency in get_comment_by_id_from_path -> impacts DELETE /api/articles/{slug}/comments/{comment_id} and check_comment_modification_permissions.",
+    "evidence": "app/api/dependencies/comments.py:18"
+   },
+   {
+    "fact": "Direct use in retrieve_article_by_slug (GET /api/articles/{slug}).",
+    "evidence": "app/api/routes/articles/articles_resource.py:84"
+   },
+   {
+    "fact": "Direct use in update_article_by_slug.",
+    "evidence": "app/api/routes/articles/articles_resource.py:97"
+   },
+   {
+    "fact": "Direct use in delete_article_by_slug.",
+    "evidence": "app/api/routes/articles/articles_resource.py:117"
+   },
+   {
+    "fact": "Direct use in mark_article_as_favorite.",
+    "evidence": "app/api/routes/articles/articles_common.py:53"
+   },
+   {
+    "fact": "Direct use in remove_article_from_favorites.",
+    "evidence": "app/api/routes/articles/articles_common.py:83"
+   },
+   {
+    "fact": "Direct use in list_comments_for_article.",
+    "evidence": "app/api/routes/comments.py:32"
+   },
+   {
+    "fact": "Direct use in create_comment_for_article.",
+    "evidence": "app/api/routes/comments.py:48"
+   },
+   {
+    "fact": "No test file imports or references the function by name; tests exercise it only through HTTP (test_articles.py, test_comments.py).",
+    "evidence": "tests/test_api/test_routes/test_comments.py:16"
+   }
+  ],
+  "answer_summary": "Direct dependents: check_article_modification_permissions, get_comment_by_id_from_path, retrieve/update/delete article routes, mark/unmark favorite routes, and list/create comment routes. Indirectly the delete-comment route (via get_comment_by_id_from_path). Tests only hit it through HTTP in test_articles.py and test_comments.py.",
+  "files_needed": [
+   "app/api/dependencies/articles.py",
+   "app/api/dependencies/comments.py",
+   "app/api/routes/articles/articles_resource.py",
+   "app/api/routes/articles/articles_common.py",
+   "app/api/routes/comments.py",
+   "tests/test_api/test_routes/test_comments.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": false
+ },
+ {
+  "id": "fastapi-16",
+  "kind": "impact",
+  "difficulty": "easy",
+  "question": "If `check_user_can_modify_article` in app/services/articles.py changes its signature, which code calls it and which HTTP routes' behaviour would be affected? Do tests call it directly?",
+  "gold_facts": [
+   {
+    "fact": "Defined in app/services/articles.py.",
+    "evidence": "app/services/articles.py:22"
+   },
+   {
+    "fact": "Its only caller is check_article_modification_permissions.",
+    "evidence": "app/api/dependencies/articles.py:55"
+   },
+   {
+    "fact": "check_article_modification_permissions is attached to PUT /{slug} (update).",
+    "evidence": "app/api/routes/articles/articles_resource.py:93"
+   },
+   {
+    "fact": "check_article_modification_permissions is attached to DELETE /{slug}.",
+    "evidence": "app/api/routes/articles/articles_resource.py:113"
+   },
+   {
+    "fact": "No tests reference it by name.",
+    "evidence": "app/services/articles.py:22"
+   }
+  ],
+  "answer_summary": "Only app/api/dependencies/articles.py:55 calls it (inside check_article_modification_permissions), which guards PUT and DELETE /api/articles/{slug}. No test references it directly.",
+  "files_needed": [
+   "app/services/articles.py",
+   "app/api/dependencies/articles.py",
+   "app/api/routes/articles/articles_resource.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": false
+ },
+ {
+  "id": "fastapi-17",
+  "kind": "impact",
+  "difficulty": "hard",
+  "question": "If `UsersRepository.get_user_by_username` changes (e.g. returns Optional instead of raising EntityDoesNotExist), which functions call it directly and which routes/functions are affected transitively? Include tests.",
+  "gold_facts": [
+   {
+    "fact": "Defined in app/db/repositories/users.py.",
+    "evidence": "app/db/repositories/users.py:17"
+   },
+   {
+    "fact": "Called by UsersRepository.update_user.",
+    "evidence": "app/db/repositories/users.py:60"
+   },
+   {
+    "fact": "Called by ProfilesRepository.get_profile_by_username.",
+    "evidence": "app/db/repositories/profiles.py:25"
+   },
+   {
+    "fact": "Called by _get_current_user (auth dependency).",
+    "evidence": "app/api/dependencies/authentication.py:95"
+   },
+   {
+    "fact": "Called by check_username_is_taken.",
+    "evidence": "app/services/authentication.py:7"
+   },
+   {
+    "fact": "Called directly by a test (test_users.py) to check a stored user.",
+    "evidence": "tests/test_api/test_routes/test_users.py:107"
+   },
+   {
+    "fact": "check_username_is_taken is used by register and by update_current_user.",
+    "evidence": "app/api/routes/authentication.py:67"
+   },
+   {
+    "fact": "Second user of check_username_is_taken in update_current_user.",
+    "evidence": "app/api/routes/users.py:46"
+   },
+   {
+    "fact": "get_profile_by_username is used by ArticlesRepository._get_article_from_db_record.",
+    "evidence": "app/db/repositories/articles.py:308"
+   },
+   {
+    "fact": "get_profile_by_username is used by CommentsRepository._get_comment_from_db_record.",
+    "evidence": "app/db/repositories/comments.py:97"
+   },
+   {
+    "fact": "get_profile_by_username is used by get_profile_by_username_from_path.",
+    "evidence": "app/api/dependencies/profiles.py:21"
+   },
+   {
+    "fact": "Every route that requires authentication is affected through _get_current_user.",
+    "evidence": "app/api/dependencies/authentication.py:35-36"
+   }
+  ],
+  "answer_summary": "Direct callers: UsersRepository.update_user, ProfilesRepository.get_profile_by_username, _get_current_user, check_username_is_taken, and tests/test_api/test_routes/test_users.py:107. Transitively affected: register and PUT /api/user (via check_username_is_taken), all article/comment/profile reads (via get_profile_by_username) and every authenticated route (via _get_current_user).",
+  "files_needed": [
+   "app/db/repositories/users.py",
+   "app/db/repositories/profiles.py",
+   "app/api/dependencies/authentication.py",
+   "app/services/authentication.py",
+   "app/api/routes/authentication.py",
+   "app/api/routes/users.py",
+   "app/db/repositories/articles.py",
+   "app/db/repositories/comments.py",
+   "app/api/dependencies/profiles.py",
+   "tests/test_api/test_routes/test_users.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-18",
+  "kind": "data",
+  "difficulty": "hard",
+  "question": "How is application configuration selected and loaded? Which environment variables/settings are required, what are the defaults (API prefix, JWT prefix, DB pool sizes), and how do the dev, prod and test environments differ?",
+  "gold_facts": [
+   {
+    "fact": "BaseAppSettings has app_env (env var APP_ENV) defaulting to AppEnvTypes.prod and reads a '.env' file.",
+    "evidence": "app/core/settings/base.py:12-16"
+   },
+   {
+    "fact": "get_app_settings (lru_cached) reads BaseAppSettings().app_env and instantiates the class from the environments map: dev->DevAppSettings, prod->ProdAppSettings, test->TestAppSettings.",
+    "evidence": "app/core/config.py:10-21"
+   },
+   {
+    "fact": "AppSettings requires database_url (PostgresDsn) and secret_key (SecretStr) with no defaults.",
+    "evidence": "app/core/settings/app.py:21-25"
+   },
+   {
+    "fact": "Defaults: api_prefix '/api', jwt_token_prefix 'Token', allowed_hosts ['*'], max/min_connection_count 10.",
+    "evidence": "app/core/settings/app.py:22-31"
+   },
+   {
+    "fact": "Dev: debug True, title 'Dev FastAPI example application', logging DEBUG, env_file '.env'.",
+    "evidence": "app/core/settings/development.py:6-14"
+   },
+   {
+    "fact": "Prod: env_file 'prod.env'.",
+    "evidence": "app/core/settings/production.py:4-6"
+   },
+   {
+    "fact": "Test: secret_key defaults to 'test_secret', connection counts 5, debug True.",
+    "evidence": "app/core/settings/test.py:8-19"
+   },
+   {
+    "fact": "Tests set APP_ENV=test in conftest and pytest-env sets SECRET_KEY=secret.",
+    "evidence": "tests/conftest.py:16"
+   },
+   {
+    "fact": "pytest env list includes SECRET_KEY=secret.",
+    "evidence": "pyproject.toml:63"
+   },
+   {
+    "fact": "The pool uses settings.min/max_connection_count and database_url in connect_to_db.",
+    "evidence": "app/db/events.py:11-15"
+   }
+  ],
+  "answer_summary": "APP_ENV (default prod) selects Dev/Prod/Test settings classes in app/core/config.py. DATABASE_URL and SECRET_KEY are required (test env gives a default secret). Defaults: api_prefix /api, JWT prefix 'Token', pool 10/10 (5/5 in test). Dev reads .env, prod reads prod.env.",
+  "files_needed": [
+   "app/core/settings/base.py",
+   "app/core/config.py",
+   "app/core/settings/app.py",
+   "app/core/settings/development.py",
+   "app/core/settings/production.py",
+   "app/core/settings/test.py",
+   "app/db/events.py",
+   "tests/conftest.py",
+   "pyproject.toml"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-19",
+  "kind": "data",
+  "difficulty": "medium",
+  "question": "What database tables does the initial migration create, which tables have an updated_at trigger, how do foreign-key delete rules differ, and which tables are NOT mirrored in the pypika `tables.py` helper classes?",
+  "gold_facts": [
+   {
+    "fact": "upgrade() creates the trigger function, then users, followers_to_followings, articles, tags, articles_to_tags, favorites and commentaries tables.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:197-205"
+   },
+   {
+    "fact": "The comments table is named 'commentaries'.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:168-170"
+   },
+   {
+    "fact": "update_updated_at triggers exist only for users, articles and commentaries.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:67"
+   },
+   {
+    "fact": "Articles trigger.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:114"
+   },
+   {
+    "fact": "Comments trigger.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:188"
+   },
+   {
+    "fact": "articles.author_id FK uses ondelete SET NULL (nullable), while other FKs (followers, favorites, articles_to_tags, commentaries) use CASCADE.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:107-109"
+   },
+   {
+    "fact": "commentaries FKs cascade.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:172-183"
+   },
+   {
+    "fact": "Composite primary keys on followers_to_followings, articles_to_tags and favorites.",
+    "evidence": "app/db/migrations/versions/fdf8821871d7_main_tables.py:92-96"
+   },
+   {
+    "fact": "tables.py defines pypika classes only for users, articles, tags, articles_to_tags, favorites; followers_to_followings and commentaries are not defined.",
+    "evidence": "app/db/queries/tables.py:71-75"
+   }
+  ],
+  "answer_summary": "Migration fdf8821871d7 creates users, followers_to_followings, articles, tags, articles_to_tags, favorites and commentaries (comments). Only users, articles and commentaries get updated_at triggers. articles.author_id is SET NULL on delete; the others cascade. tables.py only models users, articles, tags, articles_to_tags and favorites.",
+  "files_needed": [
+   "app/db/migrations/versions/fdf8821871d7_main_tables.py",
+   "app/db/queries/tables.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ },
+ {
+  "id": "fastapi-20",
+  "kind": "data",
+  "difficulty": "easy",
+  "question": "How does the app shape error responses? Which exception handlers are registered, what JSON format do HTTP errors and validation errors have, and where are the user-facing error strings kept?",
+  "gold_facts": [
+   {
+    "fact": "main.py registers http_error_handler for starlette HTTPException and http422_error_handler for RequestValidationError.",
+    "evidence": "app/main.py:37-38"
+   },
+   {
+    "fact": "HTTP errors return JSONResponse({\"errors\": [exc.detail]}, status_code=exc.status_code).",
+    "evidence": "app/api/errors/http_error.py:6-7"
+   },
+   {
+    "fact": "Validation errors return {\"errors\": exc.errors()} with status 422.",
+    "evidence": "app/api/errors/validation_error.py:12-20"
+   },
+   {
+    "fact": "The OpenAPI validation error schema definition is patched so properties are an 'errors' array.",
+    "evidence": "app/api/errors/validation_error.py:22-28"
+   },
+   {
+    "fact": "Error message constants are in app/resources/strings.py.",
+    "evidence": "app/resources/strings.py:1-25"
+   },
+   {
+    "fact": "A test asserts that an unknown path returns 404 and the body contains an 'errors' key.",
+    "evidence": "tests/test_api/test_errors/test_error.py:8-16"
+   }
+  ],
+  "answer_summary": "Starlette HTTPException -> {\"errors\": [detail]} with the exception status; RequestValidationError -> {\"errors\": [...]} with 422. Both registered in app/main.py. Message strings come from app/resources/strings.py.",
+  "files_needed": [
+   "app/main.py",
+   "app/api/errors/http_error.py",
+   "app/api/errors/validation_error.py",
+   "app/resources/strings.py",
+   "tests/test_api/test_errors/test_error.py"
+  ],
+  "repo": "rw-fastapi",
+  "verified": true
+ }
+]

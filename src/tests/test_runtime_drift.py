@@ -50,6 +50,16 @@ def test_name_that_moved_is_found_by_name_and_downgraded():
     assert "other" in res["suggestion"] and "changed" in res["suggestion"]
 
 
+def test_a_rust_line_in_a_struct_does_not_deny_a_method_from_its_impl(tmp_path):
+    (tmp_path / "main.rs").write_text("struct Foo {\n    a: i32,\n}\nimpl Foo {\n    fn run(&self) {}\n}\n")
+    module = _module("main.rs", [("run", 5, 5)])
+    module["symbols"]["classes"] = [{"name": "Foo", "start_line": 1, "end_line": 3}]
+
+    [res] = resolve_frames(_evidence([module], repo=tmp_path), [_frame("./main.rs", 2, "app::Foo::run")])
+
+    assert res["confidence"] == "inferred"
+
+
 def test_name_missing_from_a_trusted_language_file_is_weak_not_wrong():
     ev = _evidence([_module("a.py", [("other", 1, 9)])])
 

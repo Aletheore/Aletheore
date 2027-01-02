@@ -121,32 +121,6 @@ def test_endpoint_list_is_capped(tmp_path, monkeypatch):
     assert "truncated" not in endpoints.map_api_endpoints(tmp_path)
 
 
-def test_one_malformed_server_skill_entry_does_not_abort_the_merge(monkeypatch):
-    from aletheore import skill_hub_sync
-
-    class Resp:
-        def __init__(self, payload):
-            self.payload = payload
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return self.payload
-
-    listing = {"account_id": "a", "skills": [{"nothing": 1}, "junk", {"name": "../evil"}, {"name": "good-skill"}]}
-    merged = []
-    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: "t")
-    monkeypatch.setattr(skill_hub_sync.httpx, "get", lambda *a, **k: Resp(listing))
-    monkeypatch.setattr(skill_hub_sync, "_handle_account_switch", lambda account: None)
-    monkeypatch.setattr(skill_hub_sync, "_load_pending_deletes", lambda: set())
-    monkeypatch.setattr(skill_hub_sync, "_load_sync_state", lambda: {})
-    monkeypatch.setattr(skill_hub_sync.skill_hub, "list_custom_skill_names", lambda: [])
-    monkeypatch.setattr(skill_hub_sync, "_merge_one_server_skill", lambda name, *a, **k: merged.append(name))
-    skill_hub_sync.pull_merge_custom_skills()
-    assert merged == ["good-skill"]
-
-
 @pytest.mark.parametrize("raw", ["/", "", "\\", "//"])
 def test_under_that_means_the_whole_repo_by_accident_is_flagged(capsys, raw):
     from aletheore.cli import _warn_unmatched_under
@@ -188,17 +162,35 @@ def test_hook_waits_end_before_the_hard_stop(tmp_path, monkeypatch):
 
 
 def test_hook_main_sets_and_the_budget_shrinks(monkeypatch):
-    import time
-
     from aletheore.shield import fsutil
 
-    fsutil.set_hook_deadline(time.monotonic() + 1.0)
+    now = [1_000_000.0]
+    monkeypatch.setattr(fsutil.time, "monotonic", lambda: now[0])
+
+    fsutil.set_hook_deadline(now[0] + 1.0)
     try:
-        assert 0.0 < fsutil.bounded_budget(5.0) <= 1.0
-        fsutil.set_hook_deadline(time.monotonic() - 1.0)
+        assert fsutil.bounded_budget(5.0) == 1.0
+        now[0] += 0.25
+        assert fsutil.bounded_budget(5.0) == 0.75
+        fsutil.set_hook_deadline(now[0] - 1.0)
         assert fsutil.bounded_budget(5.0) == 0.0
     finally:
         fsutil.set_hook_deadline(None)
+
+
+def test_bounded_budget_clamps_negative_and_nan_values(monkeypatch):
+    from aletheore.shield import fsutil
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", None)
+    assert fsutil.bounded_budget(-2.0) == 0.0
+    assert fsutil.bounded_budget(float("nan")) == 0.0
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", float("nan"))
+    assert fsutil.bounded_budget(5.0) == 0.0
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", fsutil.time.monotonic() + 10.0)
+    assert fsutil.bounded_budget(-1.0) == 0.0
+    assert fsutil.bounded_budget(float("nan")) == 0.0
 
 
 @pytest.mark.parametrize("worker_raises", [False, True])

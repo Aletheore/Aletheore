@@ -166,8 +166,11 @@ def _apply(state: RoomState, e: Event, host_fixed: bool) -> None:
         elif op == "cancelled" and is_host:
             task = state.tasks.get(_s(tid))
             if task is not None and task.status not in FINAL_TASK_STATUS:
+                replaced_by = b.get("replaced_by")
+                if replaced_by is not None and not isinstance(replaced_by, str):
+                    raise ValueError("replaced_by must be a string")
                 task.status = "cancelled"
-                task.replaced_by = _s(b.get("replaced_by"))
+                task.replaced_by = replaced_by or ""
         elif op in _TASK_STATUS:
             task = state.tasks.get(_s(tid))
             area = state.areas.get(task.area) if task else None

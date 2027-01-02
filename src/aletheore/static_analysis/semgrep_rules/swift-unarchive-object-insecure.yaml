@@ -1,15 +1,16 @@
 rules:
   - id: swift-unarchive-object-insecure
     languages: [swift]
-    severity: ERROR
+    severity: WARNING
     metadata:
       category: security
       cwe:
-        "CWE-502: Deserialization of Untrusted Data"
-      confidence: HIGH
+        "CWE-502"
+      confidence: MEDIUM
       references:
         - https://developer.apple.com/documentation/foundation/nskeyedunarchiver/1413894-unarchiveobject
         - https://developer.apple.com/documentation/foundation/nskeyedunarchiver/1410953-unarchiveobject
+      fix: 'Use NSSecureCoding and require an explicit allowed-class set when decoding untrusted archives.'
     message: >
       NSKeyedUnarchiver.unarchiveObject(with:) and unarchiveObject(withFile:)
       decode arbitrary classes without NSSecureCoding, allowing object

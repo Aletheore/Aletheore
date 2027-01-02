@@ -6,6 +6,9 @@
  * answer in the output channel, and nothing at all without an open editor.
  */
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 
 interface ProgressOptions {
@@ -17,18 +20,22 @@ const calls = {
   commands: {} as Record<string, () => Promise<void>>,
   output: [] as string[], information: [] as string[], errors: [] as string[],
   cli: [] as Array<{ args: string[]; cwd: string }>,
+  mcp: [] as Array<{ name: string; args: Record<string, unknown> }>,
 };
 
 const folder = { uri: { fsPath: "/repo", scheme: "file" }, name: "repo", index: 0 };
 const uri = { fsPath: "/repo/src/app.py", scheme: "file" };
 const disposable = (): { dispose(): void } => ({ dispose() {} });
 const editor = {
-  document: { uri, getText: (): string => "def main():\n    pass\n", getWordRangeAtPosition: () => undefined },
+  document: { uri, getText: (): string => "def main():\n    pass\n", getWordRangeAtPosition: (): unknown => undefined },
   selection: { active: { line: 0, character: 4 } },
 };
 
-/** What `window.activeTextEditor` answers; a test may empty it. */
-const windowState: { activeTextEditor: typeof editor | undefined } = { activeTextEditor: editor };
+/** What `window.activeTextEditor` and `workspace.getWorkspaceFolder` answer; a test may override them. */
+const windowState: { activeTextEditor: typeof editor | undefined; folder: typeof folder } = {
+  activeTextEditor: editor,
+  folder,
+};
 
 const vscodeStub = {
   ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
@@ -75,7 +82,7 @@ const vscodeStub = {
   workspace: {
     isTrusted: true,
     workspaceFolders: [folder],
-    getWorkspaceFolder: () => folder,
+    getWorkspaceFolder: () => windowState.folder,
     getConfiguration: () => ({ get: (_key: string, fallback?: unknown) => fallback }),
     onDidSaveTextDocument: disposable,
     onDidChangeWorkspaceFolders: disposable,
@@ -94,6 +101,14 @@ const cliStub = {
   runText: async (): Promise<string> => "",
 };
 
+const realMcp = require("../src/mcp") as typeof import("../src/mcp");
+const mcpStub = {
+  callTool: async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+    calls.mcp.push({ name, args });
+    return {} as T;
+  },
+};
+
 const nodeModule = require("node:module") as {
   _load: (request: string, parent: unknown, isMain: boolean) => unknown;
 };
@@ -104,6 +119,21 @@ nodeModule._load = function (request: string, parent: unknown, isMain: boolean):
   }
   if (request === "./cli") {
     return cliStub;
+  }
+  if (request === "./mcp") {
+    return {
+      ...realMcp,
+      McpClient: class FakeMcpClient {
+        alive = true;
+        async start(): Promise<void> {}
+        dispose(): void {
+          this.alive = false;
+        }
+        async callTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
+          return mcpStub.callTool<T>(name, args);
+        }
+      },
+    };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -120,8 +150,10 @@ function start(): void {
   calls.information.length = 0;
   calls.errors.length = 0;
   calls.cli.length = 0;
+  calls.mcp.length = 0;
   calls.commands = {};
   windowState.activeTextEditor = editor;
+  windowState.folder = folder;
   extension.activate({ subscriptions: [] });
 }
 
@@ -167,4 +199,235 @@ test("a failing CLI is reported, and the indicator does not swallow the error", 
 
   assert.equal(calls.progress.length, 1, "the indicator still ran");
   assert.deepEqual(calls.errors, ["Aletheore: aletheore exited 1: no scan"]);
+});
+
+test("showUsages wraps the CLI call in a status-bar progress indicator", async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aletheore-vscode-usages-"));
+  fs.mkdirSync(path.join(tmpRepo, ".aletheore"));
+  fs.writeFileSync(path.join(tmpRepo, ".aletheore", "air.json"), "{}");
+  const runJson = cliStub.runJson;
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  const origUri = editor.document.uri;
+  try {
+    start();
+    windowState.folder = { uri: { fsPath: tmpRepo, scheme: "file" }, name: "tmp", index: 0 };
+    editor.document.uri = { fsPath: path.join(tmpRepo, "src", "app.py"), scheme: "file" };
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 4 });
+    editor.document.getText = () => "main";
+    cliStub.runJson = async <T>(_executable: unknown, args: string[], options: { cwd: string }): Promise<T> => {
+      calls.cli.push({ args, cwd: options.cwd });
+      return {
+        symbol: "main",
+        definitions: [{ path: "src/app.py", line: 1, kind: "function" }],
+        groups: [
+          {
+            definition: { path: "src/app.py", line: 1, kind: "function" },
+            call_graph: "ok",
+            resolved: [{ path: "src/cli.py", line: 9, text: "main()", caller: "run", confidence: "resolved" }],
+            resolved_total: 1,
+            references: [],
+            references_total: 0,
+          },
+        ],
+        remainder: { hits: [], total: 0 },
+        coverage: { call_graph: { used: true } },
+      } as T;
+    };
+
+    const run = calls.commands["aletheore.showUsages"];
+    assert.ok(run, "the usages command is registered");
+    await run();
+
+    assert.deepEqual(calls.progress, [{ location: 10, title: "Aletheore: finding usages of main" }]);
+    assert.deepEqual(calls.cli, [{ args: ["usages", "main", "--json"], cwd: tmpRepo }]);
+    const text = calls.output.join("\n");
+    assert.match(text, /— Usages of main/);
+    assert.match(text, /Resolved calls \(1\):/);
+    assert.match(text, /src\/cli\.py:9: main\(\) in run \[resolved\]/);
+  } finally {
+    cliStub.runJson = runJson;
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+    editor.document.uri = origUri;
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test("showUsages explains when the cursor is not on a symbol or the repo has no scan", async () => {
+  start();
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  try {
+    editor.document.getWordRangeAtPosition = () => undefined;
+    editor.document.getText = () => "";
+    await calls.commands["aletheore.showUsages"]();
+    assert.deepEqual(calls.cli, []);
+    assert.match(calls.information.join("\n"), /Place the cursor on a function, method or class/);
+
+    calls.information.length = 0;
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 4 });
+    editor.document.getText = () => "main";
+    await calls.commands["aletheore.showUsages"]();
+    assert.deepEqual(calls.cli, []);
+    assert.match(calls.information.join("\n"), /No Aletheore scan for this repository yet/);
+  } finally {
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+  }
+});
+
+test("explainSymbol calls aletheore_explain and writes the formatted explanation", async () => {
+  start();
+  const origCallTool = mcpStub.callTool;
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  try {
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 4 });
+    editor.document.getText = () => "main";
+    mcpStub.callTool = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      calls.mcp.push({ name, args });
+      return {
+        symbol: { id: "src/app.py::main", kind: "function", path: "src/app.py", start_line: 1, end_line: 2, public: true },
+        callers: { total: 1, by_confidence: { resolved: 1 }, rows: [{ id: "src/cli.py::run", confidence: "resolved", line: 9 }], left_out: 0 },
+        callees: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+        tests: ["tests/test_app.py"],
+        signals: null,
+        facts: { total: 0, rows: [], left_out: 0 },
+        note: null,
+      } as T;
+    };
+
+    const run = calls.commands["aletheore.explainSymbol"];
+    assert.ok(run, "the explain command is registered");
+    await run();
+
+    assert.deepEqual(calls.mcp, [{ name: "aletheore_explain", args: { symbol: "src/app.py:main" } }]);
+    const text = calls.output.join("\n");
+    assert.match(text, /— Explain main/);
+    assert.match(text, /src\/app\.py::main \(function, src\/app\.py:1-2, public\)/);
+    assert.match(text, /Callers \(1: 1 resolved\):/);
+    assert.match(text, /Tests reaching it \(1\): tests\/test_app\.py/);
+  } finally {
+    mcpStub.callTool = origCallTool;
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+  }
+});
+
+test("explainSymbol falls back to unscoped symbol on miss and turns no_index into a readable message", async () => {
+  start();
+  const origCallTool = mcpStub.callTool;
+  const origGetText = editor.document.getText;
+  const origWordRange = editor.document.getWordRangeAtPosition;
+  try {
+    editor.document.getWordRangeAtPosition = () => undefined;
+    editor.document.getText = () => "";
+    await calls.commands["aletheore.explainSymbol"]();
+    assert.deepEqual(calls.mcp, []);
+    assert.match(calls.information.join("\n"), /Place the cursor on a function, method or class/);
+
+    calls.information.length = 0;
+    editor.document.getWordRangeAtPosition = () => ({ start: 0, end: 6 });
+    editor.document.getText = () => "helper";
+    mcpStub.callTool = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      calls.mcp.push({ name, args });
+      if (args.symbol === "src/app.py:helper") {
+        throw new realMcp.McpToolError("no symbol matches 'src/app.py:helper'");
+      }
+      return {
+        symbol: { id: "src/util.py::helper", kind: "function", path: "src/util.py", start_line: 3, end_line: 6, public: true },
+        callers: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+        callees: { total: 0, by_confidence: {}, rows: [], left_out: 0 },
+        tests: [],
+        signals: null,
+        facts: { total: 0, rows: [], left_out: 0 },
+        note: null,
+      } as T;
+    };
+    await calls.commands["aletheore.explainSymbol"]();
+    assert.deepEqual(calls.mcp, [
+      { name: "aletheore_explain", args: { symbol: "src/app.py:helper" } },
+      { name: "aletheore_explain", args: { symbol: "helper" } },
+    ]);
+    assert.match(calls.output.join("\n"), /src\/util\.py::helper/);
+
+    calls.mcp.length = 0;
+    mcpStub.callTool = async () => {
+      throw new realMcp.McpToolError("no code graph index; ask the user/operator to run 'aletheore scan /repo'", realMcp.NO_INDEX_ERROR_CODE);
+    };
+    await calls.commands["aletheore.explainSymbol"]();
+    assert.deepEqual(calls.errors, []);
+    assert.match(calls.information.join("\n"), /No Aletheore code graph index for this repository yet/);
+  } finally {
+    mcpStub.callTool = origCallTool;
+    editor.document.getText = origGetText;
+    editor.document.getWordRangeAtPosition = origWordRange;
+  }
+});
+
+test("showFacts wraps CLI facts --json in progress indicator and handles unscanned repos", async () => {
+  start();
+  const run = calls.commands["aletheore.showFacts"];
+  assert.ok(run, "the showFacts command is registered");
+
+  await run();
+  assert.deepEqual(calls.cli, []);
+  assert.match(calls.information.join("\n"), /No Aletheore scan for this repository yet/);
+
+  calls.information.length = 0;
+  calls.output.length = 0;
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "aletheore-facts-test-"));
+  const origRunJson = cliStub.runJson;
+  const origUri = editor.document.uri;
+  const origFolder = windowState.folder;
+  try {
+    fs.mkdirSync(path.join(tmpRepo, ".aletheore"));
+    fs.writeFileSync(path.join(tmpRepo, ".aletheore", "air.json"), "{}");
+    windowState.folder = { uri: { fsPath: tmpRepo, scheme: "file" }, name: "tmp", index: 0 };
+    editor.document.uri = { fsPath: path.join(tmpRepo, "src", "app.py"), scheme: "file" };
+    cliStub.runJson = async <T>(_executable: unknown, args: string[], options: { cwd: string }): Promise<T> => {
+      calls.cli.push({ args, cwd: options.cwd });
+      return [
+        {
+          file: "src/app.py",
+          qualified_name: "main",
+          start_line: 1,
+          end_line: 4,
+          signature: "def main() -> int",
+          calls: [{ line: 2, callee_text: "run", args_text: "", confidence: "resolved" }],
+        },
+      ] as T;
+    };
+
+    await run();
+
+    assert.deepEqual(calls.progress, [{ location: 10, title: "Aletheore: loading function facts for src/app.py" }]);
+    assert.deepEqual(calls.cli, [{ args: ["facts", "src/app.py", "--json"], cwd: tmpRepo }]);
+    const text = calls.output.join("\n");
+    assert.match(text, /— Function facts \(src\/app\.py\)/);
+    assert.match(text, /main \(src\/app\.py:1-4\)/);
+    assert.match(text, /L2: run\(\) \[resolved\]/);
+
+    calls.output.length = 0;
+    calls.errors.length = 0;
+    cliStub.runJson = async () => {
+      throw new cliStub.AletheoreCliError("no facts for src/app.py");
+    };
+    await run();
+    assert.deepEqual(calls.errors, []);
+    assert.match(calls.output.join("\n"), /No function facts extracted for this file\./);
+
+    calls.errors.length = 0;
+    cliStub.runJson = async () => {
+      throw new cliStub.AletheoreCliError("aletheore does not have the `facts` command — update Aletheore (pip install -U aletheore).");
+    };
+    await run();
+    assert.match(calls.errors.join("\n"), /update Aletheore/i);
+  } finally {
+    cliStub.runJson = origRunJson;
+    editor.document.uri = origUri;
+    windowState.folder = origFolder;
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
 });

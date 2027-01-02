@@ -30,6 +30,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from aletheore.council.accounts import AccountError, AccountService
 from aletheore.council.bundle_store import OBJECT_MAGIC, OBJECT_MIN, OBJECT_SLACK, ROOM_RE
 from aletheore.council.identity import PublicIdentity, safety_words
+from aletheore.council.http_body import read_request_body_limited
 from aletheore.council.envelope import HostOnlyError, check_envelope
 from aletheore.council.protocol import (
     MAX_BODY_BYTES,
@@ -132,6 +133,7 @@ def create_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     metrics = Metrics()
     create_lock = threading.Lock()  # per server process; with several instances the room limit is a soft anti-abuse limit
+    storage_lock = threading.Lock()
     ip_limiter = RateLimiter(settings.rate_limit_ip_per_min, settings.rate_limit_ip_burst, ops_clock) if limits_on else None
     fail_limiter = RateLimiter(settings.auth_fail_per_min, settings.auth_fail_burst, ops_clock) if limits_on else None
     events_limiter = RateLimiter(settings.rate_limit_events_per_min, settings.rate_limit_events_burst, ops_clock) if limits_on else None
@@ -279,7 +281,7 @@ def create_app(
 
     if accounts is not None:
         async def json_body(request: Request, limit: int = 8192) -> dict:
-            raw = await request.body()
+            raw = await read_request_body_limited(request, limit, "request too large")
             if len(raw) > limit:
                 raise HTTPException(status_code=413, detail="request too large")
             try:
@@ -545,9 +547,7 @@ def create_app(
         via_session = bool(getattr(request.state, "via_session", False))
         if not ROOM_RE.match(room_id) or room_id in (".", ".."):
             raise HTTPException(status_code=422, detail="invalid room id")
-        raw_body = await request.body()
-        if len(raw_body) > 4096:
-            raise HTTPException(status_code=413, detail="request too large")
+        raw_body = await read_request_body_limited(request, 4096, "request too large")
         try:
             body = json.loads(raw_body)
         except (ValueError, RecursionError):
@@ -595,7 +595,7 @@ def create_app(
     async def add_member(room_id: str, request: Request) -> dict:
         await run_in_threadpool(room_for, room_id, await awho(request), True)
         try:
-            body = json.loads(await request.body())
+            body = json.loads(await read_request_body_limited(request, 4096, "request too large"))
         except (ValueError, RecursionError):
             raise HTTPException(status_code=422, detail="body must be JSON")
         who_to = body.get("participant") if isinstance(body, dict) else None
@@ -650,12 +650,7 @@ def create_app(
         info = await run_in_threadpool(room_info_for, room_id, me)
         host, encrypted = info.host, info.crypto == "e2e-v1"
         limit = (MAX_ENVELOPE_BYTES if encrypted else MAX_BODY_BYTES) + 4096
-        declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > limit:
-            raise HTTPException(status_code=413, detail="event too large")
-        raw_bytes = await request.body()
-        if len(raw_bytes) > limit:
-            raise HTTPException(status_code=413, detail="event too large")
+        raw_bytes = await read_request_body_limited(request, limit, "event too large")
         try:
             raw = json.loads(raw_bytes)
         except (ValueError, RecursionError):
@@ -819,20 +814,22 @@ def create_app(
             elif hashlib.sha256(data).hexdigest() != sha:
                 raise HTTPException(status_code=422, detail="bundle does not match its sha-256")
             path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists():
-                existing = list(path.parent.glob("*.bundle"))
-                if len(existing) >= max_bundles_per_room or sum(f.stat().st_size for f in existing) + len(data) > max_room_bundle_bytes:
-                    raise HTTPException(status_code=429, detail="this room has reached its bundle storage limit")
-            fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
-            finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-            purge()
-            budget.add(len(data))
+            with storage_lock:
+                if not path.exists():
+                    existing = list(path.parent.glob("*.bundle"))
+                    if len(existing) >= max_bundles_per_room or sum(f.stat().st_size for f in existing) + len(data) > max_room_bundle_bytes:
+                        raise HTTPException(status_code=429, detail="this room has reached its bundle storage limit")
+                fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    if not budget.try_add(len(data)):
+                        raise over_budget(len(data))
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                purge()
             return {"sha256": sha, "size": len(data)}
 
         return await run_in_threadpool(finish)
@@ -849,9 +846,8 @@ def create_app(
             path.unlink(missing_ok=True)
             raise HTTPException(status_code=404, detail="no such bundle")
         size = path.stat().st_size
-        if not budget.allows(size):
+        if not budget.try_add(size):
             raise over_budget(size)
-        budget.add(size)
         return Response(content=path.read_bytes(), media_type="application/octet-stream")
 
     @app.put("/v1/rooms/{room_id}/blobs/{sha}")
@@ -886,19 +882,21 @@ def create_app(
                     raise HTTPException(status_code=422, detail="not a supported image (png, jpg, gif or webp)")
             path = _stored_path(bundle_dir, room_id, sha, ".blob")
             path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists():
-                existing = list(path.parent.glob("*.blob"))
-                if len(existing) >= MAX_BLOBS_PER_ROOM or sum(f.stat().st_size for f in existing) + len(data) > MAX_ROOM_BLOB_BYTES:
-                    raise HTTPException(status_code=429, detail="this room has reached its image storage limit")
-            fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
-            finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-            budget.add(len(data))
+            with storage_lock:
+                if not path.exists():
+                    existing = list(path.parent.glob("*.blob"))
+                    if len(existing) >= MAX_BLOBS_PER_ROOM or sum(f.stat().st_size for f in existing) + len(data) > MAX_ROOM_BLOB_BYTES:
+                        raise HTTPException(status_code=429, detail="this room has reached its image storage limit")
+                fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    if not budget.try_add(len(data)):
+                        raise over_budget(len(data))
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
             return {"sha256": sha, "size": len(data)}
 
         return await run_in_threadpool(finish)
@@ -917,9 +915,8 @@ def create_app(
             path.unlink(missing_ok=True)
             raise HTTPException(status_code=404, detail="no such image")
         size = path.stat().st_size
-        if not budget.allows(size):
+        if not budget.try_add(size):
             raise over_budget(size)
-        budget.add(size)
         return Response(content=path.read_bytes(), media_type="application/octet-stream")
 
     return app

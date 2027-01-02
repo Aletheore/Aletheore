@@ -36,9 +36,19 @@ _MAP_STATIC_FILES = {"map.js", "map.css"}
 def build_evidence_summary(evidence: dict) -> dict:
     git = evidence.get("git") or {}
     findings = evidence["security"]["secrets"]["findings"]
+    dependency_inventory = evidence["security"].get("dependency_inventory") or {
+        "checked": False,
+        "reason": "dependency inventory is unavailable in this evidence",
+        "component_count": 0,
+        "components": [],
+    }
+    dependency_components = dependency_inventory.get("components", [])
     real_findings = [
         f for f in findings if not f.get("likely_placeholder", False) and not f.get("accepted", False)
     ]
+    static_analysis_findings = evidence["security"]["static_analysis"]["findings"]
+    static_analysis_finding_count = sum(1 for finding in static_analysis_findings if finding.get("hint") is not True)
+    static_analysis_hint_count = sum(1 for finding in static_analysis_findings if finding.get("hint") is True)
 
     return {
         "scanned_at": evidence["scanned_at"],
@@ -74,6 +84,15 @@ def build_evidence_summary(evidence: dict) -> dict:
                 ),
                 "findings": evidence["security"]["dependency_vulnerabilities"]["findings"],
             },
+            "dependencies": {
+                "checked": dependency_inventory.get("checked", False),
+                "reason": dependency_inventory.get("reason"),
+                "component_count": dependency_inventory.get("component_count", len(dependency_components)),
+                "components": dependency_components[:100],
+                "truncated": len(dependency_components) > 100,
+                "note": dependency_inventory.get("note"),
+                "unreadable_manifest_dirs": dependency_inventory.get("unreadable_manifest_dirs", []),
+            },
             "licenses": {
                 "checked": evidence["security"]["dependency_licenses"]["checked"],
                 "reason": evidence["security"]["dependency_licenses"].get("reason"),
@@ -90,12 +109,13 @@ def build_evidence_summary(evidence: dict) -> dict:
             # tools_run/tools_skipped (rendered as a coverage caption, not
             # a "powered by" list) says which of them actually ran.
             "static_analysis": {
+                "finding_count": static_analysis_finding_count,
+                "hint_count": static_analysis_hint_count,
                 "checked": evidence["security"]["static_analysis"]["checked"],
                 "reason": evidence["security"]["static_analysis"].get("reason"),
                 "tools_run": evidence["security"]["static_analysis"]["tools_run"],
                 "tools_skipped": evidence["security"]["static_analysis"]["tools_skipped"],
-                "finding_count": len(evidence["security"]["static_analysis"]["findings"]),
-                "findings": evidence["security"]["static_analysis"]["findings"],
+                "findings": static_analysis_findings,
             },
         },
         "architecture": {
@@ -634,6 +654,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div id="dead-code" class="tools-list"></div>
   </div>
   <div class="grid">
+    <div class="card">
+      <h2>Dependency Inventory</h2>
+      <div id="dependencies-summary" class="stat"></div>
+      <div id="dependencies" class="tools-list"></div>
+    </div>
     <div class="card">
       <h2>Vulnerability Findings</h2>
       <div id="vulnerabilities-summary" class="stat"></div>
@@ -1665,6 +1690,30 @@ function renderVulnerabilities(data) {
   ).join('');
 }
 
+function renderDependencies(data) {
+  const summary = document.getElementById('dependencies-summary');
+  const el = document.getElementById('dependencies');
+  const components = data.components || [];
+  if (!data.checked) {
+    summary.textContent = 'Not checked';
+    el.innerHTML = '<div class="tool-row">' + escapeHtml(data.reason || 'Dependency inventory is unavailable.') + '</div>';
+    return;
+  }
+  summary.textContent = data.component_count + ' dependencies inventoried';
+  const limits = checkDetail(data, '');
+  if (checkStatus(data)) summary.textContent += ' (limited coverage)';
+  if (components.length === 0) {
+    el.innerHTML = '<div class="tool-row">' + escapeHtml(limits || 'No dependencies found in supported manifests.') + '</div>';
+    return;
+  }
+  el.innerHTML = (limits ? '<div class="tool-row">' + escapeHtml(limits) + '</div>' : '') + components.map(function (component) {
+    return '<div class="tool-row"><span class="tool-name">' + escapeHtml(component.name) +
+      '@' + escapeHtml(component.version) + '</span> <span class="muted">' +
+      escapeHtml(component.ecosystem) + '</span><div class="tool-detail">' +
+      escapeHtml((component.manifests || []).join(', ')) + '</div></div>';
+  }).join('') + (data.truncated ? '<div class="tool-row">Showing the first 100 dependencies; the full inventory is in AIR evidence and `aletheore query dependencies`.</div>' : '');
+}
+
 function renderLicenses(data) {
   const summary = document.getElementById('licenses-summary');
   const repoEl = document.getElementById('licenses-repo');
@@ -1721,10 +1770,14 @@ function renderStaticAnalysis(data) {
   const coverage = document.getElementById('static-analysis-coverage');
   const el = document.getElementById('static-analysis');
   const findings = data.findings;
+  const confirmedFindings = findings.filter(f => f.hint !== true);
+  const reviewHints = findings.filter(f => f.hint === true);
   const ranCount = data.tools_run.length;
   const totalCount = ranCount + data.tools_skipped.length;
 
-  summary.textContent = checkSummary(data, findings.length + ' finding' + (findings.length === 1 ? '' : 's'));
+  const summaryText = confirmedFindings.length + ' finding' + (confirmedFindings.length === 1 ? '' : 's') +
+    (reviewHints.length ? ' · ' + reviewHints.length + ' review hint' + (reviewHints.length === 1 ? '' : 's') : '');
+  summary.textContent = checkSummary(data, summaryText);
   const notice = checkNotice(data, 'Static analysis did not run.');
   // Deliberately no tool names here (or anywhere else on this card) -
   // every finding presents as Aletheore's own, same as PR review comments;
@@ -1740,9 +1793,10 @@ function renderStaticAnalysis(data) {
   );
   el.innerHTML = notice + sorted.map(f => {
     const highSeverity = f.severity === 'blocker' || f.severity === 'critical';
-    return '<div class="tool-row' + (highSeverity ? ' sa-severity-high' : '') + '"><span class="tool-name">' +
+    const guard = f.guard && typeof f.guard.status === 'string' ? ' · Guard: ' + escapeHtml(f.guard.status) : '';
+    return '<div class="tool-row' + (highSeverity && f.hint !== true ? ' sa-severity-high' : '') + '"><span class="tool-name">' +
       escapeHtml(f.path) + ':' + f.line + '</span> - ' + escapeHtml(f.message) +
-      '<div class="tool-detail">' + escapeHtml(f.type) + ', ' + escapeHtml(f.severity) + '</div></div>';
+      '<div class="tool-detail">' + (f.hint === true ? 'Review hint' : escapeHtml(f.type) + ', ' + escapeHtml(f.severity)) + guard + '</div></div>';
   }).join('');
 }
 
@@ -1800,6 +1854,7 @@ async function loadAll() {
   renderSecurity(evidence.security);
   renderArchitecture(evidence.architecture);
   renderDeadCode(evidence.dead_code);
+  renderDependencies(evidence.security.dependencies);
   renderVulnerabilities(evidence.security.vulnerabilities);
   renderLicenses(evidence.security.licenses);
   renderEndpoints(evidence.endpoints);

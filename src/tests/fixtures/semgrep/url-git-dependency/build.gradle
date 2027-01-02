@@ -1,0 +1,6 @@
+dependencies {
+    // ruleid-next-line: gradle-url-dependency
+    implementation("https://repo.example.test/artifacts/widget-1.0.jar")
+    // ok: gradle-url-dependency
+    implementation("org.example:widget:1.0.0")
+}

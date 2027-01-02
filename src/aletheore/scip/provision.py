@@ -265,7 +265,9 @@ def ensure(name: str, fetch=_fetch, run=_run, runtime=None) -> str:
                     if member is None:
                         raise ProvisionError("archive did not contain the tool")
                     src = tar.extractfile(member)
-                    with open(built, "wb") as dst:
+                    if src is None:
+                        raise ProvisionError("archive did not contain a readable tool file")
+                    with src, open(built, "wb") as dst:
                         shutil.copyfileobj(src, dst)
             elif tool.kind == "nuget":
                 src_dir = staging / "src"

@@ -1,0 +1,4 @@
+# ruleid: infrastructure-public-or-unencrypted-resource
+resources:
+  bucket:
+    acl: public-read

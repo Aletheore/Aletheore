@@ -93,3 +93,31 @@ def test_overloads_that_cannot_be_told_apart_give_an_inferred_edge_to_the_first(
     g = build_call_graph(tmp_path, ["csharp"])
     es = [e for e in g.edges if e.caller == "U.F"]
     assert [(e.callee, e.confidence, e.callee_line) for e in es] == [("W.Write", "inferred", 2)]
+
+
+def _type_lookups(tmp_path, monkeypatch, links: int) -> int:
+    from aletheore.call_edges import csharp
+
+    calls = [0]
+    original = csharp._Walker.type_of
+
+    def counted(self, *args, **kwargs):
+        calls[0] += 1
+        return original(self, *args, **kwargs)
+
+    repo = tmp_path / f"chain{links}"
+    repo.mkdir()
+    chain = "".join(f".Step{i}({i})" for i in range(links))
+    (repo / "A.cs").write_text(f"class A {{ void Run(object q) {{ q{chain}; }} }}")
+    with monkeypatch.context() as m:
+        m.setattr(csharp._Walker, "type_of", counted)
+        graph = build_call_graph(repo)
+    assert graph.failed_languages == []
+    assert graph.by_language["csharp"]["call_sites"] == links       # every link was looked at, not only the first
+    return calls[0]
+
+
+def test_a_long_method_chain_does_not_multiply_the_work(tmp_path, monkeypatch):
+    """`q.A().B().C()` on a receiver of unknown type: each link used to double the lookups, so a 30-link chain never finished."""
+    short, long = (_type_lookups(tmp_path, monkeypatch, n) for n in (7, 14))
+    assert long < short * 6

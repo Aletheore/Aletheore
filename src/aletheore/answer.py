@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 from aletheore.adapters.base import AgentAdapter
@@ -23,24 +24,21 @@ def answer_question(
     adapter: AgentAdapter,
     k: int = 5,
     confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
-    allow_hosted: bool = True,
 ) -> dict:
-    # Forwarded to search_index (and transitively _embed_in_batches) rather
-    # than left to default True unconditionally - mcp_server.py's
-    # aletheore_answer tool passes this through from the caller's actual
-    # EFFECT_EXTERNAL consent, the same way aletheore_search_codebase and
-    # aletheore_index already do for their own hosted-embedding calls.
-    # Without it, declining hosted-transmission consent for this specific
-    # tool had no effect: the question (and retrieved chunks) still went to
-    # Aletheore's hosted embedding endpoint whenever a token was configured.
-    results = search_index(repo_path, question, k=k, allow_hosted=allow_hosted)
+    results = search_index(repo_path, question, k=k)
 
     # A chunk found only by full-text search (never by the vector retriever)
     # has no distance-based score at all - None means "no signal to gate
     # on", not "reject": the text match is still real evidence, so it must
     # not be treated the same as a low-confidence numeric score.
     top_score = results[0]["score"] if results else None
-    if not results or (top_score is not None and top_score > confidence_threshold):
+    keyword_only = bool(results and results[0].get("keyword_only"))
+    low_confidence = (
+        not keyword_only
+        and top_score is not None
+        and (isinstance(top_score, bool) or not math.isfinite(top_score) or top_score > confidence_threshold)
+    )
+    if not results or low_confidence:
         return {
             "answer": "Not enough evidence in the indexed codebase to answer this confidently.",
             "cited_chunks": [],

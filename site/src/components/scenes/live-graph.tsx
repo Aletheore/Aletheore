@@ -104,12 +104,12 @@ export function LiveGraph() {
 
   return (
     <section aria-labelledby="live-title" className="mx-auto max-w-[1080px] px-8 py-16">
-      <p className="eyebrow eyebrow--section mb-3">AIRview, live</p>
+      <p className="eyebrow eyebrow--section mb-3">Dependency graph, live</p>
       <h2 id="live-title" className="font-display text-[clamp(24px,3.2vw,34px)] font-bold leading-[1.1] tracking-[-0.015em]">
         This is a real dependency graph, not a screenshot.
       </h2>
       <p className="mt-4 max-w-[60ch] text-[15px] leading-[1.65] text-muted">
-        AIRview builds this from your own repo&apos;s real imports. Explore the connections in this demo, graphed from Aletheore&apos;s own module names.
+        The local dashboard builds this from your own repo&apos;s real imports. Explore the connections in this demo, graphed from Aletheore&apos;s own module names.
       </p>
       <div className="crop-marks mt-8 border border-line bg-raised">
         <canvas
